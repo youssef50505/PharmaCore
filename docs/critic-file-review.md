@@ -24,10 +24,10 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [x] backend/app/modules/hr/attendance_service.py (259)
 - [x] backend/app/modules/finance/accounting.py (253)
 - [x] frontend/src/modules/hr/pages/HoursPage.tsx (251)
-- [ ] backend/app/models/hr_payroll.py (221)
-- [ ] frontend/src/modules/finance/pages/InsurancePage.tsx (219)
-- [ ] backend/app/models/finance_shifts.py (212)
-- [ ] backend/app/modules/finance/einvoice_client.py (209)
+- [x] backend/app/models/hr_payroll.py (221)
+- [x] frontend/src/modules/finance/pages/InsurancePage.tsx (219)
+- [x] backend/app/models/finance_shifts.py (212)
+- [x] backend/app/modules/finance/einvoice_client.py (209)
 - [ ] backend/app/modules/hr/api/session_hours_router.py (188)
 - [ ] backend/app/modules/finance/api/einvoice_api.py (187)
 - [ ] backend/app/modules/finance/api/ledger_api.py (166)
@@ -41,7 +41,7 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [ ] backend/app/schemas/purchasing_finance.py (128)
 - [ ] frontend/src/modules/finance/components/EInvoicePanel.tsx (127)
 - [ ] frontend/src/modules/hr/pages/PayrollRunPage.tsx (124)
-- [ ] backend/app/modules/finance/einvoice_validation.py (121)
+- [x] backend/app/modules/finance/einvoice_validation.py (121)
 - [ ] backend/app/modules/purchasing/supplier_prices_service.py (120)
 - [ ] frontend/src/modules/inventory/pages/StockLedgerPage.tsx (116)
 - [ ] frontend/src/modules/finance/components/ProfitLoss.tsx (115)
@@ -57,14 +57,14 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - [ ] backend/app/models/insurance.py (86)
 - [ ] backend/app/modules/purchasing/supplier_credit.py (78)
 - [ ] backend/app/modules/hr/session_hours.py (77)
-- [ ] backend/app/modules/finance/einvoice_signing.py (75)
+- [x] backend/app/modules/finance/einvoice_signing.py (75)
 - [ ] frontend/src/modules/hr/components/OnNowPanel.tsx (74)
 - [ ] backend/app/modules/finance/api/finance_api.py (70)
 - [ ] frontend/src/modules/pos/components/POSSplitPayments.tsx (69)
 - [ ] frontend/src/modules/pos/components/POSInsurancePicker.tsx (67)
-- [ ] backend/app/modules/hr/api/attendance.py (66)
+- [x] backend/app/modules/hr/api/attendance.py (66)
 - [ ] frontend/src/modules/hr/components/WhoIsOn.tsx (63)
-- [ ] backend/app/modules/finance/einvoice_codes.py (61)
+- [x] backend/app/modules/finance/einvoice_codes.py (61)
 - [ ] backend/app/modules/pos/api/insurance_api.py (57)
 - [ ] frontend/src/modules/hr/components/RotaCompare.tsx (55)
 - [ ] backend/app/modules/finance/einvoice_worker.py (49)
@@ -420,3 +420,11 @@ Order: Tier 1, then 2, then 3, then 4. Within a tier, largest file first (most r
 - api/leaves.py: read in full. Clean. Permission leave is forced to a single day with hours, hours are refused on other kinds, overlap is checked under the write lock, a locked payroll month is refused, and a manager is held to his own branch.
 - finance/accounting.py: read in full. Clean. Revenue is net of tax, a refund counts on its first REFUND movement (or the sale day when there is none), pay-at-the-door cash moves through the driver account rather than the drawer, and a stored debt split is used when present so later payments cannot move it. Consistent with the P&L and VAT differential probes (H12, H19).
 - HoursPage.tsx: read in full. Clean. A late answer cannot show the wrong month (abort on change), a locked month says so and the owner can switch to live, and the report block only renders for view_staff. Note, not a defect: the payslip button and the rota comparison are gated on the literal admin role, which matches their owner-only endpoints.
+- models/hr_payroll.py: read in full. Clean as a model layer: one bonus row per employee and month, a payroll snapshot versioned per month and employee, one payment row per month and employee so a repeated run cannot pay twice, and value checks on every money column. Note, not a defect: neither attendance nor advance_installments carries a uniqueness constraint on (user, day) or (advance, period); the routers are expected to hold those, and the toggle router does not take the write lock the rota and leave routers use (recorded under D22 as a candidate).
+- InsurancePage.tsx: read in full. Clean. Coverage is bounded 0-100 on the form, a settlement above what the company owes is refused before it is sent, the payment carries an idempotency key per company and body so a retry cannot record the money twice, and editing keeps a deactivated company's status instead of quietly reactivating it.
+- models/finance_shifts.py: read in full. Clean. One open shift per register and a fallback index for shifts with no register, handover keeps expected and difference owner-only, a cash-out request only becomes an expense on approval, and a shift correction is additive so a closed drawer's own figures are never rewritten.
+- einvoice_client.py: read in full. Clean. A 401 re-authenticates once, 429/503/5xx and duplicate submissions are retryable with Retry-After honoured, credentials never appear in error text, and an unreadable 200 body is a retryable problem rather than a crash.
+- einvoice_validation.py: read in full. Clean. The local copy of the ETA main calculations (tolerance 0.5) checks line totals, discounts, tax per type, document totals and the discount sums, so a receipt that would invalidate a whole batch is refused before sending.
+- einvoice_signing.py: read in full. Clean. The signer runs as an argv list with no shell, the hash goes in on stdin, the reply must be Base64 and long enough, and a non-zero exit leaves the batch queued.
+- einvoice_codes.py: read in full. Clean. The payment, unit, buyer-type and tax tables match the ETA lists the module documents; the 150000 EGP national-ID threshold and the 540-day return window are external ETA rules this repo cannot verify locally, so a wrong value would surface as an ETA rejection, not as silent bad data.
+- api/attendance.py: read in full. Thin routes over attendance_service, clean. Every route is either the signed-in user's own hours or manage_staff, and the list carries the full count in X-Total-Count.
