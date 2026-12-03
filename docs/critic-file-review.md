@@ -102,19 +102,19 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [x] desktop/src/hardware/escposEmulator.ts (405)
 - [x] backend/app/modules/pos/delivery_service.py (386)
 - [x] backend/app/modules/customers/customers_service.py (366)
-- [ ] backend/app/modules/catalog/api/clinical_api.py (361)
-- [ ] desktop/src/hardware/escpos.ts (352)
-- [ ] backend/app/modules/inventory/shortage_service.py (326)
-- [ ] frontend/src/modules/pos/components/POSReceiptModal.tsx (324)
-- [ ] backend/app/modules/catalog/importing/validation.py (296)
+- [x] backend/app/modules/catalog/api/clinical_api.py (361)
+- [x] desktop/src/hardware/escpos.ts (352)
+- [x] backend/app/modules/inventory/shortage_service.py (326)
+- [x] frontend/src/modules/pos/components/POSReceiptModal.tsx (324)
+- [x] backend/app/modules/catalog/importing/validation.py (296)
 - [ ] frontend/src/modules/catalog/components/AlternativesModal.tsx (295)
 - [ ] frontend/src/modules/customers/pages/CustomersPage.tsx (289)
 - [ ] frontend/src/modules/catalog/pages/BarcodeStudioPage.tsx (289)
-- [ ] frontend/src/modules/catalog/lib/catalogImport.ts (280)
+- [x] frontend/src/modules/catalog/lib/catalogImport.ts (280)
 - [ ] backend/app/modules/catalog/importing/planner.py (279)
 - [ ] backend/app/modules/contacts/importing.py (267)
-- [ ] backend/app/modules/inventory/count_service.py (249)
-- [ ] backend/app/modules/pos/api/daily_closing.py (249)
+- [x] backend/app/modules/inventory/count_service.py (249)
+- [x] backend/app/modules/pos/api/daily_closing.py (249)
 - [ ] frontend/src/modules/inventory/components/StockCountPanel.tsx (243)
 - [ ] backend/app/models/sales_pos.py (241)
 - [ ] frontend/src/modules/pos/components/POSCartTable.tsx (241)
@@ -308,7 +308,7 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [ ] desktop/src/window/menu.ts (226)
 - [ ] desktop/src/updater/installer.ts (207)
 - [ ] frontend/src/modules/auth/components/IdleLock.tsx (202)
-- [ ] desktop/src/hardware/receiptLayout.ts (202)
+- [x] desktop/src/hardware/receiptLayout.ts (202)
 - [ ] desktop/src/main.ts (198)
 - [ ] frontend/src/modules/platform/components/SystemHealthPanel.tsx (197)
 - [ ] frontend/src/shared/types/index.ts (194)
@@ -431,6 +431,16 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - catalog/medicines_service.py with catalog/api/medicines_api.py: read in full. Clean. The owner alias reaches every require_roles guard, the CSV import is serialized by the advisory lock with SQL-side batch increments so a concurrent sale is not overwritten, a quantity without an expiry is refused rather than defaulted, and prices are rounded to piasters on every write. Notes, not defects: the import updates name, ingredient and prices on an existing medicine but leaves min_stock, category and the prescription flag alone, and a new medicine with no price columns is created at 0.00.
 - catalog/clinical.py: read in full. One defect (D35 a dose inside the ingredient field disabled every rule for that product). Rest clean: negation handling ("NKDA", "no penicillin allergy", the Arabic forms), the distinct-ingredient guard on interaction rules, the LASA index and the severity sort.
 - catalog/clinical_dataset.py: reviewed for structure and audited mechanically rather than read line by line as prose: 46 interaction rules, 103 LASA pairs, 10 allergy classes, 1 cross-reactivity rule, 16 chronic rules, 36 sources. No duplicate rule ids, no rule citing an undefined source, no empty group, the only overlapping group pair is qt_prolongation_pair by design, and every drug name normalizes to itself. The clinical claims themselves await the pharmacist sign-off the file declares (REVIEW_STATUS pending_pharmacist_review).
+
+- catalog/api/clinical_api.py: read in full. Clean. Alternatives need the same normalized generic and the same normalized strength for an exact match, the SQL pre-filter keeps a 50k catalogue off the heap, cost is stripped for assistants and cashiers, and the acknowledge endpoint only records (it never blocks a sale). Branch resolution gives an owner-role account the branch it asks for and refuses a foreign branch to everyone else.
+- hardware/escpos.ts: read in full. Clean. Code page 1256 is built from TextDecoder and unmappable characters are reported rather than silently printed as "?", the GS k symbology numbers are right (67 EAN13, 69 CODE39, 73 CODE128 with the {B prefix and NUL), the QR sequence carries the model 2 header, module size, error level, stored data and the print command, and rasterImage refuses short data. Caveat, not a defect: the raw byte path sends Arabic in logical order without shaping or bidi, which is correct on printers whose firmware shapes the Arabic code page and would print disconnected letters otherwise; the product's receipt path is HTML through the driver, and buildSaleReceipt is used only by tests.
+- hardware/receiptLayout.ts: read in full. Clean as the layout layer. Wrapping is done to the paper's column count so the printer's own wrapping never splits a product name, and two-column rows put the amount at the left edge with the Arabic label at the right. buildSaleReceipt and buildShelfLabel are test-only; the calibration slip is the product path that uses the raw builder.
+- inventory/shortage_service.py: read in full. Clean. Branch resolution refuses a foreign branch for everyone but the owner, the WhatsApp link normalises 01X, +20 and 00 prefixes, the top-demanded roll-up folds Arabic spellings, and the refill radar picks each customer's latest completed sale in SQL with a row_number window instead of loading history. Note: customers are shop-wide in this app, so the refill list is not branch-scoped (same as the customers list); chronic conditions are masked for assistants.
+- pos/components/POSReceiptModal.tsx: read in full. Clean. Copies are clamped 1-10 with Arabic digits accepted, the drawer opens only when cash actually changed hands (a split sale keeps the largest leg in payment_method), a failed silent print falls back to the dialog rather than printing twice, and the door line shows only what is still to collect.
+- catalog/importing/validation.py: read in full. Clean. Every problem is a coded Issue with an error/warning level, a price is rounded to piasters with a warning rather than silently, a barcode that is itself a valid GTIN also becomes the GTIN and a disagreement is an error, a quantity without an expiry date rejects the row, and day-first dates are parsed so 31/02 is refused instead of shifted.
+- catalog/lib/catalogImport.ts: read in full. Clean after D33. The file is checked before the round trip (old .xls, type, size), the percentage is clamped to what the server accepts, apply carries the preview's SHA-256 and an optional duplicate confirmation, and an unknown issue code falls back to the raw text so nothing is hidden.
+- inventory/count_service.py: read in full. Clean. Applying claims the count with a status-guarded update so two applies cannot both adjust stock, and a failure restores the previous status; a scan writes counted_quantity in SQL so parallel scans add up; the snapshot is sent to apply_stocktake, which re-reads the batch under FOR UPDATE so a sale between the scan and the apply is kept. Branch scoping holds on the list, the detail and the scan.
+- pos/api/daily_closing.py: read in full. Clean. Returns are counted on the day the money went back, a pay-at-the-door sale is taken out of till cash, a split sale is counted leg by leg, and cash recorded outside every shift window is surfaced rather than folded into a variance. Note, not a defect: the export formats counted cash without a None guard, which is safe because close_shift always writes a count; a legacy closed row with a null count would break the export.
 
 - models/hr_payroll.py: read in full. Clean as a model layer: one bonus row per employee and month, a payroll snapshot versioned per month and employee, one payment row per month and employee so a repeated run cannot pay twice, and value checks on every money column. Note, not a defect: neither attendance nor advance_installments carries a uniqueness constraint on (user, day) or (advance, period); the routers are expected to hold those, and the toggle router does not take the write lock the rota and leave routers use (recorded under D22 as a candidate).
 - InsurancePage.tsx: read in full. Clean. Coverage is bounded 0-100 on the form, a settlement above what the company owes is refused before it is sent, the payment carries an idempotency key per company and body so a retry cannot record the money twice, and editing keeps a deactivated company's status instead of quietly reactivating it.
