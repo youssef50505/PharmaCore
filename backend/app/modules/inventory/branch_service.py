@@ -166,6 +166,11 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
                     or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
             .scalar()
         )
+        # stock on the road to or from this branch lands there on receipt or cancel: same refusal as deleting it
+        on_road = db.query(StockTransfer).filter(
+            StockTransfer.status == "in_transit", or_(StockTransfer.from_branch_id == b.id, StockTransfer.to_branch_id == b.id)).count()
+        if on_road:
+            raise ApiError(400, "branch_has_in_transit", f"لا يمكن إيقاف فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
         if units:
             raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
     changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
