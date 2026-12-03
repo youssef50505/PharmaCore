@@ -17,6 +17,8 @@ describe('catalog import helpers', () => {
     expect(canImportCatalog('admin')).toBe(true);
     expect(canImportCatalog('pharmacist')).toBe(true);
     expect(canImportCatalog('inventory_manager')).toBe(true);
+    // the API lets an owner-role account through every 'admin' check (ROLE_ALIASES owner -> admin)
+    expect(canImportCatalog('owner')).toBe(true);
     expect(canImportCatalog('assistant')).toBe(false);
     expect(canImportCatalog('delivery')).toBe(false);
     expect(canImportCatalog(undefined)).toBe(false);
