@@ -62,6 +62,8 @@ export const EmployeesPage: React.FC = () => {
   const guard = useSubmitGuard();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
+  // salary is the owner's to set: a manager holding manage_staff creates the account without one
+  const isOwner = user?.role === 'admin' || user?.role === 'owner';
   const resetPin = (u: any) => guard(async () => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
     try {
@@ -138,12 +140,14 @@ export const EmployeesPage: React.FC = () => {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
-      const salary = parseMoney(String(form.salary));
-      if (salary == null || salary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
+      // the API refuses a salary from a non-owner manager, so the field is not sent at all in that case
+      const salary = isOwner ? parseMoney(String(form.salary)) : 0;
+      if (isOwner && (salary == null || salary < 0)) { notify(countErrorText('invalid', pick), 'error'); return; }
+      const { salary: _salaryField, ...rest } = form;
       try {
         await apiRequest('/api/users', {
           method: 'POST',
-          body: JSON.stringify({ ...form, branch_id: Number(form.branch_id), salary }),
+          body: JSON.stringify({ ...rest, branch_id: Number(rest.branch_id), ...(isOwner ? { salary } : {}) }),
         });
         notify(ar ? 'تم إنشاء حساب الموظف' : 'Employee account created');
         setModalOpen(false);
@@ -820,7 +824,11 @@ export const EmployeesPage: React.FC = () => {
               <select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: Number(e.target.value) })} aria-label={ar ? 'الفرع' : 'Branch'} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
-              <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              {isOwner ? (
+                <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+              ) : (
+                <p className="text-[11px] text-slate-500 px-1 py-2">{ar ? 'المرتب بيحدده المالك بعد إنشاء الحساب.' : 'The owner sets the salary after the account is created.'}</p>
+              )}
               <input maxLength={40} inputMode="tel" aria-label={ar ? 'التليفون' : 'Phone'} placeholder={ar ? 'التليفون' : 'Phone'} value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <input maxLength={120} aria-label={ar ? 'مواعيد الشفت' : 'Shift Schedule'} placeholder={ar ? 'مواعيد الشفت' : 'Shift Schedule'} value={form.shift_schedule} onChange={(e) => setForm({ ...form, shift_schedule: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <select value={form.weekly_off} onChange={(e) => setForm({ ...form, weekly_off: e.target.value })} title={ar ? 'الإجازة الأسبوعية' : 'Weekly day off'} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 bg-white">
