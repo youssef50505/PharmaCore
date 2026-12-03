@@ -1,4 +1,5 @@
 import { apiRequest } from '@/shared/api/api';
+import { isOwnerRole } from '@/shared/lib/roles';
 
 /** Catalog import and official price list: types, API calls and display tables for the import screen.
  *  Backend contract: docs/architecture/catalog-import.md (`/api/catalog/import/...`). */
@@ -108,7 +109,10 @@ export interface PriceHistoryRow {
 
 /** Same list as the backend (`_CATALOG_ROLES`): the owner and the pharmacist (old inventory manager included). */
 const IMPORT_ROLES = ['admin', 'pharmacist', 'inventory_manager'];
-export const canImportCatalog = (role?: string | null): boolean => !!role && IMPORT_ROLES.includes(role);
+// an owner-role account passes every check that names 'admin' on the server (ROLE_ALIASES owner -> admin),
+// so the screen must not refuse it the importer
+export const canImportCatalog = (role?: string | null): boolean =>
+  isOwnerRole(role) || (!!role && IMPORT_ROLES.includes(role));
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
