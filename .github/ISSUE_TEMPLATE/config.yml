@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/youssef50505/PharmaCore/security/advisories/new
+    about: Do not open a public issue for a vulnerability. Report it privately here.
