@@ -13,6 +13,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR #897 (8a31c168): D8 (P2, display only). A forgotten check-out on a past day showed 12h on the attendance list and hours screen but was paid 8h by the payroll report for a 09:00-17:00 employee. One helper, forgotten_checkout_end, now serves all three. Payroll numbers unchanged.
 - PR #899 (0261001c): D9 (P2, money-adjacent). After a payroll run, the P&L report and finance page kept deducting the base-salary estimate for paid employees (salary 4,160, 8 hours, run paid 160, report still deducted 4,000). Paid employees are now settled, unpaid stay estimated (finance/payroll_paid.py).
 - PR #901 (d1029297): D10 (P3, display only). The scheduled-vs-actual rota comparison showed 12h for a forgotten check-out where payroll, list and hours screen showed 8h. Same helper now (forgotten_checkout_end).
+- PR #904 (6ce72a8f): D11 (P2, money-adjacent). Advance settle checked an installment only against pay + bonus, ignoring employee insurance and income tax. With insurance on, pay 160, installment 150, insurance 17.60: 150 marked recovered, only 142.40 was left, 7.60 vanished. Limit is now pay + bonus - insurance - tax, the rest carries on.
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
