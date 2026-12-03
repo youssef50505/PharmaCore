@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
+from app.modules.finance.payroll_paid import paid_payroll
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.core.database import get_db
@@ -72,7 +73,10 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     if branch_id:
         users = users.filter(User.branch_id == branch_id)
     payroll_monthly = sum((D(u.salary or 0) for u in users.all()), Decimal("0"))
-    payroll_unrecorded = max(payroll_monthly - by_cat.get("salaries", Decimal("0")), Decimal("0"))
+    # employees a payroll run already paid for this month are settled (see finance/payroll_paid.py)
+    paid_rows, run_salaries = paid_payroll(db, first, last, branch_id)
+    payroll_estimate = max(payroll_monthly - sum((sal for sal, _f, _l in paid_rows), Decimal("0")), Decimal("0"))
+    payroll_unrecorded = max(payroll_estimate - max(by_cat.get("salaries", Decimal("0")) - run_salaries, Decimal("0")), Decimal("0"))
     return {
         "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
         "net_before_estimate": gross - opex,

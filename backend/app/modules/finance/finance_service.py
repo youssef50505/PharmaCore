@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.modules.finance.period_close import assert_expense_day_open
+from app.modules.finance.payroll_paid import paid_payroll
 from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
 from app.core import clock
 from app.modules.finance.accounting import sale_effects, totals as acct_totals
@@ -99,7 +100,14 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     payroll_monthly = sum((D(u[0] or 0) for u in users_q.with_entities(User.salary).all()), Decimal("0"))
     period_days = (end - start).days + 1
     payroll_estimate = (payroll_monthly * Decimal(period_days) / Decimal("30")).quantize(Decimal("0.01"))
-    payroll_unrecorded = max(payroll_estimate - salaries_recorded, Decimal("0"))
+    # months a payroll run already paid are settled: drop the base-salary estimate of the paid employees for the days
+    # they cover, and do not let the run's (hours based) expense cover the estimate of employees still unpaid
+    paid_rows, run_salaries = paid_payroll(db, start, end, branch_id)
+    for salary, mfirst, mlast in paid_rows:
+        overlap = (min(end, mlast) - max(start, mfirst)).days + 1
+        payroll_estimate -= (salary * Decimal(overlap) / Decimal("30")).quantize(Decimal("0.01"))
+    payroll_estimate = max(payroll_estimate, Decimal("0"))
+    payroll_unrecorded = max(payroll_estimate - max(salaries_recorded - run_salaries, Decimal("0")), Decimal("0"))
     # Accrual view: goods cost is already in COGS when sold, so supplier payments are NOT subtracted again.
     # Payroll: recorded salaries are in operating expenses; the part not yet recorded is deducted as a labelled estimate.
     net_before_estimate = gross_profit - operating_expenses
