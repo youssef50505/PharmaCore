@@ -1,5 +1,6 @@
 import { formatNum } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney, countErrorText } from '@/shared/lib/countInput';
+import { isOwnerRole } from '@/shared/lib/roles';
 import React, { useEffect, useState } from 'react';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -22,7 +23,7 @@ const WEEK_DAYS = [
 ];
 
 const SECTIONS: { id: string; roles: string[]; en: string; ar: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: 'mgmt', roles: ['admin'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
+  { id: 'mgmt', roles: ['admin', 'owner'], en: 'Management', ar: 'الإدارة', icon: ShieldCheck },
   { id: 'pharm', roles: ['pharmacist', 'assistant'], en: 'Pharmacy team', ar: 'فريق الصيدلية', icon: Stethoscope },
   { id: 'delivery', roles: ['delivery'], en: 'Delivery', ar: 'الدليفري', icon: Bike },
 ];
@@ -62,8 +63,10 @@ export const EmployeesPage: React.FC = () => {
   const guard = useSubmitGuard();
   const ar = lang === 'ar';
   const isAdmin = !!user?.permissions?.manage_staff;
-  // salary is the owner's to set: a manager holding manage_staff creates the account without one
-  const isOwner = user?.role === 'admin' || user?.role === 'owner';
+  // Salary, overtime terms, the insured salary, contract terms, the salary history and the two
+  // system settings on this page are the owner's alone: the API answers 403 owner_only to any
+  // other account, so a manager holding manage_staff sees only what he can actually change.
+  const isOwner = isOwnerRole(user?.role);
   const resetPin = (u: any) => guard(async () => {
     if (!window.confirm(ar ? `مسح الرقم السري لـ ${u.full_name_ar}؟ هيحتاج يعمل واحد جديد.` : `Clear the PIN of ${u.full_name_en}? They will need to set a new one.`)) return;
     try {
@@ -406,7 +409,7 @@ export const EmployeesPage: React.FC = () => {
         onChange={(e) => update(u, { role: e.target.value }, ar ? 'تم تغيير الوظيفة' : 'Role changed')}
         className="max-lg:min-h-[44px] px-2 py-1 min-h-10 rounded-lg border border-slate-200 bg-white text-xs font-bold text-teal-800"
       >
-        {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
+        {(isOwner ? ROLE_ORDER : ROLE_ORDER.filter((r) => r !== 'admin')).map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
       </select>
     ) : (
       <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 text-xs font-bold">{t(`role_${u.role}`)}</span>
@@ -472,7 +475,7 @@ export const EmployeesPage: React.FC = () => {
                           {WEEK_DAYS.map((d) => <option key={d.en} value={d.en}>{ar ? `الإجازة: ${d.ar}` : `Off: ${d.en}`}</option>)}
                         </select>
                       </td>
-                      {isAdmin && (
+                      {isOwner && (
                         <td className="px-3 py-2.5 text-end text-xs font-semibold max-lg:block max-lg:p-0 max-lg:text-start">
                           <div className="whitespace-nowrap tabular-nums">{money(u.salary)}</div>
                           <div className="flex flex-wrap items-center justify-end gap-1 mt-1 font-normal max-lg:justify-start">
@@ -530,7 +533,7 @@ export const EmployeesPage: React.FC = () => {
                           >
                             {u.is_active ? (ar ? 'شغال' : 'Active') : ar ? 'موقوف' : 'Disabled'}
                           </button>
-                          {user?.role === 'admin' && (
+                          {isOwner && (
                             <button
                               onClick={() => openEmpModal(u)}
                               title={ar ? 'التعيين والعقد' : 'Employment & contract'}
@@ -550,7 +553,7 @@ export const EmployeesPage: React.FC = () => {
                               <CalendarOff className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {user?.role === 'admin' && u.id !== user?.id && u.has_pin && (
+                          {isOwner && u.id !== user?.id && u.has_pin && (
                             <button
                               onClick={() => resetPin(u)}
                               title={ar ? 'مسح الرقم السري (PIN)' : 'Clear PIN'}
@@ -589,10 +592,12 @@ export const EmployeesPage: React.FC = () => {
               <li key={r}><span className="font-bold text-slate-800">{t(`role_${r}`)}:</span> <span className="text-slate-500">{ar ? ROLE_HINT[r].ar : ROLE_HINT[r].en}</span></li>
             ))}
           </ul>
-          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
-            <input type="checkbox" checked={assistantBuys} onChange={toggleAssistantBuys} />
-            {ar ? 'اسمح لمساعد الصيدلي بالمشتريات' : 'Allow the pharmacist assistant to handle purchases'}
-          </label>
+          {isOwner && (
+            <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer pt-1">
+              <input type="checkbox" checked={assistantBuys} onChange={toggleAssistantBuys} />
+              {ar ? 'اسمح لمساعد الصيدلي بالمشتريات' : 'Allow the pharmacist assistant to handle purchases'}
+            </label>
+          )}
         </div>
       )}
 
@@ -600,7 +605,7 @@ export const EmployeesPage: React.FC = () => {
         <div className="p-4 border-b border-slate-100 flex items-center gap-2 font-bold text-sm">
           <Clock className="w-4 h-4 text-teal-700" />
           {ar ? 'الحضور والانصراف وساعات العمل' : 'Attendance & working hours'}
-          {isAdmin && (
+          {isOwner && (
             <label className="ms-auto flex items-center gap-2 text-xs font-semibold cursor-pointer" title={ar ? 'أي يوم مفتوح بيتقفل تلقائيًا في نهاية الشفت، وبييجيك إشعار' : 'Any forgotten open day closes automatically at shift end, and you get a notification'}>
               <input type="checkbox" checked={autoCheckout} onChange={toggleAutoCheckout} />
               {ar ? 'قفل الانصراف التلقائي' : 'Automatic check-out'}
@@ -817,7 +822,7 @@ export const EmployeesPage: React.FC = () => {
               <input maxLength={120} required aria-label={ar ? 'الاسم بالكامل (عربي)' : 'Full Name (AR)'} placeholder={ar ? 'الاسم بالكامل (عربي) *' : 'Full Name (AR) *'} value={form.full_name_ar} onChange={(e) => setForm({ ...form, full_name_ar: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               <div className="col-span-2">
                 <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} aria-label={ar ? 'الدور' : 'Role'} className="w-full px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white">
-                  {ROLE_ORDER.map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
+                  {(isOwner ? ROLE_ORDER : ROLE_ORDER.filter((r) => r !== 'admin')).map((r) => <option key={r} value={r}>{t(`role_${r}`)}</option>)}
                 </select>
                 <p className="text-[11px] text-slate-500 mt-1">{ar ? ROLE_HINT[form.role].ar : ROLE_HINT[form.role].en}</p>
               </div>
