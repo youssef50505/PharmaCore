@@ -40,6 +40,10 @@ on:
         description: "playwright (default) or stdin (no CDP attached while cycling) - leak bisection"
         default: "playwright"
         required: true
+      end_heap:
+        description: "Re-attach CDP after a stdin soak for one end heap snapshot (1/0) - leak bisection"
+        default: "0"
+        required: true
 
 jobs:
   desktop-soak:
@@ -90,6 +94,7 @@ jobs:
           PHARMACORE_SOAK_DISABLE_ANIM: ${{ inputs.disable_anim }}
           PHARMACORE_SOAK_NAV_MODE: ${{ inputs.nav_mode }}
           PHARMACORE_SOAK_NAV_DRIVER: ${{ inputs.nav_driver }}
+          PHARMACORE_SOAK_END_HEAP: ${{ inputs.end_heap }}
         run: |
           set -o pipefail
           xvfb-run -a node e2e/soak.mjs 2>&1 | tee "$RUNNER_TEMP/desktop-soak.log"
@@ -108,4 +113,5 @@ jobs:
             ${{ runner.temp }}/desktop-soak.log
             ${{ runner.temp }}/heap-cycle5.heapsnapshot
             ${{ runner.temp }}/heap-final.heapsnapshot
+            ${{ runner.temp }}/end.heapsnapshot
             ${{ runner.temp }}/memtrace.json
