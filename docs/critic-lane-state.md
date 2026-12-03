@@ -10,6 +10,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR #883 (e265ff7d): D5 (P2, money). A door order part-returned before delivery still expected the full bill at the door, so exact collection of the rest was booked short and became debt. expected_cash nets returns made before delivery. Delivery differential probe clean on seeds 1-5 afterwards.
 - PR #886 (D6, P1, money): my own regression from #879. An insured sale's company share (an 'insurance' payment leg) counted as a split, so the ledger moved it from cash to bank on top of the 1110 receivable. Ledger cash was short and bank over by the company share on every insured cash sale. Found by the insurance differential probe, clean on 4 seeds afterwards.
 - PR #891 (2ca745b2): D7 (P3). The read-only license guard exempted all of /api/sessions/, so with a lapsed license a work session could still be corrected (rewrites attendance that payroll reads). Only heartbeat, lock and unlock stay exempt.
+- PR #897 (8a31c168): D8 (P2, display only). A forgotten check-out on a past day showed 12h on the attendance list and hours screen but was paid 8h by the payroll report for a 09:00-17:00 employee. One helper, forgotten_checkout_end, now serves all three. Payroll numbers unchanged.
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
@@ -42,7 +43,7 @@ Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay
 Not started: BarcodeStudio, CatalogImport, ControlledRegister, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Expirations, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
 
 ## Queue
-Delivery cash at door is covered by the delivery probe (clean). Probes done: delivery, transfers, insurance, suppliers, reports P&L, controlled register, FEFO and recalls. Next: CSV and PDF exports totals, Arabic receipt PDF, advances installments vs payroll net, Licensing (guard read, D7 found), Backup restore (heavily tested already, skipped per no-durability-audit rule), Licensing (guard read, D7 found), Backup restore (heavily tested already, skipped per no-durability-audit rule).
+Delivery cash at door is covered by the delivery probe (clean). Probes done: delivery, transfers, insurance, suppliers, reports P&L and VAT, sales export, low-stock alerts, attendance hours, controlled register, FEFO and recalls. Next: PDF receipt in Arabic, rota coverage rules, advances installments vs payroll net, Licensing beyond the guard. Backup restore is skipped (heavily tested, durability audit rule).
 
 ## Local test notes
 Python 3.10 box, older fastapi and SQLAlchemy than the pins. test_db_availability needs psycopg2 and only runs in CI.
