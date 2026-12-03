@@ -28,7 +28,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import can_see_cost, effective_roles, is_owner
+from app.core.permissions import can_see_cost, effective_roles, has_role, is_owner
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
@@ -340,7 +340,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(403, "discount_cap_cashier", "Cashiers cannot apply combined discounts exceeding 10% without pharmacist/admin approval.")
 
         # Pharmacists are capped at 20%; only admins may go higher. Nobody can discount more than the invoice is worth.
-        if current_user.role in ("pharmacist", "shift_manager") and gross_subtotal > Decimal("0"):
+        # every name the pharmacist role answers to, including the retired ones the startup merge may have left
+        if has_role(current_user, "pharmacist", "shift_manager", "inventory_manager") and gross_subtotal > Decimal("0"):
             if (combined_manual_discount / gross_subtotal) > Decimal("0.20"):
                 raise ApiError(403, "discount_needs_admin", "Discounts above 20% need an admin.")
         if combined_manual_discount + loyalty_discount > gross_subtotal:

@@ -134,7 +134,7 @@ def first_day_checklist(db: Session, env: dict) -> dict:
     backups = list_backup_files()
     dry = db.query(AuditLog).filter(AuditLog.action == "BACKUP_DRY_RUN").count()
     branches = db.query(Branch).count()
-    staff = db.query(User).filter(User.is_active.is_(True), User.role != "admin").count()
+    staff = db.query(User).filter(User.is_active.is_(True), User.role.notin_(list(OWNER_ROLES))).count()
     steps = [
         _step("owner_password", "غيّرت كلمة سر المالك", "Owner password changed", not weak,
               "كلمة سر المالك مش من الكلمات المعروفة", "Owner password is not a known default",

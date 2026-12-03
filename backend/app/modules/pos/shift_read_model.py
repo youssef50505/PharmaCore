@@ -16,6 +16,7 @@ from app.core.permissions import (
     can_close_shift,
     can_see_expected_cash,
     can_see_shift_figures,
+    is_owner,
 )
 from app.models import (
     AuditLog, Branch, CashOutRequest, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem, SaleReturn, Shift,
@@ -30,7 +31,7 @@ DEFAULT_CASH_OUT_THRESHOLD = "200"
 
 def resolve_branch(user: User, branch_id: Optional[int], db: Session) -> int:
     bid = branch_id or user.branch_id
-    if user.role != "admin" and user.branch_id:
+    if not is_owner(user) and user.branch_id:
         bid = user.branch_id
     if not bid:
         main = db.query(Branch).filter(Branch.is_main == True).first() or db.query(Branch).first()
