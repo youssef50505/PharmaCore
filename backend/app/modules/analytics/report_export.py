@@ -483,10 +483,19 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
     return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0], period=period)
 
 
+def _po_remaining(p: PurchaseOrder) -> Decimal:
+    """What is still owed on a PO: received value (plus supplier VAT) less what was paid. A pending or
+    cancelled PO owes nothing (the supplier balance and the payables aging leave it out too)."""
+    if p.status not in ("received", "partial"):
+        return Decimal("0")
+    from app.modules.purchasing.purchases_service import po_owed_value
+    return max(po_owed_value(p) - D(p.paid_amount), Decimal("0"))
+
+
 def _purchases_sheet(req: ExportRequest) -> Sheet:
     query = (
         req.db.query(PurchaseOrder)
-        .options(joinedload(PurchaseOrder.supplier), joinedload(PurchaseOrder.branch))
+        .options(joinedload(PurchaseOrder.supplier), joinedload(PurchaseOrder.branch), joinedload(PurchaseOrder.items))
         .order_by(PurchaseOrder.created_at.desc())
     )
     if req.branch_id:
@@ -506,7 +515,7 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
             req.value(p.status),
             f"{p.total_amount:.2f}",
             f"{p.paid_amount:.2f}",
-            _money(D(p.total_amount) - D(p.paid_amount)),
+            _money(_po_remaining(p)),
         ]
         for p in query.limit(SALES_EXPORT_CAP).all()
     ]
@@ -514,8 +523,10 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
         func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0),
         func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
     if count:
+        owing = query.order_by(None).filter(PurchaseOrder.status.in_(["received", "partial"])).all()
+        remaining = _sum(_po_remaining(p) for p in owing)
         rows.append([req.total_label(), f"{count} " + req.pick("orders", "أمر"), "", "", "",
-                     _money(total), _money(paid), _money(D(total) - D(paid))])
+                     _money(total), _money(paid), _money(remaining)])
         if count > SALES_EXPORT_CAP:
             rows.append([req.limited_note(count, "orders", "أمر")] + [""] * 7)
     headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
