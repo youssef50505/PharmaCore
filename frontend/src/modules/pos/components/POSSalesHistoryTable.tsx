@@ -12,6 +12,7 @@ const HISTORY_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   instapay: { ar: 'إنستاباي', en: 'InstaPay' },
   wallet: { ar: 'محفظة', en: 'Wallet' },
   credit: { ar: 'آجل', en: 'Credit' },
+  insurance: { ar: 'تأمين', en: 'Insurance' },
 };
 
 const STATUS_LABELS: Record<string, { ar: string; en: string }> = {
