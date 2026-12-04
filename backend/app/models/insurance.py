@@ -72,6 +72,11 @@ class ClaimSettlement(Base):
     note = Column(String(255), default="")
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     created_at = Column(DateTime, default=local_now, index=True)
+    # the drawer that took the cash, when the company paid at the counter. NULL for a transfer or a cheque, for cash
+    # that went to the safe, and for every settlement recorded before drawers were recorded: those stay out of every
+    # drawer's expected cash, exactly as they were counted then.
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)
+    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=True, index=True)
 
     company = relationship("InsuranceCompany")
     allocations = relationship("ClaimSettlementAllocation", cascade="all, delete-orphan", order_by="ClaimSettlementAllocation.id")

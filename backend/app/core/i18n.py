@@ -361,6 +361,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
     (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
+    (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
+    (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
     (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
     # suppliers, purchase orders (purchasing module); {st0} is a PO or batch status word in Arabic

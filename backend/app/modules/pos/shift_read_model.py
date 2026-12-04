@@ -20,8 +20,8 @@ from app.core.permissions import (
     is_owner,
 )
 from app.models import (
-    AuditLog, Branch, CashOutRequest, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem, SaleReturn, Shift,
-    ShiftHandover, SupplierPayment, SystemSetting, User,
+    AuditLog, Branch, CashOutRequest, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem,
+    SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
 
@@ -409,7 +409,11 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # cash the driver handed over from deliveries he collected at the door (the invoice itself was not drawer cash)
     remit_cash = sum((D(r.amount) for r in db.query(DeliveryRemittance).filter(
         drawer_condition(DeliveryRemittance, shift, start, end)).all()), Decimal("0"))
-    expected = money_round(opening + cash_sales + debt_cash + remit_cash - refunds_cash - expenses_cash - supplier_cash)
+    # cash a company handed over for its claims at this counter: it is in the drawer, so the count must expect it.
+    # A settlement with no drawer (a transfer, the safe, or anything recorded before drawers were recorded) is not here.
+    settle_cash = sum((D(s.amount) for s in db.query(ClaimSettlement).filter(
+        drawer_condition(ClaimSettlement, shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
+    expected = money_round(opening + cash_sales + debt_cash + remit_cash + settle_cash - refunds_cash - expenses_cash - supplier_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
@@ -417,6 +421,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "cash_sales": money_float(cash_sales),
         "cash_debt_collections": money_float(debt_cash),
         "cash_delivery_remittances": money_float(remit_cash),
+        "cash_claim_settlements": money_float(settle_cash),
         "cash_refunds": money_float(refunds_cash),
         "returns_total": money_float(returns_total),
         "cash_expenses": money_float(expenses_cash),

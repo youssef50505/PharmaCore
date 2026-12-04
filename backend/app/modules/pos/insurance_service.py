@@ -15,7 +15,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
-from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, User
+from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, Shift, User
 from app.shared.services import D, money_float, money_round
 
 KINDS = ("insurer", "company")
@@ -275,7 +275,22 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
 def settlement_out(s: ClaimSettlement) -> dict:
     return {"id": s.id, "company_id": s.company_id, "amount": money_float(D(s.amount)), "method": s.method, "reference": s.reference or "",
             "note": s.note or "", "created_at": s.created_at.isoformat() if s.created_at else None,
+            "branch_id": s.branch_id, "shift_id": s.shift_id,
             "allocations": [{"claim_id": a.claim_id, "amount": money_float(D(a.amount))} for a in s.allocations]}
+
+
+def _settlement_drawer(db: Session, method: str, branch_id, shift_id):
+    """Which drawer took the cash, or (None, None) when the money went to the safe. A drawer is only meaningful for
+    cash, and it has to be open: the drawer's expected cash counts the settlement, so a closed drawer would leave the
+    money counted twice once its close had already posted."""
+    if branch_id is None and shift_id is None:
+        return None, None
+    if method != "cash":
+        raise ApiError(400, "settlement_drawer_not_cash", "A drawer can only be named for a cash settlement.")
+    shift = db.get(Shift, shift_id) if shift_id is not None else None
+    if shift is None or shift.status != "open" or (branch_id is not None and shift.branch_id != branch_id):
+        raise ApiError(400, "settlement_shift_not_open", "The named drawer is not open.")
+    return shift.branch_id, shift.id
 
 
 def settle(db: Session, company_id: int, payload, user: User) -> dict:
@@ -291,6 +306,7 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         method = payload.method.strip() or "bank"
         if method not in SETTLEMENT_METHODS:
             raise ApiError(400, "settlement_method_invalid", "Method must be bank, cash or cheque.")
+        branch_id, shift_id = _settlement_drawer(db, method, payload.branch_id, payload.shift_id)
         claims = db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
         open_claims = [c for c in claims if claim_outstanding(c) > 0]
         # a claim the company already paid for and then took back leaves a credit on its line: that money is owed back
@@ -299,7 +315,8 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         if amount > owed:
             raise ApiError(400, "settlement_exceeds_outstanding", f"The company owes {money_float(owed):.2f}; cannot settle more.")
         s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=method,
-                            reference=payload.reference.strip(), note=payload.note.strip(), user_id=user.id)
+                            reference=payload.reference.strip(), note=payload.note.strip(), user_id=user.id,
+                            branch_id=branch_id, shift_id=shift_id)
         db.add(s)
         db.flush()
         left = amount

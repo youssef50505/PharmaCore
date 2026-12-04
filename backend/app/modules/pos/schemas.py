@@ -69,3 +69,6 @@ class ClaimSettlementIn(BaseModel):
     method: str = Field(default="bank", max_length=40)
     reference: str = Field(default="", max_length=120)
     note: str = Field(default="", max_length=255)
+    # the drawer the cash was paid into (cash only). Blank: the money went to the safe and no drawer counts it.
+    branch_id: int | None = None
+    shift_id: int | None = None
