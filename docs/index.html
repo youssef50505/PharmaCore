@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فارما كور · نظام إدارة صيدليات</title>
+<meta name="description" content="فارما كور: نظام إدارة صيدلية عربي يعمل على جهاز الكاشير · بيع بالباركود، مخزون بالتشغيلة والصلاحية، شفت ودرج، تقارير ونسخ احتياطي.">
+<meta property="og:title" content="فارما كور · نظام إدارة صيدليات">
+<meta property="og:description" content="نظام إدارة صيدلية عربي يعمل على جهازك: بيع، مخزون، شفت ودرج، تقارير، ونسخ احتياطي.">
+<meta property="og:image" content="user-guide/images/02-dashboard.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --teal-600: #0d9488;
+    --teal-700: #0f766e;
+    --teal-50: #f0fdfa;
+    --slate-50: #f8fafc;
+    --slate-200: #e2e8f0;
+    --slate-500: #64748b;
+    --slate-700: #334155;
+    --slate-900: #0f172a;
+    --obsidian: #0c1821;
+    --amber-50: #fffbeb;
+    --amber-200: #fde68a;
+    --amber-800: #92400e;
+    --radius: 1rem;
+    --shadow: 0 1px 2px rgba(15, 23, 42, .06), 0 8px 24px -12px rgba(15, 23, 42, .18);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--slate-50);
+    color: var(--slate-900);
+    font-family: Cairo, "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  html[lang="en"] body { font-family: "Plus Jakarta Sans", Cairo, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  a { color: var(--teal-700); }
+  img { max-width: 100%; display: block; }
+  .wrap { max-width: 1120px; margin-inline: auto; padding-inline: 20px; }
+
+  header.site {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(248, 250, 252, .88);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--slate-200);
+  }
+  .bar { display: flex; align-items: center; gap: 16px; min-height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.05rem; color: var(--slate-900); text-decoration: none; }
+  .brand svg { flex: none; }
+  .brand small { display: block; font-weight: 600; font-size: .7rem; color: var(--slate-500); letter-spacing: .02em; }
+  nav.top { display: flex; gap: 18px; margin-inline-start: auto; }
+  nav.top a { color: var(--slate-700); text-decoration: none; font-size: .9rem; font-weight: 600; }
+  nav.top a:hover { color: var(--teal-700); }
+  .lang {
+    border: 1px solid var(--slate-200); background: #fff; color: var(--slate-700);
+    border-radius: 999px; padding: 6px 14px; font: inherit; font-size: .85rem; font-weight: 700; cursor: pointer;
+  }
+  .lang:hover { border-color: var(--teal-600); color: var(--teal-700); }
+
+  .hero { padding: 64px 0 40px; }
+  .hero-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 44px; align-items: center; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--teal-50); color: var(--teal-700);
+    border: 1px solid #99f6e4; border-radius: 999px;
+    padding: 5px 14px; font-size: .8rem; font-weight: 700;
+  }
+  h1 { font-size: clamp(1.9rem, 4vw, 2.9rem); line-height: 1.25; margin: 18px 0 14px; font-weight: 800; letter-spacing: -.01em; }
+  .lede { font-size: 1.05rem; color: var(--slate-700); margin: 0 0 26px; max-width: 34em; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--teal-600); color: #fff; text-decoration: none;
+    padding: 12px 22px; border-radius: .85rem; font-weight: 800; font-size: .95rem;
+    border: 1px solid transparent; transition: background .15s ease;
+  }
+  .btn:hover { background: var(--teal-700); }
+  .btn.ghost { background: #fff; color: var(--slate-900); border-color: var(--slate-200); }
+  .btn.ghost:hover { border-color: var(--teal-600); color: var(--teal-700); }
+  .fineprint { margin-top: 16px; font-size: .82rem; color: var(--slate-500); }
+  .shot {
+    border: 1px solid var(--slate-200); border-radius: var(--radius); overflow: hidden;
+    box-shadow: var(--shadow); background: #fff;
+  }
+  .shot figcaption { font-size: .78rem; color: var(--slate-500); padding: 8px 14px; border-top: 1px solid var(--slate-200); }
+
+  section { padding: 56px 0; }
+  section.alt { background: #fff; border-block: 1px solid var(--slate-200); }
+  h2 { font-size: clamp(1.35rem, 2.6vw, 1.8rem); margin: 0 0 8px; font-weight: 800; }
+  .sub { color: var(--slate-500); margin: 0 0 30px; }
+
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .card {
+    background: #fff; border: 1px solid var(--slate-200); border-radius: var(--radius);
+    padding: 20px; box-shadow: var(--shadow);
+  }
+  section.alt .card { background: var(--slate-50); box-shadow: none; }
+  .card h3 { margin: 12px 0 6px; font-size: 1rem; font-weight: 800; }
+  .card p { margin: 0; color: var(--slate-700); font-size: .9rem; }
+  .ico { width: 40px; height: 40px; border-radius: .7rem; background: var(--teal-50); color: var(--teal-700); display: grid; place-items: center; }
+  .ico svg { width: 21px; height: 21px; }
+
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; counter-reset: s; }
+  .step { background: #fff; border: 1px solid var(--slate-200); border-radius: var(--radius); padding: 22px; }
+  .step .n {
+    width: 30px; height: 30px; border-radius: 999px; background: var(--teal-600); color: #fff;
+    display: grid; place-items: center; font-weight: 800; font-size: .9rem; margin-bottom: 12px;
+  }
+  .step h3 { margin: 0 0 6px; font-size: 1rem; }
+  .step p { margin: 0; font-size: .9rem; color: var(--slate-700); }
+
+  .note {
+    display: flex; gap: 14px; align-items: flex-start;
+    background: var(--amber-50); border: 1px solid var(--amber-200); color: var(--amber-800);
+    border-radius: var(--radius); padding: 16px 18px; font-size: .9rem;
+  }
+  .note strong { display: block; margin-bottom: 2px; }
+
+  .download {
+    background: var(--obsidian); color: #e2e8f0; border-radius: 1.25rem;
+    padding: 40px; display: grid; grid-template-columns: 1.2fr .8fr; gap: 32px; align-items: center;
+  }
+  .download h2 { color: #fff; }
+  .download p { color: #94a3b8; margin: 0 0 22px; }
+  .download .btn { background: var(--teal-600); }
+  .download .btn:hover { background: #14b8a6; }
+  .download ul { margin: 0; padding-inline-start: 18px; color: #cbd5e1; font-size: .88rem; }
+  .download li { margin-bottom: 8px; }
+  .download a { color: #5eead4; }
+
+  .links { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .linkcard {
+    display: block; text-decoration: none; background: #fff; border: 1px solid var(--slate-200);
+    border-radius: var(--radius); padding: 18px;
+  }
+  .linkcard:hover { border-color: var(--teal-600); }
+  .linkcard strong { display: block; color: var(--slate-900); font-size: .95rem; margin-bottom: 4px; }
+  .linkcard span { color: var(--slate-500); font-size: .82rem; }
+
+  footer.site { border-top: 1px solid var(--slate-200); padding: 28px 0 40px; color: var(--slate-500); font-size: .85rem; }
+  footer.site .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; justify-content: space-between; }
+
+  @media (max-width: 900px) {
+    .hero-grid, .grid, .shots, .steps, .links, .download { grid-template-columns: 1fr; }
+    nav.top { display: none; }
+    .hero { padding-top: 36px; }
+    .download { padding: 26px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="site">
+  <div class="wrap bar">
+    <a class="brand" href="#top">
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+        <rect width="34" height="34" rx="10" fill="#0d9488"/>
+        <path d="M17 9.5v15M9.5 17h15" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/>
+      </svg>
+      <span>
+        <span data-ar="فارما كور" data-en="PharmaCore">فارما كور</span>
+        <small data-ar="نظام إدارة صيدليات" data-en="Pharmacy management">نظام إدارة صيدليات</small>
+      </span>
+    </a>
+    <nav class="top">
+      <a href="#features" data-ar="المزايا" data-en="Features">المزايا</a>
+      <a href="#screens" data-ar="صور من البرنامج" data-en="Screenshots">صور من البرنامج</a>
+      <a href="#start" data-ar="إزاي تبدأ" data-en="Get started">إزاي تبدأ</a>
+      <a href="#download" data-ar="التحميل" data-en="Download">التحميل</a>
+    </nav>
+    <button class="lang" id="lang" type="button" aria-label="Change language">English</button>
+  </div>
+</header>
+
+<main id="top">
+
+  <div class="wrap hero">
+    <div class="hero-grid">
+      <div>
+        <span class="eyebrow" data-ar="برنامج صيدلية كامل على جهازك" data-en="A full pharmacy system on your own PC">برنامج صيدلية كامل على جهازك</span>
+        <h1 data-ar="صيدليتك: بيع ومخزون ودرج وتقارير في برنامج واحد بالعربي"
+            data-en="Your pharmacy: sales, stock, cash drawer and reports, all in one Arabic-first app">
+          صيدليتك: بيع ومخزون ودرج وتقارير في برنامج واحد بالعربي
+        </h1>
+        <p class="lede" data-ar="فارما كور بيشتغل على جهاز الكاشير من غير إنترنت، وبيفهم العربي: أصناف بالاسم العربي، صلاحية بالتشغيلة، ودرج بيتقفل بعدّ الكاش."
+           data-en="PharmaCore runs on the counter PC without internet, and it is built for Arabic: medicines by Arabic name, expiry by batch, and a drawer that closes on a cash count.">
+          فارما كور بيشتغل على جهاز الكاشير من غير إنترنت، وبيفهم العربي: أصناف بالاسم العربي، صلاحية بالتشغيلة، ودرج بيتقفل بعدّ الكاش.
+        </p>
+        <div class="cta">
+          <a class="btn" href="https://github.com/youssef50505/PharmaCore/releases/latest" data-ar="نزّل نسخة ويندوز" data-en="Download for Windows">نزّل نسخة ويندوز</a>
+          <a class="btn ghost" href="https://github.com/youssef50505/PharmaCore/blob/main/docs/user-guide/README.md" data-ar="دليل الصيدلي بالصور" data-en="Pharmacist guide (Arabic, with screenshots)">دليل الصيدلي بالصور</a>
+        </div>
+        <p class="fineprint" data-ar="ويندوز 10/11 · التثبيت لمستخدم واحد من غير صلاحيات أدمن · البيانات على جهازك"
+           data-en="Windows 10/11 · single-user install, no admin rights · your data stays on your PC">
+          ويندوز 10/11 · التثبيت لمستخدم واحد من غير صلاحيات أدمن · البيانات على جهازك
+        </p>
+      </div>
+      <figure class="shot" style="margin:0">
+        <img src="user-guide/images/02-dashboard.png" alt="لوحة تحكم فارما كور بالعربي" width="1440" height="900" loading="eager">
+        <figcaption data-ar="لوحة التحكم · من البرنامج نفسه، واجهة عربية" data-en="Dashboard · a real capture of the Arabic UI">لوحة التحكم · من البرنامج نفسه، واجهة عربية</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <section class="alt" id="features">
+    <div class="wrap">
+      <h2 data-ar="اللي بتعمله الصيدلية كل يوم" data-en="What the pharmacy does every day">اللي بتعمله الصيدلية كل يوم</h2>
+      <p class="sub" data-ar="مبني على شغل صيدلية حقيقي: البيع بالباركود، الخصم من الأقدم صلاحية، والدرج في آخر اليوم."
+         data-en="Built around real pharmacy work: barcode selling, first-expiry-first-out, and the drawer at the end of the day.">
+        مبني على شغل صيدلية حقيقي: البيع بالباركود، الخصم من الأقدم صلاحية، والدرج في آخر اليوم.
+      </p>
+      <div class="grid">
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v14M7 5v14M11 5v10M15 5v14M19 5v14"/></svg></div>
+          <h3 data-ar="كاشير بالباركود والاختصارات" data-en="Till with barcode and shortcuts">كاشير بالباركود والاختصارات</h3>
+          <p data-ar="مسح الباركود أو البحث بالاسم العربي، كمية وخصم وطرق دفع متعددة، وإتمام وطباعة بزرار واحد."
+             data-en="Scan or search by Arabic name, quantity and discount, several payment methods, complete and print in one key.">
+            مسح الباركود أو البحث بالاسم العربي، كمية وخصم وطرق دفع متعددة، وإتمام وطباعة بزرار واحد.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></div>
+          <h3 data-ar="مخزون بالتشغيلة والصلاحية" data-en="Stock by batch and expiry">مخزون بالتشغيلة والصلاحية</h3>
+          <p data-ar="كل تشغيلة برقمها وصلاحيتها وكميتها، تنبيه للقريب من الانتهاء، والبيع بيخصم من الأقدم صلاحية أولًا."
+             data-en="Every batch with its number, expiry and quantity, warnings for what is expiring, and sales consume the soonest expiry first.">
+            كل تشغيلة برقمها وصلاحيتها وكميتها، تنبيه للقريب من الانتهاء، والبيع بيخصم من الأقدم صلاحية أولًا.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v12H4zM8 7V4h8v3M9 13h6"/></svg></div>
+          <h3 data-ar="الشفت والدرج" data-en="Shift and cash drawer">الشفت والدرج</h3>
+          <p data-ar="عهدية في أول اليوم، مصروفات الدرج، وعدّ الكاش في الآخر · الفرق بيظهر للمالك لوحده."
+             data-en="An opening float, drawer payouts during the day, and a cash count at the end · the variance goes to the owner alone.">
+            عهدية في أول اليوم، مصروفات الدرج، وعدّ الكاش في الآخر · الفرق بيظهر للمالك لوحده.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/></svg></div>
+          <h3 data-ar="مرتجعات وسجل فواتير" data-en="Returns and invoice history">مرتجعات وسجل فواتير</h3>
+          <p data-ar="مرتجع كامل أو جزئي من الفاتورة نفسها، الكميات بترجع للمخزون، وبيطلع إيصال مرتجع."
+             data-en="A full or partial return from the invoice itself, stock goes back automatically, and a return voucher prints.">
+            مرتجع كامل أو جزئي من الفاتورة نفسها، الكميات بترجع للمخزون، وبيطلع إيصال مرتجع.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg></div>
+          <h3 data-ar="تقارير Excel و PDF" data-en="Excel and PDF reports">تقارير Excel و PDF</h3>
+          <p data-ar="المبيعات والأرباح، النواقص، المنتهي وقريب الانتهاء، حضور الشفت، أعمار مستحقات الموردين · كلها تنزل ملف."
+             data-en="Sales and profit, shortages, expired and expiring, shift attendance, supplier ageing · each one exports to a file.">
+            المبيعات والأرباح، النواقص، المنتهي وقريب الانتهاء، حضور الشفت، أعمار مستحقات الموردين · كلها تنزل ملف.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+          <h3 data-ar="نسخ احتياطي واستعادة" data-en="Backup and restore">نسخ احتياطي واستعادة</h3>
+          <p data-ar="نسخة بزرار واحد وتنزيلها على فلاشة، والاستعادة بتاخد نسخة أمان قبلها. الترقية كذلك."
+             data-en="A one-button backup you download to a USB stick, and a restore that takes a safety copy first. Upgrades too.">
+            نسخة بزرار واحد وتنزيلها على فلاشة، والاستعادة بتاخد نسخة أمان قبلها. الترقية كذلك.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><path d="M17 11l2 2 4-4"/></svg></div>
+          <h3 data-ar="صلاحيات وموظفين" data-en="Roles and staff">صلاحيات وموظفين</h3>
+          <p data-ar="مالك وصيدلي ومساعد، كل واحد بيشوف اللي يخصه، وسجل تدقيق بكل حركة ومين عملها."
+             data-en="Owner, pharmacist and assistant, each sees their own screens, with an audit trail of who did what.">
+            مالك وصيدلي ومساعد، كل واحد بيشوف اللي يخصه، وسجل تدقيق بكل حركة ومين عملها.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-5h6v5"/></svg></div>
+          <h3 data-ar="أكتر من فرع" data-en="Multiple branches">أكتر من فرع</h3>
+          <p data-ar="أرصدة لكل فرع، تحويل مخزون بينهم، وتقارير مجمعة أو لكل فرع لوحده."
+             data-en="Per-branch balances, stock transfers between them, and reports for one branch or all of them.">
+            أرصدة لكل فرع، تحويل مخزون بينهم، وتقارير مجمعة أو لكل فرع لوحده.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M6 8h12M6 16h12"/><circle cx="12" cy="12" r="9"/></svg></div>
+          <h3 data-ar="سجل المخدرة والرقابة" data-en="Controlled-drugs register">سجل المخدرة والرقابة</h3>
+          <p data-ar="سجل منفصل للأدوية المراقبة بكل صرف واستلام، وسحب التشغيلات لما الشركة تسحب تشغيلة من السوق."
+             data-en="A separate register for controlled medicines, and lot recalls when a manufacturer pulls a batch.">
+            سجل منفصل للأدوية المراقبة بكل صرف واستلام، وسحب التشغيلات لما الشركة تسحب تشغيلة من السوق.
+          </p>
+        </article>
+
+      </div>
+    </div>
+  </section>
+
+  <section id="screens">
+    <div class="wrap">
+      <h2 data-ar="صور من البرنامج، مش رسومات" data-en="Real screens, not mockups">صور من البرنامج، مش رسومات</h2>
+      <p class="sub" data-ar="كل صورة هنا مأخوذة من نسخة شغالة على قاعدة بيانات تجريبية. الدليل كله بالصور في ملف واحد."
+         data-en="Every screenshot here comes from a running build on the demo database. The whole guide is one file.">
+        كل صورة هنا مأخوذة من نسخة شغالة على قاعدة بيانات تجريبية. الدليل كله بالصور في ملف واحد.
+      </p>
+      <div class="shots">
+        <figure class="shot" style="margin:0">
+          <img src="user-guide/images/04-pos-cart.png" alt="شاشة نقطة البيع" loading="lazy">
+          <figcaption data-ar="نقطة البيع: فاتورة فيها 3 أصناف، طرق الدفع، والإجمالي" data-en="Point of sale: a three-line invoice, payment methods, and the total">نقطة البيع: فاتورة فيها 3 أصناف، طرق الدفع، والإجمالي</figcaption>
+        </figure>
+        <figure class="shot" style="margin:0">
+          <img src="user-guide/images/09-inventory.png" alt="شاشة إدارة المخزون" loading="lazy">
+          <figcaption data-ar="المخزون: أرصدة التشغيلات والصلاحية لكل فرع" data-en="Inventory: batch balances and expiry per branch">المخزون: أرصدة التشغيلات والصلاحية لكل فرع</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt" id="start">
+    <div class="wrap">
+      <h2 data-ar="إزاي تبدأ" data-en="Get started">إزاي تبدأ</h2>
+      <p class="sub" data-ar="تلات خطوات من التحميل لأول بيعة." data-en="Three steps from download to first sale.">تلات خطوات من التحميل لأول بيعة.</p>
+      <div class="steps">
+        <div class="step">
+          <div class="n">1</div>
+          <h3 data-ar="نزّل المثبّت" data-en="Download the installer">نزّل المثبّت</h3>
+          <p data-ar="من صفحة الإصدارات: ملف PharmaCore-ERP-Setup-*.exe. مقارنة بصمة SHA-256 موجودة في ملاحظات الإصدار."
+             data-en="From the releases page: PharmaCore-ERP-Setup-*.exe. The SHA-256 to compare against is in the release notes.">
+            من صفحة الإصدارات: ملف PharmaCore-ERP-Setup-*.exe. مقارنة بصمة SHA-256 موجودة في ملاحظات الإصدار.
+          </p>
+        </div>
+        <div class="step">
+          <div class="n">2</div>
+          <h3 data-ar="معالج الإعداد" data-en="Run the setup wizard">معالج الإعداد</h3>
+          <p data-ar="أول تشغيل بيسألك اسم الصيدلية والفرع وحساب المالك. مفيش حسابات تجريبية ولا بيانات جاهزة."
+             data-en="First launch asks for the pharmacy name, the branch and the owner account. No demo accounts, no sample data.">
+            أول تشغيل بيسألك اسم الصيدلية والفرع وحساب المالك. مفيش حسابات تجريبية ولا بيانات جاهزة.
+          </p>
+        </div>
+        <div class="step">
+          <div class="n">3</div>
+          <h3 data-ar="افتح شفت وابدأ بيع" data-en="Open a shift and sell">افتح شفت وابدأ بيع</h3>
+          <p data-ar="ضيف الأدوية (أو استوردهم من CSV)، افتح الشفت بالعهدية، وابدأ البيع. التفاصيل في دليل الصيدلي."
+             data-en="Add medicines (or import them from CSV), open the shift with the float, and start selling. Details in the guide.">
+            ضيف الأدوية (أو استوردهم من CSV)، افتح الشفت بالعهدية، وابدأ البيع. التفاصيل في دليل الصيدلي.
+          </p>
+        </div>
+      </div>
+
+      <div class="note" style="margin-top:22px">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex:none;margin-top:3px"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+        <div>
+          <strong data-ar="النسخة الحالية غير موقّعة رقميًا" data-en="The current build is not code-signed yet">النسخة الحالية غير موقّعة رقميًا</strong>
+          <span data-ar="فممكن ويندوز يعرض «Windows protected your PC»: دوس More info ثم Run anyway. حمّل من صفحة الإصدارات الرسمية بس، وقارن بصمة SHA-256 المكتوبة في ملاحظات الإصدار."
+                data-en="So Windows may show “Windows protected your PC”: choose More info, then Run anyway. Download only from the official releases page, and compare the SHA-256 printed in the release notes.">
+            فممكن ويندوز يعرض «Windows protected your PC»: دوس More info ثم Run anyway. حمّل من صفحة الإصدارات الرسمية بس، وقارن بصمة SHA-256 المكتوبة في ملاحظات الإصدار.
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <div class="download">
+        <div>
+          <h2 data-ar="نزّل فارما كور" data-en="Download PharmaCore">نزّل فارما كور</h2>
+          <p data-ar="آخر نسخة على صفحة الإصدارات، ومعاها ملاحظات الإصدار (بالعربي والإنجليزي) وبصمة الملف."
+             data-en="The latest build on the releases page, with bilingual release notes and the file hash.">
+            آخر نسخة على صفحة الإصدارات، ومعاها ملاحظات الإصدار (بالعربي والإنجليزي) وبصمة الملف.
+          </p>
+          <a class="btn" href="https://github.com/youssef50505/PharmaCore/releases/latest" data-ar="صفحة الإصدارات" data-en="Releases page">صفحة الإصدارات</a>
+        </div>
+        <ul>
+          <li data-ar="ويندوز 10 أو 11، تثبيت لمستخدم واحد." data-en="Windows 10 or 11, single-user install.">ويندوز 10 أو 11، تثبيت لمستخدم واحد.</li>
+          <li data-ar="البيانات بتفضل على الجهاز؛ مفيش سيرفر خارجي لازم." data-en="Data stays on the machine; no external server required.">البيانات بتفضل على الجهاز؛ مفيش سيرفر خارجي لازم.</li>
+          <li data-ar="نسخة احتياطية تلقائية قبل أي ترقية." data-en="An automatic backup before any upgrade.">نسخة احتياطية تلقائية قبل أي ترقية.</li>
+          <li data-ar="إلغاء التثبيت مش بيمسح بيانات الصيدلية." data-en="Uninstalling does not delete pharmacy data.">إلغاء التثبيت مش بيمسح بيانات الصيدلية.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="alt">
+    <div class="wrap">
+      <h2 data-ar="محتاج تفاصيل أكتر؟" data-en="Need the details?">محتاج تفاصيل أكتر؟</h2>
+      <p class="sub" data-ar="كل حاجة مكتوبة في المستندات، وكلها عربي/إنجليزي." data-en="Everything is written down, in Arabic and English.">كل حاجة مكتوبة في المستندات، وكلها عربي/إنجليزي.</p>
+      <div class="links">
+        <a class="linkcard" href="https://github.com/youssef50505/PharmaCore/blob/main/docs/user-guide/README.md">
+          <strong data-ar="دليل الصيدلي" data-en="Pharmacist guide">دليل الصيدلي</strong>
+          <span data-ar="أول أسبوع في الصيدلية بالصور" data-en="The first week, with screenshots">أول أسبوع في الصيدلية بالصور</span>
+        </a>
+        <a class="linkcard" href="https://github.com/youssef50505/PharmaCore/blob/main/docs/windows-install.md">
+          <strong data-ar="تثبيت ويندوز" data-en="Windows install">تثبيت ويندوز</strong>
+          <span data-ar="خطوات التثبيت ورسالة SmartScreen" data-en="Install steps and the SmartScreen message">خطوات التثبيت ورسالة SmartScreen</span>
+        </a>
+        <a class="linkcard" href="https://github.com/youssef50505/PharmaCore/blob/main/docs/operations/first-run-checklist.md">
+          <strong data-ar="قائمة أول تشغيل" data-en="First-run checklist">قائمة أول تشغيل</strong>
+          <span data-ar="قبل ما الصيدلية تبدأ شغل" data-en="Before the pharmacy goes live">قبل ما الصيدلية تبدأ شغل</span>
+        </a>
+        <a class="linkcard" href="https://github.com/youssef50505/PharmaCore">
+          <strong data-ar="الكود على GitHub" data-en="The code on GitHub">الكود على GitHub</strong>
+          <span data-ar="المستودع، الإصدارات، والمشاكل" data-en="Repository, releases and issues">المستودع، الإصدارات، والمشاكل</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site">
+  <div class="wrap row">
+    <span data-ar="فارما كور · نظام إدارة صيدليات" data-en="PharmaCore · pharmacy management">فارما كور · نظام إدارة صيدليات</span>
+    <span>
+      <a href="https://github.com/youssef50505/PharmaCore" data-ar="المستودع" data-en="Repository">المستودع</a>
+      ·
+      <a href="https://github.com/youssef50505/PharmaCore/releases" data-ar="الإصدارات" data-en="Releases">الإصدارات</a>
+      ·
+      <a href="https://github.com/youssef50505/PharmaCore/blob/main/docs/user-guide/README.md" data-ar="دليل الصيدلي" data-en="Guide">دليل الصيدلي</a>
+    </span>
+  </div>
+</footer>
+
+<script>
+  (function () {
+    var btn = document.getElementById('lang');
+    var root = document.documentElement;
+    function apply(lang) {
+      root.lang = lang;
+      root.dir = lang === 'ar' ? 'rtl' : 'ltr';
+      document.querySelectorAll('[data-ar][data-en]').forEach(function (el) {
+        el.textContent = lang === 'ar' ? el.getAttribute('data-ar') : el.getAttribute('data-en');
+      });
+      btn.textContent = lang === 'ar' ? 'English' : 'العربية';
+      try { localStorage.setItem('pc_site_lang', lang); } catch (e) {}
+    }
+    var saved = null;
+    try { saved = localStorage.getItem('pc_site_lang'); } catch (e) {}
+    if (saved === 'en') apply('en');
+    btn.addEventListener('click', function () {
+      apply(root.lang === 'ar' ? 'en' : 'ar');
+    });
+  })();
+</script>
+</body>
+</html>
