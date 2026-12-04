@@ -16,6 +16,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -171,8 +172,15 @@ def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict
 
 
 def _expire_row(db: Session, row: HeldInvoice) -> bool:
-    """A cart past its expiry stops being offered to the till, with one audit line. Returns True when it expired."""
+    """A cart past its expiry stops being offered to the till, with one audit line. Returns True when it expired.
+    Conditional UPDATE: a row this session read as 'held' may already have been decided by another till."""
     if row.status != "held" or row.expires_at is None or row.expires_at >= clock.now():
+        return False
+    res = db.execute(
+        update(HeldInvoice).where(HeldInvoice.id == row.id, HeldInvoice.status == "held").values(status="expired")
+    )
+    if res.rowcount != 1:
+        db.rollback()
         return False
     row.status = "expired"
     log_audit(db, "HELD_INVOICE_EXPIRED", "held_invoice", str(row.id),
@@ -190,9 +198,11 @@ def expire_stale(db: Session, branch_id: Optional[int] = None) -> int:
     if not rows:
         return 0
     with WRITE_LOCK:
-        changed = sum(1 for row in rows if _expire_row(db, row))
-        if changed:
-            db.commit()
+        changed = 0
+        for row in rows:
+            if _expire_row(db, row):
+                db.commit()  # per row: a row another till decided first rolls back only its own attempt
+                changed += 1
     return changed
 
 
@@ -306,9 +316,18 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     payload.payments = None
 
     with WRITE_LOCK:
-        row.status = "resumed"
-        row.resumed_at = clock.now()
-        row.resumed_by = user.id
+        # Conditional UPDATE: this session read the row as 'held' before pricing, but another till may have
+        # resumed or discarded it in between. Only the first decision lands; the loser is refused, so the
+        # same cart can never be handed to two tills to sell twice.
+        res = db.execute(
+            update(HeldInvoice)
+            .where(HeldInvoice.id == held_id, HeldInvoice.status == "held")
+            .values(status="resumed", resumed_at=clock.now(), resumed_by=user.id)
+        )
+        if res.rowcount != 1:
+            db.rollback()
+            raise ApiError(409, "held_invoice_decided",
+                         "هذه الفاتورة المعلقة لم تعد معلقة. (This held invoice was already decided by another till.)")
         log_audit(db, "HELD_INVOICE_RESUMED", "held_invoice", str(row.id),
                   f"{row.item_count} items resumed at {cart['total']:.2f} EGP"
                   + (f", {len(price_changes)} line(s) re-priced" if price_changes else ""), user=user)
@@ -328,12 +347,19 @@ def discard(db: Session, held_id: int, reason: str, user: User) -> dict:
         raise ApiError(409, "held_invoice_decided",
                        f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
     with WRITE_LOCK:
-        row.status = "discarded"
-        row.discarded_at = clock.now()
-        row.discarded_by = user.id
-        row.discard_reason = (reason or "").strip()[:255]
+        # Same conditional UPDATE as resume: the first decision wins, the stale one is refused.
+        res = db.execute(
+            update(HeldInvoice)
+            .where(HeldInvoice.id == held_id, HeldInvoice.status == "held")
+            .values(status="discarded", discarded_at=clock.now(), discarded_by=user.id,
+                    discard_reason=(reason or "").strip()[:255])
+        )
+        if res.rowcount != 1:
+            db.rollback()
+            raise ApiError(409, "held_invoice_decided",
+                           "هذه الفاتورة المعلقة لم تعد معلقة. (This held invoice was already decided by another till.)")
         log_audit(db, "HELD_INVOICE_DISCARDED", "held_invoice", str(row.id),
-                  f"{row.item_count} items discarded: {row.discard_reason}", user=user, severity="warning")
+                  f"{row.item_count} items discarded: {(reason or '').strip()[:255]}", user=user, severity="warning")
         db.commit()
         db.refresh(row)
         return held_out(db, row)
