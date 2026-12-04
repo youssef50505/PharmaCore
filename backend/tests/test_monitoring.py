@@ -121,5 +121,86 @@ print("SCRUBBED OK")
         self.assertIn("RESULT False", p.stdout, p.stdout + p.stderr[-600:])
 
 
+class ClientReports(unittest.TestCase):
+    """The page reports its own crashes through the engine, so the same allow-list decides what leaves the PC."""
+
+    HOSTILE = {
+        "type": "TypeError",
+        "message": "patient Mona Hassan 01012345678",
+        "route": "/customers/4821?name=Mona",
+        "level": "error",
+        "frames": [
+            {"filename": "http://192.168.1.44:18420/assets/index-abc123.js", "function": "renderSale", "lineno": 42},
+            {
+                "filename": "C:\\Users\\hala\\AppData\\Local\\Programs\\PharmaCore\\resources\\app.asar\\dist\\main.js",
+                "function": "boot",
+                "lineno": 9,
+            },
+        ],
+        "user": "hala",
+        "cookie": "SESSION=zzz",
+        "token": "abc.def.ghi",
+    }
+
+    def test_the_page_report_is_scrubbed(self):
+        code = (
+            APP_PRELUDE
+            + "HOSTILE_JSON = "
+            + repr(json.dumps(self.HOSTILE))
+            + r'''
+import json
+from sentry_sdk.transport import Transport
+sent = []
+class Capture(Transport):
+    def capture_envelope(self, envelope):
+        for item in envelope.items:
+            ev = item.get_event()
+            if ev is not None:
+                sent.append(ev)
+from app.core import monitoring
+import app.main as m
+from fastapi.testclient import TestClient
+c = TestClient(m.app, raise_server_exceptions=False)
+hostile = json.loads(HOSTILE_JSON)
+off = c.post("/api/monitoring/client-event", json=hostile)
+assert off.status_code == 204, off.status_code
+assert sent == [], sent
+assert monitoring.init_monitoring(m.app.version, transport=Capture(), dsn="https://publickey@127.0.0.1:9/1")
+on = c.post("/api/monitoring/client-event", json=hostile)
+import sentry_sdk
+sentry_sdk.flush(timeout=5)
+print("OFF", off.status_code, "ON", on.status_code, "EVENTS", len(sent))
+blob = json.dumps(sent, ensure_ascii=False)
+for s in ["Mona", "01012345678", "192.168.1.44", "hala", "SESSION=zzz", "abc.def.ghi"]:
+    assert s not in blob, ("LEAK", s, blob[:1500])
+assert "TypeError" in blob, blob[:800]
+assert "renderSale" in blob, blob[:800]
+assert "assets/index-abc123.js" in blob, blob[:800]
+assert "/customers/N" in blob, blob[:800]
+big = c.post("/api/monitoring/client-event", content=b"x" * (17 * 1024))
+print("BIG", big.status_code)
+print("CLIENT SCRUBBED OK")
+'''
+        )
+        p = run_py(code)
+        self.assertIn("CLIENT SCRUBBED OK", p.stdout, p.stdout[-1500:] + p.stderr[-1500:])
+        self.assertIn("EVENTS 1", p.stdout)
+        self.assertIn("BIG 413", p.stdout)
+
+    def test_the_page_report_is_rate_limited(self):
+        code = APP_PRELUDE + r'''
+from app.core import monitoring
+import app.main as m
+from fastapi.testclient import TestClient
+c = TestClient(m.app, raise_server_exceptions=False)
+monitoring.init_monitoring(m.app.version, transport=None, dsn="https://publickey@127.0.0.1:9/1")
+codes = [c.post("/api/monitoring/client-event", json={"type": "Error", "frames": []}).status_code for _ in range(31)]
+print("FIRST", codes[0], "LAST", codes[-1], "N429", codes.count(429))
+'''
+        p = run_py(code)
+        self.assertIn("FIRST 204", p.stdout, p.stdout[-800:] + p.stderr[-800:])
+        self.assertRegex(p.stdout, r"LAST 429 N429 [1-9]")
+
+
 if __name__ == "__main__":
     unittest.main()

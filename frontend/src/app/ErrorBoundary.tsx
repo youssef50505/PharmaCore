@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCw } from 'lucide-react';
+import { reportError } from '@/shared/lib/monitoring';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -19,6 +20,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     console.error('PharmaCore ErrorBoundary caught error:', error, info);
+    reportError(error);
   }
 
   handleReload = () => {
