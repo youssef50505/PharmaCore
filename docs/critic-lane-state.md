@@ -64,6 +64,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR (D59, P3, validation): the first-run wizard accepted a branch name or owner full name made only of spaces, so the first branch or the owner could show up with a blank name everywhere and the wizard then locked for good. It now answers 422 and stores the names trimmed. Test: test_setup_blank_names.py (failed before).
 - PR (D60, P3, UI): in the Add Medicine form, "Upload photo" with a file the browser cannot decode (a HEIC photo, a broken image) threw inside the handler with no catch: no message, the form stayed empty and the console got an unhandled rejection. It now says the photo could not be opened. Test: ScanBox.undecodable.test.tsx (failed before).
 
+- PR (D61, P3, delivery): a driver with an order out for delivery could be deactivated from the drivers screen, so he could no longer close his run (the goods and cash are with him). Deactivating now returns 409 driver_has_orders_out. Test: test_driver_deactivate_out.py (failed before).
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
