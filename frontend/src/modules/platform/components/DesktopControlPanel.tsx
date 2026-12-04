@@ -37,6 +37,9 @@ import {
 import { DesktopUpdateCard, updateErrorText } from './DesktopUpdateCard';
 import { digitsToAscii, parseMoney } from '@/shared/lib/countInput';
 
+/** The desktop side clamps the left-edge drift correction to this many dots (desktop/src/hardware/calibration.ts). */
+const MAX_OFFSET_DOTS = 64;
+
 const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: string; en: string }> = {
   running: {
     badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -92,6 +95,7 @@ export const DesktopControlPanel: React.FC = () => {
   // The list is empty both when the machine has no printer and when reading it failed; the panel must
   // say which, or the owner saves a config and prints into nothing.
   const [printersFailed, setPrintersFailed] = useState(false);
+  const [offsetClamped, setOffsetClamped] = useState(false);
   const [backups, setBackups] = useState<DesktopBackupEntry[]>([]);
 
   const [saving, setSaving] = useState(false);
@@ -974,10 +978,19 @@ export const DesktopControlPanel: React.FC = () => {
                   onChange={(e) => {
                     if (!calibration) return;
                     const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
-                    if (raw !== '') setCalibration({ ...calibration, horizontalOffsetDots: Number(raw) });
+                    if (raw === '') return;
+                    const typed = Number(raw);
+                    setOffsetClamped(typed > MAX_OFFSET_DOTS);
+                    setCalibration({ ...calibration, horizontalOffsetDots: Math.min(typed, MAX_OFFSET_DOTS) });
                   }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
                 />
+                {offsetClamped && (
+                  <span data-testid="offset-clamped" className="block mt-1 text-[11px] font-semibold text-amber-700">
+                    {L(`أقصى إزاحة ${MAX_OFFSET_DOTS} نقطة. القيمة اتظبطت على ${MAX_OFFSET_DOTS}.`,
+                        `The offset goes up to ${MAX_OFFSET_DOTS} dots; the value was set to ${MAX_OFFSET_DOTS}.`)}
+                  </span>
+                )}
               </label>
 
               <label className="block">

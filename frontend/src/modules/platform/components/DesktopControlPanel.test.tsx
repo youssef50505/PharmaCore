@@ -354,6 +354,26 @@ describe('DesktopControlPanel printer calibration and scanner diagnostics', () =
     vi.restoreAllMocks();
   });
 
+  it('clamps a horizontal offset past what the printer can take, and says so', async () => {
+    const mock = createDesktopMock();
+    window.pharmacoreDesktop = mock;
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await waitFor(() => expect(mock.getPrinterCalibration).toHaveBeenCalled());
+    const offset = await screen.findByLabelText('Horizontal offset (dots)');
+    await user.clear(offset);
+    await user.type(offset, '999');
+    expect((offset as HTMLInputElement).value).toBe('64');
+    expect(screen.getByTestId('offset-clamped')).toHaveTextContent(/64/);
+    await user.click(screen.getByRole('button', { name: /Save calibration/i }));
+    await waitFor(() => expect(mock.savePrinterCalibration).toHaveBeenCalled());
+    expect(vi.mocked(mock.savePrinterCalibration).mock.calls[0][0].horizontalOffsetDots).toBe(64);
+  });
+
   it('saves measured gutters, prints the calibration slip, and renders a captured GS1 scan', async () => {
     const mock = createDesktopMock();
     let scanCallback: ((payload: unknown) => void) | null = null;
