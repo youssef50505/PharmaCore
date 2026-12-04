@@ -10,14 +10,15 @@ import { digitsToAscii } from '@/shared/lib/countInput';
 
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
 interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number }
+interface Drawer { id: number; branch_id: number; name: string; open_shift_id: number | null }
 interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
 
 const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
-const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '' };
+const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '', drawer: '' };
 
 /** Insurance and company accounts (owner): who covers what, what each company still owes, and the money received. */
 export const InsurancePage: React.FC = () => {
-  const { pick, money, notify, lang } = useApp();
+  const { pick, money, notify, lang, selectedBranchId } = useApp();
   const guard = useSubmitGuard();
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,6 +30,7 @@ export const InsurancePage: React.FC = () => {
   const [stmtTick, setStmtTick] = useState(0);
   const [stmtId, setStmtId] = useState<number | null>(null);
   const [pay, setPay] = useState(EMPTY_PAY);
+  const [drawers, setDrawers] = useState<Drawer[]>([]);
   const [editActive, setEditActive] = useState(true);
   // One key per exact payment (company + body): a retry after a dropped answer replays it instead of
   // recording the money twice. A map, not one slot: an uncertain payment on company A must survive the
@@ -53,6 +55,15 @@ export const InsurancePage: React.FC = () => {
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stmtId, stmtTick]);
+
+  useEffect(() => {
+    let alive = true;
+    const q = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    apiRequest<Drawer[]>(`/api/registers${q}`)
+      .then((rows) => { if (alive) setDrawers(rows.filter((r) => r.open_shift_id)); })
+      .catch(() => { if (alive) setDrawers([]); });
+    return () => { alive = false; };
+  }, [selectedBranchId, stmtId]);
 
   const save = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +95,10 @@ export const InsurancePage: React.FC = () => {
       if (amount > (stmt?.totals.outstanding ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
       if (!window.confirm(pick(`Record ${money(amount)} received from ${stmt?.company.name_en}? It is applied to the oldest open claims first.`, `تسجيل استلام ${money(amount)} من ${stmt?.company.name_ar || stmt?.company.name_en}؟ بيتخصم من أقدم المطالبات الأول.`))) return;
       try {
-        const body = JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim() });
+        // cash paid into a drawer: that drawer's expected cash counts it, so the close matches. Blank: the safe.
+        const drawer = pay.method === 'cash' && pay.drawer ? drawers.find((d) => String(d.id) === pay.drawer) : undefined;
+        const body = JSON.stringify({ amount, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim(),
+          ...(drawer ? { branch_id: drawer.branch_id, shift_id: drawer.open_shift_id } : {}) });
         const sig = `${stmtId}:${body}`;
         payKeys.current[sig] ||= `settle-${stmtId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         await apiRequest(`/api/insurance/companies/${stmtId}/settlements`, { method: 'POST', headers: { 'Idempotency-Key': payKeys.current[sig] }, body });
@@ -202,6 +216,21 @@ export const InsurancePage: React.FC = () => {
             <label className="text-xs text-slate-600">{pick('Note', 'ملاحظة')}<input value={pay.note} onChange={(e) => setPay({ ...pay, note: e.target.value })} className={inp} /></label>
             <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Record payment', 'تسجيل الدفعة')}</button>
           </form>
+          {pay.method === 'cash' && (
+            <div className="grid gap-2">
+              <label className="text-xs text-slate-600">{pick('Cash paid into', 'الكاش اتحفظ فين')}
+                <select value={pay.drawer} onChange={(e) => setPay({ ...pay, drawer: e.target.value })} className={inp}>
+                  <option value="">{pick('The safe (not a drawer)', 'الخزنة (مش الدرج)')}</option>
+                  {drawers.map((d) => <option key={d.id} value={String(d.id)}>{pick(`Drawer: ${d.name}`, `الدرج: ${d.name}`)}</option>)}
+                </select></label>
+              {!pay.drawer && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">
+                  {pick('Cash from a company goes to the safe, never the till: a drawer count cannot include money it did not take. Pick a drawer only if the cash went into that drawer.',
+                        'كاش الشركة بيتحفظ في الخزنة، مش في الدرج: جرد الدرج مش بيعرف فلوس هو ماخدهاش. اختار درج بس لو الكاش دخل الدرج ده.')}
+                </p>
+              )}
+            </div>
+          )}
           {stmt.settlements.length > 0 && (
             <div>
               <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Payments received', 'الدفعات المستلمة')}</h3>
