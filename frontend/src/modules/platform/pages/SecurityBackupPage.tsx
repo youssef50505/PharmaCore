@@ -224,12 +224,12 @@ export const SecurityBackupPage: React.FC = () => {
   };
 
   const sevBadge = (s: string) =>
-    s === 'critical'
+    s === 'critical' || s === 'error'
       ? 'bg-rose-100 text-rose-800'
       : s === 'warning'
         ? 'bg-amber-100 text-amber-800'
         : 'bg-slate-100 text-slate-700';
-  const sevLabel = (s: string) => (ar ? { info: 'معلومة', warning: 'تحذير', critical: 'حرج' }[s] ?? s : s);
+  const sevLabel = (s: string) => (ar ? { info: 'معلومة', warning: 'تحذير', error: 'خطأ', critical: 'حرج' }[s] ?? s : s);
 
   return (
     <div className="space-y-6">
@@ -353,6 +353,7 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="">{lang === 'ar' ? 'كل المستويات' : 'All severities'}</option>
             <option value="info">{ar ? 'معلومة' : 'Info'}</option>
             <option value="warning">{ar ? 'تحذير' : 'Warning'}</option>
+            <option value="error">{ar ? 'خطأ' : 'Error'}</option>
             <option value="critical">{ar ? 'حرج' : 'Critical'}</option>
           </select>
           {branches.length > 1 && (

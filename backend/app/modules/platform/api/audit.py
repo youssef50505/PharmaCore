@@ -80,7 +80,7 @@ def list_audit_logs(
     action: Optional[str] = Query(default=None, max_length=80),
     group: Optional[str] = Query(default=None, max_length=20),
     username: Optional[str] = Query(default=None, max_length=60),
-    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|error|critical)$"),
     q: Optional[str] = Query(default=None, max_length=80),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
@@ -127,7 +127,7 @@ def export_audit_logs(
     action: Optional[str] = Query(default=None, max_length=80),
     group: Optional[str] = Query(default=None, max_length=20),
     username: Optional[str] = Query(default=None, max_length=60),
-    severity: Optional[str] = Query(default=None, pattern="^(info|warning|critical)$"),
+    severity: Optional[str] = Query(default=None, pattern="^(info|warning|error|critical)$"),
     q: Optional[str] = Query(default=None, max_length=80),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
@@ -144,7 +144,7 @@ def export_audit_logs(
     log_audit(db, "AUDIT_LOG_EXPORTED", "system", "", f"{current_user.username} exported the audit log as {fmt}: {len(logs)} rows", user=current_user, request=request)
     db.commit()
     ar = lang == "ar"
-    sev_labels = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
+    sev_labels = {"info": "معلومة", "warning": "تحذير", "error": "خطأ", "critical": "حرج"}
     headers = (
         ["التاريخ", "المستخدم", "الإجراء", "النوع", "العنصر", "الخطورة", "التفاصيل", "IP", "الجلسة", "الفرع"]
         if ar

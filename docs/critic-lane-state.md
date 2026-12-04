@@ -72,6 +72,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D64, P2, stock integrity, owner-requested via main): medicine_batches.loose_units had no database guard and quantity had a CHECK only on installs built from the models, so existing installs could store negative stock. Migration 0060 adds both (PostgreSQL CHECK, SQLite triggers), refuses with a row listing and changes nothing if a negative row already exists, is idempotent, and downgrades cleanly. Models share the rule through db_constraints.STOCK_CHECKS. Tests: test_migration_0060_batch_nonneg.py (upgrade from a 0059 snapshot, dirty-row refusal, downgrade, fresh DB). PostgreSQL path uses the same pg_constraint pattern as 0023 and is exercised by CI postgres-smoke only.
 
+- PR (D65, P3, audit): server errors are stored with severity 'error', but the audit viewer and export only accepted info, warning and critical, so the log could not be filtered to server errors (422), the Arabic export printed the raw word, and the Security page had no option or label for it. The filter, the export label and the page option and badge now cover 'error'. Test: test_audit_severity_error.py (failed before).
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
