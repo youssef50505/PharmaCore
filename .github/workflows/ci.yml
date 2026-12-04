@@ -87,10 +87,19 @@ jobs:
           set -e
           ls tests/test_*.py | sort | awk 'NR%2==1' > /tmp/shard_a.txt
           ls tests/test_*.py | sort | awk 'NR%2==0' > /tmp/shard_b.txt
-          python -m pytest $(cat /tmp/shard_a.txt) -q --durations=10 > /tmp/shard_a.log 2>&1 & pa=$!
-          python -m pytest $(cat /tmp/shard_b.txt) -q --durations=10 > /tmp/shard_b.log 2>&1 & pb=$!
+          # Coverage is reported, never enforced: two data files (one per shard), combined afterwards.
+          COVERAGE_FILE=/tmp/.coverage.a python -m pytest $(cat /tmp/shard_a.txt) -q --durations=10 --cov=app --cov-report= > /tmp/shard_a.log 2>&1 & pa=$!
+          COVERAGE_FILE=/tmp/.coverage.b python -m pytest $(cat /tmp/shard_b.txt) -q --durations=10 --cov=app --cov-report= > /tmp/shard_b.log 2>&1 & pb=$!
           rc=0; wait $pa || rc=1; wait $pb || rc=1
           cat /tmp/shard_a.log; cat /tmp/shard_b.log
+          {
+            echo "### Backend coverage (${{ matrix.python }}) - reported, not enforced"
+            echo '```'
+            COVERAGE_FILE=/tmp/.coverage python -m coverage combine /tmp/.coverage.a /tmp/.coverage.b > /dev/null 2>&1 || true
+            COVERAGE_FILE=/tmp/.coverage python -m coverage report --skip-covered 2>&1 | tail -25 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          COVERAGE_FILE=/tmp/.coverage python -m coverage report 2>&1 | tail -3 || true
           exit $rc
   frontend:
     runs-on: ubuntu-latest

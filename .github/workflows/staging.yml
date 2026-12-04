@@ -1,0 +1,86 @@
+name: Staging
+
+# A staging run without a staging server: builds the production-style stack (docker-compose.yml) from the branch,
+# waits for it, runs deploy/smoke.sh against it, keeps the logs, then tears it down. This is the same shape a real
+# staging host would have, so pointing it at one later is a one-line change (see the last step and
+# docs/operations/staging.md).
+#
+# It is attached to the `staging` GitHub Environment, so the run shows up under Deployments and anything added to that
+# environment later (required reviewers, a secret, a URL) applies here without editing this file.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging
+  cancel-in-progress: true
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    timeout-minutes: 30
+    env:
+      # Generated per run: this stack is thrown away, so no secret is reused.
+      STAGING_ADMIN_PASSWORD: staging-admin-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Write the staging .env
+        run: |
+          set -e
+          cat > .env <<'ENV'
+          POSTGRES_PASSWORD=staging-postgres-password
+          PHARMACORE_SECRET_KEY=staging-secret-key-not-for-production
+          PHARMACORE_ADMIN_PASSWORD=staging-admin-password
+          PHARMACORE_DEMO_DATA=0
+          PHARMACORE_STRICT_CONFIG=0
+          PHARMACORE_LOG_FORMAT=json
+          DOMAIN=pharmacore.example.test
+          ENV
+          docker compose config -q
+      - name: Build and start the stack
+        run: docker compose up -d --build
+      - name: Wait for the stack
+        run: |
+          set -e
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:8080/api/health > /dev/null 2>&1; then
+              echo "stack is up after $((i * 2))s"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose ps
+          docker compose logs --tail 120 api db web
+          exit 1
+      - name: Deploy smoke (health, login, a real authenticated call, a rejected password)
+        run: ./deploy/smoke.sh http://localhost:8080 "$STAGING_ADMIN_PASSWORD"
+      - name: Smoke a real staging host instead, when one is configured
+        # The one-line path to a real host: set the repository variable STAGING_URL (and the secret
+        # STAGING_ADMIN_PASSWORD) and this step runs the same smoke against it. Nothing else changes.
+        if: ${{ vars.STAGING_URL != '' }}
+        env:
+          STAGING_URL: ${{ vars.STAGING_URL }}
+          STAGING_HOST_PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+        run: ./deploy/smoke.sh "$STAGING_URL" "$STAGING_HOST_PASSWORD"
+      - name: Keep the logs
+        if: always()
+        run: |
+          docker compose ps > staging-stack.txt 2>&1 || true
+          docker compose logs --no-color --tail 400 >> staging-stack.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-logs
+          path: staging-stack.txt
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

@@ -19,6 +19,9 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 | Dependencies | `.github/dependabot.yml` | Weekly grouped update PRs for pip, npm (frontend, desktop), GitHub Actions and Docker base images. |
 | Release | `auto-release.yml`, `desktop-release.yml` | A version-bump PR merges; when CI on that commit is green the tag is created and the installer is built, installed on a clean Windows runner (silent install, health check, first-run wizard, uninstall keeps data) and published. Steps in `docs/operations/desktop-release.md`. |
 | SBOM | `image-sbom.yml` | After a release, a CycloneDX list of what is inside each image is attached to the release. |
+| Container images | `ghcr-publish.yml` | After a release, the api and web images are built from the tag and pushed to GHCR as `ghcr.io/<owner>/<repo>/api` and `/web`, tagged with the release and `latest`. Pull with `docker pull`. |
+| Staging | `staging.yml` | Every push to main: builds the compose stack, waits for `/api/health`, runs `deploy/smoke.sh`, keeps the logs as an artifact, tears it down. The path to a real staging host is one repository variable; see `docs/operations/staging.md`. |
+| Coverage | `ci.yml` (backend job) | The backend job writes a coverage summary into the run's job summary and its log. Reported, never enforced: no threshold turns main red. |
 
 ## Environments
 
@@ -26,6 +29,7 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 - **LAN server:** one PC runs the server, other tills connect (`deploy/lan/`, `docs/operations/lan-multi-pos.md`).
 - **Docker compose:** PostgreSQL 16 + API + nginx web, optional HTTPS with Caddy (`docker-compose.yml`, `deploy/Caddyfile`).
 - **CI:** throwaway databases and the compose stack on GitHub runners. There is no shared staging server.
+- **GitHub Environments:** `staging` (used by `staging.yml`) and `production` (reserved for the day a deploy step exists). Free on a public repository; protection rules live in the repository settings, not in the workflow files.
 
 ## Images
 
@@ -36,7 +40,7 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 | db | `docker-compose.yml` | `postgres:16-alpine` |
 | caddy (https profile) | `docker-compose.yml` | `caddy:2-alpine` |
 
-Images are built from source on the machine that runs compose; nothing is pushed to a registry.
+Images are built from source on the machine that runs compose. A release also publishes the api and web images to GHCR (`ghcr-publish.yml`), so a server can pull instead of building.
 
 ## Backups
 
