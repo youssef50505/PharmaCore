@@ -225,7 +225,7 @@ jobs:
         working-directory: frontend
       # The browser binary (~180 MB) survives across runs; only a cache miss pays the download.
       - name: Cache Playwright browsers
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
