@@ -16,6 +16,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -171,13 +172,40 @@ def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict
 
 
 def _expire_row(db: Session, row: HeldInvoice) -> bool:
-    """A cart past its expiry stops being offered to the till, with one audit line. Returns True when it expired."""
+    """A cart past its expiry stops being offered to the till, with one audit line. Returns True when it expired.
+
+    Only a cart that is still held can expire: the copy this request holds may be out of date, and a cart another
+    till already resumed or discarded must not be relabelled as expired over the top of that record."""
     if row.status != "held" or row.expires_at is None or row.expires_at >= clock.now():
         return False
-    row.status = "expired"
+    expired = (db.query(HeldInvoice)
+               .filter(HeldInvoice.id == row.id, HeldInvoice.status == "held")
+               .update({"status": "expired"}, synchronize_session=False))
+    if not expired:
+        return False
     log_audit(db, "HELD_INVOICE_EXPIRED", "held_invoice", str(row.id),
               f"{row.item_count} items parked at the till expired", severity="info")
     return True
+
+
+def _not_held(db: Session, held_id: int) -> ApiError:
+    """The refusal for a cart that moved on while this request was still reading it."""
+    state = db.query(HeldInvoice.status).filter(HeldInvoice.id == held_id).scalar() or "gone"
+    return ApiError(409, "held_invoice_decided",
+                    f"هذه الفاتورة المعلقة لم تعد معلقة ({state}). (This held invoice is {state}, not held any more.)")
+
+
+def _claim(db: Session, held_id: int, now, **fields) -> bool:
+    """Move a cart on, but only from 'held' and only before it expires.
+
+    The row decides, not the copy this request read: two tills looking at the same list, a retried request or a
+    stale session all arrive here holding a copy that may already be out of date, and a held cart must be taken
+    exactly once - otherwise two tills each get the same basket and the customer is billed twice."""
+    claimed = (db.query(HeldInvoice)
+               .filter(HeldInvoice.id == held_id, HeldInvoice.status == "held",
+                       or_(HeldInvoice.expires_at.is_(None), HeldInvoice.expires_at >= now))
+               .update(fields, synchronize_session=False))
+    return bool(claimed)
 
 
 def expire_stale(db: Session, branch_id: Optional[int] = None) -> int:
@@ -275,9 +303,9 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     row = _load(db, held_id, user)
     if _expire_row(db, row):
         db.commit()
+        raise _not_held(db, row.id)
     if row.status != "held":
-        raise ApiError(409, "held_invoice_decided",
-                       f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
+        raise _not_held(db, row.id)
     stored = json.loads(row.payload or "{}")
     settings = get_settings_dict(db)
     from app.schemas import SaleCreate  # local: the schema package imports models at module load
@@ -306,9 +334,15 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     payload.payments = None
 
     with WRITE_LOCK:
-        row.status = "resumed"
-        row.resumed_at = clock.now()
-        row.resumed_by = user.id
+        now = clock.now()
+        if not _claim(db, row.id, now, status="resumed", resumed_at=now, resumed_by=user.id):
+            # another till took it, or it expired while this request was pricing the cart: refuse, and record the
+            # expiry if that is what happened, so the cart stops being offered
+            db.rollback()
+            fresh = db.get(HeldInvoice, row.id)
+            if fresh is not None and _expire_row(db, fresh):
+                db.commit()
+            raise _not_held(db, row.id)
         log_audit(db, "HELD_INVOICE_RESUMED", "held_invoice", str(row.id),
                   f"{row.item_count} items resumed at {cart['total']:.2f} EGP"
                   + (f", {len(price_changes)} line(s) re-priced" if price_changes else ""), user=user)
@@ -324,16 +358,22 @@ def discard(db: Session, held_id: int, reason: str, user: User) -> dict:
     row = _load(db, held_id, user)
     if _expire_row(db, row):
         db.commit()
+        raise _not_held(db, row.id)
     if row.status != "held":
-        raise ApiError(409, "held_invoice_decided",
-                       f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
+        raise _not_held(db, row.id)
+    reason_text = (reason or "").strip()[:255]
     with WRITE_LOCK:
-        row.status = "discarded"
-        row.discarded_at = clock.now()
-        row.discarded_by = user.id
-        row.discard_reason = (reason or "").strip()[:255]
+        now = clock.now()
+        if not _claim(db, row.id, now, status="discarded", discarded_at=now, discarded_by=user.id,
+                      discard_reason=reason_text):
+            # a cart that another till already resumed is not thrown away: the audit line would say it was
+            db.rollback()
+            fresh = db.get(HeldInvoice, row.id)
+            if fresh is not None and _expire_row(db, fresh):
+                db.commit()
+            raise _not_held(db, row.id)
         log_audit(db, "HELD_INVOICE_DISCARDED", "held_invoice", str(row.id),
-                  f"{row.item_count} items discarded: {row.discard_reason}", user=user, severity="warning")
+                  f"{row.item_count} items discarded: {reason_text}", user=user, severity="warning")
         db.commit()
         db.refresh(row)
         return held_out(db, row)

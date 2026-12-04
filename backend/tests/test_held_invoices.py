@@ -21,8 +21,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, HeldInvoice, Medicine, Sale, Shift, ShiftMember, StockMovement  # noqa: E402
+from app.models import AuditLog, HeldInvoice, Medicine, Sale, Shift, ShiftMember, StockMovement, User  # noqa: E402
+from app.core.errors import ApiError  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.pos import held_service  # noqa: E402
 from app.modules.pos.shift_read_model import shift_figures  # noqa: E402
 from app.shared.services import serialize_medicine  # noqa: E402
 
@@ -242,6 +244,69 @@ class HeldInvoiceTests(unittest.TestCase):
         self.assertEqual(debt.status_code, 200, debt.text)
         self.assertEqual(Decimal(str(debt.json()["current_debt_balance"])), total,
                          "the credit sale made from a held cart left no debt behind")
+
+    def test_two_tills_do_not_get_the_same_held_cart(self):
+        """A cart is resumed once. The second till read the row before the first till resumed it, so its own copy
+        still says 'held' - the transition has to decide, not that read, or two tills each get the same cart and
+        the customer's basket is billed twice."""
+        held_id = self.hold().json()["id"]
+        stale = SessionLocal()  # the second till, already holding its copy of the row
+        try:
+            row = stale.get(HeldInvoice, held_id)
+            self.assertEqual(row.status, "held")
+            user = stale.query(User).filter(User.username == "pharmacist").first()
+
+            first = self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm)
+            self.assertEqual(first.status_code, 200, first.text)
+
+            with self.assertRaises(ApiError) as caught:
+                held_service.resume(db=stale, held_id=held_id, user=user)
+            self.assertEqual(caught.exception.status_code, 409,
+                             "the second till was handed a cart the first till already took")
+            self.assertEqual(caught.exception.code, "held_invoice_decided")
+            stale.rollback()
+
+            # and a discard on the same stale copy must not throw away a cart that was already sold
+            with self.assertRaises(ApiError) as caught:
+                held_service.discard(db=stale, held_id=held_id, reason="customer left", user=user)
+            self.assertEqual(caught.exception.status_code, 409)
+            stale.rollback()
+
+            db = SessionLocal()
+            try:
+                audits = db.query(AuditLog).filter(AuditLog.action == "HELD_INVOICE_RESUMED",
+                                                   AuditLog.entity_id == str(held_id)).count()
+                self.assertEqual(audits, 1, "the same cart was resumed twice")
+            finally:
+                db.close()
+        finally:
+            stale.close()
+
+    def test_expiry_never_relabels_a_cart_another_till_already_took(self):
+        """The copy a request holds can be past its time while the row has already moved on. Expiring that copy
+        must not overwrite the record of a cart that was resumed and may already be sold."""
+        held_id = self.hold().json()["id"]
+        stale = SessionLocal()
+        try:
+            row = stale.get(HeldInvoice, held_id)
+            user = stale.query(User).filter(User.username == "pharmacist").first()
+            first = self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm)
+            self.assertEqual(first.status_code, 200, first.text)
+
+            row.expires_at = clock.now() - timedelta(hours=1)  # this copy's own view: its time ran out
+            with self.assertRaises(ApiError) as caught:
+                held_service.discard(db=stale, held_id=held_id, reason="customer left", user=user)
+            self.assertEqual(caught.exception.status_code, 409)
+            stale.rollback()
+
+            db = SessionLocal()
+            try:
+                self.assertEqual(db.get(HeldInvoice, held_id).status, "resumed",
+                                 "a resumed cart was relabelled expired by another till's stale copy")
+            finally:
+                db.close()
+        finally:
+            stale.close()
 
 
 if __name__ == "__main__":
