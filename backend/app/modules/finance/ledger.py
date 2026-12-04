@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, SupplierCreditNote, SupplierPayment, StockMovement
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, SupplierCreditNote, SupplierPayment, StockMovement
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float, money_round
@@ -239,6 +239,26 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
             continue
         a = abs(v)
         out.append(_entry(sh.closed_at.date(), "shift_variance", f"Shift #{sh.id} drawer {'shortage' if v < 0 else 'overage'}",
+                          [("6600", a, ZERO), ("1000", ZERO, a)] if v < 0 else
+                          [("1000", a, ZERO), ("4700", ZERO, a)]))
+
+    # a drawer counted at a handover reconciles the books the same way a closing count does. The shift's expected
+    # cash restarts from the handover's counted amount, so a shortage or overage at that moment is never in the
+    # shift's own closing difference: without this entry the cash account keeps money the drawer does not hold.
+    # A handover row is never rewritten (the count already happened), so it posts on the day it was taken even
+    # while the shift is still open; the closing difference covers only the segment after it.
+    hq = (db.query(ShiftHandover).join(Shift, Shift.id == ShiftHandover.shift_id)
+          .filter(ShiftHandover.created_at >= lo, ShiftHandover.created_at < hi,
+                  ShiftHandover.difference.isnot(None), ShiftHandover.difference != 0))
+    if branch_id:
+        hq = hq.filter(Shift.branch_id == branch_id)
+    for h in hq.all():
+        v = money_round(D(h.difference))
+        if abs(v) < Decimal("0.005"):
+            continue
+        a = abs(v)
+        out.append(_entry(h.created_at.date(), "handover_variance",
+                          f"Shift #{h.shift_id} handover drawer {'shortage' if v < 0 else 'overage'}",
                           [("6600", a, ZERO), ("1000", ZERO, a)] if v < 0 else
                           [("1000", a, ZERO), ("4700", ZERO, a)]))
 
