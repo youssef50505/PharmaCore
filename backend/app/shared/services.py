@@ -496,6 +496,13 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
         rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
     else:
         rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+    # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
+    # rail the sale is stored under (its largest leg) and the customer's card payment appears nowhere
+    legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
+            if (p.method or "") != "insurance" and D(p.amount) > 0]
+    if len(legs) > 1:
+        for method, amount in legs:
+            rows.append(["", "", "", method.capitalize(), f"{amount:.2f}"])
     if claim is None and sale.payment_method == "credit":
         # a credit sale leaves part of the bill on the customer's account: the receipt says how much, instead of
         # leaving him to subtract what he paid from the total
@@ -572,13 +579,22 @@ def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
     return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows)
 
 
+def payment_label(sale) -> str:
+    """How the bill was paid, on the receipt's header line: every rail of a split tender, not only the largest."""
+    legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
+            if (p.method or "") != "insurance" and D(p.amount) > 0]
+    if len(legs) > 1:
+        return " + ".join(method.upper() for method, _ in legs)
+    return (sale.payment_method or "cash").upper()
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
     pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
     headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
     rows = _sale_receipt_rows(sale)
     subtitle = (
         f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Payment: {sale.payment_method.upper()} | Status: {sale.status.upper()}"
+        f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
     )
     return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows)
 
