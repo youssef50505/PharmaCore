@@ -496,6 +496,12 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
         rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
     else:
         rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+    if claim is None and sale.payment_method == "credit":
+        # a credit sale leaves part of the bill on the customer's account: the receipt says how much, instead of
+        # leaving him to subtract what he paid from the total
+        owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
+        if owed > 0:
+            rows.append(["", "", "", "On account", f"{owed:.2f}"])
     if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
         # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
         # and the receipt shows both (NULL on older rows: their split is not known)
