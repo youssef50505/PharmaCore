@@ -60,6 +60,22 @@ class MedicineEdgeCases(unittest.TestCase):
         finally:
             db.close()
 
+
+    def test_invisible_only_names_refused_and_row_unchanged(self):
+        """Zero-width and direction characters (ZWSP, BOM, LRM/RLM...) are stripped by the service, so a name
+        made only of them must be refused up front, not saved as an empty string."""
+        before = self.c.get(f"/api/medicines/barcode/{self._barcode()}", headers=self.h).json()
+        for field in ("name_en", "name_ar"):
+            r = self.c.put(f"/api/medicines/{self.mid}", headers=self.h, json={field: "\u200b\ufeff"})
+            self.assertIn(r.status_code, (400, 422), f"{field}: {r.status_code} {r.text[:120]}")
+        after = self.c.get(f"/api/medicines/barcode/{self._barcode()}", headers=self.h).json()
+        self.assertEqual(before, after)
+        r = self.c.post("/api/medicines", headers=self.h, json={
+            "name_en": "\u200b", "name_ar": "\ufeff", "barcode": "EDGE-INV-1",
+            "purchase_price": 1, "selling_price": 2,
+        })
+        self.assertIn(r.status_code, (400, 422), f"create: {r.status_code} {r.text[:120]}")
+
     def test_omitted_fields_still_update(self):
         r = self.c.put(f"/api/medicines/{self.mid}", headers=self.h, json={"min_stock": 7})
         self.assertEqual(r.status_code, 200, r.text)

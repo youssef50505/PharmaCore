@@ -18,6 +18,17 @@ def _barcode_printable_ascii(v):
     return v
 
 
+def _strip_required_visible(cls, v):
+    """Trim like _strip_required, after removing the zero-width and direction characters pasted Arabic text
+    carries: a name made only of those used to pass validation and be stripped to an empty string by the
+    service, saving a medicine with a blank name."""
+    from app.shared.search import strip_invisible
+    v = strip_invisible(v).strip()
+    if not v:
+        raise ValueError("empty")
+    return v
+
+
 MAX_UNITS = 100_000_000  # units on one stock line; inside a 32-bit column, above the load test stock (10M)
 
 
@@ -47,7 +58,8 @@ class MedicineCreate(_Base):
     expiry_date: Optional[date] = None
     branch_id: Optional[int] = None
 
-    _trim = field_validator("name_en", "name_ar", "barcode", mode="after")(_strip_required)
+    _trim_names = field_validator("name_en", "name_ar", mode="after")(_strip_required_visible)
+    _trim_barcode = field_validator("barcode", mode="after")(_strip_required)
     _barcode_ascii = field_validator("barcode", mode="after")(_barcode_printable_ascii)
 
 
@@ -73,9 +85,14 @@ class MedicineUpdate(_Base):
     tablets_per_strip: Optional[int] = Field(default=None, ge=1, le=1000)
     is_active: Optional[bool] = None
 
-    @field_validator("name_en", "name_ar", "barcode", mode="after")
+    @field_validator("name_en", "name_ar", mode="after")
     @classmethod
     def _trim_present(cls, v):
+        return _strip_required_visible(cls, v) if v is not None else v
+
+    @field_validator("barcode", mode="after")
+    @classmethod
+    def _trim_barcode_present(cls, v):
         return _strip_required(cls, v) if v is not None else v
 
     _barcode_ascii = field_validator("barcode", mode="after")(_barcode_printable_ascii)
