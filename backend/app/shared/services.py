@@ -568,13 +568,19 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
 
 def _as_number(x):
     """'1234.50' -> Decimal-exact float so Excel can sum it. Anything else stays text.
+    A leading plus is still a number ('+5.69' is a signed figure, e.g. the attendance rota difference): refusing it left
+    one column numeric for some rows and text for others, so summing the column in Excel silently dropped the positives.
     Strings with a leading zero ('0100...', '00123') stay text even outside text_cols: they are
     codes (phones, barcodes), not quantities, and converting them would drop digits (issue #182)."""
     if isinstance(x, str):
         s = x.strip()
-        if re.fullmatch(r"-?\d+(\.\d+)?", s):
-            int_part = s.lstrip("-").split(".", 1)[0]
+        if re.fullmatch(r"[+-]?\d+(\.\d+)?", s):
+            int_part = s.lstrip("+-").split(".", 1)[0]
             if len(int_part) > 1 and int_part.startswith("0"):
+                return x
+            # a leading plus on a plain integer is a code, not a quantity: '+201001234567' is an international phone
+            # number and turning it into a float would drop the plus and the digits behind Excel's 15-digit limit
+            if s.startswith("+") and "." not in s:
                 return x
             return float(Decimal(s))
     return x

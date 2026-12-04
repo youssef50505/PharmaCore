@@ -476,10 +476,15 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
         start, end = _open_range(req.date_from, req.date_to)
         query = query.filter(Expense.expense_date >= start, Expense.expense_date <= end)
         period = req.range_title(start, end)
+    expenses = query.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     rows = [
         [e.expense_date.isoformat(), req.name(e.branch), req.expense_category(e.category), e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
-        for e in query.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
+        for e in expenses
     ]
+    if expenses:
+        # the sheet listed the expenses and stopped, so the owner had to add the column by hand to compare with the P&L;
+        # every other list export ends with a TOTAL row
+        rows.append([req.total_label(), "", "", "", "", _money(_sum(D(e.amount) for e in expenses))])
     return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0], period=period)
 
 

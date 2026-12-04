@@ -32,7 +32,9 @@ def login(c, user, pw):
 
 def descriptions(resp):
     ws = load_workbook(io.BytesIO(resp.content)).active
-    return {ws.cell(row=i, column=4).value for i in range(2, ws.max_row + 1)}
+    # the sheet closes with a TOTAL row whose label sits in column 1; it is not an expense
+    return {ws.cell(row=i, column=4).value for i in range(2, ws.max_row + 1)
+            if ws.cell(row=i, column=1).value != "TOTAL"}
 
 
 class FinancialExportBranchTests(unittest.TestCase):
