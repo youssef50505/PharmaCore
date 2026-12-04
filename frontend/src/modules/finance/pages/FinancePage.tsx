@@ -229,6 +229,20 @@ export const FinancePage: React.FC = () => {
         </button>
       </div>
 
+      {/* the cards below are a cash-basis window; the P&L tab beside them is the accrual month, so name the window */}
+      {data?.date_from && data?.date_to && (
+        <p
+          role="note"
+          aria-label={tr('Report period (cash basis)', 'فترة التقرير (أساس نقدي)')}
+          className="text-[11px] text-slate-500"
+        >
+          {tr(
+            `Period: ${formatDate(data.date_from, lang)} to ${formatDate(data.date_to, lang)}, cash basis (money received and paid in this window, not accrual). The P&L tab is the accrual month.`,
+            `الفترة: من ${formatDate(data.date_from, lang)} إلى ${formatDate(data.date_to, lang)}، أساس نقدي (النقدية الداخلة والخارجة في الفترة، مش استحقاق). تبويب الأرباح والخسائر بالاستحقاق الشهري.`,
+          )}
+        </p>
+      )}
+
       {/* P&L Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
