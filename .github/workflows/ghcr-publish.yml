@@ -1,0 +1,73 @@
+name: Publish container images (GHCR)
+
+# After a release is published, builds the api and web images from the tagged source and pushes them to the GitHub
+# Container Registry, so a LAN or small-server install can pull instead of building from source on the pharmacy PC.
+# Free for public repositories. Uses only the docker CLI and the built-in token, so there is no third-party action to
+# pin. Images: ghcr.io/<owner>/<repo>/api and ghcr.io/<owner>/<repo>/web, tagged with the release tag and `latest`.
+#
+# The release itself is created by desktop-release.yml with the workflow token, and an event created by that token
+# does not start another workflow, which is why this listens for the finished run instead of for `release: published`.
+
+on:
+  workflow_run:
+    workflows: ["Desktop Release (Windows x64)"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ghcr-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Find the newest published release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publishing container images for $tag"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.rel.outputs.tag }}
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+      - name: Build and push both images
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          repo=$(echo "${GITHUB_REPOSITORY#*/}" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/$owner/$repo"
+          for image in api web; do
+            if [ "$image" = "api" ]; then src=backend; else src=frontend; fi
+            docker build \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.version=$TAG" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              -t "$base/$image:$TAG" -t "$base/$image:latest" "$src"
+            docker push "$base/$image:$TAG"
+            docker push "$base/$image:latest"
+            echo "$base/$image:$TAG" >> /tmp/published.txt
+          done
+          {
+            echo "### Images published for $TAG"
+            echo '```'
+            cat /tmp/published.txt
+            echo '```'
+            echo "Pull with: docker pull <image>  (packages are public on a public repository)"
+          } >> "$GITHUB_STEP_SUMMARY"
