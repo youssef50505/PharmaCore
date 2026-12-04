@@ -59,11 +59,15 @@ class RestoreOldSchemaTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         name = r.json()["filename"]
 
-        # Make the snapshot look like it came from an older build: a column the running models read is gone.
+        # Make the snapshot look like one from an older build: a column the running models read is gone, and
+        # the copy carries no Alembic revision. Both are what an install the app created itself looks like
+        # (the desktop build never stamps), and it is the only state the upgrade can repair: a copy stamped
+        # at head with a column missing has nothing left to run, so it is reported, not silently "fixed".
         snap = _dbm.BACKUP_DIR / name
         self.assertTrue(snap.suffix == ".db", f"expected a plain snapshot, got {snap.name}")
         con = sqlite3.connect(snap)
         con.execute("ALTER TABLE users DROP COLUMN insured_salary")
+        con.execute("DROP TABLE IF EXISTS alembic_version")
         con.commit()
         con.close()
 
