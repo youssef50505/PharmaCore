@@ -139,6 +139,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - Delta review (Dec 5, 12:21 AM): #1098 (a split-tender receipt names each rail with its amount and the header joins them; single-tender sales keep the one line; the insurer leg stays in its own row). Clean; no defect found.
 
+- Delta review (Dec 5, 12:37 AM): #1099 (the day sheet names cash paid to a supplier that no drawer counted and refuses "balanced" while any exists; legacy branch-NULL rows are charged to a covering drawer), #1100 (a wallet sale's receipt names the provider fee the customer paid on top of the total). Clean; no defect found.
+
 - Probe, licensing beyond the guard (license_guard/license_service/licensing): disproven as a defect. Every write route lives under /api (checked the route registry and router prefixes), so the middleware sees them all; the only side-effect GETs are the export endpoints writing their audit line, which the design intentionally keeps working in read-only mode (exports, backups and restores must never be held hostage). evaluate() binds to the machine fingerprint, verifies the Ed25519 signature, and runs the grace window off a high-water date file, so a rolled-back PC clock does not extend a license. Nits, not filed: the .license_clock high-water file can be deleted by the PC's owner (the expiry message itself says so, by design - it only stops a casual clock change), and a vendor-issued license with machine_id "*" skips the machine binding on purpose.
 
 ## Open owner question
