@@ -846,6 +846,7 @@ export const POSPage: React.FC = () => {
   const holdBody = () => ({
     branch_id: activeBranchId,
     customer_id: customerId ? Number(customerId) : null,
+    ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
     items: cart.flatMap(splitLineDiscount),
     discount_amount: invoiceDiscount,
     tax_rate: 0,
@@ -857,6 +858,7 @@ export const POSPage: React.FC = () => {
     customer_address: addr.trim(),
     order_type: orderType,
     driver_id: orderType === 'delivery' && driverId ? Number(driverId) : null,
+    redeem_loyalty_points: redeemPoints,
   });
 
   const holdCart = () => {
@@ -902,6 +904,15 @@ export const POSPage: React.FC = () => {
         setCustomerId(payload.customer_id ?? '');
         setInvoiceDiscount(Number(payload.discount_amount) || 0);
         setNotes(payload.notes || '');
+        // the rest of the draft comes back too: a held delivery order resumed as a pickup would be sent out wrong,
+        // and the points or the insurer the customer was promised must not be dropped by a round trip through the till
+        setOrderType(payload.order_type === 'delivery' ? 'delivery' : 'pickup');
+        setDriverId(payload.driver_id ?? '');
+        setWalkName(payload.customer_name || '');
+        setWalkPhone(payload.customer_phone || '');
+        setAddr(payload.customer_address || '');
+        setRedeemPoints(Number(payload.redeem_loyalty_points) || 0);
+        setPolicyId(payload.insurance_policy_id ?? '');
         setShowHeld(false);
         loadHeld();
         const moved = res?.price_changes || [];

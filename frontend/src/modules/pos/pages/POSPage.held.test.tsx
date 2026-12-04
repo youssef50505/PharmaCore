@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
@@ -24,8 +24,8 @@ const heldRow = (boxes: number) => ({
 });
 
 /** The server the till talks to: one held cart, resumable once, optionally failing to list. */
-function stubServer(opts: { available: number; boxes: number; listStatus?: number }) {
-  const server: { rows: any[] } = { rows: opts.listStatus ? [] : [heldRow(opts.boxes)] };
+function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any }) {
+  const server: { rows: any[]; held: any[] } = { rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [] };
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     const method = (init?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
@@ -40,12 +40,17 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
           held_invoice: row,
           sale_payload: {
             customer_id: null, discount_amount: 0, notes: '',
+            ...(opts.payload || {}),
             items: row.items.map((i: any) => ({ medicine_id: i.medicine_id, quantity: i.quantity, unit: i.unit, unit_price: 30, discount_amount: 0 })),
           },
           estimate: { total: row.estimated_total },
           price_changes: [],
           stock: {},
         }));
+      }
+      if (method === 'POST') {
+        server.held.push(JSON.parse(String(init.body)));
+        return Promise.resolve(json(200, { ...heldRow(opts.boxes), id: 9 }));
       }
       if (opts.listStatus) return Promise.resolve(json(opts.listStatus, { detail: 'held list unavailable' }));
       return Promise.resolve(json(200, { count: server.rows.length, held_invoices: server.rows }));
@@ -55,7 +60,7 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
   return server;
 }
 
-async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number }) {
+async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any }) {
   const server = stubServer(opts);
   const user = userEvent.setup();
   render(<AppProvider><POSPage /></AppProvider>);
@@ -85,6 +90,25 @@ describe('POS held invoices', () => {
   it('TC-POS-HELD-02 keeps a line whose stock dropped below the held quantity so the cashier sees it', async () => {
     await openHeldAndResume({ available: 5, boxes: 3 });
     expect(await screen.findByText(/Heldol 400/)).toBeInTheDocument();
+  });
+
+  it('TC-POS-HELD-04 a resumed cart keeps the delivery details, the points and the walk-in name it was parked with', async () => {
+    const server = await openHeldAndResume({
+      available: 200, boxes: 1,
+      payload: { order_type: 'delivery', driver_id: 7, customer_name: 'Mona', customer_phone: '0100 000 0000', customer_address: 'Ismailia, Sheik Zayed', redeem_loyalty_points: 50 },
+    });
+    await screen.findByText(/Heldol 400/);
+    // park it again: the draft that goes back to the server is the one that came off it
+    fireEvent.keyDown(window, { key: 'F6' });
+    await waitFor(() => expect(server.held).toHaveLength(1));
+    const body = server.held[0];
+    expect(body.order_type).toBe('delivery');
+    expect(body.driver_id).toBe(7);
+    expect(body.customer_name).toBe('Mona');
+    expect(body.customer_phone).toBe('0100 000 0000');
+    expect(body.customer_address).toBe('Ismailia, Sheik Zayed');
+    expect(body.redeem_loyalty_points).toBe(50);
+    expect(body.amount_paid).toBe(0); // a hold settles nothing
   });
 
   it('TC-POS-HELD-03 a failed held-list read says so instead of showing an empty list', async () => {
