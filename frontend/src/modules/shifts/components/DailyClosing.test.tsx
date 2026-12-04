@@ -17,12 +17,12 @@ const CLOSING = {
 };
 const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
 
-function setup(role: string) {
+function setup(role: string, closing: any = CLOSING) {
   const urls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     urls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(user(role)));
-    if (url.includes('/api/finance/daily-closing')) return Promise.resolve(json(CLOSING));
+    if (url.includes('/api/finance/daily-closing')) return Promise.resolve(json(closing));
     return Promise.resolve(json([]));
   }));
   render(<AppProvider><DailyClosing /></AppProvider>);
@@ -42,6 +42,11 @@ describe('DailyClosing', () => {
     expect(screen.getByText('عملة صغيرة')).toBeInTheDocument();
     expect(screen.getByText('المطابقة محتاجة مراجعة')).toBeInTheDocument();
     expect(screen.getByText(/مبيعات كاش خارج أي شيفت/)).toBeInTheDocument();
+  });
+
+  it('shows company cash paid into a drawer as part of the day\'s cash', async () => {
+    setup('admin', { ...CLOSING, reconciliation: { ...CLOSING.reconciliation, net_cash_recorded: 158.1, claim_settlements_cash: 68 } });
+    expect(await screen.findByText(/كاش شركات دخل الدرج/)).toBeInTheDocument();
   });
 
   it('renders nothing and never calls the endpoint for a non-owner', async () => {
