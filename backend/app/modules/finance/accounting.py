@@ -127,7 +127,7 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
     meds_in = {ri.medicine_id for r in returns for ri in r.items if not ri.sale_item_id and ri.medicine_id}
     meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(meds_in)).all()} if meds_in else {}
-    from app.modules.pos.shift_read_model import credit_debt_part  # local import: pos imports finance
+    from app.modules.pos.shift_read_model import credit_debt_part, return_rails  # local import: pos imports finance
 
     prior_by_sale: dict[int, Decimal] = {}  # refunds of the same sale made before each return, in id order
     # pay-at-the-door invoices: the part the driver still holds (1050) is given back out of that account, not out of cash
@@ -174,6 +174,16 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                 cost += per_unit * D(ri.quantity)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None
+        rails = return_rails(ret)
+        if rails is not None:
+            # a split-tender sale's return: each rail carries its own share, the insurer's part rides on the first one
+            for m, part in list(rails.items())[1:]:
+                extra = agg.setdefault((ret.branch_id, m, d_), {"branch_id": ret.branch_id, "payment_method": m, "sign": -1, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO, "insured": ZERO})
+                if by_day:
+                    extra["day"] = d_
+                extra["total"] += part
+            first, first_part = next(iter(rails.items()))
+            method, amount = first, first_part + D(str(ret.company_part or 0))
         row = agg.setdefault((ret.branch_id, method, d_), {"branch_id": ret.branch_id, "payment_method": method, "sign": -1, "count": 0, "total": ZERO, "tax": ZERO, "cost": ZERO, "debt": ZERO, "insured": ZERO})
         if by_day:
             row["day"] = d_

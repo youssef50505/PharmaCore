@@ -21,7 +21,7 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_parts, is_split, refund_cash_out, split_cash_in, split_method_amounts,
+    credit_down_payment, credit_return_cash_parts, is_split, return_cash_part, refund_cash_out, split_cash_in, split_method_amounts,
 )
 from app.core import clock
 
@@ -69,8 +69,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         retq = retq.filter(SaleReturn.branch_id == branch_id)
     returns_rows = retq.all()
     refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
-    refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) - D(r.debt_part or 0)
-                        for r in returns_rows if r.refund_method == "cash"), Decimal("0"))
+    refunds_cash += sum((return_cash_part(r) for r in returns_rows), Decimal("0"))
     refunds_cash += sum(credit_return_cash_parts(db, returns_rows).values(), Decimal("0"))
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer

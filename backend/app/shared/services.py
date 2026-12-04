@@ -506,6 +506,18 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
     return rows
 
 
+def _refund_label(ret) -> str:
+    """The rail a return went back on; a split-tender sale's return lists each rail with its amount."""
+    import json
+    try:
+        rails = json.loads(ret.rails) if getattr(ret, "rails", None) else None
+    except ValueError:
+        rails = None
+    if rails:
+        return " + ".join(f"{m.upper()} {D(v):.2f}" for m, v in rails.items())
+    return (ret.refund_method or "cash").upper()
+
+
 def _return_receipt_rows(ret) -> List[List[str]]:
     """The return receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
@@ -538,7 +550,7 @@ def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
     invoice = ret.sale.invoice_number if ret.sale else ""
     subtitle = (
         f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Refund: {(ret.refund_method or 'cash').upper()}"
+        f"Refund: {_refund_label(ret)}"
     )
     return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows)
 

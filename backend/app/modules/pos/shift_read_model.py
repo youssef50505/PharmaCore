@@ -4,6 +4,7 @@ Pure queries and shaping, no routing. Used by the shift lifecycle, the cash-out 
 report and the finance summary. Expected cash = opening cash + cash sales (and the cash part of credit sales) - cash refunds - cash expenses -
 cash supplier payments in the shift window; handovers restart the window at the last counted amount.
 """
+import json
 from decimal import Decimal
 from typing import Optional
 
@@ -104,6 +105,50 @@ def split_method_amounts(sale: Sale) -> dict[str, Decimal]:
     if change > 0:
         out["cash"] = out.get("cash", Decimal("0")) - change
     return out
+
+
+def split_return_rails(sale: Sale, refund_total: Decimal, company_part: Decimal, prior_net: Decimal) -> Optional[dict]:
+    """How a return on a split-tender sale goes back per rail: its share of each leg the customer paid (the insurer's
+    share and the change left out), so the cash leg comes out of the drawer and the card leg goes back to the card.
+    Allocated on the running total of the sale's returns, so the returns of one invoice add up to each leg exactly.
+    None for a single-tender sale, a door order, or when there is nothing to split (the refund_method rail applies)."""
+    if not is_split(sale) or getattr(sale, "cash_at_door", False):
+        return None
+    legs = {m: a for m, a in split_method_amounts(sale).items() if m != "insurance" and a > 0}
+    paid = sum(legs.values(), Decimal("0"))
+    if paid <= 0:
+        return None
+
+    def alloc(x: Decimal) -> dict:
+        x = min(max(x, Decimal("0")), paid)
+        out = {m: money_round(a * x / paid) for m, a in legs.items()}
+        out[max(legs, key=lambda m: legs[m])] += x - sum(out.values(), Decimal("0"))
+        return out
+
+    net = D(refund_total) - D(company_part)
+    after, before = alloc(prior_net + net), alloc(prior_net)
+    parts = {m: after[m] - before[m] for m in legs}
+    return {m: money_float(v) for m, v in parts.items() if v != 0} or None
+
+
+def return_rails(ret) -> Optional[dict]:
+    """The stored per-rail split of a return (see split_return_rails), or None for the single refund_method rail."""
+    if not getattr(ret, "rails", None):
+        return None
+    try:
+        return {m: D(v) for m, v in json.loads(ret.rails).items()}
+    except (ValueError, AttributeError):
+        return None
+
+
+def return_cash_part(ret) -> Decimal:
+    """Drawer cash a return (not on a credit sale) hands back."""
+    rails = return_rails(ret)
+    if rails is not None:
+        return rails.get("cash", Decimal("0"))
+    if ret.refund_method == "cash":
+        return D(ret.refund_amount) - D(ret.company_part or 0) - D(ret.debt_part or 0)
+    return Decimal("0")
 
 
 def refund_cash_out(sale: Sale) -> Decimal:
@@ -332,14 +377,15 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # returns made in this shift (partial or full): money goes back the way the sale was paid
     returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
     returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
-    refunds_cash += sum((D(r.refund_amount) - D(r.company_part or 0) - D(r.debt_part or 0)
-                        for r in returns if r.refund_method == "cash"), Decimal("0"))
+    refunds_cash += sum((return_cash_part(r) for r in returns), Decimal("0"))
     refunds_cash += sum(credit_return_cash_parts(db, returns).values(), Decimal("0"))
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
     for r in returns:
         if r.sale_id is None or r.sale_id in shift_sale_ids:
-            by_method[r.refund_method] = by_method.get(r.refund_method, Decimal("0")) - (D(r.refund_amount) - D(r.company_part or 0))
+            rails = return_rails(r)
+            for m, v in (rails.items() if rails is not None else [(r.refund_method, D(r.refund_amount) - D(r.company_part or 0))]):
+                by_method[m] = by_method.get(m, Decimal("0")) - v
             if D(r.company_part or 0) > 0:  # the insurer's part of the refund comes off the insurance rail, not the drawer
                 by_method["insurance"] = by_method.get("insurance", Decimal("0")) - D(r.company_part)
 
@@ -424,9 +470,8 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
     # a return is charged to the drawer it was paid out of, exactly like shift_figures counts it: in a branch with
     # two drawers open, the per-person breakdown used to charge both drawers for one cash return
-    for rt in db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end),
-                                          SaleReturn.refund_method == "cash").all():
-        row(rt.user_id, None)["cash_refunds"] += D(rt.refund_amount) - D(rt.company_part or 0) - D(rt.debt_part or 0)
+    for rt in db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all():
+        row(rt.user_id, None)["cash_refunds"] += return_cash_part(rt)
     credit_rets = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end),
                                               SaleReturn.refund_method == "credit").all()
     parts = credit_return_cash_parts(db, credit_rets)
