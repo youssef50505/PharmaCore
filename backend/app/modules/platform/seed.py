@@ -427,10 +427,13 @@ def seed_database(db: Session):
     cashiers = [u_admin, u_pharma, u_cashier]
     inv_counter = 1001
 
-    main_batches_by_med = {}
-    for b in batches:
-        if b.branch_id == b_main.id and b.status == "active" and b.expiry_date > today:
-            main_batches_by_med.setdefault(b.medicine_id, b)
+    # Sellable stock per (branch, medicine), FEFO order. Seeded sales deduct from these batches and
+    # write the same SALE stock movements a real POS sale writes, so a fresh demo database passes the
+    # sale-vs-stock reconciliation the integrity scan enforces instead of flagging its own seed data.
+    stock_pools = {}
+    for b in sorted(batches, key=lambda x: (x.expiry_date, x.id)):
+        if b.status == "active" and b.expiry_date > today:
+            stock_pools.setdefault((b.branch_id, b.medicine_id), []).append(b)
 
     for days_ago in range(13, -1, -1):
         sale_day = now - timedelta(days=days_ago)
@@ -445,19 +448,23 @@ def seed_database(db: Session):
             subtotal = 0.0
             total_cost = 0.0
             sale_items = []
+            sold_from = []  # (medicine, batch, qty) for the stock movements written after the flush
             for m in chosen_meds:
                 qty = rng.randint(1, 3)
+                batch = next((c for c in stock_pools.get((branch_for_sale.id, m.id), []) if c.quantity >= qty), None)
+                if batch is None:
+                    continue  # nothing sellable on this branch: skip the line, never seed an untracked sale
+                batch.quantity -= qty
                 line_total = round(m.selling_price * qty, 2)
                 subtotal += line_total
                 total_cost += round(m.purchase_price * qty, 2)
-                batch = main_batches_by_med.get(m.id)
                 sale_items.append(
                     SaleItem(
                         medicine_id=m.id,
-                        batch_id=batch.id if batch else None,
+                        batch_id=batch.id,
                         medicine_name_en=m.name_en,
                         medicine_name_ar=m.name_ar,
-                        batch_number=batch.batch_number if batch else "B2610",
+                        batch_number=batch.batch_number,
                         quantity=qty,
                         unit_price=m.selling_price,
                         unit_cost=m.purchase_price,
@@ -465,6 +472,9 @@ def seed_database(db: Session):
                         line_total=line_total,
                     )
                 )
+                sold_from.append((m, batch, qty))
+            if not sale_items:
+                continue  # every line was out of stock on this branch: drop the sale entirely
 
             discount = round(subtotal * 0.05, 2) if subtotal > 300 else 0.0
             total_amount = round(subtotal - discount, 2)
@@ -491,6 +501,23 @@ def seed_database(db: Session):
                 items=sale_items,
             )
             db.add(sale)
+            db.flush()  # movements reference the sale id
+            for m, batch, qty in sold_from:
+                db.add(
+                    StockMovement(
+                        medicine_id=m.id,
+                        batch_id=batch.id,
+                        branch_id=branch_for_sale.id,
+                        movement_type="sale",
+                        quantity_change=-qty,
+                        unit_cost=m.purchase_price,
+                        reference_type="SALE",
+                        reference_id=sale.id,
+                        reason=f"POS Sale {sale.invoice_number} (FEFO)",
+                        user_id=cashier.id,
+                        created_at=created_ts,
+                    )
+                )
             inv_counter += 1
 
     # Initialize atomic sequence counters above seeded values
@@ -589,7 +616,8 @@ def seed_database(db: Session):
 
     # 11. Initial Stock Movements
     for med in medicines[:6]:
-        b = main_batches_by_med.get(med.id)
+        pool = stock_pools.get((b_main.id, med.id))
+        b = pool[0] if pool else None
         if b:
             db.add(
                 StockMovement(

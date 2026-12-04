@@ -78,6 +78,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D67, P2, integrity, requested via main): the integrity scan never looked at sales. It now reconciles them read-only: total vs subtotal minus discount plus tax, subtotal vs the sum of its lines, sale lines vs sale stock movements per batch (errors), and sales with lines but no stock movement (warning; the demo seed's sales are flagged because they were written without movements). Real sales (item and invoice discount, tax, box + strip + tablet cart, partial return) raise nothing. Test: test_integrity_sales_reconciliation.py.
 
+- PR (D68, P3, demo data): the demo seed wrote its 60 historical sales without deducting batches or writing stock movements, so a fresh demo install flagged every seeded sale under D67's sales_without_stock_movement warning and the batches disagreed with what was sold. The seed now sells from per-branch FEFO pools, decrements the batch, skips lines with no sellable stock on that branch (and drops sales left with no lines), and writes the same SALE movements a POS sale writes, so a fresh demo database is clean. Test: test_integrity_sales_reconciliation.py test_0 locks a zero-finding seed; 60 sales -> 55, all reconciled. Nit noted, not fixed: the pending-PO notification text says 12,250 EGP while po2 totals 12,430.
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
