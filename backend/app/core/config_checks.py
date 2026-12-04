@@ -10,6 +10,8 @@ def deployment_warnings(is_sqlite: bool, demo_enabled: bool, cors_origins: list[
         )
     if not is_sqlite and cors_origins and all(o.startswith("http://localhost") or o.startswith("http://127.0.0.1") for o in cors_origins):
         out.append("PHARMACORE_CORS_ORIGINS only lists local addresses on a PostgreSQL deployment: set it to your real https address.")
+    if "*" in cors_origins:
+        out.append("PHARMACORE_CORS_ORIGINS contains *: any website can call this API from a user's browser. List only your real https address.")
     return out
 
 
