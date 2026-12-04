@@ -5,13 +5,17 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatNum, formatPct } from '@/shared/i18n/i18n';
 import { POSSplitPayments, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 
-export type Pay = 'cash' | 'card' | 'instapay' | 'wallet';
+export type Pay = 'cash' | 'card' | 'instapay' | 'wallet' | 'credit';
 export const PAY_LABELS: Record<Pay, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
   card: { ar: 'فيزا', en: 'Visa' },
   instapay: { ar: 'إنستاباي', en: 'InstaPay' },
   wallet: { ar: 'فودافون / أورانج كاش', en: 'Vodafone / Orange Cash' },
+  credit: { ar: 'آجل', en: 'Credit' },
 };
+/** Methods a split tender may use. Credit is a whole-sale method, never a leg: the server refuses a credit leg
+ * (payment_method_invalid), because the debt is booked once on the unpaid part of a credit sale. */
+export const SPLIT_METHODS: Pay[] = ['cash', 'card', 'instapay', 'wallet'];
 
 interface Props {
   cap: number;
@@ -112,12 +116,22 @@ export const POSTotalsPanel: React.FC<Props> = ({
               key={pm}
               type="button"
               onClick={() => setPaymentMethod(pm)}
-              className={`py-2 px-2 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap truncate ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+              className={`py-2 px-2 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap truncate ${pm === 'credit' ? 'col-span-2' : ''} ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
             >
               {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
             </button>
           ))}
         </div>}
+        {paymentMethod === 'credit' && hasCart && !selectedCustomer && (
+          <p data-testid="credit-needs-customer" className="rounded-xl bg-rose-50 border border-rose-200 p-2 text-[11px] font-bold text-rose-700">
+            {L('البيع الآجل محتاج عميل مسجل: اختار العميل الأول.', 'A credit sale needs a registered customer: pick the customer first.')}
+          </p>
+        )}
+        {paymentMethod === 'credit' && hasCart && selectedCustomer && (
+          <p data-testid="credit-note" className="rounded-xl bg-amber-50 border border-amber-200 p-2 text-[11px] font-bold text-amber-900">
+            {L('المدفوع دلوقتي هو المقدم. الباقي يتحسب دين على العميل لحد ما يسدده.', 'What is paid now is the down payment. The rest goes on the customer account as debt.')}
+          </p>
+        )}
         {setLegs && legs.length >= 2 && <POSSplitPayments legs={legs} setLegs={setLegs} amountDue={amountDue} />}
         {setLegs && legs.length < 2 && hasCart && (
           <button type="button" onClick={() => setLegs([{ method: paymentMethod, amount: '' }, { method: paymentMethod === 'cash' ? 'card' : 'cash', amount: '' }])}
@@ -131,7 +145,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
             type="text"
             inputMode="decimal"
                         value={amountPaid}
-            placeholder={hasCart ? String(amountDue) : ''}
+            placeholder={hasCart ? (paymentMethod === 'credit' ? '0' : String(amountDue)) : ''}
             onChange={(e) => setAmountPaid(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
             className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-lg font-extrabold text-emerald-700"
@@ -164,7 +178,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
             <div className="text-base xl:text-lg font-extrabold text-emerald-700 tabular-nums truncate">{hasCart ? money(changeDue) : '—'}</div>
           </div>
           <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end min-w-0">
-            <div className="text-[11px] text-slate-500">{L('المتبقي', 'Remaining')}</div>
+            <div className="text-[11px] text-slate-500">{paymentMethod === 'credit' ? L('هيترحّل على حساب العميل', 'On the customer account') : L('المتبقي', 'Remaining')}</div>
             <div className="text-base xl:text-lg font-extrabold text-rose-700 tabular-nums truncate">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
           </div>
         </div>

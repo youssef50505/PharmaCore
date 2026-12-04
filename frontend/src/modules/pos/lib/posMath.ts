@@ -86,6 +86,32 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   return { grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal, taxable, taxAmount, totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid };
 }
 
+export interface BlockInput {
+  hasCart: boolean;
+  rxMissing: boolean;
+  submitting: boolean;
+  overCap: boolean;
+  overSubtotal: boolean;
+  underpaid: boolean;
+  atDoor: boolean;
+  /** a credit sale is paid as a whole, so it may be paid in part - but only with a registered customer */
+  creditOn: boolean;
+  hasCustomer: boolean;
+  shiftMissing: boolean;
+  customerAddressMissing: boolean;
+  deliveryIncomplete: boolean;
+}
+
+/** What stops the Complete Sale button (F9). A credit sale may be paid in part, the rest becomes the customer's debt. */
+export function saleBlocked(i: BlockInput): boolean {
+  return (
+    !i.hasCart || i.rxMissing || i.submitting || i.overCap || i.overSubtotal
+    || (i.underpaid && !i.atDoor && !i.creditOn)
+    || (i.creditOn && !i.hasCustomer)
+    || i.shiftMissing || i.customerAddressMissing || i.deliveryIncomplete
+  );
+}
+
 /** One API row per unit typed on the line. The line discount is split by value; the last row takes the remainder. */
 export function splitLineDiscount(l: PosLine) {
   const parts = (['box', 'strip', 'tablet'] as Unit[])
