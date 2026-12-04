@@ -89,6 +89,9 @@ export const DesktopControlPanel: React.FC = () => {
   const [cfg, setCfg] = useState<DesktopConfig | null>(null);
   const [status, setStatus] = useState<DesktopEngineStatus | null>(null);
   const [printers, setPrinters] = useState<DesktopPrinterInfo[]>([]);
+  // The list is empty both when the machine has no printer and when reading it failed; the panel must
+  // say which, or the owner saves a config and prints into nothing.
+  const [printersFailed, setPrintersFailed] = useState(false);
   const [backups, setBackups] = useState<DesktopBackupEntry[]>([]);
 
   const [saving, setSaving] = useState(false);
@@ -129,7 +132,7 @@ export const DesktopControlPanel: React.FC = () => {
     let active = true;
     bridge.getConfig().then((c) => { if (active) setCfg(c); }).catch(() => {});
     bridge.getStatus?.().then((s) => { if (active) setStatus(s); }).catch(() => {});
-    bridge.listPrinters().then((p) => { if (active) setPrinters(p); }).catch(() => {});
+    bridge.listPrinters().then((p) => { if (active) { setPrinters(p); setPrintersFailed(false); } }).catch(() => { if (active) setPrintersFailed(true); });
     bridge.listLocalBackups?.().then((b) => { if (active) setBackups(b); }).catch(() => {});
     bridge.getPrinterCalibration?.().then((c) => { if (active) setCalibration(c); }).catch(() => {});
     bridge.getUpdateState?.().then((st) => { if (active) setUpdateState(st); }).catch(() => {});
@@ -188,8 +191,10 @@ export const DesktopControlPanel: React.FC = () => {
     try {
       const list = await bridge.listPrinters();
       setPrinters(list);
+      setPrintersFailed(false);
       notify(L(`تم تحديث قائمة الطابعات (${formatNum(list.length, lang)})`, `Printers refreshed (${formatNum(list.length, lang)})`), 'info');
     } catch (err: any) {
+      setPrintersFailed(true);
       notify(err?.message || L('تعذر تحديث قائمة الطابعات', 'Failed to refresh printers'), 'error');
     } finally {
       setRefreshingPrinters(false);
@@ -812,6 +817,16 @@ export const DesktopControlPanel: React.FC = () => {
                 </select>
               </label>
             </div>
+
+            {printers.length === 0 && (
+              <p data-testid="no-printers" className="text-[11px] font-semibold text-amber-700">
+                {printersFailed
+                  ? L('مقدرناش نقرا قائمة الطابعات من الجهاز. اتأكد إن خدمة الطباعة شغالة وبعدين اضغط تحديث الطابعات.',
+                      'The printer list could not be read from this machine. Check the print service, then refresh the list.')
+                  : L('مفيش طابعة متعرّفة على الجهاز. وصّل الطابعة وشغّلها وبعدين اضغط تحديث الطابعات.',
+                      'No printer found on this machine. Connect and switch the printer on, then refresh the list.')}
+              </p>
+            )}
 
             <div className="space-y-2">
               <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white border border-slate-200/80 cursor-pointer">

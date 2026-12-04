@@ -136,6 +136,31 @@ describe('DesktopControlPanel', () => {
     expect(screen.queryByTestId('desktop-control-panel')).not.toBeInTheDocument();
   });
 
+  it('says so when the machine has no printer, instead of showing a normal-looking empty list', async () => {
+    const bridge = createDesktopMock({ listPrinters: vi.fn(async () => []) });
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await waitFor(() => expect(bridge.listPrinters).toHaveBeenCalled());
+    expect(await screen.findByTestId('no-printers')).toHaveTextContent(/No printer found|مفيش طابعة/);
+    // the system default is still selectable, so the till can keep printing
+    expect(screen.getByRole('option', { name: /System Default Printer|الطابعة الافتراضية/ })).toBeInTheDocument();
+  });
+
+  it('says the printer list could not be read when the first read fails', async () => {
+    const bridge = createDesktopMock({ listPrinters: vi.fn(async () => { throw new Error('spooler not running'); }) });
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    expect(await screen.findByTestId('no-printers')).toHaveTextContent(/could not be read|مقدرناش نقرا/);
+  });
+
   it('accepts Arabic-Indic digits in the engine port field', async () => {
     const bridge = createDesktopMock();
     window.pharmacoreDesktop = bridge;
