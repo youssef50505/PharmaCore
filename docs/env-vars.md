@@ -22,7 +22,7 @@
 | `PHARMACORE_SESSION_SWEEP_SECONDS` | `60` | كل قد إيه (بالثواني) يتقفل السيشن الخامل على الأجهزة المشتركة. |
 | `PHARMACORE_SLOW_MS` | `2000` | أي طلب بياخد أكتر من الرقم ده (مللي ثانية) بيتسجل في اللوج كتحذير، ومعاه `request_id` والمسار. شوف `docs/performance-review.md`. |
 | `PHARMACORE_EXPORT_BURST` / `PHARMACORE_EXPORT_WINDOW_SEC` | `10` / `60` | حارس التصدير: أقصى عدد تصديرات يبدأها مستخدم واحد في النافذة الزمنية، وطول النافذة بالثواني. الزيادة بترجع 429 مع `Retry-After`، ولو فيه تصدير شغال لنفس المستخدم بترجع 409. |
-| `PHARMACORE_SENTRY_DSN` | فاضي (مقفول) | تقارير الأخطاء لـ Sentry. لو فاضي: مفيش أي حاجة بتتبعت، والمكتبة نفسها مش بتتحمّل. شوف [monitoring-sentry.md](monitoring-sentry.md). |
+| `PHARMACORE_SENTRY_DSN` | فاضي (مقفول) | تقارير الأخطاء لـ Sentry، للباك إند ولتطبيق الديسكتوب (نفس المتغير للاتنين). لو فاضي: مفيش أي حاجة بتتبعت، والمكتبة نفسها مش بتتحمّل. شوف [monitoring-sentry.md](monitoring-sentry.md). |
 | `PHARMACORE_SENTRY_ENVIRONMENT` | `production` | لافتة بتظهر جنب كل تقرير خطأ (مثلاً `pilot` أو اسم الصيدلية). مالهاش تأثير لو `PHARMACORE_SENTRY_DSN` مش متعيّن. |
 | `PHARMACORE_LICENSE_MODE` / `_GRACE_DAYS` / `_FILE` / `_PUBLIC_KEY` | `off` / `14` / `<data dir>/pharmacore.license` / مفتاح البناء | الترخيص الـ offline. `enforce` يفعّله، وبعد الانتهاء + أيام السماح البرنامج للقراءة فقط. شوف [licensing.md](licensing.md). |
 
