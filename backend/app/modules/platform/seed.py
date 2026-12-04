@@ -435,90 +435,116 @@ def seed_database(db: Session):
         if b.status == "active" and b.expiry_date > today:
             stock_pools.setdefault((b.branch_id, b.medicine_id), []).append(b)
 
+    def _pool_for(branch_id, medicine_id):
+        # the medicine's batches on the sale's branch, falling back to the main branch's stock
+        return stock_pools.get((branch_id, medicine_id)) or stock_pools.get((b_main.id, medicine_id))
+
+    # Pass 1: replay the exact rng draw sequence the sales below use and tally what each pool sells.
+    # Each pool's first batch is then topped up by what it sells, so after the sales deduct it again
+    # the stock left on every batch is exactly the quantity the demo data advertises, and no seeded
+    # sale ever runs a batch dry.
+    sale_plan = []  # (created_ts, branch, customer_index|None, cashier_index, payment_method, [(medicine_index, qty, pool)])
     for days_ago in range(13, -1, -1):
         sale_day = now - timedelta(days=days_ago)
         num_sales = 5 if days_ago == 0 else rng.randint(3, 6)
         for s_idx in range(num_sales):
-            chosen_meds = rng.sample(medicines[:18], rng.randint(1, 3))
-            cust = rng.choice(customers) if rng.random() > 0.35 else None
-            cashier = rng.choice(cashiers)
+            chosen_idx = rng.sample(range(min(18, len(medicines))), rng.randint(1, 3))
+            cust_i = rng.choice(range(len(customers))) if rng.random() > 0.35 else None
+            cash_i = rng.choice(range(len(cashiers)))
             pm = rng.choice(payment_methods)
             branch_for_sale = b_main if (days_ago == 0 or rng.random() < 0.72) else rng.choice([b_maadi, b_zayed])
-
-            subtotal = 0.0
-            total_cost = 0.0
-            sale_items = []
-            sold_from = []  # (medicine, batch, qty) for the stock movements written after the flush
-            for m in chosen_meds:
+            lines = []
+            for mi in chosen_idx:
                 qty = rng.randint(1, 3)
-                batch = next((c for c in stock_pools.get((branch_for_sale.id, m.id), []) if c.quantity >= qty), None)
-                if batch is None:
-                    continue  # nothing sellable on this branch: skip the line, never seed an untracked sale
-                batch.quantity -= qty
-                line_total = round(m.selling_price * qty, 2)
-                subtotal += line_total
-                total_cost += round(m.purchase_price * qty, 2)
-                sale_items.append(
-                    SaleItem(
-                        medicine_id=m.id,
-                        batch_id=batch.id,
-                        medicine_name_en=m.name_en,
-                        medicine_name_ar=m.name_ar,
-                        batch_number=batch.batch_number,
-                        quantity=qty,
-                        unit_price=m.selling_price,
-                        unit_cost=m.purchase_price,
-                        discount_amount=0.0,
-                        line_total=line_total,
-                    )
-                )
-                sold_from.append((m, batch, qty))
-            if not sale_items:
-                continue  # every line was out of stock on this branch: drop the sale entirely
-
-            discount = round(subtotal * 0.05, 2) if subtotal > 300 else 0.0
-            total_amount = round(subtotal - discount, 2)
+                pool = _pool_for(branch_for_sale.id, medicines[mi].id)
+                if pool:
+                    lines.append((mi, qty, pool))
             # fixed daytime hours, never "minutes before now": a database created just after
             # midnight would otherwise backdate today's first sales into yesterday
             created_ts = sale_day.replace(hour=9 + (s_idx * 2) % 12, minute=rng.randint(5, 55), second=0, microsecond=0)
+            if lines:
+                sale_plan.append((created_ts, branch_for_sale, cust_i, cash_i, pm, lines))
 
-            sale = Sale(
-                invoice_number=f"INV-{today.year}-{inv_counter}",
-                branch_id=branch_for_sale.id,
-                customer_id=cust.id if cust else None,
-                cashier_id=cashier.id,
-                subtotal=subtotal,
-                discount_amount=discount,
-                tax_amount=0.0,
-                total_amount=total_amount,
-                total_cost=total_cost,
-                amount_paid=total_amount,
-                change_amount=0.0,
-                payment_method=pm,
-                status="completed",
-                loyalty_points_earned=int(total_amount // 20) if cust else 0,
-                created_at=created_ts,
-                items=sale_items,
-            )
-            db.add(sale)
-            db.flush()  # movements reference the sale id
-            for m, batch, qty in sold_from:
-                db.add(
-                    StockMovement(
-                        medicine_id=m.id,
-                        batch_id=batch.id,
-                        branch_id=branch_for_sale.id,
-                        movement_type="sale",
-                        quantity_change=-qty,
-                        unit_cost=m.purchase_price,
-                        reference_type="SALE",
-                        reference_id=sale.id,
-                        reason=f"POS Sale {sale.invoice_number} (FEFO)",
-                        user_id=cashier.id,
-                        created_at=created_ts,
-                    )
+    sold_totals = {}
+    for _ts, _br, _ci, _ki, _pm, lines in sale_plan:
+        for _mi, qty, pool in lines:
+            b = pool[0]
+            sold_totals[id(b)] = (b, sold_totals.get(id(b), (b, 0))[1] + qty)
+    for b, total in sold_totals.values():
+        b.quantity += total
+        b.initial_quantity += total
+
+    for created_ts, branch_for_sale, cust_i, cash_i, pm, lines in sale_plan:
+        cust = customers[cust_i] if cust_i is not None else None
+        cashier = cashiers[cash_i]
+
+        subtotal = 0.0
+        total_cost = 0.0
+        sale_items = []
+        sold_from = []  # (medicine, batch, qty) for the stock movements written after the flush
+        for mi, qty, pool in lines:
+            m = medicines[mi]
+            batch = pool[0]
+            batch.quantity -= qty
+            line_total = round(m.selling_price * qty, 2)
+            subtotal += line_total
+            total_cost += round(m.purchase_price * qty, 2)
+            sale_items.append(
+                SaleItem(
+                    medicine_id=m.id,
+                    batch_id=batch.id,
+                    medicine_name_en=m.name_en,
+                    medicine_name_ar=m.name_ar,
+                    batch_number=batch.batch_number,
+                    quantity=qty,
+                    unit_price=m.selling_price,
+                    unit_cost=m.purchase_price,
+                    discount_amount=0.0,
+                    line_total=line_total,
                 )
-            inv_counter += 1
+            )
+            sold_from.append((m, batch, qty))
+
+        discount = round(subtotal * 0.05, 2) if subtotal > 300 else 0.0
+        total_amount = round(subtotal - discount, 2)
+
+        sale = Sale(
+            invoice_number=f"INV-{today.year}-{inv_counter}",
+            branch_id=branch_for_sale.id,
+            customer_id=cust.id if cust else None,
+            cashier_id=cashier.id,
+            subtotal=subtotal,
+            discount_amount=discount,
+            tax_amount=0.0,
+            total_amount=total_amount,
+            total_cost=total_cost,
+            amount_paid=total_amount,
+            change_amount=0.0,
+            payment_method=pm,
+            status="completed",
+            loyalty_points_earned=int(total_amount // 20) if cust else 0,
+            created_at=created_ts,
+            items=sale_items,
+        )
+        db.add(sale)
+        db.flush()  # movements reference the sale id
+        for m, batch, qty in sold_from:
+            db.add(
+                StockMovement(
+                    medicine_id=m.id,
+                    batch_id=batch.id,
+                    branch_id=branch_for_sale.id,
+                    movement_type="sale",
+                    quantity_change=-qty,
+                    unit_cost=m.purchase_price,
+                    reference_type="SALE",
+                    reference_id=sale.id,
+                    reason=f"POS Sale {sale.invoice_number} (FEFO)",
+                    user_id=cashier.id,
+                    created_at=created_ts,
+                )
+            )
+        inv_counter += 1
 
     # Initialize atomic sequence counters above seeded values
     db.add_all(
