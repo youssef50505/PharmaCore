@@ -3,6 +3,7 @@ import { BellRing, CalendarClock, MessageCircle, RefreshCw } from 'lucide-react'
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 
 export interface RefillMedicineItem {
   medicine_id: number;
@@ -79,7 +80,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
     if (row.is_overdue && row.days_overdue > 0) {
       return {
         cls: 'bg-red-100 text-red-700',
-        label: ar ? `متأخر ${formatNum(row.days_overdue, lang)} يوم` : `${row.days_overdue}d overdue`,
+        label: ar ? `متأخر ${arCountPhrase(row.days_overdue, AR_DAYS, (n) => formatNum(n, lang))}` : `${row.days_overdue}d overdue`,
       };
     }
     if (row.days_until_due === 0) {
@@ -90,7 +91,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
     }
     return {
       cls: 'bg-teal-100 text-teal-800',
-      label: ar ? `خلال ${formatNum(row.days_until_due, lang)} يوم` : `In ${row.days_until_due}d`,
+      label: ar ? `خلال ${arCountPhrase(row.days_until_due, AR_DAYS, (n) => formatNum(n, lang))}` : `In ${row.days_until_due}d`,
     };
   };
 
