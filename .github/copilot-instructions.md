@@ -16,7 +16,7 @@ PharmaCore: pharmacy ERP for Egypt (EGP, Arabic RTL and English). Backend FastAP
 - One topic per PR, small. Branch `feat|fix|docs|test|ux/<issue#>-<topic>` from latest `main`. PR is squash-merged.
 - A bug fix comes with a test that fails without the fix.
 - Money columns are `Numeric`; money maths uses the Decimal helpers in `app/services.py`. Permissions live only in `app/permissions.py`.
-- Every user-visible string has Arabic and English. No emoji in the product UI.
+- Every user-visible string has Arabic and English. No emoji in the product UI. Follow DESIGN.md (colors via `teal-*`/`clinical-*` tokens, logical RTL classes like `ms-`/`pe-`/`text-start`, lucide icons only, check dark mode).
 - Claim the issue first (comment + `status: in-progress`) and check open PRs for the same files.
 - Merge only when every required check is green on the latest commit.
 
