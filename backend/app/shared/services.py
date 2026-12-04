@@ -436,7 +436,10 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         return _escape(shape_ar(x) if rtl else x)
 
     def para(x, style):
-        if rtl and re.search(r"[\u0600-\u06FF]", str(x)):
+        # An Arabic cell is shaped and ordered whatever the report's language: the receipts and several exports
+        # are built in English, but a medicine or pharmacy name can still be Arabic, and unshaped Arabic prints
+        # as disconnected letters in reverse order (unreadable).
+        if use_font and re.search(r"[\u0600-\u06FF]", str(x)):
             return RtlParagraph(x, style, _escape)
         return Paragraph(fmt(x), style)
 
