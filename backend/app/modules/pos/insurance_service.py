@@ -259,8 +259,14 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
         tot["reversed"] += D(c.reversed_amount)
         tot["settled"] += D(c.settled_amount)
         tot["outstanding"] += out
-    sq = (db.query(ClaimSettlement).options(selectinload(ClaimSettlement.allocations))
-          .filter(ClaimSettlement.company_id == company_id).order_by(ClaimSettlement.id).all())
+    # the statement covers its own dates: money banked in another period belongs to that period's statement, and the
+    # header totals already count only the claims inside the range.
+    sq = db.query(ClaimSettlement).options(selectinload(ClaimSettlement.allocations)).filter(ClaimSettlement.company_id == company_id)
+    if df:
+        sq = sq.filter(ClaimSettlement.created_at >= datetime.combine(df, time.min))
+    if dt:
+        sq = sq.filter(ClaimSettlement.created_at <= datetime.combine(dt, time.max))
+    sq = sq.order_by(ClaimSettlement.id).all()
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}
