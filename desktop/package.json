@@ -8,7 +8,7 @@
   "scripts": {
     "ensure:electron": "node scripts/ensure-electron.cjs",
     "generate:icons": "node scripts/generate-icons.mjs",
-    "build": "tsc -p tsconfig.json && node scripts/bundle-preload.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-preload.mjs && node scripts/bundle-monitoring.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "npm run build && node e2e/desktop-app.spec.mjs",
@@ -20,6 +20,7 @@
     "dist:win": "node scripts/ensure-electron.cjs && node scripts/generate-icons.mjs && npm run build && electron-builder --win nsis --publish never --config electron-builder.config.cjs"
   },
   "devDependencies": {
+    "@sentry/node": "11.23.0",
     "@types/node": "^26.6.11",
     "electron": "^45.5.0",
     "electron-builder": "^26.0.0",

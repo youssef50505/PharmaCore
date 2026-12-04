@@ -46,6 +46,10 @@ Because messages are redacted, a report tells you *where* it broke, not *what th
 
 The Sentry account is the owner's. This repository does not create one and holds no DSN. Free tier: one user, 5,000 errors a month, far more than one pharmacy produces.
 
-## Desktop and browser builds
+## Desktop app
 
-The engine is the first part wired up. The desktop shell and the browser front end follow in their own changes, with the same opt-in switch and the same scrubbing rules.
+The desktop shell (Electron main process) reads the same two variables, so one DSN turns on both the engine and the shell. Set the variable as a user environment variable and restart the app, as above; nothing inside the app needs to change.
+
+What the shell reports: an uncaught exception or an unhandled promise rejection in the main process, which today is the case where the app keeps running with something broken and only the log file knows. The event goes through the same allow-list (`desktop/src/monitoring/sentry.ts`): exception type, frames that keep only the app-relative path (`dist/main.js`), level, release (`pharmacore-desktop@<version>`), environment, and the fixed name `pharmacore`. The Windows user name inside the install path, the PC name, messages, breadcrumbs and the rest of the event are dropped, and `desktop/tests/sentry.test.ts` fails if any of its sentinels reach the payload.
+
+The page inside the window (the part the pharmacist clicks) is a separate change: it has to reach Sentry through the engine to stay inside the app's content security policy.

@@ -80,4 +80,20 @@ describe('installProcessGuards', () => {
     expect(logs[0]).toContain('bad');
     expect(logs[1]).toBe('Unhandled rejection: why');
   });
+
+  it('hands the error to the reporter when one is wired in', () => {
+    const logs: string[] = [];
+    const reported: unknown[] = [];
+    const handlers: Record<string, (x: unknown) => void> = {};
+    installProcessGuards(
+      { on: (e: string, l: any) => { handlers[e] = l; return process; } } as any,
+      (m) => logs.push(m),
+      (err) => reported.push(err),
+    );
+    const boom = new Error('bad');
+    handlers.uncaughtException(boom);
+    handlers.unhandledRejection('why');
+    expect(reported).toEqual([boom, 'why']);
+    expect(logs.length).toBe(2);
+  });
 });

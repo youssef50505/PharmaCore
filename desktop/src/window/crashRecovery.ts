@@ -58,9 +58,14 @@ export function installCrashRecovery(contents: CrashableContents, options: Crash
 export function installProcessGuards(
   proc: Pick<NodeJS.Process, 'on'>,
   log: (message: string) => void,
+  onError?: (error: unknown) => void,
 ): void {
-  proc.on('uncaughtException', (err: Error) => log(`Uncaught exception: ${err?.stack ?? String(err)}`));
-  proc.on('unhandledRejection', (reason: unknown) =>
-    log(`Unhandled rejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`),
-  );
+  proc.on('uncaughtException', (err: Error) => {
+    log(`Uncaught exception: ${err?.stack ?? String(err)}`);
+    onError?.(err);
+  });
+  proc.on('unhandledRejection', (reason: unknown) => {
+    log(`Unhandled rejection: ${reason instanceof Error ? reason.stack ?? reason.message : String(reason)}`);
+    onError?.(reason);
+  });
 }
