@@ -5,6 +5,7 @@ SHA-256 was previewed, and every row reports a bilingual (EN/AR) outcome. Duplic
 never merged: a customer with the same phone, or a supplier with the same name, is reported as
 "existing" and left untouched.
 """
+import re
 import csv
 import hashlib
 import io
@@ -237,6 +238,10 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
         phone_id = phone_key(phone)
         if kind == "customers" and not phone:
             outcomes.append(RowOutcome(row.line, "error", "A customer needs a phone number.", "العميل يحتاج رقم هاتف."))
+            continue
+        if kind == "customers" and not re.fullmatch(r"\+?\d{4,40}", phone):  # the same shape the customer form accepts
+            outcomes.append(RowOutcome(row.line, "error", "The phone number must be digits only (at least 4, a leading + is fine).",
+                                       "رقم الهاتف لازم يكون أرقام بس (4 على الأقل، ويجوز + في الأول)."))
             continue
         if phone and len(phone) > MAX_LEN["phone"]:
             outcomes.append(RowOutcome(row.line, "error", "The phone number is too long.", "رقم الهاتف طويل جدًا."))
