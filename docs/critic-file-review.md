@@ -205,7 +205,7 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [x] backend/app/modules/platform/alerts.py (300)
 - [x] backend/app/modules/platform/licensing.py (283)
 - [ ] backend/app/main.py (268)
-- [ ] backend/app/modules/platform/api/backup_api.py (261)
+- [x] backend/app/modules/platform/api/backup_api.py (261)
 - [ ] backend/app/modules/auth/api/setup.py (216)
 - [x] backend/app/modules/auth/api/quick_switch.py (215)
 - [ ] backend/app/modules/auth/api/sessions_api.py (206)

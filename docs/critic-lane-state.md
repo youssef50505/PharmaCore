@@ -60,6 +60,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR (D55, P3, validation): settings accepted a payroll insurance floor above a non-zero ceiling, in one request or against the saved ceiling. The ceiling silently won, so the base was capped below the floor and insurance was under-deducted. It now answers 422. Test: test_settings_insurance_band.py (2 of 3 failed before).
 - PR (D56, P3, alerts): the alert scan looped over every branch, so a deactivated branch (which holds no stock but keeps its emptied batch rows) got a "Low stock alert" for every medicine at zero, with nothing to act on. The scan now covers active branches only. Test: test_alerts_inactive_branch.py (failed before).
 - PR (D57, P3, report): the best-sellers list (product movement) counted the full quantity, revenue and profit of an invoice that was only partly returned (10 sold, 9 returned showed 10). The partial returns on still-completed invoices now come off. Test: test_product_movement_returns.py (failed before).
+- PR (D58, P2, audit): downloading a backup, which hands out the whole database as a readable copy, wrote no audit entry (the diagnostics bundle and the restore both do). It now logs BACKUP_DOWNLOADED (warning) with the file name and user, and the audit list labels it. Test: test_backup_download_audit.py (failed before).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.

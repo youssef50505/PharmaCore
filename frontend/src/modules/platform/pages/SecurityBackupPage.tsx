@@ -34,6 +34,7 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   DATABASE_BACKUP: { en: 'Backup created', ar: 'نسخة احتياطية' },
   DATA_EXPORTED: { en: 'Full data export', ar: 'تصدير كل البيانات' },
   DATABASE_RESTORED: { en: 'Backup restored', ar: 'استعادة نسخة' },
+  BACKUP_DOWNLOADED: { en: 'Backup downloaded', ar: 'تنزيل نسخة احتياطية' },
   STOCK_TRANSFER: { en: 'Stock transfer', ar: 'تحويل مخزون' },
   ACCESS_DENIED: { en: 'Access refused', ar: 'محاولة دخول مرفوضة' },
   USER_DEACTIVATED: { en: 'Employee deactivated', ar: 'إيقاف موظف' },
