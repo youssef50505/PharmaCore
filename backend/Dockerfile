@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 # the Debian default client is a different major and pg_dump refuses to dump a newer server.
 # tests/test_deploy_files.py checks that this number matches the compose file.
 ARG PG_MAJOR=16
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+# apt-get upgrade picks up security fixes the base image has not been rebuilt with yet (Trivy: image-scan.yml).
+RUN apt-get update && apt-get -y upgrade && apt-get install -y --no-install-recommends curl ca-certificates \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
     && . /etc/os-release \
@@ -15,7 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && pg_dump --version
 WORKDIR /srv/backend
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# pip and setuptools are only needed to install; removing them also removes the copies of msgpack, urllib3 and
+# setuptools bundled inside them, which the scanner reports and the app never uses.
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip uninstall -y pip setuptools wheel
 COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations

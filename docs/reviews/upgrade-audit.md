@@ -30,7 +30,7 @@ Method: `pip list --outdated` on the pinned set, `npm outdated`, `npm audit`, `p
 | --- | --- | --- |
 | backend | python:3.12-slim | Moved from 3.11 in #8. |
 | frontend build | node:22-alpine | Current LTS line. Move to the next LTS when CI does. |
-| frontend serve | nginx:1.27-alpine | Pinned to a minor. Check for a newer stable minor, then test the container. |
+| frontend serve | nginx:1.30-alpine | Pinned to a minor (1.27 had 80 HIGH/CRITICAL findings in the Trivy scan, Dec 2026; moved to the 1.30 stable line). |
 | proxy | caddy:2-alpine | Floating major tag, picks up patches on rebuild. |
 | database | postgres:16-alpine | Floating within 16. A major upgrade needs dump and restore. Do not change without a backup plan. |
 
