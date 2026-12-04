@@ -492,6 +492,11 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
     if sale.tax_amount > 0:
         rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
     rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
+    wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
+    if wallet_fee > 0:
+        # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
+        # line the receipt shows the customer handing over more than the total with nothing explaining the extra
+        rows.append(["", "", "", "Wallet fee", f"{wallet_fee:.2f}"])
     claim = getattr(sale, "claim", None)
     if claim is not None:
         rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
