@@ -4,6 +4,7 @@ import { Printer, TrendingUp, TrendingDown, Wallet, PackageX, CalendarClock, Sta
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatEGP, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { AR_DAYS, AR_INVOICES, AR_SHIFTS_CLOSED, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { LoadError } from '@/shared/ui/LoadError';
 
@@ -121,7 +122,7 @@ export const OwnerDigestPage: React.FC = () => {
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
                 {ar
-                  ? `${formatNum(data.sales.invoices, lang)} فاتورة • متوسط الفاتورة ${formatEGP(data.sales.avg_ticket, lang)}`
+                  ? `${arCountPhrase(data.sales.invoices, AR_INVOICES, (n) => formatNum(n, lang))} • متوسط الفاتورة ${formatEGP(data.sales.avg_ticket, lang)}`
                   : `${formatNum(data.sales.invoices, lang)} invoices • avg ticket ${formatEGP(data.sales.avg_ticket, lang)}`}
               </div>
             </div>
@@ -131,7 +132,7 @@ export const OwnerDigestPage: React.FC = () => {
               title={ar ? 'فرق الدرج' : 'Drawer variance'}
               value={formatEGP(data.drawer_variance.net_difference, lang)}
               sub={ar
-                ? `${formatNum(data.drawer_variance.closed_shifts, lang)} شفت مقفل • ${formatNum(data.drawer_variance.shifts_with_difference, lang)} فيهم فرق`
+                ? `${arCountPhrase(data.drawer_variance.closed_shifts, AR_SHIFTS_CLOSED, (n) => formatNum(n, lang))} • ${formatNum(data.drawer_variance.shifts_with_difference, lang)} فيهم فرق`
                 : `${formatNum(data.drawer_variance.closed_shifts, lang)} closed shifts • ${formatNum(data.drawer_variance.shifts_with_difference, lang)} with a difference`}
               tone={Math.abs(data.drawer_variance.net_difference) >= 0.01 ? 'border-amber-200 bg-amber-50/60' : undefined}
             />
@@ -147,7 +148,7 @@ export const OwnerDigestPage: React.FC = () => {
               title={ar ? 'الصلاحية' : 'Expiry'}
               value={formatNum(data.expiry.expiring_soon, lang)}
               sub={ar
-                ? `تشغيلة تنتهي خلال ${formatNum(data.expiry.near_days, lang)} يوم${data.expiry.expired > 0 ? ` • ${formatNum(data.expiry.expired, lang)} منتهية` : ''}`
+                ? `تشغيلة تنتهي خلال ${arCountPhrase(data.expiry.near_days, AR_DAYS, (n) => formatNum(n, lang))}${data.expiry.expired > 0 ? ` • ${formatNum(data.expiry.expired, lang)} منتهية` : ''}`
                 : `batches expire within ${formatNum(data.expiry.near_days, lang)} days${data.expiry.expired > 0 ? ` • ${formatNum(data.expiry.expired, lang)} expired` : ''}`}
               tone={data.expiry.expired > 0 ? 'border-rose-200 bg-rose-50/60' : data.expiry.expiring_soon > 0 ? 'border-amber-200 bg-amber-50/60' : undefined}
             />

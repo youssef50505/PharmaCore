@@ -12,7 +12,8 @@ describe('System Health helpers', () => {
   it('words the age in both languages', () => {
     expect(backupAgeText(null, true)).toContain('مفيش');
     expect(backupAgeText(0.3, false)).toBe('less than an hour ago');
-    expect(backupAgeText(5, true)).toBe('من ٥ ساعة');
+    expect(backupAgeText(5, true)).toBe('من ٥ ساعات');
+    expect(backupAgeText(2, true)).toBe('من ساعتين');
     expect(backupAgeText(72, false)).toBe('3 days ago');
   });
 });

@@ -3,6 +3,7 @@ import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCirc
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { AR_BATCHES, AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { parseCount, countErrorText, digitsToAscii } from '@/shared/lib/countInput';
@@ -172,7 +173,7 @@ export const InventoryPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify(items),
       });
-      notify(lang === 'ar' ? `تم اعتماد الجرد (تم تعديل ${formatNum(res.adjusted_count, lang)} تشغيلة)` : `Stocktake applied (${res.adjusted_count} batches adjusted)`);
+      notify(lang === 'ar' ? `تم اعتماد الجرد (تم تعديل ${arCountPhrase(res.adjusted_count, AR_BATCHES, (n) => formatNum(n, lang))})` : `Stocktake applied (${res.adjusted_count} batches adjusted)`);
       setCounts({});
       setHistoryKey((k) => k + 1);
       load();
@@ -349,7 +350,7 @@ export const InventoryPage: React.FC = () => {
             <div className="p-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600">
               <span>
                 {lang === 'ar'
-                  ? `عرض ${formatNum(filteredBatches.length, lang)} من ${formatNum(batchesTotal, lang)} تشغيلة`
+                  ? `عرض ${formatNum(filteredBatches.length, lang)} من ${arCountPhrase(batchesTotal, AR_BATCHES, (n) => formatNum(n, lang))}`
                   : `Showing ${formatNum(filteredBatches.length, lang)} of ${formatNum(batchesTotal, lang)} batches`}
               </span>
               <button
@@ -407,7 +408,7 @@ export const InventoryPage: React.FC = () => {
                       <>
                         <span className="font-bold text-slate-800">{pick(r.best_supplier_name_en, r.best_supplier_name_ar)}</span>
                         {r.best_unit_price != null && <span className="text-slate-600"> · {money(r.best_unit_price)}</span>}
-                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, `${formatNum(r.best_lead_days, lang)} يوم`)}{r.best_min_order_qty > 1 ? pick(` · min ${r.best_min_order_qty}`, ` · حد أدنى ${formatNum(r.best_min_order_qty, lang)}`) : ''}</span>}
+                        {r.estimated_cost_best != null && <span className="block text-slate-500">{pick('Est.', 'تقدير')} {money(r.estimated_cost_best)} · {pick(`${r.best_lead_days} days`, arCountPhrase(r.best_lead_days, AR_DAYS, (n) => formatNum(n, lang)))}{r.best_min_order_qty > 1 ? pick(` · min ${r.best_min_order_qty}`, ` · حد أدنى ${formatNum(r.best_min_order_qty, lang)}`) : ''}</span>}
                       </>
                     ) : <span className="text-slate-400">{pick('No quote', 'مفيش عرض')}</span>}
                   </td>
@@ -584,7 +585,7 @@ export const InventoryPage: React.FC = () => {
             <div className="p-3 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600">
               <span>
                 {lang === 'ar'
-                  ? `عرض ${formatNum(filteredBatches.length, lang)} من ${formatNum(batchesTotal, lang)} تشغيلة`
+                  ? `عرض ${formatNum(filteredBatches.length, lang)} من ${arCountPhrase(batchesTotal, AR_BATCHES, (n) => formatNum(n, lang))}`
                   : `Showing ${formatNum(filteredBatches.length, lang)} of ${formatNum(batchesTotal, lang)} batches`}
               </span>
               <button

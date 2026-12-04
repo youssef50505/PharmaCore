@@ -46,7 +46,8 @@ describe('ReportsPage Arabic localization', () => {
 
   it('writes the quick-range pills in Arabic-Indic digits', async () => {
     const { findByRole } = render(<AppProvider><ReportsPage /></AppProvider>);
-    expect(await findByRole('button', { name: 'آخر ٧ يوم' }, { timeout: 8000 })).toBeInTheDocument();
+    expect(await findByRole('button', { name: 'آخر ٧ أيام' }, { timeout: 8000 })).toBeInTheDocument();
     expect(await findByRole('button', { name: 'آخر ٩٠ يوم' })).toBeInTheDocument();
+    expect(await findByRole('button', { name: 'آخر ٣٠ يوم' })).toBeInTheDocument();
   });
 });
