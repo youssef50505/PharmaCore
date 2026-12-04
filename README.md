@@ -150,7 +150,16 @@ The Windows installer is built from this repository by the public GitHub Actions
 - **Committers and reviewers:** [Youssef Hassan (@youssef50505)](https://github.com/youssef50505) and [Kerolos (@kerolosmichelle)](https://github.com/kerolosmichelle), plus other [contributors](https://github.com/youssef50505/PharmaCore/graphs/contributors) whose pull requests are reviewed and merged by the owner. Every change goes through a pull request and must pass all required checks.
 - **Approvers:** [Youssef Hassan (@youssef50505)](https://github.com/youssef50505), the repository owner, approves every signing request.
 
-**Privacy policy:** PharmaCore runs on the pharmacy's own computer. Pharmacy data (sales, stock, customers, staff) stays in the local database on that computer and is not sent to the developers or to SignPath. The only network request the installed app makes by itself is the update check, which reads the public release file (`latest.yml`) from this repository's GitHub Releases page. The app collects no usage data and has no telemetry.
+**Privacy policy:** PharmaCore runs on the pharmacy's own computer. Pharmacy data (sales, stock, customers, staff) stays in the local database on that computer and is not sent to the developers or to SignPath.
+
+The installed app makes two kinds of outbound request:
+
+- **Update check:** reads the public release file (`latest.yml`) from this repository's GitHub Releases page, so the app knows a new version exists.
+- **Crash reporting, off by default:** with no `PHARMACORE_SENTRY_DSN` set, nothing is sent and the crash-reporting library is not even loaded. If the owner explicitly enables it, the app sends crash reports only (exception type, the file and line of each frame inside the app, severity, app version, environment label, runtime and OS name and version, and the request route with every id replaced by `N`) to the owner's own Sentry project. Exception messages, log text, local variables, request bodies, headers, cookies, user names, IP addresses, PC names and database rows are not sent, and the page inside the window reports to the local engine rather than to Sentry. The exact allow-list is in [docs/monitoring-sentry.md](docs/monitoring-sentry.md).
+
+The app collects no usage data, no analytics and no session recordings.
+
+**الخصوصية:** بيانات الصيدلية تفضل على جهازها ومش بتتبعت للمطورين ولا لـ SignPath. البرنامج بيسأل عن التحديث من صفحة الإصدارات بس. تقارير الأعطال **مقفولة افتراضيًا**، ولو المالك فعّلها بنفسه (`PHARMACORE_SENTRY_DSN`) بتبعت بيانات تشخيص محدودة (نوع الخطأ ومكانه في الكود وإصدار البرنامج) لمشروع Sentry بتاعه، من غير أسماء مرضى ولا رسائل ولا بيانات فواتير. التفاصيل: [docs/monitoring-sentry.md](docs/monitoring-sentry.md).
 
 
 <p align="center"><img src="docs/readme-assets/divider.svg" width="720" alt=""></p>
