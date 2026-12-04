@@ -45,6 +45,25 @@ class SessionEdgeCaseTests(unittest.TestCase):
     def open_sessions(self, user):
         return self.db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open").all()
 
+    def test_a_missed_checkout_does_not_pay_for_the_whole_gap(self):
+        """Closing the browser without logging out must not count the hours until the next sign-in.
+
+        Outside shared-device mode nothing sweeps stale sessions, so the next login is what closes the old one.
+        It used to close it at "now", which turned a forgotten logout at 22:30 into a shift ending at 09:00 the
+        next morning: eleven hours on the attendance sheet and in payroll.
+        """
+        self._mode(shared_device_mode="false")
+        s = S.open_session(self.db, self.cashier, "default", "login", now=self.t0)
+        s.last_activity_at = self.t0 + timedelta(minutes=30)
+        self.db.commit()
+        S.open_session(self.db, self.cashier, "default", "login", now=self.t0 + timedelta(hours=11))
+        self.db.commit()
+        closed = self.db.query(WorkSession).filter(WorkSession.user_id == self.cashier.id, WorkSession.status == "closed").all()
+        self.assertEqual(len(closed), 1, "the earlier session should have been closed by the next sign-in")
+        counted = (closed[0].counted_end - closed[0].started_at).total_seconds() / 60
+        self.assertLess(counted, 60, f"a missed check-out counted {counted:.0f} minutes of work")
+        self.assertTrue(closed[0].needs_review, "a session closed hours after its last activity should be flagged for review")
+
     # --- overnight shifts -------------------------------------------------
 
     def test_overnight_closed_session_splits_minutes_per_day(self):

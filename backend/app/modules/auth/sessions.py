@@ -62,12 +62,31 @@ def get_active_session(db: Session, user_id: int, device_id: Optional[str] = Non
     return q.order_by(WorkSession.id.desc()).first()
 
 
+def close_leftover(db: Session, s: WorkSession, now: datetime, actor: Optional[User] = None, request=None,
+                   reason: str = "logout") -> WorkSession:
+    """Close a session somebody left open (browser closed, power cut, a second device).
+
+    It counts up to the last thing the person did plus the grace the sweeper allows, never up to "now": the next
+    sign-in can be hours later, and paying for that gap would put hours on the attendance sheet that nobody worked.
+    A gap longer than the idle limit is flagged for the owner, the same way the sweeper flags a forgotten logout.
+    """
+    cfg = session_settings(db)
+    grace = timedelta(minutes=cfg["idle_grace_minutes"])
+    idle = timedelta(minutes=cfg["idle_lock_minutes"]) if cfg["idle_lock_minutes"] else None
+    stale = idle is not None and (now - s.last_activity_at) > idle
+    # A fresh hand-over (someone walks from one register to the other) still counts up to the sign-in;
+    # only a gap longer than the idle limit is cut back to the last activity plus the grace.
+    counted_end = min(now, s.last_activity_at + grace) if stale else now
+    return close_session(db, s, "forgotten" if stale else reason, at=now,
+                         counted_end=counted_end, actor=actor, request=request, needs_review=stale)
+
+
 def open_session(db: Session, user: User, device_id: str = "default", reason: str = "login", request=None, now: Optional[datetime] = None) -> WorkSession:
     """Open a session for the user. Closes the same user's earlier open sessions first — on every device,
     so one person never counts twice at the same time (double check-in on two registers, unlock elsewhere)."""
     now = now or clock.now()
     for prev in db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open").all():
-        close_session(db, prev, "logout", at=now, actor=user, request=request)
+        close_leftover(db, prev, now, actor=user, request=request)
     branch_id = user.branch_id
     if not branch_id:
         from app.models import Branch
@@ -118,7 +137,7 @@ def login_session(db: Session, user: User, device_id: str = "default", request=N
     now = now or clock.now()
     sweep(db, now)
     for other in db.query(WorkSession).filter(WorkSession.user_id == user.id, WorkSession.status == "open", WorkSession.device_id != device_id).all():
-        close_session(db, other, "logout", at=now, actor=user, request=request)
+        close_leftover(db, other, now, actor=user, request=request)
     cur = get_active_session(db, user.id, device_id)
     if cur:
         cur.last_activity_at = now
