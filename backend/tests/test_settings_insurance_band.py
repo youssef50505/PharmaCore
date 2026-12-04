@@ -35,6 +35,10 @@ class InsuranceBandTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def tearDown(self):
+        # the suite shares one database: leave the band as the seed has it (no floor, no ceiling)
+        self.put({"payroll_insurance_floor": "0", "payroll_insurance_ceiling": "0"})
+
     def put(self, s):
         return self.c.put("/api/settings", json={"settings": s}, headers=self.h["admin"])
 
