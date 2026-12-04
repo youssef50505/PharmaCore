@@ -81,6 +81,12 @@ class BatchRace(unittest.TestCase):
         self.assertEqual(again.status_code, 400, again.text)
         self.assertEqual(again.json()["code"], "batch_duplicate")
 
+    def test_api_refuses_the_same_lot_typed_in_another_case(self):
+        """'zz-case' and 'ZZ-CASE' are one lot on the box: the second entry must not split its stock into two rows."""
+        self.assertEqual(self.c.post("/api/medicines/batches", headers=self.h, json=self.batch("ZZ-CASE")).status_code, 200)
+        again = self.c.post("/api/medicines/batches", headers=self.h, json=self.batch("zz-case"))
+        self.assertEqual((again.status_code, again.json().get("code")), (400, "batch_duplicate"), again.text)
+
     def test_a_disposed_batch_frees_the_number(self):
         self.assertEqual(self.c.post("/api/medicines/batches", headers=self.h, json=self.batch("REUSE-1")).status_code, 200)
         db = SessionLocal()
