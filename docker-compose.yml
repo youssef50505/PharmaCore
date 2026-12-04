@@ -8,7 +8,7 @@
 # See docs/deployment-docker.md.
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: pharmacore
