@@ -1,5 +1,7 @@
 """System settings and the role matrix."""
 
+from decimal import Decimal
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -34,6 +36,15 @@ def update_settings(
     if errors:
         detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
         raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")
+    if "payroll_insurance_floor" in clean or "payroll_insurance_ceiling" in clean:
+        # a floor above a non-zero ceiling is a typo: the ceiling would silently win and under-deduct
+        saved = {r.key: r.value for r in db.query(SystemSetting).filter(
+            SystemSetting.key.in_(["payroll_insurance_floor", "payroll_insurance_ceiling"])).all()}
+        floor = Decimal(clean.get("payroll_insurance_floor", saved.get("payroll_insurance_floor") or "0") or "0")
+        ceiling = Decimal(clean.get("payroll_insurance_ceiling", saved.get("payroll_insurance_ceiling") or "0") or "0")
+        if ceiling > 0 and floor > ceiling:
+            detail = "payroll_insurance_floor: cannot be above the ceiling"
+            raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")  # same shape as above: the generic Arabic prefix applies
     old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
     for k, v in clean.items():
         row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
