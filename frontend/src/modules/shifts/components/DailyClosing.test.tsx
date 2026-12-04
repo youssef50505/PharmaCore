@@ -49,6 +49,14 @@ describe('DailyClosing', () => {
     expect(await screen.findByText(/كاش شركات دخل الدرج/)).toBeInTheDocument();
   });
 
+  it('shows the corrections that explain the drawer and what is still unexplained', async () => {
+    setup('admin', { ...CLOSING, reconciliation: { ...CLOSING.reconciliation, balanced: true,
+      corrections: { count: 1, net_adjustment: -5, shifts: [{ shift_id: 7, count: 1, net_adjustment: -5 }] }, unexplained_variance: 0 } });
+    expect(await screen.findByText('الدرج مطابق للمسجّل')).toBeInTheDocument();
+    const line = screen.getByText(/تصحيحات مسجلة على الشيفتات/);
+    expect(line).toHaveTextContent('لسه مش مفسر');
+  });
+
   it('renders nothing and never calls the endpoint for a non-owner', async () => {
     const urls = setup('pharmacist');
     await new Promise((r) => setTimeout(r, 50));
