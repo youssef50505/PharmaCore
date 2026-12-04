@@ -16,7 +16,7 @@ from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok
 from app.core.concurrency import advisory_write_lock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.models import Branch, Medicine, MedicineBatch, MedicineImage, StockMovement, Supplier, User
+from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicinePriceHistory, StockMovement, Supplier, User
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
@@ -573,8 +573,14 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         class_change = None
         if "controlled_class" in update_data and (med.controlled_class or "") != (update_data["controlled_class"] or ""):
             class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
+        old_selling = D(med.selling_price)
         for key, value in update_data.items():
             setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
+        if "selling_price" in update_data and old_selling != money_round(D(update_data["selling_price"])):
+            # the price history on the medicine form lists every selling-price change, not only the ones an import made
+            db.add(MedicinePriceHistory(
+                medicine_id=med.id, field="selling_price", old_value=money_float(old_selling), new_value=med.selling_price,
+                rule="manual", run_id=None, effective_date=clock.today(), user_id=current_user.id))
         if price_changes:
             log_audit(
                 db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),

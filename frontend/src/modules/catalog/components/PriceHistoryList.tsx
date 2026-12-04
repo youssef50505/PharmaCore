@@ -8,10 +8,11 @@ const RULE_LABEL: Record<string, { en: string; ar: string }> = {
   set: { en: 'First price, set from the file', ar: 'أول سعر، اتحدد من الملف' },
   follows: { en: 'Selling price followed the official price', ar: 'سعر البيع تبع سعر الجمهور' },
   capped: { en: 'Capped to the official price', ar: 'اتقلّل لسعر الجمهور' },
+  manual: { en: 'Edited on the medicine form', ar: 'اتعدّل من شاشة الدواء' },
   kept: { en: 'Kept', ar: 'فضل زي ما هو' },
 };
 
-/** Price changes made by catalog imports for one medicine, newest first. */
+/** Price changes made by catalog imports and manual edits for one medicine, newest first. */
 export const PriceHistoryList: React.FC<{ medicineId: number }> = ({ medicineId }) => {
   const { lang, pick, money } = useApp();
   const [rows, setRows] = useState<PriceHistoryRow[] | null>(null);
