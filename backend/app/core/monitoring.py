@@ -20,6 +20,10 @@ REDACTED = "[redacted]"
 FIXED_SERVER_NAME = "pharmacore"
 _DIGITS = re.compile(r"\d+")
 _APP_PATH = re.compile(r"(?:^|[\\/])(app[\\/].*)$")
+_URL_ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/]+/(.*)$", re.I)
+
+# A crash reported by the page itself. Bounds are here, not in the route, so every caller gets them.
+MAX_CLIENT_FRAMES = 20
 
 _enabled = False
 
@@ -34,11 +38,15 @@ def is_enabled() -> bool:
 
 def _safe_filename(name: Any) -> str:
     """Keep only the path inside the app package, never the folder of the install or a user name in a path."""
-    text = str(name or "")
-    m = _APP_PATH.search(text.replace("\\", "/"))
+    text = str(name or "").replace("\\", "/")
+    m = _APP_PATH.search(text)
     if m:
         return m.group(1)
-    return text.replace("\\", "/").rsplit("/", 1)[-1]
+    # A frame from the page is a URL: drop the origin (host, port, any embedded credentials), keep the file path.
+    url = _URL_ORIGIN.match(text)
+    if url:
+        return url.group(1)[:200]
+    return text.rsplit("/", 1)[-1]
 
 
 def _scrub_frame(frame: dict[str, Any]) -> dict[str, Any]:
@@ -85,6 +93,10 @@ def scrub_event(event: dict[str, Any], hint: Any = None) -> dict[str, Any] | Non
         c = contexts.get(name)
         if isinstance(c, dict):
             safe_ctx[name] = {k: c[k] for k in ("name", "version") if k in c}
+    # Which screen the page was on when it broke. A route name, never a record number or a query string.
+    page = contexts.get("page")
+    if isinstance(page, dict) and page.get("route"):
+        safe_ctx["page"] = {"route": _DIGITS.sub("N", str(page["route"]))[:200]}
     if safe_ctx:
         out["contexts"] = safe_ctx
     return out
@@ -147,3 +159,37 @@ def capture_exception(exc: BaseException) -> None:
         sentry_sdk.capture_exception(exc)
     except Exception:
         logger.debug("could not report the error", exc_info=True)
+
+
+def capture_client_error(exc_type: Any, frames: Any, route: Any = "", level: Any = "error") -> None:
+    """Report a crash the page reported about itself (a blank screen, a failed render).
+
+    The page sends only the exception type, the code location of each frame and the route it was on. The event is built
+    here and then rebuilt again by `scrub_event` before it leaves, so a message, a name or a record id in the route
+    cannot reach the report.
+    """
+    if not _enabled:
+        return
+    clean_frames = [f for f in (frames or []) if isinstance(f, dict)][:MAX_CLIENT_FRAMES]
+    event: dict[str, Any] = {
+        "platform": "javascript",
+        "level": level if level in ("error", "warning", "info") else "error",
+        # The request route is what Sentry sets as the transaction; the page route goes in a context the scrubber keeps.
+        "contexts": {"page": {"route": str(route or "").split("?")[0][:200]}},
+        "exception": {
+            "values": [
+                {
+                    "type": str(exc_type or "Error")[:120],
+                    "value": REDACTED,
+                    "stacktrace": {"frames": clean_frames},
+                    "mechanism": {"type": "generic", "handled": True},
+                }
+            ]
+        },
+    }
+    try:
+        import sentry_sdk
+
+        sentry_sdk.capture_event(event)
+    except Exception:
+        logger.debug("could not report the page error", exc_info=True)

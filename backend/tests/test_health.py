@@ -3,6 +3,7 @@
 Isolated temporary SQLite database, same pattern as the other backend tests.
 """
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -52,6 +53,38 @@ class HealthTests(unittest.TestCase):
             main_mod.SessionLocal = original
         self.assertEqual(r.status_code, 503)
         self.assertEqual(r.json()["status"], "degraded")
+
+
+class JsonLoggingHealthTest(unittest.TestCase):
+    """JSON logs are documented for Loki/Datadog; the request path must still answer.
+
+    This is the regression that shipped once: FastAPI 0.165's telemetry middleware calls
+    opentelemetry._logs.get_logger(name, version, provider) positionally, and opentelemetry-api 1.46 made those
+    keyword-only, so with that version installed every request answered 500. The pin in requirements.txt is what
+    keeps it working, and this test fails if the pin is raised without checking.
+    """
+
+    def test_health_answers_200_with_json_logs(self):
+        code = (
+            "import os, tempfile\n"
+            "d = tempfile.mkdtemp()\n"
+            "os.environ['DATABASE_URL'] = 'sqlite:///' + d + '/t.db'\n"
+            "from fastapi.testclient import TestClient\n"
+            "import app.main as m\n"
+            "c = TestClient(m.app, raise_server_exceptions=False)\n"
+            "r = c.get('/api/health')\n"
+            "print('HEALTH', r.status_code)\n"
+        )
+        env = dict(os.environ, PHARMACORE_LOG_FORMAT="json", PHARMACORE_DEMO_DATA="0")
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(Path(__file__).resolve().parent.parent),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        self.assertIn("HEALTH 200", proc.stdout, proc.stdout[-1500:] + proc.stderr[-1500:])
 
 
 if __name__ == "__main__":

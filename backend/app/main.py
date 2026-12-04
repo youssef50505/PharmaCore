@@ -1,10 +1,13 @@
 import asyncio
+import json
 import logging
 import os
+import time
+from collections import deque
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.modules.platform.backups import run_scheduled_backup_if_due
@@ -19,7 +22,7 @@ from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
-from app.core.monitoring import capture_exception, init_monitoring
+from app.core.monitoring import capture_client_error, capture_exception, init_monitoring, is_enabled as error_reporting_on
 from app.core.config_checks import admin_password_problem, api_docs_enabled, blocking_config_errors, deployment_warnings, secret_key_problem, strict_enabled
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
@@ -273,5 +276,44 @@ def health():
             content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}"},
         )
     return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "mode": "pharmacy-management-v1"}
+
+
+# A crash in the page itself. Small, bounded, and only useful while error reporting is on.
+CLIENT_REPORT_WINDOW_SECONDS = 60.0
+CLIENT_REPORT_LIMIT = 30
+CLIENT_REPORT_MAX_BYTES = 16 * 1024
+_client_reports: deque[float] = deque()
+
+
+@app.post("/api/monitoring/client-event", status_code=204)
+async def monitoring_client_event(request: Request):
+    """Takes a crash report from the page (a blank screen, a failed render) and forwards it scrubbed.
+
+    Open on purpose: the page can crash on the login screen, before anyone has a token. Nothing is stored, the
+    payload is size-capped and rate-limited, and with error reporting off this answers 204 without looking at it.
+    """
+    if not error_reporting_on():
+        return Response(status_code=204)
+    now = time.monotonic()
+    while _client_reports and now - _client_reports[0] > CLIENT_REPORT_WINDOW_SECONDS:
+        _client_reports.popleft()
+    if len(_client_reports) >= CLIENT_REPORT_LIMIT:
+        return Response(status_code=429, headers={"Retry-After": str(int(CLIENT_REPORT_WINDOW_SECONDS))})
+    _client_reports.append(now)
+    body = await request.body()
+    if len(body) > CLIENT_REPORT_MAX_BYTES:
+        return Response(status_code=413)
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        return Response(status_code=204)
+    if isinstance(payload, dict):
+        capture_client_error(
+            exc_type=payload.get("type"),
+            frames=payload.get("frames"),
+            route=payload.get("route"),
+            level=payload.get("level"),
+        )
+    return Response(status_code=204)
 
 
