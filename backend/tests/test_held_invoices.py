@@ -87,6 +87,38 @@ class HeldInvoiceTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_a_second_decision_on_a_stale_read_is_refused(self):
+        """Two tills list the same waiting cart, so each holds a session whose read of the row says 'held'.
+        The first resume or discard must win; the second till's decision on its earlier read must be refused,
+        not hand the same cart to two tills to sell twice."""
+        from app.core.errors import ApiError
+        from app.models import User
+        from app.modules.pos import held_service
+
+        def pharmacist(db):
+            return db.query(User).filter(User.username == "pharmacist").first()
+
+        hid = self.hold().json()["id"]
+        db1, db2 = SessionLocal(), SessionLocal()
+        try:
+            stale = db2.get(HeldInvoice, hid)  # the second till's read, taken while the cart still waits
+            assert stale is not None and stale.status == "held"
+            first = held_service.resume(db=db1, held_id=hid, user=pharmacist(db1))
+            self.assertEqual(first["held_invoice"]["status"], "resumed")
+            self.assertEqual(stale.status, "held")  # the second till's snapshot still shows the cart waiting
+            with self.assertRaises(ApiError) as cm:
+                held_service.resume(db=db2, held_id=hid, user=pharmacist(db2))
+            self.assertEqual(cm.exception.status_code, 409)
+            self.assertEqual(cm.exception.code, "held_invoice_decided")
+            with self.assertRaises(ApiError) as cm2:
+                held_service.discard(db=db2, held_id=hid, reason="gone", user=pharmacist(db2))
+            self.assertEqual(cm2.exception.status_code, 409)
+            db1.expire_all()
+            self.assertEqual(db1.get(HeldInvoice, hid).status, "resumed")
+        finally:
+            db1.close()
+            db2.close()
+
     def test_a_holding_a_cart_moves_no_stock_and_no_money(self):
         stock, cash = self.stock(), self.drawer_cash()
         db = SessionLocal()
