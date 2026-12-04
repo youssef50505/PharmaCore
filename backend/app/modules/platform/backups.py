@@ -432,14 +432,19 @@ def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
         if not enabled:
             return None
         existing = [p for p in list_backup_files() if p.name.startswith(BACKUP_PREFIX)]
-        newest_mtime = existing[0].stat().st_mtime if existing else 0.0
+        # A snapshot whose mtime is in the future was written while the server clock was ahead (a wrong date
+        # during setup, later corrected). Counting it as "newest" made the age negative, so the schedule
+        # skipped every run until the clock caught up - weeks without a backup. Such a file is ignored here.
+        usable = [p for p in existing if p.stat().st_mtime <= now]
+        newest = usable[0] if usable else None
+        newest_mtime = newest.stat().st_mtime if newest else 0.0
         if now - newest_mtime < interval_hours * 3600:
             age_hours = (now - newest_mtime) / 3600 if newest_mtime else 0.0
             logger.debug(
                 "Scheduled backup skipped: newest snapshot is fresh (%.2fh < %.2fh since %s)",
                 age_hours,
                 interval_hours,
-                existing[0].name if existing else "none",
+                newest.name if newest else "none",
             )
             return None
         dest = create_backup_file()
