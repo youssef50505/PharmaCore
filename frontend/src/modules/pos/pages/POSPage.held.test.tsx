@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
@@ -16,25 +16,62 @@ const med = (available_tablets: number) => ({
   nearest_batch_number: 'B1', days_to_expiry: 400, is_near_expiry: false, batches: [],
 });
 
-const heldCart = (boxes: number) => [{ id: 'h-1', at: '2026-11-30T10:00:00.000Z', customerId: '', invoiceDiscount: 0, notes: '',
-  cart: [{ lid: 'l-1', medicine: med(200), boxes, strips: 0, tabs: 0, discount: 0 }] }];
+/** One cart parked on the server, as `GET /api/held-invoices` returns it. */
+const heldRow = (boxes: number) => ({
+  id: 1, item_count: boxes, estimated_total: boxes * 30, created_at: '2026-11-30T10:00:00.000Z',
+  created_by: { id: 1, en: 'Owner', ar: 'المدير' },
+  items: [{ medicine_id: 10, quantity: boxes, unit: 'box' }],
+});
 
-async function openHeldAndResume(available: number, boxes: number) {
-  localStorage.setItem('pharmacore_held_carts', JSON.stringify(heldCart(boxes)));
-  vi.stubGlobal('fetch', vi.fn((url: string) => {
+/** The server the till talks to: one held cart, resumable once, optionally failing to list. */
+function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any }) {
+  const server: { rows: any[]; held: any[] } = { rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [] };
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+    const method = (init?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-    if (url.includes('/api/medicines')) return Promise.resolve(json(200, [med(available)]));
+    if (url.includes('/api/medicines')) return Promise.resolve(json(200, [med(opts.available)]));
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+    if (url.includes('/api/held-invoices')) {
+      if (url.includes('/resume') && method === 'POST') {
+        const row = server.rows[0];
+        server.rows = server.rows.filter((r) => r.id !== row.id);
+        return Promise.resolve(json(200, {
+          held_invoice: row,
+          sale_payload: {
+            customer_id: null, discount_amount: 0, notes: '',
+            ...(opts.payload || {}),
+            items: row.items.map((i: any) => ({ medicine_id: i.medicine_id, quantity: i.quantity, unit: i.unit, unit_price: 30, discount_amount: 0 })),
+          },
+          estimate: { total: row.estimated_total },
+          price_changes: [],
+          stock: {},
+        }));
+      }
+      if (method === 'POST') {
+        server.held.push(JSON.parse(String(init.body)));
+        return Promise.resolve(json(200, { ...heldRow(opts.boxes), id: 9 }));
+      }
+      if (opts.listStatus) return Promise.resolve(json(opts.listStatus, { detail: 'held list unavailable' }));
+      return Promise.resolve(json(200, { count: server.rows.length, held_invoices: server.rows }));
+    }
     return Promise.resolve(json(200, []));
   }));
-  const user = userEvent.setup();
-  render(<AppProvider><POSPage /></AppProvider>);
-  await user.click(await screen.findByRole('button', { name: /Held \(1\)/ }));
-  await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  return server;
 }
 
-// TC-POS-HELD-01/02: a held invoice comes back whole; a line whose stock fell is never dropped silently
+async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any }) {
+  const server = stubServer(opts);
+  const user = userEvent.setup();
+  render(<AppProvider><POSPage /></AppProvider>);
+  // a failed list read leaves the toggle at zero: the panel still has to say why it is empty
+  await user.click(await screen.findByRole('button', { name: opts.listStatus ? /Held \(0\)/ : /Held \(1\)/ }));
+  if (!opts.listStatus) await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  return server;
+}
+
+// TC-POS-HELD-01/02/03: a held invoice comes back whole; a line whose stock fell is never dropped
+// silently; and a list that could not be read says so instead of looking empty.
 describe('POS held invoices', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -43,13 +80,40 @@ describe('POS held invoices', () => {
   });
 
   it('TC-POS-HELD-01 resumes the held line and empties the held list', async () => {
-    await openHeldAndResume(200, 1);
+    const server = await openHeldAndResume({ available: 200, boxes: 1 });
     expect(await screen.findByText(/Heldol 400/)).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem('pharmacore_held_carts') || '[]')).toHaveLength(0);
+    // the cart left the server list, so the till no longer offers it
+    expect(server.rows).toHaveLength(0);
+    expect(await screen.findByRole('button', { name: /Held \(0\)/ })).toBeInTheDocument();
   });
 
   it('TC-POS-HELD-02 keeps a line whose stock dropped below the held quantity so the cashier sees it', async () => {
-    await openHeldAndResume(5, 3);
+    await openHeldAndResume({ available: 5, boxes: 3 });
     expect(await screen.findByText(/Heldol 400/)).toBeInTheDocument();
+  });
+
+  it('TC-POS-HELD-04 a resumed cart keeps the delivery details, the points and the walk-in name it was parked with', async () => {
+    const server = await openHeldAndResume({
+      available: 200, boxes: 1,
+      payload: { order_type: 'delivery', driver_id: 7, customer_name: 'Mona', customer_phone: '0100 000 0000', customer_address: 'Ismailia, Sheik Zayed', redeem_loyalty_points: 50 },
+    });
+    await screen.findByText(/Heldol 400/);
+    // park it again: the draft that goes back to the server is the one that came off it
+    fireEvent.keyDown(window, { key: 'F6' });
+    await waitFor(() => expect(server.held).toHaveLength(1));
+    const body = server.held[0];
+    expect(body.order_type).toBe('delivery');
+    expect(body.driver_id).toBe(7);
+    expect(body.customer_name).toBe('Mona');
+    expect(body.customer_phone).toBe('0100 000 0000');
+    expect(body.customer_address).toBe('Ismailia, Sheik Zayed');
+    expect(body.redeem_loyalty_points).toBe(50);
+    expect(body.amount_paid).toBe(0); // a hold settles nothing
+  });
+
+  it('TC-POS-HELD-03 a failed held-list read says so instead of showing an empty list', async () => {
+    await openHeldAndResume({ available: 200, boxes: 1, listStatus: 500 });
+    expect(await screen.findByTestId('held-error')).toBeInTheDocument();
+    expect(screen.queryByText(/No held invoices/)).toBeNull();
   });
 });
