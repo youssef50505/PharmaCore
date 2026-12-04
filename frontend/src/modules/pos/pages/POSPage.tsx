@@ -41,6 +41,7 @@ import {
   lineGross,
   lineTabs,
   poolTablets,
+  saleBlocked,
   splitLineDiscount,
   stripsOk,
   unitSize,
@@ -651,6 +652,9 @@ export const POSPage: React.FC = () => {
 
   // ---- Totals ----
   const splitOn = legs.length >= 2;
+  const creditOn = paymentMethod === 'credit' && !splitOn; // credit is a whole-sale method; the server refuses a credit leg
+  // '' means "paid exactly what is due" for every other method; on a credit sale it means nothing paid yet
+  const paidInput = splitOn ? String(legsTotal(legs)) : creditOn && amountPaid.trim() === '' ? '0' : amountPaid;
   const cap = isOwnerRole(user?.role) ? 100 : (DISCOUNT_CAP[user?.role || 'assistant'] ?? 10);  // the server puts no cap on an owner-role account
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
   const taxRatePct = Number(shop.tax_rate) || 0;
@@ -660,7 +664,7 @@ export const POSPage: React.FC = () => {
   const splitOther = splitOn ? legsTotal(legs.filter((l) => l.method !== 'wallet')) : undefined;
   const totalsInput = {
     invoiceDiscount, redeemPoints, cap, taxRatePct, walletFeePct,
-    paymentMethod, amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+    paymentMethod, amountPaid: paidInput,
     splitWallet, splitOther,
   };
   const policyTotal = computeTotals(cart, totalsInput).totalDue;
@@ -670,12 +674,18 @@ export const POSPage: React.FC = () => {
     hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cart, {
     invoiceDiscount, redeemPoints, cap, insuranceShare, taxRatePct, walletFeePct,
-    paymentMethod, amountPaid: splitOn ? String(legsTotal(legs)) : amountPaid,
+    paymentMethod, amountPaid: paidInput,
     splitWallet, splitOther,
   });
   const atDoor = orderType === 'delivery' && collectAtDoor; // the driver takes the cash at the door, so nothing is paid at the till
   const rxMissing = controlledMeds(cart).some((m) => !rxComplete(rx[m.id]));
-  const blocked = !hasCart || rxMissing || submitting || overCap || overSubtotal || (underpaid && !atDoor) || (currentShift !== undefined && !currentShift?.shift) || (!!customerId && !addr.trim()) || (orderType === 'delivery' && (!driverId || !addr.trim()));
+  const blocked = saleBlocked({
+    hasCart, rxMissing, submitting, overCap, overSubtotal, underpaid, atDoor, creditOn,
+    hasCustomer: !!customerId,
+    shiftMissing: currentShift !== undefined && !currentShift?.shift,
+    customerAddressMissing: !!customerId && !addr.trim(),
+    deliveryIncomplete: orderType === 'delivery' && (!driverId || !addr.trim()),
+  });
 
   // F9 while the sale is blocked used to die silently. Say why and put focus where the
   // fix goes, so a keyboard-only cashier is never stuck (scanner-first flow).
@@ -688,7 +698,11 @@ export const POSPage: React.FC = () => {
       return;
     }
     if (overCap || overSubtotal) { notify(L('الخصم عدّى الحد المسموح', 'The discount is over the allowed limit'), 'error'); return; }
-    if (underpaid && !atDoor) {
+    if (creditOn && !customerId) {
+      notify(L('البيع الآجل محتاج عميل مسجل', 'A credit sale needs a registered customer'), 'error');
+      return;
+    }
+    if (underpaid && !atDoor && !creditOn) {
       notify(L('المدفوع أقل من المطلوب', 'The paid amount is less than the total'), 'error');
       paidRef.current?.focus(); paidRef.current?.select();
       return;

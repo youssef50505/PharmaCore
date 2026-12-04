@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MedicineItem } from '@/shared/types';
-import { computeTotals, lineGross, lineTabs, lineCount, splitLineDiscount, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
+import { computeTotals, lineGross, lineTabs, lineCount, saleBlocked, splitLineDiscount, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
 
 // 10 strips x 10 tablets, 100 EGP a box
 const med = { id: 5, selling_price: 100, strips_per_box: 10, tablets_per_strip: 10, available_quantity: 4, available_tablets: 405 } as unknown as MedicineItem;
@@ -181,5 +181,22 @@ describe('tax and wallet fee settings', () => {
     const t = computeTotals([line()], base);
     expect(t.taxAmount).toBe(0);
     expect(t.totalDue).toBe(100);
+  });
+});
+
+describe('complete-sale block rule', () => {
+  const ok = { hasCart: true, rxMissing: false, submitting: false, overCap: false, overSubtotal: false, underpaid: false, atDoor: false, creditOn: false, hasCustomer: true, shiftMissing: false, customerAddressMissing: false, deliveryIncomplete: false };
+
+  it('lets a credit sale go through unpaid, because the rest becomes the customer debt', () => {
+    expect(saleBlocked({ ...ok, creditOn: true, underpaid: true })).toBe(false);
+  });
+
+  it('stops a credit sale with no registered customer', () => {
+    expect(saleBlocked({ ...ok, creditOn: true, underpaid: true, hasCustomer: false })).toBe(true);
+  });
+
+  it('still stops an underpaid cash sale', () => {
+    expect(saleBlocked({ ...ok, underpaid: true })).toBe(true);
+    expect(saleBlocked({ ...ok, underpaid: true, atDoor: true })).toBe(false);
   });
 });
