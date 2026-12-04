@@ -973,6 +973,25 @@ export const SuppliersPage: React.FC = () => {
                 <div className={`font-extrabold text-sm mt-1 ${statement.balance_due > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>{money(statement.balance_due)}</div>
               </div>
             </div>
+            {(Number(statement.opening_balance) > 0 || Math.abs(Number(statement.other_adjustments) || 0) > 0.004) && (
+              <div role="note" aria-label={lang === 'ar' ? 'تفصيل الرصيد' : 'Balance breakdown'} className="mt-2 p-3 rounded-xl bg-slate-50 text-[11px] text-slate-600 space-y-1">
+                {Number(statement.opening_balance) > 0 && (
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span>{lang === 'ar' ? 'رصيد افتتاحي (قبل بداية الدفاتر)' : 'Opening balance (before the books start)'}</span>
+                    <span className="font-bold">{money(statement.opening_balance)}</span>
+                  </div>
+                )}
+                {Math.abs(Number(statement.other_adjustments) || 0) > 0.004 && (
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span>{lang === 'ar' ? 'تسويات أخرى (مرتجعات أو رصيد مسجل يدويًا)' : 'Other adjustments (returns or a balance entered by hand)'}</span>
+                    <span className="font-bold">{money(statement.other_adjustments)}</span>
+                  </div>
+                )}
+                <div className="text-slate-400">
+                  {lang === 'ar' ? 'المستحق = افتتاحي + مشتريات مستلمة − مدفوعات + تسويات' : 'Due = opening + received purchases - payments + adjustments'}
+                </div>
+              </div>
+            )}
             {statement.credit_available > 0 && (
               <div className="mt-2 p-3 rounded-xl bg-emerald-50 text-emerald-800 text-xs font-bold">
                 {lang === 'ar' ? 'رصيد دائن لدى المورد (يُخصم من الفاتورة القادمة)' : 'Credit with this supplier (used on the next receipt)'}: {money(statement.credit_available)}

@@ -11,6 +11,7 @@ from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
     Medicine,
+    PartyOpeningBalance,
     MedicineBatch,
     PurchaseOrder,
     PurchaseOrderItem,
@@ -352,13 +353,23 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
     # purchased - paid explains the balance. An order that is still pending or was cancelled bought nothing yet.
     total_purchased = sum((_po_owed_value(p) for p in pos if p.status in ("received", "partial")), Decimal("0"))
     total_paid = sum((D(p.amount) for p in pays), Decimal("0"))
+    # The first-day opening balance is part of the supplier's balance but is not a purchase, so without it the statement
+    # read "purchased 0.00, paid 0.00, balance due 4,300.00" with nothing explaining the difference. `other_adjustments`
+    # carries whatever else moved the balance (a balance typed on the card, a return credited back), so the figures always
+    # add up to the balance due and nothing is silently hidden.
+    opening = db.query(PartyOpeningBalance).filter_by(kind="supplier", party_id=supplier_id).first()
+    opening_balance = D(opening.amount) if opening else Decimal("0")
+    balance_due = D(sup.balance_due)
+    other_adjustments = balance_due - (opening_balance + total_purchased - total_paid)
     return {
         "supplier_id": sup.id,
         "name_en": sup.name_en,
         "name_ar": sup.name_ar,
         "payment_terms": sup.payment_terms,
         "is_active": sup.is_active,
-        "balance_due": money_float(D(sup.balance_due)),
+        "balance_due": money_float(balance_due),
+        "opening_balance": money_float(opening_balance),
+        "other_adjustments": money_float(other_adjustments),
         "credit_available": money_float(unapplied_credit(db, sup.id)),
         "total_purchased": money_float(total_purchased),
         "total_paid": money_float(total_paid),
