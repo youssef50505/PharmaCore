@@ -633,7 +633,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
     if db.query(MedicineBatch.id).filter(
         MedicineBatch.medicine_id == payload.medicine_id,
         MedicineBatch.branch_id == payload.branch_id,
-        MedicineBatch.batch_number == payload.batch_number,
+        func.lower(MedicineBatch.batch_number) == payload.batch_number.lower(),  # 'zz1' is the lot 'ZZ1' (recalls match the same way)
         MedicineBatch.status == "active",
     ).first():
         raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.")

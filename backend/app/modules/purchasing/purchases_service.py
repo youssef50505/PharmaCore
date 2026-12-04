@@ -387,7 +387,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 .filter(
                     MedicineBatch.medicine_id == it.medicine_id,
                     MedicineBatch.branch_id == po.branch_id,
-                    MedicineBatch.batch_number == bn,
+                    func.lower(MedicineBatch.batch_number) == bn.lower(),  # 'zz1' is the lot 'ZZ1'
                     MedicineBatch.status == "active",
                 )
                 .first()

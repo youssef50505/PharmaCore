@@ -219,6 +219,13 @@ class SuppliersPoCases(unittest.TestCase):
         r = self.receive(po_a, 1, "CASE-X1", item_id=self.item_id(po_b))
         self.assertEqual((r.status_code, r.json()["code"]), (404, "po_item_not_found"))
 
+    def test_17b_receiving_a_lot_in_another_case_is_a_duplicate(self):
+        sid = self.mk_supplier()
+        po = self.mk_po(sid, qty=10)
+        self.assertEqual(self.receive(po, 2, "CASE-LC1").status_code, 200)
+        r = self.receive(po, 2, "case-lc1")
+        self.assertEqual((r.status_code, r.json()["code"]), (400, "batch_duplicate"), r.text)
+
     def test_17_duplicate_batch_in_one_request_is_refused_atomically(self):
         sid = self.mk_supplier()
         po = self.mk_po(sid, qty=10)
