@@ -15,6 +15,12 @@ import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { isOwnerRole } from '@/shared/lib/roles';
 
+// The list answers "Restricted (Pharmacist/Admin)" in place of clinical data for roles that may not read it,
+// and older records still carry the "N/A" the form used to write for an empty field. Neither belongs on an
+// Arabic card: the first is an English API sentinel, the second reads as a value when there is none.
+const RESTRICTED_CLINICAL = 'Restricted (Pharmacist/Admin)';
+const isEmptyValue = (value?: string | null) => !value || !value.trim() || value.trim() === 'N/A';
+
 const PAGE_SIZE = 100;  // the API's default page, asked for explicitly so paging can continue past it
 
 export const CustomersPage: React.FC = () => {
@@ -78,7 +84,8 @@ export const CustomersPage: React.FC = () => {
     try {
       await apiRequest('/api/customers', {
         method: 'POST',
-        body: JSON.stringify({ ...form, email: form.email.trim() || 'N/A', allergies: form.allergies.trim() || 'N/A', chronic_conditions: form.chronic_conditions.trim() || 'N/A', notes: form.notes.trim() || 'N/A', next_refill_date: form.next_refill_date || null }),
+        // an empty box is an empty field, not the literal "N/A" that used to land in the record
+        body: JSON.stringify({ ...form, email: form.email.trim(), allergies: form.allergies.trim(), chronic_conditions: form.chronic_conditions.trim(), notes: form.notes.trim(), next_refill_date: form.next_refill_date || null }),
       });
       notify(pick('Customer added', 'تم إضافة العميل'));
       setModalOpen(false);
@@ -88,6 +95,12 @@ export const CustomersPage: React.FC = () => {
       notify(err.message, 'error');
     }
     });
+  };
+
+  const clinicalValue = (value?: string | null) => {
+    if (value === RESTRICTED_CLINICAL) return pick(RESTRICTED_CLINICAL, 'محجوبة (صيدلي/مالك)');
+    if (isEmptyValue(value)) return pick('None recorded', 'لا يوجد');
+    return value as string;
   };
 
   const methodLabel = (m: string) => ({ cash: pick('Cash', 'كاش'), card: pick('Card', 'كارت'), instapay: pick('InstaPay', 'إنستا باي'), wallet: pick('Wallet', 'محفظة') } as Record<string, string>)[m] || m;
@@ -172,13 +185,13 @@ export const CustomersPage: React.FC = () => {
                   <Shield className="w-3.5 h-3.5 text-teal-600" />
                   {lang === 'ar' ? 'البيانات الصحية (محمية بالصلاحيات)' : 'Clinical Profile (Role-Protected)'}
                 </div>
-                <div className="flex flex-wrap items-baseline gap-1"><span className="text-slate-400 shrink-0">{pick('Allergies:', 'الحساسية:')}</span> <span className="font-medium text-rose-700 break-words" dir="auto">{na(c.allergies)}</span></div>
-                <div className="flex flex-wrap items-baseline gap-1"><span className="text-slate-400 shrink-0">{pick('Chronic:', 'الأمراض المزمنة:')}</span> <span className="font-medium text-slate-700 break-words" dir="auto">{na(c.chronic_conditions)}</span></div>
+                <div className="flex flex-wrap items-baseline gap-1"><span className="text-slate-400 shrink-0">{pick('Allergies:', 'الحساسية:')}</span> <span className="font-medium text-rose-700 break-words" dir="auto">{clinicalValue(c.allergies)}</span></div>
+                <div className="flex flex-wrap items-baseline gap-1"><span className="text-slate-400 shrink-0">{pick('Chronic:', 'الأمراض المزمنة:')}</span> <span className="font-medium text-slate-700 break-words" dir="auto">{clinicalValue(c.chronic_conditions)}</span></div>
               </div>
 
               <div className="mt-2 text-xs text-slate-600 space-y-0.5">
-                <div><span className="text-slate-400">{lang === 'ar' ? 'الإيميل' : 'Email'}:</span> <span className="font-medium" dir="ltr">{na(c.email)}</span></div>
-                <div><span className="text-slate-400">{lang === 'ar' ? 'ملاحظات' : 'Notes'}:</span> <span className="font-medium">{na(c.notes)}</span></div>
+                <div><span className="text-slate-400">{lang === 'ar' ? 'الإيميل' : 'Email'}:</span> <span className="font-medium" dir="ltr">{isEmptyValue(c.email) ? na(null) : c.email}</span></div>
+                <div><span className="text-slate-400">{lang === 'ar' ? 'ملاحظات' : 'Notes'}:</span> <span className="font-medium">{isEmptyValue(c.notes) ? na(null) : c.notes}</span></div>
               </div>
               <div className="mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 text-xs font-semibold">
                 <Calendar className="w-3.5 h-3.5" />
