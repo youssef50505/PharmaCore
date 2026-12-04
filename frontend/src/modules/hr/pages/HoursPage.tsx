@@ -75,6 +75,38 @@ export const HoursPage: React.FC = () => {
     }
   };
 
+  // The payroll run page sends the owner here to lock the month before paying; without this
+  // control the flow dead-ends. Locking freezes the month's numbers; unlocking needs a written
+  // reason and lands in the audit log.
+  const isOwner = isOwnerRole(user?.role);
+  const lockMonth = async () => {
+    if (!window.confirm(ar ? `قفل مرتبات شهر ${month}؟ الأرقام هتتثبت، وبعدها تصرف المرتبات من صفحة صرف المرتبات.` : `Lock payroll for ${month}? The numbers freeze, then the month can be paid from the payroll run page.`)) return;
+    try {
+      await apiRequest('/api/payroll/lock', { method: 'POST', body: JSON.stringify({ month, note: '' }) });
+      notify(ar ? 'اتقفل شهر المرتبات.' : 'Payroll month locked.', 'success');
+      setTick((t) => t + 1);
+    } catch (e: any) {
+      notify(e?.code === 'month_not_finished'
+        ? (ar ? 'الشهر ده لسه ما خلصش: اقفل شهر خلص بس.' : 'This month is not over yet: only a finished month can be locked.')
+        : e?.code === 'payroll_month_locked'
+          ? (ar ? 'الشهر ده متقفل قبل كده.' : 'This month is already locked.')
+          : (e?.message || (ar ? 'تعذر قفل الشهر' : 'Could not lock the month')), 'error');
+    }
+  };
+  const unlockMonth = async () => {
+    const note = window.prompt(ar ? 'سبب فك القفل (إجباري، وبيتحفظ في سجل التدقيق):' : 'Reason for unlocking (required, saved in the audit log):');
+    if (!note || !note.trim()) return;
+    try {
+      await apiRequest('/api/payroll/unlock', { method: 'POST', body: JSON.stringify({ month, note: note.trim() }) });
+      notify(ar ? 'اتفتح قفل شهر المرتبات.' : 'Payroll month unlocked.', 'success');
+      setTick((t) => t + 1);
+    } catch (e: any) {
+      notify(e?.code === 'not_locked'
+        ? (ar ? 'الشهر ده مش متقفل أصلاً.' : 'This month is not locked.')
+        : (e?.message || (ar ? 'تعذر فك القفل' : 'Could not unlock the month')), 'error');
+    }
+  };
+
   return (
     <div className="space-y-5 max-w-5xl">
       {err && <LoadError onRetry={retry} />}
@@ -154,6 +186,19 @@ export const HoursPage: React.FC = () => {
                 <button type="button" onClick={() => setLive((v) => !v)} className="ms-auto px-2 py-1 min-h-8 rounded-md border border-amber-300 bg-white font-bold cursor-pointer">
                   {live ? (ar ? 'عرض الأرقام المثبتة' : 'Show frozen numbers') : (ar ? 'عرض الأرقام الحالية' : 'Show live numbers')}
                 </button>
+                {isOwner && (
+                  <button type="button" onClick={unlockMonth} className="px-2 py-1 min-h-8 rounded-md border border-amber-300 bg-white font-bold cursor-pointer">
+                    {ar ? 'فك قفل الشهر' : 'Unlock payroll month'}
+                  </button>
+                )}
+              </div>
+            )}
+            {!report.locked && isOwner && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" onClick={lockMonth} className="px-3 py-1.5 min-h-8 rounded-lg bg-teal-700 text-white text-[11px] font-bold cursor-pointer">
+                  {ar ? 'قفل شهر المرتبات' : 'Lock payroll month'}
+                </button>
+                <span className="text-[11px] text-slate-500">{ar ? 'القفل بيثبت الأرقام وبيفتح صرف المرتبات للشهر ده' : 'Locking freezes the numbers and opens payroll payment for this month'}</span>
               </div>
             )}
           </div>
