@@ -439,7 +439,8 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     def row(uid, sid):
         r = acc.setdefault(uid, {"user_id": uid, "session_ids": set(), "cash_sales": Decimal("0"), "cash_refunds": Decimal("0"),
                                  "cash_expenses": Decimal("0"), "cash_supplier_payments": Decimal("0"),
-                                 "cash_delivery_remittances": Decimal("0")})
+                                 "cash_delivery_remittances": Decimal("0"), "cash_debt_collections": Decimal("0"),
+                                 "cash_claim_settlements": Decimal("0")})
         if sid:
             r["session_ids"].add(sid)
         return r
@@ -486,6 +487,15 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             row(rt.user_id, None)["cash_refunds"] += part
     for rm in db.query(DeliveryRemittance).filter(drawer_condition(DeliveryRemittance, shift, start, end)).all():
         row(rm.user_id, None)["cash_delivery_remittances"] += D(rm.amount)
+    # money that came into the drawer but is not a sale: a customer paying off his debt, and a company paying for its
+    # claims. shift_figures counts both in the drawer's expected cash, so the person who took them has to show them,
+    # or the per-person rows stop adding up to the drawer they belong to.
+    for cp in db.query(CustomerPayment).filter(drawer_condition(CustomerPayment, shift, start, end),
+                                               CustomerPayment.method == "cash").all():
+        row(cp.user_id, None)["cash_debt_collections"] += D(cp.amount)
+    for st in db.query(ClaimSettlement).filter(drawer_condition(ClaimSettlement, shift, start, end),
+                                               ClaimSettlement.method == "cash").all():
+        row(st.user_id, None)["cash_claim_settlements"] += D(st.amount)
     # the same predicate shift_figures uses: a payment tagged with another drawer of the same branch must not be
     # charged to this one, or the persons no longer add up to the drawer they belong to
     for p in db.query(SupplierPayment).filter(
@@ -498,12 +508,15 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
     out = []
     for uid, r in sorted(acc.items()):
-        net = r["cash_sales"] + r["cash_delivery_remittances"] - r["cash_refunds"] - r["cash_expenses"] - r["cash_supplier_payments"]
+        net = (r["cash_sales"] + r["cash_delivery_remittances"] + r["cash_debt_collections"] + r["cash_claim_settlements"]
+               - r["cash_refunds"] - r["cash_expenses"] - r["cash_supplier_payments"])
         out.append({"user_id": uid, "name": person_name(users.get(uid)), "session_ids": sorted(r["session_ids"]),
                     "cash_sales": money_float(r["cash_sales"]), "cash_refunds": money_float(r["cash_refunds"]),
                     "cash_expenses": money_float(r["cash_expenses"]),
                     "cash_supplier_payments": money_float(r["cash_supplier_payments"]),
-                    "cash_delivery_remittances": money_float(r["cash_delivery_remittances"]), "net": money_float(net)})
+                    "cash_delivery_remittances": money_float(r["cash_delivery_remittances"]),
+                    "cash_debt_collections": money_float(r["cash_debt_collections"]),
+                    "cash_claim_settlements": money_float(r["cash_claim_settlements"]), "net": money_float(net)})
     return out
 
 

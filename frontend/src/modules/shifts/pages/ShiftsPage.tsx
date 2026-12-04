@@ -21,6 +21,11 @@ const methodLabel: Record<string, { en: string; ar: string }> = {
 
 const isResponsible = (shift: any, id: number) => !!(shift?.members || []).find((m: any) => m.id === id && m.is_responsible);
 
+/** Cash that came into the drawer but is not a sale: driver collections, a customer paying off debt, company cash.
+ *  The person's net counts all of it, so the column shows it and every row adds up to the drawer. */
+const otherCashIn = (p: any) =>
+  Number(p.cash_delivery_remittances || 0) + Number(p.cash_debt_collections || 0) + Number(p.cash_claim_settlements || 0);
+
 export const ShiftsPage: React.FC = () => {
   const { user, lang, money, pick, notify, selectedBranchId } = useApp();
   const nextSignal = useAbortSignal();
@@ -249,7 +254,7 @@ export const ShiftsPage: React.FC = () => {
                   <div className="text-xs text-teal-800 font-bold">{ar ? 'الكاش المتوقع في الدرج الآن' : 'Expected cash in the drawer now'}</div>
                   <div className="text-2xl sm:text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
                   <div className="text-[11px] text-teal-700 mt-1">
-                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)}{fig.cash_delivery_remittances > 0 ? <> + {ar ? 'تحصيلات التوصيل' : 'delivery collections'} {money(fig.cash_delivery_remittances)}</> : null} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
+                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)}{fig.cash_delivery_remittances > 0 ? <> + {ar ? 'تحصيلات التوصيل' : 'delivery collections'} {money(fig.cash_delivery_remittances)}</> : null}{fig.cash_debt_collections > 0 ? <> + {ar ? 'تحصيل ديون' : 'debt collections'} {money(fig.cash_debt_collections)}</> : null}{fig.cash_claim_settlements > 0 ? <> + {ar ? 'كاش شركات' : 'company cash'} {money(fig.cash_claim_settlements)}</> : null} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
                   </div>
                 </div>
               )}
@@ -261,6 +266,7 @@ export const ShiftsPage: React.FC = () => {
                       <tr>
                         <th className="px-3 py-2 text-start">{ar ? 'الموظف' : 'Person'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'تحصيلات أخرى' : 'Other cash in'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'مرتجعات' : 'Refunds'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'مصروفات' : 'Expenses'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'الصافي' : 'Net'}</th>
@@ -271,6 +277,7 @@ export const ShiftsPage: React.FC = () => {
                         <tr key={p.user_id}>
                           <td className="px-3 py-2 font-bold whitespace-nowrap">{pick(p.name.en, p.name.ar)} <span className="text-slate-500 font-mono" dir="ltr">{p.session_ids.map((x: number) => `#${localizeDigits(String(x), lang)}`).join(' ')}</span></td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_sales)}</td>
+                          <td className="px-3 py-2 text-end whitespace-nowrap">{money(otherCashIn(p))}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_refunds)}</td>
                           <td className="px-3 py-2 text-end whitespace-nowrap">{money(p.cash_expenses + p.cash_supplier_payments)}</td>
                           <td className="px-3 py-2 text-end font-bold whitespace-nowrap">{money(p.net)}</td>
@@ -486,10 +493,10 @@ export const ShiftsPage: React.FC = () => {
                 <div className="font-bold">{ar ? 'حركة الدرج لكل شخص' : 'Drawer movements per person'}</div>
                 <table className="w-full text-[11px]">
                   <thead className="text-slate-500"><tr>
-                    <th className="text-start py-1">{ar ? 'الاسم' : 'Name'}</th><th className="text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th><th className="text-end">{ar ? 'مرتجعات' : 'Refunds'}</th><th className="text-end">{ar ? 'مصروفات' : 'Expenses'}</th><th className="text-end">{ar ? 'موردين' : 'Suppliers'}</th><th className="text-end">{ar ? 'الصافي' : 'Net'}</th>
+                    <th className="text-start py-1">{ar ? 'الاسم' : 'Name'}</th><th className="text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th><th className="text-end">{ar ? 'تحصيلات أخرى' : 'Other cash in'}</th><th className="text-end">{ar ? 'مرتجعات' : 'Refunds'}</th><th className="text-end">{ar ? 'مصروفات' : 'Expenses'}</th><th className="text-end">{ar ? 'موردين' : 'Suppliers'}</th><th className="text-end">{ar ? 'الصافي' : 'Net'}</th>
                   </tr></thead>
                   <tbody>{slip.by_person.map((p: any) => (
-                    <tr key={p.user_id} className="border-t border-slate-100"><td className="py-1">{pick(p.name.en, p.name.ar)}</td><td className="text-end">{money(p.cash_sales)}</td><td className="text-end">{money(p.cash_refunds)}</td><td className="text-end">{money(p.cash_expenses)}</td><td className="text-end">{money(p.cash_supplier_payments)}</td><td className="text-end font-bold">{money(p.net)}</td></tr>
+                    <tr key={p.user_id} className="border-t border-slate-100"><td className="py-1">{pick(p.name.en, p.name.ar)}</td><td className="text-end">{money(p.cash_sales)}</td><td className="text-end">{money(otherCashIn(p))}</td><td className="text-end">{money(p.cash_refunds)}</td><td className="text-end">{money(p.cash_expenses)}</td><td className="text-end">{money(p.cash_supplier_payments)}</td><td className="text-end font-bold">{money(p.net)}</td></tr>
                   ))}</tbody>
                 </table>
               </div>
