@@ -21,6 +21,7 @@ so they stay at the `docs/` root until those references are updated.
 
 ## operations/
 - Setup: 📌 [Local setup and git flow](setup-local.md), [First-run checklist](operations/first-run-checklist.md), 📌 [Environment variables](env-vars.md), 📌 [Running the gates (TESTING)](TESTING.md)
+- Pharmacy staff: 📌 [دليل الصيدلي — Arabic pharmacist user guide with screenshots](user-guide/README.md) (selling, returns, stock, shift close, backup)
 - Releases: [Desktop release process, updates and code signing](operations/desktop-release.md)
 - Desktop & Hardware: [Commercial desktop & hardware operations guide](operations/desktop-guide.md) (Electron modular core, PyInstaller zero-Python installer, Local vs LAN Multi-POS, thermal printers, ESC/POS cash drawer, GS1 2D scanners)
 - Deployment: 📌 [Docker (PostgreSQL + HTTPS)](deployment-docker.md), 📌 [Vercel](deployment-vercel.md), 📌 [Production checklist](production-checklist.md), [Production readiness](operations/production-readiness.md), [Go-live readiness](operations/go-live-readiness.md), [Pilot readiness](operations/pilot-readiness.md), [Pilot onboarding checklist](operations/pilot-onboarding-checklist.md)
