@@ -185,6 +185,43 @@ describe('paged medicines', () => {
     expect(err.code).toBeUndefined();
   });
 
+  it('a LAN proxy failure shows the cashier-facing text, including the "may have been saved" warning', async () => {
+    (fetch as any).mockResolvedValueOnce(
+      jsonResponse(502, {
+        code: 'server_unreachable',
+        detail: 'تعذر الاتصال بخادم فارما كور (http://192.168.1.5:8000) / PharmaCore backend unreachable: socket hang up',
+        error_ar:
+          'تعذر الاتصال بخادم فارما كور — تحقق من تشغيل الخادم والشبكة. لو كانت عملية حفظ (بيع مثلا)، اتأكد إنها اتسجلت قبل ما تكررها.',
+        error_en:
+          'PharmaCore backend unreachable (http://192.168.1.5:8000): socket hang up. If this was a save (a sale for example), check that it was recorded before repeating it.',
+        target: 'http://192.168.1.5:8000',
+        maybe_recorded: true,
+        retry_after: null,
+      })
+    );
+    const err: any = await apiRequest('/api/sales', { method: 'POST', body: '{}' }).catch((e) => e);
+    expect(err.message).toContain('اتأكد إنها اتسجلت');
+    expect(err.message).not.toContain('192.168.1.5');
+    expect(err.code).toBe('server_unreachable');
+  });
+
+  it('the same proxy failure reads in English when the person chose English', async () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    (fetch as any).mockResolvedValueOnce(
+      jsonResponse(503, {
+        code: 'server_offline',
+        detail: 'server offline',
+        error_ar: 'تعذر الاتصال بخادم فارما كور — تحقق من تشغيل الخادم والشبكة.',
+        error_en: 'PharmaCore backend unreachable: server offline.',
+        maybe_recorded: false,
+      })
+    );
+    const err: any = await apiRequest('/api/sales', { method: 'POST', body: '{}' }).catch((e) => e);
+    expect(err.message).toBe('PharmaCore backend unreachable: server offline.');
+    expect(err.code).toBe('server_offline');
+    localStorage.setItem('pharmacore_lang', 'ar');
+  });
+
   it('fetchAllMedicines reads every page until a short one', async () => {
     const full = Array.from({ length: 500 }, (_, i) => ({ id: i }));
     (fetch as any)

@@ -176,6 +176,12 @@ export async function apiRequest<T = any>(
         if (typeof data.detail?.code === 'string') code = data.detail.code;
       }
       if (typeof data?.code === 'string') code = data.code;
+      // The desktop's LAN proxy answers with cashier-facing text in both languages, and says when a save may
+      // already have been recorded. Prefer it over `detail`, which there is diagnostic and carries the server
+      // URL: a cashier must be told to check the sale before repeating it, not shown an IP address.
+      if (typeof data?.error_ar === 'string' || typeof data?.error_en === 'string') {
+        msg = say(String(data.error_ar || data.error_en || ''), String(data.error_en || data.error_ar || ''));
+      }
     } catch {
       // ignore json parse error
     }
