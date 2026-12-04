@@ -94,6 +94,10 @@ class WebServerHeaders(unittest.TestCase):
         for header in self.SECURITY_HEADERS:
             self.assertNotIn(header, api, f"/api/ must not add {header}: the API already sets it")
 
+    def test_the_nginx_version_is_not_announced(self):
+        # Server header and error pages would otherwise say "nginx/1.30.x": a free hint for anyone looking for a known bug.
+        self.assertRegex(NGINX, r"(?m)^\s*server_tokens\s+off\s*;")
+
     def test_values_match_the_api_middleware(self):
         main_py = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
         self.assertIn('"X-Frame-Options", "DENY"', main_py)
