@@ -123,6 +123,8 @@ export function splitLineDiscount(l: PosLine) {
     const g = unitPrice(l.medicine, x.u) * x.q;
     const d = i === parts.length - 1 ? left : round2((l.discount * g) / (gross || 1));
     left = round2(left - d);
-    return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u };
+    // unit_price is what the till showed for this unit: the server compares it and refuses a sale whose
+    // price moved under the cart (price_changed) instead of billing the customer a price he never saw
+    return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u, unit_price: unitPrice(l.medicine, x.u) };
   });
 }
