@@ -49,6 +49,14 @@ describe('RecallsPage', () => {
     expect(JSON.parse(calls.find((x) => x.url.includes('/close'))!.init.body)).toEqual({ action: 'release' });
   });
 
+  it('shows the units still held today, not the number from the day the recall opened', async () => {
+    stub([{ ...HEAD, units_quarantined: 76, units_held_now: 0 }]);
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    const row = screen.getByText('LOT9').closest('tr')!;
+    expect(row.textContent).toContain('0');
+    expect(row.textContent).not.toContain('76');
+  });
+
   it('checks a pack by barcode and lot and shows the recall verdict', async () => {
     const calls = stub();
     expect(await screen.findByText('LOT9')).toBeInTheDocument();

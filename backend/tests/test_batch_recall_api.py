@@ -62,6 +62,21 @@ class BatchRecallApiTests(_B):
         r = self.call("admin", "GET", "/api/recalls/lookup?barcode=06221001999022&batch_number=LOT-A")
         self.assertEqual((r.status_code, (r.json().get("recall") or {}).get("status")), (200, "open"), r.text)
 
+    def test_units_held_now_follows_the_stock_still_in_quarantine(self):
+        """After a recall opens, a count or a disposal changes what is really held: the recall list must not keep
+        showing the number from the day it opened (it said 76 units when none were left)."""
+        med, ids, br, sup = self.lot("RC-LIVE")
+        rid = self.open_recall(med).json()["id"]
+        r = self.call("admin", "POST", "/api/inventory/stocktake", [{"batch_id": ids[0], "physical_quantity": 9}])
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = self.call("admin", "GET", "/api/recalls").json()
+        row = {x["id"]: x for x in (rows["rows"] if isinstance(rows, dict) else rows)}[rid]
+        self.assertEqual((row["units_held_now"], row["units_quarantined"]), (13, 10))  # 9 + 4 held now; 10 at recall time
+        self.assertEqual(self.call("admin", "POST", f"/api/expirations/{ids[1]}/action?action=dispose").status_code, 200)
+        self.assertEqual(self.call("admin", "GET", f"/api/recalls/{rid}").json()["units_held_now"], 9)
+        closed = self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "keep"}).json()
+        self.assertEqual((closed["units_held_now"], closed["units_quarantined"]), (None, 10))  # a closed recall has no live number
+
     def test_lookup_unknown_barcode_is_404_and_params_are_validated(self):
         r = self.call("admin", "GET", "/api/recalls/lookup?barcode=NOPE123&batch_number=X")
         self.assertEqual((r.status_code, r.json()["code"]), (404, "medicine_barcode_not_found"))

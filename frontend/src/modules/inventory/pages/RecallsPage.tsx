@@ -7,7 +7,7 @@ import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
-interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; created_at: string | null; closed_at: string | null }
+interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; created_at: string | null; closed_at: string | null }
 interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
 interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; batch_status: string }[];
@@ -145,7 +145,7 @@ export const RecallsPage: React.FC = () => {
                 <tr key={r.id}>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={`${td} font-mono`}><bdi dir="ltr">{r.batch_number}</bdi></td>
-                  <td className={`${td} tabular-nums`}>{formatNum(r.units_quarantined, lang)}</td>
+                  <td className={`${td} tabular-nums`}>{formatNum(r.units_held_now ?? r.units_quarantined, lang)}</td>
                   <td className={td}>{r.reason}</td>
                   <td className={td}>{badge(r)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{day(r.created_at)}</td>

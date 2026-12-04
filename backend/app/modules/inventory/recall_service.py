@@ -29,13 +29,27 @@ def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
     ).first() is not None
 
 
-def _head(r: BatchRecall, units: int | None = None) -> dict:
+def _units_now(db: Session, recalls: list) -> dict:
+    """Units still in quarantine per open recall: what sits on its batches now (counts, adjustments and disposals change
+    it after the recall opens). `units_quarantined` stays the quantity at the time of the recall."""
+    open_ids = [r.id for r in recalls if r.status == "open"]
+    live = {}
+    if open_ids:
+        live = dict(db.query(BatchRecallItem.recall_id, func.coalesce(func.sum(MedicineBatch.quantity), 0))
+                    .join(MedicineBatch, MedicineBatch.id == BatchRecallItem.batch_id)
+                    .filter(BatchRecallItem.recall_id.in_(open_ids), MedicineBatch.status == "recalled")
+                    .group_by(BatchRecallItem.recall_id).all())
+    return {r.id: int(live.get(r.id, 0)) for r in recalls if r.status == "open"}
+
+
+def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None) -> dict:
     """`units` is passed by the list, which sums in SQL; otherwise the loaded items are summed."""
     return {
         "id": r.id, "medicine_id": r.medicine_id,
         "medicine_name_en": r.medicine.name_en if r.medicine else "", "medicine_name_ar": r.medicine.name_ar if r.medicine else "",
         "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
         "units_quarantined": units if units is not None else sum(i.quantity for i in r.items),
+        "units_held_now": held_now,  # open recalls only: what is still in quarantine today
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "closed_at": r.closed_at.isoformat() if r.closed_at else None,
     }
@@ -69,7 +83,7 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
                   f"{med.name_en} lot {number}: {len(batches)} batches, {_units_text(sum(b.quantity for b in batches), sum(b.loose_units or 0 for b in batches))} quarantined", user=current_user)
         db.commit()
         db.refresh(recall)
-        return _head(recall)
+        return _head(recall, held_now=_units_now(db, [recall]).get(recall.id))
 
 
 def list_recalls(db: Session, status: str, limit: int, offset: int) -> tuple:
@@ -81,7 +95,8 @@ def list_recalls(db: Session, status: str, limit: int, offset: int) -> tuple:
         q = q.filter(BatchRecall.status == status)
     total = q.count()
     rows = q.order_by(BatchRecall.created_at.desc(), BatchRecall.id.desc()).offset(offset).limit(limit).all()
-    return [_head(r, int(u or 0)) for r, u in rows], total
+    now = _units_now(db, [r for r, _u in rows])
+    return [_head(r, int(u or 0), now.get(r.id)) for r, u in rows], total
 
 
 def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
@@ -89,7 +104,7 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     if not r:
         raise ApiError(404, "recall_not_found", "Recall not found.")
     branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in r.items} or {0})).all()}
-    out = _head(r)
+    out = _head(r, held_now=_units_now(db, [r]).get(r.id))
     out["batches"] = [
         {"batch_id": i.batch_id, "branch_id": i.branch_id,
          "branch_name_en": branches[i.branch_id].name_en if i.branch_id in branches else "",
@@ -192,7 +207,7 @@ def close_recall(db: Session, current_user: User, recall_id: int, action: str) -
             log_audit(db, "BATCH_RECALL_CLOSED", "recall", str(r.id),
                       f"{action}, branch {scope}: {_units_text(released, released_loose)} released; other branches still quarantined", user=current_user)
         db.commit()
-        out = _head(r)
+        out = _head(r, held_now=_units_now(db, [r]).get(r.id))
         out["units_released"] = released
         out["units_released_loose"] = released_loose
         out["closed"] = r.status == "closed"
