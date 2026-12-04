@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BellRing, CalendarClock, MessageCircle, RefreshCw } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -54,18 +54,20 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
 
+  const seq = useRef(0); // only the newest request may write: a slow answer for an earlier window is dropped
   const load = useCallback(async () => {
+    const mine = ++seq.current;
     setLoading(true);
     setFailed(false);
     try {
       const qs = new URLSearchParams({ days: String(days) });
       if (effectiveBranchId != null) qs.set('branch_id', String(effectiveBranchId));
       const res = await apiRequest<RefillsDueResponse>(`/api/shortages/refills-due?${qs.toString()}`);
-      setItems(res.items || []);
+      if (mine === seq.current) setItems(res.items || []);
     } catch {
-      setFailed(true);
+      if (mine === seq.current) setFailed(true);
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }, [days, effectiveBranchId]);
 

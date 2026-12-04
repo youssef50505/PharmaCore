@@ -53,6 +53,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR (D48, P2, stock): a branch with a transfer on the road could be deactivated (deleting it was already refused with branch_has_in_transit). The receipt or cancel then put the stock into a hidden inactive branch. Deactivating now gets the same branch_has_in_transit refusal. Test: test_transfer_in_transit.py::test_branch_with_a_transfer_on_the_road_cannot_be_deactivated (failed before).
 - PR (D49, P3, display): in the previous stock counts list, opening count #1 and then #2 before #1 had loaded let the late answer for #1 fill the panel of #2 (wrong lines under the wrong count). The panel now takes only the answer for the count that is open. Test: StocktakeHistory.race.test.tsx (failed before).
 - PR (D50, P3, data): a customer update with null for email, Arabic name, allergies, chronic conditions or notes stored NULL (the list then returned null), and debt_balance null went into the row. Nulls now mean empty text, and a null debt is ignored. Test: test_customer_null_fields.py (failed before).
+- PR (D51, P3, display): in the refill radar, choosing another window while the first answer was still loading let the late answer replace the list of the window on screen. Only the newest request now writes. Test: RefillRadarPanel.race.test.tsx (failed before).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.

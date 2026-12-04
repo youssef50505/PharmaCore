@@ -122,7 +122,7 @@ Progress: Tier 1 (money, purchasing, finance, employees - 73 files) is complete:
 - [x] frontend/src/modules/pos/components/ReturnInvoice.tsx (236)
 - [x] backend/app/modules/catalog/importing/normalize.py (229)
 - [x] backend/app/modules/customers/account_service.py (226)
-- [ ] frontend/src/modules/customers/components/RefillRadarPanel.tsx (221)
+- [x] frontend/src/modules/customers/components/RefillRadarPanel.tsx (221)
 - [x] frontend/src/modules/inventory/pages/RecallsPage.tsx (205)
 - [x] frontend/src/modules/pos/components/POSTotalsPanel.tsx (202)
 - [x] backend/app/modules/catalog/gs1.py (201)
