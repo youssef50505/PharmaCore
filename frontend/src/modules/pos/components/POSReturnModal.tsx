@@ -47,6 +47,14 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     return sum + (it.quantity && linesSum ? (sale.total_amount * (it.line_total / linesSum) * q) / it.quantity : 0);
   }, 0);
 
+  // A credit sale hands back the money already paid and cancels the rest of the debt (the owner's rule), so the
+  // cashier is told what leaves the drawer - not the whole refund share, which is what the voucher splits.
+  const creditSale = sale.payment_method === 'credit';
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const paidSoFar = Math.min(Number(sale.amount_paid) || 0, Number(sale.total_amount) || 0);
+  const debtCancelled = creditSale ? round2(Math.min(returnRefund, Math.max(0, (Number(sale.total_amount) || 0) - paidSoFar))) : 0;
+  const cashBack = round2(Math.max(0, returnRefund - debtCancelled));
+
   const submitReturn = () => {
     const lines = Object.entries(returnQty)
       .filter(([, q]) => q > 0)
@@ -127,8 +135,21 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           className="mt-3 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
         />
         <div className="mt-4 flex items-center justify-between">
-          <div className="text-sm">
-            {L('المبلغ المسترد', 'Refund')}: <b>{money(returnRefund)}</b>
+          <div className="text-sm space-y-0.5" data-testid="return-preview">
+            {creditSale ? (
+              <>
+                <div>
+                  {L('كاش للعميل', 'Cash back')}: <b data-testid="preview-cash">{money(cashBack)}</b>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {L('إلغاء مديونية', 'Debt cancelled')}: <b data-testid="preview-debt">{money(debtCancelled)}</b>
+                </div>
+              </>
+            ) : (
+              <div>
+                {L('المبلغ المسترد', 'Refund')}: <b>{money(returnRefund)}</b>
+              </div>
+            )}
           </div>
           <div className="flex gap-2">
             <button
