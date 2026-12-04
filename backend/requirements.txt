@@ -1,4 +1,8 @@
 fastapi==0.165.0
+# FastAPI 0.165's telemetry middleware calls opentelemetry._logs.get_logger(name, version, provider) positionally.
+# opentelemetry-api 1.46.0 made those keyword-only, so every request answers 500 with it installed. Keep the pair that
+# works until FastAPI catches up; tests/test_health.py fails loudly if this pin is raised without checking.
+opentelemetry-api==1.45.3
 starlette==1.10.0
 uvicorn[standard]==0.55.0
 sqlalchemy==2.1.9
