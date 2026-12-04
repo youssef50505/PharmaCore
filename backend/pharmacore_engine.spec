@@ -83,6 +83,7 @@ hiddenimports = sorted(
         + _safe_collect_submodules("alembic")
         + _safe_collect_submodules("reportlab")
         + _safe_collect_submodules("openpyxl")
+        + _safe_collect_submodules("sentry_sdk")
     )
 )
 

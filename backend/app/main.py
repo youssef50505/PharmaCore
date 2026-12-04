@@ -19,6 +19,7 @@ from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
+from app.core.monitoring import capture_exception, init_monitoring
 from app.core.config_checks import admin_password_problem, api_docs_enabled, blocking_config_errors, deployment_warnings, secret_key_problem, strict_enabled
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
@@ -155,6 +156,7 @@ app = FastAPI(
     redoc_url="/redoc" if _docs_on else None,
     openapi_url="/openapi.json" if _docs_on else None,
 )
+init_monitoring(app.version)  # opt-in: does nothing unless PHARMACORE_SENTRY_DSN is set (docs/monitoring-sentry.md)
 
 allowed_origins_env = os.getenv(
     "PHARMACORE_CORS_ORIGINS",
@@ -242,6 +244,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         return JSONResponse(status_code=507, content=error_body(507, DISK_FULL_BODY["detail"], DISK_FULL_BODY["code"]))
     logger.exception("unhandled error on %s %s rid=%s", request.method, request.url.path, current_request_id())
     record_server_error(request.method, request.url.path, current_request_id(), exc)
+    capture_exception(exc)
     return JSONResponse(
         status_code=500,
         content=error_body(500, "حصل خطأ في السيرفر. حاول تاني. (Internal server error)", "internal_error"),
