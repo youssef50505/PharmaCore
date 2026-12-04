@@ -4,7 +4,7 @@ import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput'
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
-import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode } from 'lucide-react';
+import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode, Printer } from 'lucide-react';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
@@ -13,6 +13,7 @@ import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
+import { printPage } from '@/shared/lib/print';
 
 const PAY_METHOD_LABEL: Record<string, [string, string]> = {
   bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
@@ -42,6 +43,7 @@ export const SuppliersPage: React.FC = () => {
   const [receivePO, setReceivePO] = useState<any>(null);
   const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
   const [statement, setStatement] = useState<any>(null);
+  const [printing, setPrinting] = useState(false);
   const [aging, setAging] = useState<any>(null);
   const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: '1', reason: '' });
   const canManage = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
@@ -162,6 +164,7 @@ export const SuppliersPage: React.FC = () => {
           ])
         : [[], []];
       setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
+      setPrinting(false);
       setReturnForm({ batch_id: '', quantity: '1', reason: '' });
     } catch (err: any) { notify(err.message, 'error'); }
   };
@@ -957,8 +960,88 @@ export const SuppliersPage: React.FC = () => {
           <DialogBox onClose={() => setStatement(null)} labelledBy="sup-dlg-5" className="bg-white rounded-3xl w-full max-w-2xl max-h-[88vh] overflow-y-auto p-6 shadow-2xl">
             <div className="flex justify-between items-center mb-4">
               <h3 id="sup-dlg-5" className="font-bold">{lang === 'ar' ? 'كشف حساب' : 'Statement'}: {pick(statement.name_en, statement.name_ar)}</h3>
-              <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setStatement(null)}><X className="w-5 h-5" /></button>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setPrinting(true)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-700 text-white text-[11px] font-bold cursor-pointer" data-testid="print-statement">
+                  <Printer className="w-3.5 h-3.5" />{lang === 'ar' ? 'طباعة كشف الحساب' : 'Print statement'}
+                </button>
+                <button type="button" aria-label={lang === 'ar' ? 'إغلاق' : 'Close'} onClick={() => setStatement(null)}><X className="w-5 h-5" /></button>
+              </div>
             </div>
+            {printing && (
+              <div className="space-y-3 mb-4" data-testid="statement-print-view">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-sm text-emerald-700">{lang === 'ar' ? 'كشف الحساب جاهز للطباعة' : 'Statement ready to print'}</div>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={() => printPage(lang)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer"><Printer className="w-3.5 h-3.5" />{lang === 'ar' ? 'طباعة' : 'Print'}</button>
+                    <button type="button" onClick={() => setPrinting(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{lang === 'ar' ? 'رجوع' : 'Back'}</button>
+                  </div>
+                </div>
+                <div className="print-area a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
+                  <div className="text-center font-extrabold text-sm">{lang === 'ar' ? 'كشف حساب مورد' : 'Supplier statement'}</div>
+                  <div className="text-center font-bold text-slate-600">{pick(statement.name_en, statement.name_ar)}</div>
+                  <div className="text-center text-slate-500">{statement.payment_terms || ''}</div>
+                  <div className="text-center text-slate-400">{lang === 'ar' ? 'طُبع' : 'Printed'}: {formatDate(new Date().toISOString(), lang)}</div>
+                  <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+                    {Number(statement.opening_balance) > 0 && (
+                      <div className="flex justify-between"><span>{lang === 'ar' ? 'رصيد افتتاحي (قبل بداية الدفاتر)' : 'Opening balance (before the books start)'}</span><span className="tabular-nums">{money(statement.opening_balance)}</span></div>
+                    )}
+                    <div className="flex justify-between"><span>{lang === 'ar' ? 'إجمالي المشتريات المستلمة' : 'Received purchases'}</span><span className="tabular-nums">{money(statement.total_purchased)}</span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? 'إجمالي المدفوع' : 'Total paid'}</span><span className="tabular-nums">{money(statement.total_paid)}</span></div>
+                    {Math.abs(Number(statement.other_adjustments) || 0) > 0.004 && (
+                      <div className="flex justify-between"><span>{lang === 'ar' ? 'تسويات أخرى (مرتجعات أو رصيد مسجل يدويًا)' : 'Other adjustments (returns or a balance entered by hand)'}</span><span className="tabular-nums">{money(statement.other_adjustments)}</span></div>
+                    )}
+                    <div className="flex justify-between font-extrabold text-sm border-t border-dashed border-slate-300 pt-1"><span>{lang === 'ar' ? 'الرصيد المستحق' : 'Balance due'}</span><span className="tabular-nums">{money(statement.balance_due)}</span></div>
+                  </div>
+                  <table className="w-full border-t border-dashed border-slate-300">
+                    <thead><tr>
+                      <th className="text-start py-1">{lang === 'ar' ? 'أمر الشراء' : 'PO'}</th>
+                      <th className="text-start py-1">{lang === 'ar' ? 'التاريخ' : 'Date'}</th>
+                      <th className="text-start py-1">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
+                      <th className="text-start py-1">{lang === 'ar' ? 'الإجمالي' : 'Total'}</th>
+                      <th className="text-start py-1">{lang === 'ar' ? 'المدفوع' : 'Paid'}</th>
+                    </tr></thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {statement.purchase_orders.map((p: any) => (
+                        <tr key={p.id}>
+                          <td className="py-1 font-mono">{p.po_number}</td>
+                          <td className="py-1 whitespace-nowrap">{p.order_date ? formatDate(p.order_date, lang) : ''}</td>
+                          <td className="py-1">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</td>
+                          <td className="py-1 tabular-nums">{money(p.total_amount)}</td>
+                          <td className="py-1 tabular-nums">{money(p.paid_amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {statement.payments.length > 0 && (
+                    <table className="w-full border-t border-dashed border-slate-300">
+                      <thead><tr>
+                        <th className="text-start py-1">{lang === 'ar' ? 'تاريخ الدفع' : 'Paid on'}</th>
+                        <th className="text-start py-1">{lang === 'ar' ? 'الطريقة' : 'Method'}</th>
+                        <th className="text-start py-1">{lang === 'ar' ? 'المرجع' : 'Reference'}</th>
+                        <th className="text-start py-1">{lang === 'ar' ? 'المبلغ' : 'Amount'}</th>
+                      </tr></thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {statement.payments.map((p: any) => (
+                          <tr key={p.id}>
+                            <td className="py-1 whitespace-nowrap">{p.paid_at ? formatDate(p.paid_at, lang) : ''}</td>
+                            <td className="py-1">{PAY_METHOD_LABEL[p.payment_method] ? PAY_METHOD_LABEL[p.payment_method][lang === 'ar' ? 1 : 0] : p.payment_method}</td>
+                            <td className="py-1 font-mono">{p.reference_no}</td>
+                            <td className="py-1 tabular-nums">{money(p.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  <div className="text-slate-400 border-t border-dashed border-slate-300 pt-2">
+                    {lang === 'ar' ? 'المستحق = افتتاحي + مشتريات مستلمة − مدفوعات + تسويات' : 'Due = opening + received purchases - payments + adjustments'}
+                  </div>
+                  <div className="border-t border-dashed border-slate-300 pt-6 flex justify-between text-slate-500">
+                    <span>{lang === 'ar' ? 'توقيع المورد' : 'Supplier signature'}: ................</span>
+                    <span>{lang === 'ar' ? 'الصيدلي' : 'Pharmacist'}: ................</span>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المشتريات' : 'Total Purchased'}</div>
