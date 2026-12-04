@@ -17,7 +17,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditChainState, AuditLog  # noqa: E402
 from app.core.security import log_audit  # noqa: E402
-from app.core.audit_integrity import GENESIS, verify_audit_chain  # noqa: E402
+from app.core.audit_integrity import GENESIS, compute_entry_hash, verify_audit_chain  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -95,6 +95,82 @@ class AuditIntegrityTests(unittest.TestCase):
             self.assertFalse(result["ok"])
         finally:
             db.close()
+
+    def test_tail_truncation_with_tip_rewind_is_detected(self):
+        db = SessionLocal()
+        try:
+            for i in range(5):
+                self._write(db, f"TEST_{i}")
+            rows = db.query(AuditLog).order_by(AuditLog.id).all()
+            # An attacker with SQL access (a stolen backup) but no secret deletes the last two
+            # rows and rewinds the chain tip to the new tail's own stored hash.
+            db.execute(sa.delete(AuditLog).where(AuditLog.id.in_([r.id for r in rows[3:]])))
+            db.execute(sa.update(AuditChainState).where(AuditChainState.id == 1).values(tip=rows[2].entry_hash))
+            db.commit()
+            result = verify_audit_chain(db)
+            self.assertFalse(result["ok"], result)
+        finally:
+            db.close()
+
+    def test_migration_0062_backfills_existing_state(self):
+        """A pre-0062 database (tip-only chain state) gets sealed_count + mac backfilled so its
+        existing sealed log still verifies, and a tail truncation after the upgrade is detected."""
+        import datetime as dt
+        import types
+        from alembic import command
+        from alembic.config import Config
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.orm import sessionmaker
+
+        own_path = TMP / "pre0062.db"
+        if own_path.exists():
+            own_path.unlink()
+        own = create_engine(f"sqlite:///{own_path.as_posix()}")
+        cfg = Config(str(Path(__file__).resolve().parent.parent / "alembic.ini"))
+        cfg.set_main_option("script_location", str(Path(__file__).resolve().parent.parent / "migrations"))
+        try:
+            with own.begin() as conn:
+                cfg.attributes["connection"] = conn
+                command.upgrade(cfg, "0061_claim_settlement_drawer")
+            db = sessionmaker(bind=own)()
+            try:
+                # Three rows sealed by the pre-0062 code: chained hashes, tip-only state row.
+                prev = GENESIS
+                for i in range(3):
+                    fake = types.SimpleNamespace(
+                        user_id=None, session_id=None, branch_id=None, username="old",
+                        action=f"OLD_{i}", entity_type="", entity_id="", details="",
+                        ip_address="127.0.0.1", severity="info",
+                        created_at=dt.datetime(2026, 12, 1, 10, i),
+                    )
+                    h = compute_entry_hash(prev, fake)
+                    db.execute(text(
+                        "INSERT INTO audit_logs (username, action, entity_type, entity_id, details,"
+                        " ip_address, severity, created_at, entry_hash)"
+                        " VALUES (:u, :a, '', '', '', '127.0.0.1', 'info', :c, :h)"
+                    ), {"u": "old", "a": f"OLD_{i}", "c": "2026-12-01 10:0%d:00" % i, "h": h})
+                    prev = h
+                db.execute(text("INSERT INTO audit_chain_state (id, tip) VALUES (1, :t)"), {"t": prev})
+                db.commit()
+                with own.begin() as conn:
+                    cfg.attributes["connection"] = conn
+                    command.upgrade(cfg, "head")
+                result = verify_audit_chain(db)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["checked_rows"], 3)
+                # A tail truncation after the upgrade is caught.
+                last_id = db.execute(text("SELECT MAX(id) FROM audit_logs")).scalar_one()
+                rows = db.execute(text("SELECT entry_hash FROM audit_logs ORDER BY id")).fetchall()
+                db.execute(text("DELETE FROM audit_logs WHERE id = :i"), {"i": last_id})
+                db.execute(text("UPDATE audit_chain_state SET tip = :t WHERE id = 1"), {"t": rows[-2][0]})
+                db.commit()
+                result = verify_audit_chain(db)
+                self.assertFalse(result["ok"], result)
+                self.assertEqual(result["reason"], "chain_state_mismatch")
+            finally:
+                db.close()
+        finally:
+            own.dispose()
 
     def test_legacy_rows_are_reported_not_failed(self):
         db = SessionLocal()

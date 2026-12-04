@@ -8,7 +8,11 @@ and busy timeout serialize the same way).
 
 What this catches: an attacker who can run SQL against the database (stolen backup, SQL injection
 somewhere else, direct file access) but does NOT have the server secret cannot edit, delete or
-reorder audit rows without the next verify run flagging it. An attacker who also has the secret
+reorder audit rows without the next verify run flagging it. Deleting the newest rows and rewinding
+audit_chain_state.tip to the new tail's own stored hash (forgeable without the secret) is caught
+since migration 0062: the state row also carries the sealed-row count and an HMAC over (tip, count)
+which the attacker cannot recompute. One residual: wiping every sealed row together with the state
+row is indistinguishable from a fresh install. An attacker who also has the secret
 key file can re-seal, so on the LAN server the secret should come from the environment, not the
 default file next to the database (docs/security/threat-model.md).
 
@@ -53,6 +57,15 @@ def compute_entry_hash(prev_tip: str, target) -> str:
     return hmac.new(SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
 
 
+def compute_state_mac(tip: str, sealed_count: int) -> str:
+    """HMAC over the chain-state pair. The tip alone is forgeable without the secret (its value is
+    stored on the last audit row), so the state row seals (tip, sealed_count) together: truncating
+    the newest rows and rewinding the tip no longer verifies (D72)."""
+    from app.core.security import SECRET_KEY  # lazy
+    msg = f"chain-state|{tip}|{sealed_count}".encode("utf-8")
+    return hmac.new(SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
 def _seal(mapper, connection, target):
     """before_insert on AuditLog: stamp the chained hash and advance the chain tip."""
     if target.created_at is None:
@@ -66,18 +79,28 @@ def _seal(mapper, connection, target):
             if d is not None and getattr(d, "is_scalar", False):
                 setattr(target, col.name, d.arg)
     state_tbl = AuditChainState.__table__
-    tip = connection.execute(
-        sa.select(state_tbl.c.tip).where(state_tbl.c.id == CHAIN_STATE_ID).with_for_update()
-    ).scalar_one_or_none()
-    if tip is None:
+    state = connection.execute(
+        sa.select(state_tbl.c.tip, state_tbl.c.sealed_count)
+        .where(state_tbl.c.id == CHAIN_STATE_ID).with_for_update()
+    ).first()
+    if state is None:
         connection.execute(
-            sa.insert(state_tbl).values(id=CHAIN_STATE_ID, tip=GENESIS, updated_at=target.created_at)
+            sa.insert(state_tbl).values(id=CHAIN_STATE_ID, tip=GENESIS, sealed_count=0, updated_at=target.created_at)
         )
-        tip = GENESIS
+        tip, sealed_count = GENESIS, 0
+    else:
+        tip, sealed_count = state.tip, state.sealed_count
+        if sealed_count is None:
+            # A pre-0062 state row that migration has not backfilled yet: count the sealed rows once.
+            sealed_count = connection.execute(
+                sa.select(sa.func.count()).select_from(AuditLog.__table__).where(AuditLog.__table__.c.entry_hash.isnot(None))
+            ).scalar_one()
     target.entry_hash = compute_entry_hash(tip, target)
+    sealed_count += 1
     connection.execute(
         sa.update(state_tbl).where(state_tbl.c.id == CHAIN_STATE_ID)
-        .values(tip=target.entry_hash, updated_at=target.created_at)
+        .values(tip=target.entry_hash, sealed_count=sealed_count,
+                mac=compute_state_mac(target.entry_hash, sealed_count), updated_at=target.created_at)
     )
 
 
@@ -100,14 +123,28 @@ def verify_audit_chain(db) -> dict:
             reason = "hash_mismatch"
             break
         tip = row.entry_hash
-    state_tip = None
     if first_bad_id is None:
         state_tbl = AuditChainState.__table__
-        state_tip = db.execute(sa.select(state_tbl.c.tip).where(state_tbl.c.id == CHAIN_STATE_ID)).scalar_one_or_none()
-        if checked and state_tip is not None and not hmac.compare_digest(state_tip, tip):
-            reason = "tip_mismatch"
-        if checked and state_tip is None:
-            reason = "chain_state_missing"
+        state = db.execute(
+            sa.select(state_tbl.c.tip, state_tbl.c.sealed_count, state_tbl.c.mac).where(state_tbl.c.id == CHAIN_STATE_ID)
+        ).first()
+        if state is None:
+            if checked:
+                reason = "chain_state_missing"
+        else:
+            if checked and not hmac.compare_digest(state.tip, tip):
+                reason = "tip_mismatch"
+            elif checked and state.mac is None:
+                # Migration 0062 seals every state row it finds; a NULL mac on a log that has
+                # sealed rows means somebody stripped the seal (NULL-ing mac must not downgrade
+                # verification to the forgeable tip-only check).
+                reason = "chain_state_unsealed"
+            elif state.mac is not None:
+                # Sealed chain state (post-0062): the count and the MAC must match the replayed log.
+                # An attacker rewinding tip after a tail truncation cannot recompute the MAC.
+                count = state.sealed_count if state.sealed_count is not None else 0
+                if count != checked or not hmac.compare_digest(state.mac, compute_state_mac(tip, checked)):
+                    reason = "chain_state_mismatch"
     return {
         "ok": first_bad_id is None and reason is None,
         "total_rows": total,
