@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
-from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
+from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, SupplierPayment, User
 from app.core.permissions import can_see_expected_cash
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
@@ -130,6 +130,20 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         coverage_q = coverage_q.filter(Shift.branch_id == branch_id)
     covering_shifts = coverage_q.all()
 
+    # A correction explains a drawer difference without rewriting it: the day's variance stays exactly as the
+    # closer counted it, and whatever the corrections on those shifts do not cover is what is still unexplained.
+    corr_rows = (db.query(ShiftCorrection).filter(ShiftCorrection.shift_id.in_([sh.id for sh in shifts])).all()
+                 if shifts else [])
+    corr_by_shift: dict[int, dict] = {}
+    corr_net = Decimal("0")
+    for c in corr_rows:
+        amt = D(c.adjustment_amount)
+        corr_net += amt
+        slot = corr_by_shift.setdefault(c.shift_id, {"shift_id": c.shift_id, "count": 0, "net_adjustment": Decimal("0")})
+        slot["count"] += 1
+        slot["net_adjustment"] += amt
+    unexplained = money_round(var_sum - corr_net)
+
     # cash that the system recorded on this day but outside every shift window never reached a drawer count
     def in_shift(ts: Optional[datetime], bid: int) -> bool:
         return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
@@ -176,12 +190,22 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         "reconciliation": {
             "closed_shifts": len(rows) - open_count, "open_shifts": open_count,
             "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
+            "corrections": {
+                "count": len(corr_rows),
+                "net_adjustment": money_float(corr_net),
+                "shifts": [{"shift_id": k, "count": v["count"], "net_adjustment": money_float(v["net_adjustment"])}
+                           for k, v in sorted(corr_by_shift.items())],
+            },
+            "unexplained_variance": money_float(unexplained),
             "net_cash_recorded": money_float(net_cash_recorded),
             "cash_delivery_remittances": money_float(remit_cash),
             "claim_settlements_cash": money_float(settle_cash),
             "cash_sales_outside_shifts": money_float(cash_sales_out),
             "cash_expenses_outside_shifts": money_float(cash_exp_out),
-            "balanced": open_count == 0 and var_sum == 0 and cash_sales_out == 0 and cash_exp_out == 0 and bool(rows),
+            # a day balances when every drawer was counted, nothing was recorded outside a shift, and the variance
+            # the shifts left behind is fully explained by the corrections recorded on them
+            "balanced": (open_count == 0 and abs(unexplained) < Decimal("0.005") and cash_sales_out == 0
+                         and cash_exp_out == 0 and bool(rows)),
         },
     }
 
@@ -243,6 +267,8 @@ def daily_closing_export(
         [t("Expected drawer cash (closed shifts)", "المتوقع في الدرج (الشيفتات المقفولة)"), m(r["expected_cash"]), ""],
         [t("Counted drawer cash", "المعدود في الدرج"), m(r["counted_cash"]), ""],
         [t("Variance", "الفرق"), m(r["variance"]), ""],
+        [t("Drawer corrections recorded", "تصحيحات مسجلة على الشيفتات"), m(r["corrections"]["net_adjustment"]), str(r["corrections"]["count"])],
+        [t("Still unexplained", "لسه مش مفسر"), m(r["unexplained_variance"]), ""],
         [t("Cash sales outside any shift", "مبيعات كاش خارج أي شيفت"), m(r["cash_sales_outside_shifts"]), ""],
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
         [t("Company cash paid into a drawer", "كاش شركات دخل الدرج"), m(r.get("claim_settlements_cash", 0)), str(d.get("claim_settlements", {}).get("count", 0))],
