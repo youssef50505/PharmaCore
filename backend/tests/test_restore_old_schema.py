@@ -4,12 +4,14 @@ A backup from a previous version predates columns the running code reads. Restor
 file and leave it behind the code, so the very next request (login included) died on a missing column and
 the pharmacy stayed locked out until someone ran the upgrade by hand.
 """
+import json
 import os
 import sqlite3
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_oldschema_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'oldschema.db').as_posix()}"
@@ -84,6 +86,30 @@ class RestoreOldSchemaTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text[:400])
         r = self.client.get("/api/users", headers={"Authorization": f"Bearer {r.json()['access_token']}"})
         self.assertEqual(r.status_code, 200, r.text[:400])
+
+
+    def test_a_failed_upgrade_answers_with_a_code_not_the_exception_text(self):
+        """The restore answer goes to a browser: it must never carry the exception or the migration output."""
+        headers = self._admin()
+        r = self.client.post("/api/security/backup", headers=headers)
+        self.assertEqual(r.status_code, 200, r.text)
+        name = r.json()["filename"]
+        with mock.patch("app.modules.platform.api.backup_api._schema_behind", return_value=True), \
+                mock.patch("app.modules.platform.safe_upgrade.run",
+                           side_effect=RuntimeError("boom /etc/pharmacore/secret.db sql=select * from users")):
+            r = self.client.post(f"/api/security/restore/{name}", json={"confirm": name}, headers=headers)
+        self.assertEqual(r.status_code, 200, r.text[:400])
+        body = r.json()
+        self.assertFalse(body["schema_upgraded"])
+        self.assertEqual(body["schema_note"], "upgrade_failed")
+        answer = json.dumps(body)
+        self.assertNotIn("boom", answer)
+        self.assertNotIn("secret.db", answer)
+        self.assertNotIn("select *", answer)
+        from app.core import security as _sec
+        _sec.clear_failed_logins("login:admin")
+        r = self.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        self.assertEqual(r.status_code, 200, r.text[:300])
 
 
 if __name__ == "__main__":

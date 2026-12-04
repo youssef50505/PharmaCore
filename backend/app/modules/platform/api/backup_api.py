@@ -1,4 +1,5 @@
 """Database backups: create, download, dry run, restore."""
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -26,6 +27,8 @@ from app.core.errors import ApiError
 from app.core.database import BACKUP_DIR, SessionLocal, WRITE_LOCK, engine, get_db
 from app.models import User
 from app.core.security import log_audit, require_roles
+
+logger = logging.getLogger("pharmacore")
 
 router = APIRouter()
 
@@ -194,7 +197,8 @@ def upgrade_restored_schema() -> tuple[bool, str]:
     A backup taken by an older build lacks columns the models read. Until it is upgraded the app answers
     500 to every request, login included, so the pharmacy cannot get back in after its own restore. Runs the
     same safe upgrade the CLI does (it writes a pre-upgrade backup first) and reports what happened.
-    Returns (upgraded, note); a failed upgrade is reported, never hidden."""
+    Returns (upgraded, note). The note is a code the screen understands, never the exception or the migration
+    output: those name paths, SQL and row values, and the answer goes to a browser."""
     if not _schema_behind():
         return False, ""
     from app.modules.platform import safe_upgrade
@@ -202,10 +206,13 @@ def upgrade_restored_schema() -> tuple[bool, str]:
     lines: list[str] = []
     try:
         code = safe_upgrade.run(out=lines.append)
-    except Exception as exc:  # noqa: BLE001 - the database is already swapped; the caller must still answer
-        return False, f"upgrade raised: {exc}"
-    note = " | ".join(ln for ln in lines[-4:] if ln)
-    return (code == 0 and not _schema_behind()), note
+    except Exception:  # noqa: BLE001 - the database is already swapped; the caller must still answer
+        logger.exception("restore: the schema upgrade raised; the restored copy is left as it was")
+        return False, "upgrade_failed"
+    if code != 0 or _schema_behind():
+        logger.error("restore: the schema upgrade did not finish: %s", " | ".join(ln for ln in lines[-4:] if ln))
+        return False, "upgrade_failed"
+    return True, "upgraded"
 
 
 def _schema_behind() -> bool:
