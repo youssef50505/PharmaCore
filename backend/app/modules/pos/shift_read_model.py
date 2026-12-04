@@ -78,6 +78,31 @@ def drawer_condition(model, shift: Shift, start, end, time_col=None):
     )
 
 
+def drawers_open_at(db: Session, shift: Shift, start, end) -> list:
+    """The branch's shifts that overlap this drawer's segment: the drawers an untagged cash row could belong to."""
+    return (
+        db.query(Shift)
+        .filter(Shift.branch_id == shift.branch_id, Shift.opened_at <= end,
+                or_(Shift.closed_at.is_(None), Shift.closed_at >= start))
+        .all()
+    )
+
+
+def untagged_cash_counts(drawers: list, ts) -> bool:
+    """Whether a cash row with no shift_id belongs to the one drawer that was open when it was written.
+
+    Untagged rows are counted by branch and window (see drawer_condition) so a closed shift keeps the figures it was
+    closed on. With two drawers open in one branch that rule charged one office cash expense to both of them: the
+    branch's expected cash fell twice for money that left once, and each till closed over by money that was never in
+    it. A row written while several drawers were open belongs to none of them - it is office cash, and the daily
+    closing reports it as cash outside the drawers - and whoever paid it out of a till names the drawer.
+    """
+    if ts is None:
+        return False
+    open_then = [s for s in drawers if s.opened_at <= ts and ts <= (s.closed_at or clock.now())]
+    return len(open_then) == 1
+
+
 def is_split(sale: Sale) -> bool:
     """A sale paid across several tenders has one payment row per leg; a single-tender sale has at most one."""
     return len(sale.payments or []) > 1
@@ -389,10 +414,13 @@ def shift_figures(db: Session, shift: Shift) -> dict:
             if D(r.company_part or 0) > 0:  # the insurer's part of the refund comes off the insurance rail, not the drawer
                 by_method["insurance"] = by_method.get("insurance", Decimal("0")) - D(r.company_part)
 
+    # an untagged cash row is this drawer's only when it was the one drawer open when the row was written
+    drawers = drawers_open_at(db, shift, start, end)
     expenses_cash = sum(
         (D(e.amount) for e in db.query(Expense).filter(
             drawer_condition(Expense, shift, start, end), Expense.payment_method == "cash",
-            Expense.category != "supplier_payment").all()),
+            Expense.category != "supplier_payment").all()
+         if e.shift_id is not None or untagged_cash_counts(drawers, e.created_at)),
         Decimal("0"),
     )
     supplier_cash = sum(
@@ -401,7 +429,8 @@ def shift_figures(db: Session, shift: Shift) -> dict:
             # rows written before the branch column existed (NULL) keep counting everywhere until backfilled
             or_(drawer_condition(SupplierPayment, shift, start, end, time_col=SupplierPayment.paid_at),
                 and_(SupplierPayment.branch_id.is_(None), SupplierPayment.shift_id.is_(None),
-                     SupplierPayment.paid_at >= start, SupplierPayment.paid_at <= end))).all()),
+                     SupplierPayment.paid_at >= start, SupplierPayment.paid_at <= end))).all()
+         if p.shift_id is not None or untagged_cash_counts(drawers, p.paid_at)),
         Decimal("0"),
     )
     debt_cash = sum((D(p.amount) for p in db.query(CustomerPayment).filter(
@@ -470,9 +499,10 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             continue
         if sl:
             row(a.user_id, a.session_id)["cash_refunds"] += refund_cash_out(sl)
+    drawers = drawers_open_at(db, shift, start, end)  # the same untagged-row rule shift_figures uses
     for e in db.query(Expense).filter(drawer_condition(Expense, shift, start, end), Expense.payment_method == "cash",
                                       Expense.category != "supplier_payment").all():
-        if e.recorded_by:
+        if e.recorded_by and (e.shift_id is not None or untagged_cash_counts(drawers, e.created_at)):
             row(e.recorded_by, e.session_id)["cash_expenses"] += D(e.amount)
     # a return is charged to the drawer it was paid out of, exactly like shift_figures counts it: in a branch with
     # two drawers open, the per-person breakdown used to charge both drawers for one cash return
@@ -503,7 +533,7 @@ def figures_by_person(db: Session, shift: Shift) -> list:
             or_(drawer_condition(SupplierPayment, shift, start, end, time_col=SupplierPayment.paid_at),
                 and_(SupplierPayment.branch_id.is_(None), SupplierPayment.shift_id.is_(None),
                      SupplierPayment.paid_at >= start, SupplierPayment.paid_at <= end))).all():
-        if p.paid_by:
+        if p.paid_by and (p.shift_id is not None or untagged_cash_counts(drawers, p.paid_at)):
             row(p.paid_by, p.session_id)["cash_supplier_payments"] += D(p.amount)
     users = {u.id: u for u in db.query(User).filter(User.id.in_(list(acc))).all()} if acc else {}
     out = []
