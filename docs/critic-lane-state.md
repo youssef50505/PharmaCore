@@ -76,6 +76,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - D66 (P0 for CI and fresh builds, fixed by the factory's #1049, not by this lane): opentelemetry-api 1.46.0 (published 2026-12-04 17:20 UTC) changed get_logger, so FastAPI telemetry raised TypeError on every request; backend CI, postgres-smoke and compose-smoke failed. Reproduced locally; #1049 pinned 1.45.3. Lesson: pin transitive packages that FastAPI only lower-bounds.
 
+- PR (D67, P2, integrity, requested via main): the integrity scan never looked at sales. It now reconciles them read-only: total vs subtotal minus discount plus tax, subtotal vs the sum of its lines, sale lines vs sale stock movements per batch (errors), and sales with lines but no stock movement (warning; the demo seed's sales are flagged because they were written without movements). Real sales (item and invoice discount, tax, box + strip + tablet cart, partial return) raise nothing. Test: test_integrity_sales_reconciliation.py.
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.

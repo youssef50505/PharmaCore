@@ -20,6 +20,9 @@ from app.models import (
     MedicineBatch,
     Medicine,
     PayrollBonus,
+    Sale,
+    SaleItem,
+    StockMovement,
     SalaryHistory,
     Shift,
     ShiftMember,
@@ -72,10 +75,52 @@ def _open_shifts_without_register(db: Session) -> list[int]:
     return _ids(db, Shift.id, Shift.status == "open", Shift.register_id.is_(None))
 
 
+SALE_EPS = 0.02  # money columns are rounded to 2 places; a rounding step may differ by one cent per line
+
+
+def _sales_money(db: Session):
+    """(total does not equal subtotal - discount + tax, subtotal does not equal the sum of its lines). Read-only."""
+    bad_total = []
+    for sid, sub, disc, tax, total in db.query(Sale.id, Sale.subtotal, Sale.discount_amount, Sale.tax_amount, Sale.total_amount).all():
+        if abs(float(total or 0) - (float(sub or 0) - float(disc or 0) + float(tax or 0))) > SALE_EPS:
+            bad_total.append(sid)
+    lines = (db.query(SaleItem.sale_id.label("sid"), func.sum(SaleItem.line_total).label("s"), func.count(SaleItem.id).label("n"))
+             .group_by(SaleItem.sale_id).subquery())
+    bad_lines = []
+    for sid, sub, line_sum, n in db.query(Sale.id, Sale.subtotal, lines.c.s, lines.c.n).join(lines, lines.c.sid == Sale.id).all():
+        if abs(float(sub or 0) - float(line_sum or 0)) > SALE_EPS + 0.01 * int(n or 0):
+            bad_lines.append(sid)
+    return sorted(bad_total), sorted(bad_lines)
+
+
+def _sales_stock(db: Session):
+    """(sales whose lines and sale stock movements disagree per batch, sales with lines but no sale movement at all).
+    Returns (RETURN movements) are a different reference type and never count here."""
+    sold = {}
+    items_seen = set()
+    for sid, bid, qty in (db.query(SaleItem.sale_id, SaleItem.batch_id, func.sum(SaleItem.quantity))
+                          .group_by(SaleItem.sale_id, SaleItem.batch_id).all()):
+        items_seen.add(sid)
+        if bid is not None:
+            sold[(sid, bid)] = int(qty or 0)
+    moved = {}
+    moved_sales = set()
+    for sid, bid, qty in (db.query(StockMovement.reference_id, StockMovement.batch_id, func.sum(StockMovement.quantity_change))
+                          .filter(StockMovement.reference_type == "SALE", StockMovement.movement_type == "sale",
+                                  StockMovement.reference_id.isnot(None)).group_by(StockMovement.reference_id, StockMovement.batch_id).all()):
+        moved_sales.add(sid)
+        if bid is not None:
+            moved[(sid, bid)] = -int(qty or 0)
+    mismatch = sorted({k[0] for k in set(sold) | set(moved) if k[0] in moved_sales and k[0] in items_seen and sold.get(k, 0) != moved.get(k, 0)})
+    return mismatch, sorted(items_seen - moved_sales)
+
+
 def run_checks(db: Session) -> list[dict]:
     day_ago = clock.now() - timedelta(days=1)
     three_days = clock.now() - timedelta(days=3)
     bad_sum, bad_count, no_sched = _advance_sums(db)
+    sale_bad_total, sale_bad_lines = _sales_money(db)
+    sale_stock_bad, sale_no_movement = _sales_stock(db)
     checks = [
         # key, severity, English, Arabic, ids
         ("users_inactive_branch", "warning", "Active staff on a deactivated branch", "موظفون نشطون على فرع موقوف",
@@ -122,6 +167,10 @@ def run_checks(db: Session) -> list[dict]:
         ("batches_negative_stock", "error", "Stock batches with negative quantity", "دفعات مخزون بكمية بالسالب", _ids(db, MedicineBatch.id, or_(MedicineBatch.quantity < 0, MedicineBatch.loose_units < 0))),
         ("batches_orphan", "error", "Stock batches of a missing medicine or branch", "دفعات لدواء أو فرع غير موجود",
          sorted(set(_orphan(db, MedicineBatch, MedicineBatch.medicine_id, Medicine)) | set(_orphan(db, MedicineBatch, MedicineBatch.branch_id, Branch)))),
+        ("sales_total_mismatch", "error", "Sales whose total is not subtotal minus discount plus tax", "فواتير إجماليها مش بيساوي المجموع ناقص الخصم زائد الضريبة", sale_bad_total),
+        ("sales_lines_dont_add_up", "error", "Sales whose subtotal is not the sum of their lines", "فواتير مجموعها مش بيساوي مجموع بنودها", sale_bad_lines),
+        ("sales_stock_mismatch", "error", "Sales whose lines and stock movements disagree", "فواتير بنودها مش مطابقة لحركة المخزون", sale_stock_bad),
+        ("sales_without_stock_movement", "warning", "Sales with lines but no stock movement (stock may not have been deducted)", "فواتير ليها بنود من غير حركة مخزون (ممكن المخزون ما اتخصمش)", sale_no_movement),
         ("customers_negative_debt", "error", "Customers with a negative debt balance", "عملاء رصيد مديونيتهم بالسالب", _ids(db, Customer.id, Customer.debt_balance < 0)),
         ("suppliers_negative_balance", "warning", "Suppliers with a negative balance due (overpaid)", "موردين رصيدهم بالسالب (مدفوع زيادة)", _ids(db, Supplier.id, Supplier.balance_due < 0)),
     ]
