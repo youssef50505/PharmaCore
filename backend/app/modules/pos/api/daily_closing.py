@@ -145,13 +145,24 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     unexplained = money_round(var_sum - corr_net)
 
     # cash that the system recorded on this day but outside every shift window never reached a drawer count
+    def drawers_at(ts: Optional[datetime], bid: int) -> list:
+        return [sh for sh in covering_shifts
+                if sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max)]
+
     def in_shift(ts: Optional[datetime], bid: int) -> bool:
-        return any(sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
+        return bool(drawers_at(ts, bid))
+
+    def outside_drawers(e) -> bool:
+        """Cash out that no drawer counted: written outside every shift, or untagged while several drawers were open
+        (see shift_read_model.untagged_cash_counts - such a row belongs to no drawer)."""
+        if not in_shift(e.created_at, e.branch_id):
+            return True
+        return e.shift_id is None and len(drawers_at(e.created_at, e.branch_id)) != 1
 
     cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
                           for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not s.cash_at_door
                           and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
-    cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and not in_shift(e.created_at, e.branch_id)), Decimal("0"))
+    cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and outside_drawers(e)), Decimal("0"))
 
     dcq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
     if branch_id:
