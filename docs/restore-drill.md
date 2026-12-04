@@ -63,6 +63,22 @@ errors; point `PG_BIN` at the right folder). `tests/test_pg_restore_drill.py` ru
 Run it after each upgrade and monthly. It proves the dump restores and that users and passwords came back; it does not
 replace the human steps above (compare the app numbers, store a copy off the machine).
 
+## Scripted drill with ledger totals (SQLite, runs every night)
+`backend/scripts/restore_drill_ledger.py` is the same drill for the database a pharmacy PC really uses, with money in it. It builds a
+new pharmacy through the real API (setup wizard, opening balances per supplier and customer, a purchase received and part paid,
+cash, card and credit sales, an expense), takes a snapshot with the app's own backup routine, restores it into a clean new file and
+compares the two: the row count of every table, the totals of sales, purchases and supplier payments, what suppliers are owed and
+customers owe, every ledger account balance (cash 1000 included), the balance sheet, the reconciliation, `PRAGMA integrity_check`,
+and that the owner password still verifies on the copy. Exit code 0 only when every number is identical.
+
+```
+cd backend
+python scripts/restore_drill_ledger.py            # add --json for machine output
+python scripts/restore_drill_ledger.py --tamper   # changes one sale on the copy: it must fail
+```
+`tests/test_restore_drill_ledger.py` runs both on every pull request, and the `Nightly` workflow runs the drill as its own job and
+prints the compared numbers in the job summary. On PostgreSQL use `pg_restore_drill.py` above (row counts and login).
+
 ## Scheduled backups
 The API takes an automatic snapshot every `backup_interval_hours` (setting, default 24) and keeps the newest
 `backup_keep_last` (default 14), manual ones included. On PostgreSQL snapshots are `pg_dump` custom-format `.dump` files in the
