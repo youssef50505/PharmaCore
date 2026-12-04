@@ -21,7 +21,7 @@ from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
-from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, User
+from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, User
 from app.core.permissions import can_see_profit, effective_roles
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float
@@ -258,6 +258,29 @@ def product_movement(
         if show_cost:
             r["cost"] += D(row[4] or 0)
 
+    # a partial return on a still-completed invoice comes off what was sold (a fully returned invoice is already
+    # out: its status is "refunded"). Same window as the sale rows, so a return never outruns its own sale.
+    rcols = [SaleItem.medicine_id, SaleItem.unit, func.sum(SaleReturnItem.quantity), func.sum(SaleReturnItem.amount)]
+    if show_cost:
+        rcols.append(func.coalesce(func.sum(SaleReturnItem.quantity * func.coalesce(SaleItem.unit_cost, 0)), 0))
+    rq = (
+        db.query(*rcols)
+        .select_from(SaleReturnItem)
+        .join(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since)
+    )
+    if branch_id:
+        rq = rq.filter(Sale.branch_id == branch_id)
+    for row in rq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
+        r = sold.get(row[0])
+        if r is None:
+            continue
+        r["boxes" if (row[1] or "box") == "box" else "loose"] -= int(row[2] or 0)
+        r["revenue"] -= D(row[3] or 0)
+        if show_cost:
+            r["cost"] -= D(row[4] or 0)
+
     # stock is whole boxes PLUS loose tablets (the serialize_medicine rule): a medicine holding only the
     # loose tablets of opened boxes is still slow-moving stock, and its value includes the loose share
     tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
@@ -279,7 +302,7 @@ def product_movement(
     # catalogue used to crash this report. Inactive medicines are few, so read those ids instead.
     inactive = {r[0] for r in db.query(Medicine.id).filter(Medicine.is_active == False).all()}  # noqa: E712
 
-    ranked = sorted(((mid, r) for mid, r in sold.items() if mid not in inactive),
+    ranked = sorted(((mid, r) for mid, r in sold.items() if mid not in inactive and (r["boxes"] > 0 or r["loose"] > 0)),
                     key=lambda kv: (kv[1]["revenue"], kv[1]["boxes"]), reverse=True)[:limit]
     slow_all = sorted(((mid, qty, value) for mid, (qty, value) in stock.items() if mid not in sold and mid not in inactive),
                       key=lambda x: x[2] if show_cost else Decimal(x[1]), reverse=True)
