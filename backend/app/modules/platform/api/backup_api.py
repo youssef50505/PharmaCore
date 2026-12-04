@@ -76,6 +76,7 @@ def create_backup(
 @router.get("/api/security/backup/download/{filename}")
 def download_backup(
     filename: str,
+    db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
     target = _backup_file_or_404(filename)
@@ -89,6 +90,11 @@ def download_backup(
     finally:
         if is_temp:
             real.unlink()
+    # the copy that leaves is the whole database, readable without the key: it is on the trail like the diagnostics bundle
+    log_audit(db, "BACKUP_DOWNLOADED", "system", safe_name,
+              f"{current_user.username} downloaded backup {safe_name} (whole database, readable copy)",
+              user=current_user, severity="warning")
+    db.commit()
     download_name = safe_name[:-4] if safe_name.endswith(".enc") else safe_name
     return Response(
         content=content,
