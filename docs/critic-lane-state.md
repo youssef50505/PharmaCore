@@ -153,8 +153,8 @@ A CASH settlement from an insurer raises ledger cash (1000) but no drawer figure
 Should a single card/instapay/wallet tender above the bill be allowed (it prints a change amount, no cash moves)? Note: split sales also accept a non-cash overtender; an earlier claim that they reject it was wrong (probe payload error).
 
 ## Page coverage (30 pages)
-Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay). Code read, no defect: Customers (payments, statement), PayrollRun, Settings, StockLedger/stocktake, Insurance (plan_claim).
-Not started: BarcodeStudio, CatalogImport, ControlledRegister, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Expirations, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
+Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay). Code read, no defect: Customers (payments, statement), PayrollRun, Settings, StockLedger/stocktake, Insurance (plan_claim), ControlledRegister (page + export; backend already probed), BarcodeStudio (debounced bounded search, GS1 folding, check-digit warning, copies capped at 24, svg data URL encoded).
+Not started: CatalogImport, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Expirations, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
 
 ## Queue
 Delivery cash at door is covered by the delivery probe (clean). Probes done: delivery, transfers, insurance, suppliers, reports P&L and VAT, sales export, low-stock alerts, attendance hours, controlled register, FEFO and recalls. Next: PDF receipt in Arabic, rota coverage rules, advances installments vs payroll net, Licensing beyond the guard. Backup restore is skipped (heavily tested, durability audit rule).
