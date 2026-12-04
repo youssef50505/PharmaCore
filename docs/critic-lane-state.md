@@ -59,6 +59,7 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 - PR (D54, P3, display): the clinical alerts banner opens for a warning only if it has one at mount, but alerts arrive after the cart changes, so a drug warning stayed collapsed behind the header (only criticals opened it). A new warning now opens it. Test: ClinicalAlertsBanner.late.test.tsx (failed before).
 - PR (D55, P3, validation): settings accepted a payroll insurance floor above a non-zero ceiling, in one request or against the saved ceiling. The ceiling silently won, so the base was capped below the floor and insurance was under-deducted. It now answers 422. Test: test_settings_insurance_band.py (2 of 3 failed before).
 - PR (D56, P3, alerts): the alert scan looped over every branch, so a deactivated branch (which holds no stock but keeps its emptied batch rows) got a "Low stock alert" for every medicine at zero, with nothing to act on. The scan now covers active branches only. Test: test_alerts_inactive_branch.py (failed before).
+- PR (D57, P3, report): the best-sellers list (product movement) counted the full quantity, revenue and profit of an invoice that was only partly returned (10 sold, 9 returned showed 10). The partial returns on still-completed invoices now come off. Test: test_product_movement_returns.py (failed before).
 
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
