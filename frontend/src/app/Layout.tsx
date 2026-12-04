@@ -75,6 +75,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   };
 
   // Desktop Electron bridge integration: live engine status + tray/menu navigation
+  // The menu offers every page, so a menu shortcut must clear the same permission check
+  // the sidebar and the deep-link hash enforce: a page outside the person's list is refused.
+  const userForMenu = React.useRef(user);
+  userForMenu.current = user;
   useEffect(() => {
     const desktop = getDesktopBridge();
     if (!desktop) return;
@@ -84,6 +88,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       if (active) setEngineStatus(next);
     });
     const unsubNavigate = desktop.onNavigate?.((target) => {
+      const pages = userForMenu.current?.permissions?.pages;
+      if (pages && !pages.includes(target as PageId)) return;
       if (active && NAV_ITEMS.some((item) => item.id === target)) {
         setPage(target as PageId);
         setMobileOpen(false);

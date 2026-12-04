@@ -255,6 +255,66 @@ describe('Layout desktop IPC integration', () => {
     expect(unsubStatus).toHaveBeenCalledTimes(1);
     expect(unsubNav).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores a desktop menu navigation to a page the signed-in person may not open', async () => {
+    let navCb: ((p: string) => void) | undefined;
+    window.pharmacoreDesktop = {
+      isDesktop: true,
+      platform: 'win32',
+      appVersion: '2.0.0',
+      getConfig: vi.fn(),
+      saveConfig: vi.fn(),
+      getStatus: vi.fn(async () => ({
+        state: 'running',
+        mode: 'local',
+        apiUrl: 'http://127.0.0.1:18420',
+        restarts: 0,
+        version: '2.0.0',
+        isPackaged: true,
+      })),
+      listPrinters: vi.fn(),
+      printSilent: vi.fn(),
+      printReceiptHtml: vi.fn(),
+      printTestReceipt: vi.fn(),
+      openCashDrawer: vi.fn(),
+      openPath: vi.fn(),
+      getLogs: vi.fn(),
+      listLocalBackups: vi.fn(),
+      exportBackupToDisk: vi.fn(),
+      checkConnection: vi.fn(),
+      discoverLanServers: vi.fn(),
+      restartBackend: vi.fn(async () => ({ ok: true })),
+      checkForUpdates: vi.fn(),
+      onStatusChange: vi.fn(() => () => {}),
+      onNavigate: vi.fn((cb) => {
+        navCb = cb;
+        return () => {};
+      }),
+    };
+
+    mockSessionFetch(
+      makeUser({
+        role: 'assistant',
+        permissions: { ...FULL_PERMS, see_profit: false, manage_staff: false, view_staff: false, pages: ['pos', 'hours'] },
+      })
+    );
+    renderLayout();
+
+    await screen.findByText('page content');
+
+    // an allowed page still navigates
+    act(() => {
+      navCb?.('hours');
+    });
+    await waitFor(() => expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('My Hours'));
+
+    // a page outside the person's permissions is refused, like a hand-pasted deep link
+    act(() => {
+      navCb?.('settings');
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('My Hours');
+  });
 });
 
 describe('Responsive Sidebar collapse & grouping', () => {
