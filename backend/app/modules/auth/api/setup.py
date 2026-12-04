@@ -13,7 +13,7 @@ from pathlib import Path
 import uuid
 
 from fastapi import APIRouter, Depends, UploadFile, File
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.modules.platform import seed as seed_mod
@@ -46,6 +46,14 @@ class SetupPayload(BaseModel):
     currency_symbol_ar: str = Field(default="ج.م", max_length=10)
     tax_rate: str = Field(default="0", max_length=10)
     working_hours: str = Field(default="", max_length=60)
+
+    @field_validator("branch_name_ar", "branch_name_en", "owner_full_name_ar", "owner_full_name_en")
+    @classmethod
+    def _name_not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("cannot be empty")
+        return v
 
 
 @router.get("/api/setup/state")
