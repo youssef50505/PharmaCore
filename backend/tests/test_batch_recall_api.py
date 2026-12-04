@@ -56,6 +56,12 @@ class BatchRecallApiTests(_B):
         d = self.call("admin", "GET", "/api/recalls/lookup?barcode=RL1&batch_number=LOT-A").json()
         self.assertEqual((d["recall"]["status"], d["recall"]["close_action"]), ("closed", "keep"))
 
+    def test_lookup_matches_a_carton_gtin14_of_the_stored_ean13(self):
+        med, ids, br, sup = self.lot("6221001999022")
+        self.open_recall(med)
+        r = self.call("admin", "GET", "/api/recalls/lookup?barcode=06221001999022&batch_number=LOT-A")
+        self.assertEqual((r.status_code, (r.json().get("recall") or {}).get("status")), (200, "open"), r.text)
+
     def test_lookup_unknown_barcode_is_404_and_params_are_validated(self):
         r = self.call("admin", "GET", "/api/recalls/lookup?barcode=NOPE123&batch_number=X")
         self.assertEqual((r.status_code, r.json()["code"]), (404, "medicine_barcode_not_found"))

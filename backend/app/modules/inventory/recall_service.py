@@ -122,7 +122,8 @@ def recall_lookup(db: Session, current_user: User, barcode: str, batch_number: s
     """A pharmacist holding a physical pack has its barcode and lot number, not our ids: is that lot
     recalled, and where does it sit? Answers the latest recall (open or closed) plus the lot's batches."""
     code = normalize_digits(barcode).strip()
-    med = db.query(Medicine).filter(Medicine.barcode == code).first()  # inactive too: a recall can outlive a deletion
+    from app.modules.catalog.medicines_service import _barcode_forms  # a carton GTIN-14 is the stored EAN-13
+    med = db.query(Medicine).filter(Medicine.barcode.in_(_barcode_forms(code))).order_by(Medicine.barcode != code, Medicine.id).first()  # inactive too: a recall can outlive a deletion
     if not med:
         raise ApiError(404, "medicine_barcode_not_found", "No medicine found matching this barcode.")
     number = _norm(batch_number)
