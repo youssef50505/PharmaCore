@@ -12,7 +12,7 @@ vi.mock('@/modules/dashboard/components/FirstDayChecklist', () => ({ FirstDayChe
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };
 const BACKUP = { filename: 'pharmacore_backup_1.db', size_kb: 12, created_at: '2026-11-27T10:00:00' };
 
-function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunStatus?: number; dryRun?: any } = {}) {
+function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunStatus?: number; dryRun?: any; restoreBody?: any } = {}) {
   localStorage.clear();
   localStorage.setItem('pharmacore_lang', 'en');
   localStorage.setItem('pharmacore_token', 'tok');
@@ -21,7 +21,7 @@ function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunSt
     if (url.includes('/api/security/backups')) return Promise.resolve(json(opts.backupsStatus ?? 200, opts.backupsStatus && opts.backupsStatus !== 200 ? { detail: 'Backups are unavailable' } : [BACKUP]));
     if (url.includes('/api/security/backup/download')) return Promise.resolve(json(opts.downloadStatus ?? 200, { detail: 'Download refused' }));
     if (url.includes('/dry-run')) return Promise.resolve(json(opts.dryRunStatus ?? 200, opts.dryRunStatus && opts.dryRunStatus !== 200 ? { detail: 'Backup file is corrupted or not a valid SQLite database.' } : (opts.dryRun ?? { integrity: 'ok', tables: ['users', 'medicines', 'sales'], counts: { users: 7 } })));
-    if (url.includes('/api/security/restore/')) return new Promise((r) => setTimeout(() => r(json(200, {})), 50));
+    if (url.includes('/api/security/restore/')) return new Promise((r) => setTimeout(() => r(json(200, opts.restoreBody ?? {})), 50));
     if (url.includes('/api/security/audit-logs')) return Promise.resolve(json(200, []));
     return Promise.resolve(json(200, []));
   });
@@ -58,6 +58,14 @@ describe('SecurityBackupPage', () => {
     await user.click(await screen.findByRole('button', { name: /^check$/i }));
     expect(await screen.findByText(/corrupted or not a valid SQLite database/i)).toBeInTheDocument();
     expect(fn.mock.calls.filter((c: any[]) => /\/api\/security\/restore\/[^/]+$/.test(String(c[0])))).toHaveLength(0);
+  });
+
+  it('says the copy is from an older version when the server could not upgrade it, and names the way back', async () => {
+    setup({ restoreBody: { status: 'restored', schema_needs_upgrade: true, schema_upgraded: false, safety_backup: 'pre_restore_safety_1.db' } });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /restore/i }));
+    expect(await screen.findByText(/older version and could not be upgraded automatically/i)).toBeInTheDocument();
+    expect(await screen.findByText(/pre_restore_safety_1\.db/)).toBeInTheDocument();
   });
 
   it('shows the error when a backup download fails', async () => {

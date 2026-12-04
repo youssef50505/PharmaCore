@@ -146,12 +146,16 @@ def restore_backup(
         )
     safety_path = restore_snapshot_file(db, safe_name)
     _record_restore(safe_name, safety_path, current_user)
+    # An older backup can predate columns the running code needs. Swapping the file alone left every later
+    # request (login included) dying on a missing column, so the restore brings the copy up to the code now.
+    upgraded, note = upgrade_restored_schema()
     return {
         "status": "restored",
         "filename": safe_name,
         "safety_backup": safety_path.name,
-        # An older backup can predate columns the running code needs: say so, instead of failing on the first request.
         "schema_needs_upgrade": _schema_behind(),
+        "schema_upgraded": upgraded,
+        "schema_note": note,
     }
 
 
@@ -182,6 +186,26 @@ def restore_snapshot_file(db: Session, safe_name: str) -> Path:
                 plain_source.unlink()
             except OSError:
                 pass
+
+
+def upgrade_restored_schema() -> tuple[bool, str]:
+    """Bring a freshly restored snapshot up to the schema the running code expects.
+
+    A backup taken by an older build lacks columns the models read. Until it is upgraded the app answers
+    500 to every request, login included, so the pharmacy cannot get back in after its own restore. Runs the
+    same safe upgrade the CLI does (it writes a pre-upgrade backup first) and reports what happened.
+    Returns (upgraded, note); a failed upgrade is reported, never hidden."""
+    if not _schema_behind():
+        return False, ""
+    from app.modules.platform import safe_upgrade
+
+    lines: list[str] = []
+    try:
+        code = safe_upgrade.run(out=lines.append)
+    except Exception as exc:  # noqa: BLE001 - the database is already swapped; the caller must still answer
+        return False, f"upgrade raised: {exc}"
+    note = " | ".join(ln for ln in lines[-4:] if ln)
+    return (code == 0 and not _schema_behind()), note
 
 
 def _schema_behind() -> bool:

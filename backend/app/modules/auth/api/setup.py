@@ -23,7 +23,7 @@ from app.core import clock
 import app.core.database as _dbm
 from app.core.database import SessionLocal, WRITE_LOCK, Base, get_db
 from app.modules.platform.backups import ENC_SUFFIX, backup_kind, inspect_backup, list_backup_files
-from app.modules.platform.api.backup_api import restore_snapshot_file, _schema_behind
+from app.modules.platform.api.backup_api import restore_snapshot_file, upgrade_restored_schema, _schema_behind
 from app.models import Branch, SystemSetting, User
 from app.core.security import hash_password, log_audit, require_roles
 from app.modules.platform.settings_rules import validate_settings
@@ -216,9 +216,13 @@ def setup_restore(filename: str, payload: SetupRestoreConfirm, db: Session = Dep
         fresh.commit()
     finally:
         fresh.close()
+    # The uploaded snapshot may come from an older build: bring it up to this code before anyone signs in.
+    upgraded, note = upgrade_restored_schema()
     return {
         "status": "restored",
         "filename": safe_name,
         "safety_backup": safety_path.name,
         "schema_needs_upgrade": _schema_behind(),
+        "schema_upgraded": upgraded,
+        "schema_note": note,
     }
