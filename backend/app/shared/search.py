@@ -81,3 +81,44 @@ def fold_like_patterns(term: str) -> list:
 def fold_match(column, term: str):
     """Case-insensitive folded match of `column` against `term` in every spelling `fold_like_patterns` lists."""
     return or_(*[fold_arabic_column(column).ilike(p, escape="\\") for p in fold_like_patterns(term)])
+
+
+# Phone numbers reach the pharmacy in many shapes: "0100 555 1234" from a paper file, "01005551234" from a
+# call log, "+20 100 555 1234" from WhatsApp, "٠١٠٠٥٥٥١٢٣٤" typed on an Arabic keyboard. They are one line, so a
+# search box that compares the raw text finds none of the other shapes.
+_PHONE_SEPARATORS = (" ", "\u00a0", "-", "(", ")", "+", ".", "/")
+_EGYPT_MOBILE = re.compile(r"^1\d{9}$")  # 100 555 1234: the same mobile without the leading zero
+
+
+def phone_digits_column(column):
+    """The phone column with its separators dropped, in SQL, so "0100 555 1234" compares like "01005551234"."""
+    expr = func.coalesce(column, "")
+    for ch in _PHONE_SEPARATORS:
+        expr = func.replace(expr, ch, "")
+    return expr
+
+
+def phone_like_patterns(term: str) -> list:
+    """LIKE patterns that find a phone number whatever shape it was typed or saved in.
+
+    Empty for a term with fewer than 4 digits: a short number is a customer code, not a phone.
+    """
+    digits = re.sub(r"\D", "", normalize_digits(term or ""))
+    if len(digits) < 4:
+        return []
+    variants = [digits]
+    if digits.startswith("00"):  # 0020 100 ... is the same line as 20 100 ...
+        variants.append(digits[2:])
+    for v in list(variants):
+        if v.startswith("0") and len(v) >= 10:  # local 0100... and international 20100...
+            variants.append("20" + v[1:])
+        if v.startswith("20") and len(v) == 12:  # international 20100... and local 0100...
+            variants.append("0" + v[2:])
+        if _EGYPT_MOBILE.match(v):  # 100... and 0100...
+            variants.append("0" + v)
+    patterns = []
+    for v in dict.fromkeys(variants):
+        patterns.append(f"%{escape_like(v)}%")
+        if any(c.isdigit() for c in v):  # the same number saved with Arabic-Indic digits
+            patterns.append(f"%{escape_like(v.translate(_TO_INDIC))}%")
+    return list(dict.fromkeys(patterns))

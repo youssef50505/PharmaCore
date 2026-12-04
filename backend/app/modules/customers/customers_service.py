@@ -17,7 +17,8 @@ from app.modules.customers.customers_schemas import DriverIn
 from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
 from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
-from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query
+from app.shared.search import (escape_like, fold_arabic, fold_arabic_column, normalize_query, phone_digits_column,
+                               phone_like_patterns)
 from app.shared.services import D, money_float
 
 # debt_balance is left out of the customer tag: sales and payments move it all day and would raise false conflicts.
@@ -67,6 +68,13 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
         like_ar = f"%{escape_like(fold_arabic(term))}%"  # Arabic spellings are compared folded (أ/ا, ة/ه, ى/ي, tashkeel)
         conds = [Customer.name_en.ilike(like, escape="\\"), Customer.phone.ilike(like, escape="\\"),
                  fold_arabic_column(Customer.name_ar).ilike(like_ar, escape="\\"), fold_arabic_column(Customer.address).ilike(like_ar, escape="\\")]
+        # The same number typed any other way: without the spaces it was saved with, with +20, without the
+        # leading zero, or on an Arabic keyboard. Without this the pharmacist searching "01005551234" sees
+        # no customers and then cannot add the person either (the number is already on file).
+        phone_patterns = phone_like_patterns(term)
+        if phone_patterns:
+            digits_col = phone_digits_column(Customer.phone)
+            conds += [digits_col.like(p, escape="\\") for p in phone_patterns]
         # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
         m_code = re.match(r"^\s*#?0*(\d+)\s*$", term, re.I)
         if m_code and len(m_code.group(1)) <= 9:
