@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
-import { json } from '@/test/helpers';
+import { json } from './helpers';
 import { backupAgeText } from '@/modules/platform/components/SystemHealthPanel';
 import { ExpirationsPage } from '@/modules/inventory/pages/ExpirationsPage';
 import { InventoryPage } from '@/modules/inventory/pages/InventoryPage';
@@ -11,7 +11,8 @@ import { ReportsPage } from '@/modules/reports/pages/ReportsPage';
 import { OwnerDigestPage } from '@/modules/dashboard/pages/OwnerDigestPage';
 import { ProductMovement } from '@/modules/inventory/components/ProductMovement';
 
-/** Every count the pages print must agree with the Arabic noun: 1, 2, 3–10 and 11+ each take their own form. */
+/** Every count the pages print must agree with the Arabic noun: 1, 2, 3–10 and 11+ each take their own form.
+ * Lives here, not under shared/: it renders pages from several modules, and shared/ may not import modules. */
 
 vi.mock('@/modules/finance/components/ProfitLoss', () => ({ ProfitLoss: () => null }));
 
