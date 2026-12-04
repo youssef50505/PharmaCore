@@ -36,13 +36,13 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
                 "اسم المستحضر", "اسم المستحضر بالعربي", "المستحضر"),  # EDA registry
     "brand_name": ("brand", "brand name", "brand_name", "الماركة", "العلامة التجارية"),
     "active_ingredient": ("active ingredient", "active_ingredient", "ingredient", "generic", "generic name", "composition",
-                          "المادة الفعالة", "الماده الفعاله", "التركيبة", "المادة العلمية", "الاسم العلمي"),  # EDA registry
+                          "scientific name", "scientific", "المادة الفعالة", "الماده الفعاله", "التركيبة", "المادة العلمية", "الاسم العلمي"),  # EDA registry
     "category": ("category", "class", "therapeutic class", "group", "التصنيف", "الفئة", "المجموعة"),
     "manufacturer": ("manufacturer", "company", "producer", "mfr", "marketing company", "الشركة", "الشركة المصنعة",
                      "الشركه المصنعه", "المصنع"),
     "dosage_form": ("dosage form", "dosage_form", "form", "pharmaceutical form", "الشكل الدوائي", "الشكل", "الشكل الصيدلي"),
     "strength": ("strength", "concentration", "dose", "التركيز", "الجرعة", "الجرعه"),
-    "package_size": ("package size", "package_size", "pack", "pack size", "packing", "العبوة", "العبوه", "حجم العبوة"),
+    "package_size": ("package size", "package_size", "pack", "pack size", "packing", "unit", "unit size", "pack unit", "العبوة", "العبوه", "حجم العبوة"),
     "strips_per_box": ("strips per box", "strips_per_box", "strips", "عدد الشرائط", "شرائط في العلبة"),
     "tablets_per_strip": ("tablets per strip", "tablets_per_strip", "units per strip", "عدد الاقراص في الشريط",
                           "اقراص في الشريط"),
