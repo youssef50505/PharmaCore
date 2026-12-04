@@ -111,6 +111,30 @@ describe('ShiftsPage drawer by person', () => {
     expect(screen.getByTestId('drawer-by-person').textContent).toContain('#12');
   });
 
+  it('shows debt collections and company cash in the row, so the person adds up to the drawer', async () => {
+    const shift: any = {
+      id: 5, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر',
+      can_close: true, members: [], handovers: [], opening_cash: 100, figures: { sales_total: 50, invoices: 1, by_method: [], expected_cash: 208 },
+      by_person: [{ user_id: 5, name: { en: 'Sara', ar: 'سارة' }, session_ids: [12], cash_sales: 50, cash_refunds: 0,
+        cash_expenses: 10, cash_supplier_payments: 0, cash_delivery_remittances: 0, cash_debt_collections: 40,
+        cash_claim_settlements: 28, net: 108 }],
+    };
+    const user = { id: 1, username: 'admin', full_name_en: 'T', full_name_ar: 'ت', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    await waitFor(() => expect(screen.getByTestId('drawer-by-person')).toBeTruthy());
+    const table = screen.getByTestId('drawer-by-person').textContent || '';
+    expect(table).toContain('Other cash in');
+    expect(table).toMatch(/68\.00/);
+    expect(table).toMatch(/108\.00/);
+  });
+
   it('shows nothing of the kind to a shift manager', async () => {
     mk('shift_manager', false);
     await waitFor(() => expect(screen.getByText(/Shift sales|مبيعات الشفت/)).toBeTruthy());
