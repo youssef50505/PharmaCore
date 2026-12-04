@@ -52,4 +52,8 @@ The desktop shell (Electron main process) reads the same two variables, so one D
 
 What the shell reports: an uncaught exception or an unhandled promise rejection in the main process, which today is the case where the app keeps running with something broken and only the log file knows. The event goes through the same allow-list (`desktop/src/monitoring/sentry.ts`): exception type, frames that keep only the app-relative path (`dist/main.js`), level, release (`pharmacore-desktop@<version>`), environment, and the fixed name `pharmacore`. The Windows user name inside the install path, the PC name, messages, breadcrumbs and the rest of the event are dropped, and `desktop/tests/sentry.test.ts` fails if any of its sentinels reach the payload.
 
-The page inside the window (the part the pharmacist clicks) is a separate change: it has to reach Sentry through the engine to stay inside the app's content security policy.
+## The page inside the window
+
+The page (what the pharmacist actually clicks) reports to the engine, not to Sentry: `POST /api/monitoring/client-event`, same origin. The page sends the exception type, the code location of each frame and the route it was on; never the message, a form value or a token. The engine rebuilds the report with the same allow-list as everything else, so the same rule holds: only the type, the frame locations, the level, the version, the environment and the masked route leave the PC.
+
+With error reporting off, that route answers `204` and does nothing. It is open on purpose, because the page can crash on the login screen before anyone has a token. It stores nothing, is capped at 16 KB, and answers `429` after 30 reports a minute. The page itself keeps to one report per distinct failure and at most 10 per page load (`frontend/src/shared/lib/monitoring.ts`), so a render loop cannot flood anything.
