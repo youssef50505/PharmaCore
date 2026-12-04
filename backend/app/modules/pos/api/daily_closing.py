@@ -199,6 +199,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "unexplained_variance": money_float(unexplained),
             "net_cash_recorded": money_float(net_cash_recorded),
             "cash_delivery_remittances": money_float(remit_cash),
+            "cash_debt_collections": money_float(debt_cash),
             "claim_settlements_cash": money_float(settle_cash),
             "cash_sales_outside_shifts": money_float(cash_sales_out),
             "cash_expenses_outside_shifts": money_float(cash_exp_out),
@@ -232,18 +233,9 @@ def daily_closing(
     return build_closing(db, day or clock.today(), _branch(db, branch_id))
 
 
-@router.get("/api/finance/daily-closing/export")
-def daily_closing_export(
-    day: Optional[date] = Query(default=None),
-    branch_id: Optional[int] = Query(default=None),
-    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
-    lang: str = Query(default="en", pattern="^(en|ar)$"),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-    _guard: None = Depends(export_guard_dependency)):
-    _owner(current_user)
-    d = build_closing(db, day or clock.today(), _branch(db, branch_id))
-    ar = lang == "ar"
+def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
+    """The exported day sheet's rows (the PDF/xlsx export and the tests share them). Every cash path the closing counts
+    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure."""
     t = (lambda en, a: a if ar else en)
     m = lambda x: f"{x:.2f}"  # noqa: E731
     pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
@@ -273,6 +265,29 @@ def daily_closing_export(
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
         [t("Company cash paid into a drawer", "كاش شركات دخل الدرج"), m(r.get("claim_settlements_cash", 0)), str(d.get("claim_settlements", {}).get("count", 0))],
     ]
+    r = d["reconciliation"]
+    rows += [
+        [t("Cash debt collected", "تحصيل ديون كاش"), m(r.get("cash_debt_collections", 0)), str(d.get("debt_collections", {}).get("count", 0))],
+        [t("Cash delivery remittances", "تحصيلات التوصيل كاش"), m(r.get("cash_delivery_remittances", 0)), ""],
+        [t("Cash recorded for the day", "الكاش المسجل لليوم"), m(r.get("net_cash_recorded", 0)), ""],
+    ]
+    return rows
+
+
+@router.get("/api/finance/daily-closing/export")
+def daily_closing_export(
+    day: Optional[date] = Query(default=None),
+    branch_id: Optional[int] = Query(default=None),
+    fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
+    lang: str = Query(default="en", pattern="^(en|ar)$"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    _guard: None = Depends(export_guard_dependency)):
+    _owner(current_user)
+    d = build_closing(db, day or clock.today(), _branch(db, branch_id))
+    ar = lang == "ar"
+    t = (lambda en, a: a if ar else en)
+    rows = closing_export_rows(d, ar)
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
     stamp = clock.now().strftime("%Y-%m-%d %H:%M")
     title = f"فارما كور: الإغلاق اليومي {d['day']}" if ar else f"PharmaCore Daily Closing {d['day']}"
