@@ -3,6 +3,7 @@
 Every return puts the stock back, pays back the money (the same way the sale was paid)
 and is counted in the shift figures and the employee report. Delivery cannot make returns.
 """
+import json
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 from sqlalchemy import func, update
@@ -34,7 +35,9 @@ from app.shared.services import D, money_float, money_round, restore_tablets, ta
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
-from app.modules.pos.shift_read_model import cash_out_threshold, credit_down_payment, debt_cancelled, debt_paid_allocation
+from app.modules.pos.shift_read_model import (
+    cash_out_threshold, credit_down_payment, debt_cancelled, debt_paid_allocation, return_rails, split_return_rails,
+)
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
 RETURN_ROLES = ["admin", "pharmacist", "cashier"]
@@ -91,6 +94,7 @@ def _serialize_return(r: SaleReturn) -> dict:
         "user_name_en": r.user.full_name_en if r.user else "",
         "user_name_ar": r.user.full_name_ar if r.user else "",
         "refund_method": r.refund_method,
+        "rails": ({m: money_float(v) for m, v in rails.items()} if (rails := return_rails(r)) is not None else None),
         "refund_amount": r.refund_amount,
         "debt_part": r.debt_part,
         "company_part": r.company_part or 0,
@@ -314,6 +318,11 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             reason=(payload.reason or "")[:255],
             idempotency_key=key,
         )
+        rails = split_return_rails(sale, refund_total, company_part, refunded_before - sum(
+            (D(r.company_part or 0) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0")))
+        if rails:
+            ret.rails = json.dumps(rails)
+            ret.refund_method = max(rails, key=lambda m: rails[m])  # the label of the biggest rail; the split is in rails
         db.add(ret)
         try:
             db.flush()
