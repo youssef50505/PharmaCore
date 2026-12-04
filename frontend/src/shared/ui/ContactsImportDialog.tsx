@@ -164,7 +164,12 @@ export const ContactsImportDialog: React.FC<{
                       <td className="px-3 py-1.5 font-mono text-slate-500">{num(it.line)}</td>
                       <td className="px-3 py-1.5">{it.name}</td>
                       <td className="px-3 py-1.5">
-                        {it.action === 'create' && <span className="text-teal-700 font-bold">{pick('Will be added', 'هيتحفظ')}</span>}
+                        {it.action === 'create' && (
+                          <span className="text-teal-700 font-bold">
+                            {pick('Will be added', 'هيتحفظ')}
+                            {it.message_en && it.message_ar ? <span className="font-normal text-amber-700"> — {pick(it.message_en, it.message_ar)}</span> : null}
+                          </span>
+                        )}
                         {it.action === 'existing' && <span className="text-slate-500">{pick('Exists', 'موجود')}: {it.message_en && it.message_ar ? pick(it.message_en, it.message_ar) : ''}</span>}
                         {it.action === 'error' && <span className="text-rose-700">{pick(it.message_en, it.message_ar)}</span>}
                       </td>
