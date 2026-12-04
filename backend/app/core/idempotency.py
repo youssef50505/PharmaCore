@@ -64,6 +64,24 @@ def _begin(user_id: int, key: str, path: str, body_hash: str):
             db.close()
 
 
+def _token_still_valid(headers) -> bool:
+    """The middleware runs before auth, so a replay must not answer a revoked, expired or locked session or a
+    deactivated user with the stored 2xx: such a request goes on to the endpoint, which answers 401."""
+    from fastapi.security import HTTPAuthorizationCredentials
+    from app.core.database import SessionLocal
+    from app.core.errors import ApiError
+    from app.core.security import _user_from_token
+    auth = headers.get(b"authorization", b"").decode("latin-1")
+    db = SessionLocal()
+    try:
+        _user_from_token(HTTPAuthorizationCredentials(scheme="Bearer", credentials=auth[7:].strip()), db, True)
+        return True
+    except ApiError:
+        return False
+    finally:
+        db.close()
+
+
 def _finish(row_id: int, status: int, body: str, content_type: str) -> None:
     from app.core.database import SessionLocal, WRITE_LOCK
     from app.models import IdempotencyKey
@@ -105,6 +123,8 @@ class IdempotencyMiddleware:
         body = b"".join(chunks)
         if len(body) > MAX_BODY:
             return await self.app(scope, _replay_receive(body), send)  # too large to hash cheaply: run as before
+        if not await run_in_threadpool(_token_still_valid, headers):
+            return await self.app(scope, _replay_receive(body), send)  # no stored answer for a dead session
         path = scope["path"]
         state, info = await run_in_threadpool(_begin, user_id, key, path, hashlib.sha256(body).hexdigest())
 
