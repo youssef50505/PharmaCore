@@ -20,6 +20,7 @@ export interface ReturnVoucherData {
   user_name_en?: string;
   user_name_ar?: string;
   refund_method: string;
+  rails?: Record<string, number> | null; // a split-tender sale's return: what went back on each rail
   refund_amount: number;
   debt_part?: number;
   company_part?: number;
@@ -66,7 +67,7 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
         if (cfg.silentPrint) {
           const paperWidthMm: 80 | 58 = cfg.paperWidthMm === 58 ? 58 : 80;
           // A cash refund hands money OUT of the drawer, so the drawer opens for cash refunds only.
-          const openDrawer = Boolean(cfg.autoOpenCashDrawer && ret.refund_method === 'cash');
+          const openDrawer = Boolean(cfg.autoOpenCashDrawer && (ret.rails ? (ret.rails.cash || 0) > 0 : ret.refund_method === 'cash'));
           const firstCopy = voucherRef.current?.firstElementChild;
           const innerHtml = firstCopy ? firstCopy.outerHTML : voucherRef.current?.innerHTML || '';
           if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
@@ -140,9 +141,15 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
             </div>
             <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
               <div className="flex justify-between text-sm font-extrabold">
-                <span>{L('المرتجع', 'Refund')} ({methodLabel})</span>
+                <span>{L('المرتجع', 'Refund')}{ret.rails ? '' : ` (${methodLabel})`}</span>
                 <span>{money(ret.refund_amount)}</span>
               </div>
+              {ret.rails && Object.entries(ret.rails).map(([m, v]) => (
+                <div key={m} className="flex justify-between text-slate-700" data-testid={`rail-${m}`}>
+                  <span>{REFUND_LABELS[m] ? L(REFUND_LABELS[m].ar, REFUND_LABELS[m].en) : m}</span>
+                  <span>{money(v)}</span>
+                </div>
+              ))}
               {(ret.company_part || 0) > 0 && (
                 <div className="flex justify-between text-sky-800">
                   <span>{L('حصة التأمين', 'Insurer share')}</span>

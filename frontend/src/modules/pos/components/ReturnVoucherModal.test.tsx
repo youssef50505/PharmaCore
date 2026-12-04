@@ -135,6 +135,20 @@ describe('ReturnVoucherModal', () => {
     expect(optsArg.openDrawer).toBe(false);
   });
 
+  it('a split-tender return lists what went back on each rail, and opens the drawer for the cash leg', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    setup({ ...RET, refund_method: 'card', refund_amount: 46, rails: { cash: 20, card: 26 } });
+    expect(screen.getByTestId('rail-cash')).toHaveTextContent('Cash');
+    expect(screen.getByTestId('rail-cash')).toHaveTextContent('20');
+    expect(screen.getByTestId('rail-card')).toHaveTextContent('Card');
+    expect(screen.getByTestId('rail-card')).toHaveTextContent('26');
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    expect((bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0][1].openDrawer).toBe(true);
+  });
+
   it('renders nothing when there is no return to show', () => {
     const { container } = render(<AppProvider><ReturnVoucherModal ret={null} shop={{}} onClose={() => {}} /></AppProvider>);
     expect(container.querySelector('[role="dialog"]')).toBeNull();
