@@ -18,6 +18,8 @@ export interface HeldInvoiceRow {
 export interface HeldInvoicesPanelProps {
   rows: HeldInvoiceRow[];
   loading?: boolean;
+  /** Why the list could not be read: shown instead of an empty list, so a failure never reads as "none waiting". */
+  error?: string;
   /** The name of a medicine on a held line: the list rows carry ids only. */
   nameOf: (medicineId: number) => string;
   selectedIndex: number;
@@ -25,8 +27,6 @@ export interface HeldInvoicesPanelProps {
   onResume: (row: HeldInvoiceRow) => void;
   onDiscard: (row: HeldInvoiceRow, reason: string) => void;
   onClose: () => void;
-  /** Focus returns here after Escape. */
-  toggleRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 /**
@@ -37,13 +37,13 @@ export interface HeldInvoicesPanelProps {
 export const HeldInvoicesPanel: React.FC<HeldInvoicesPanelProps> = ({
   rows,
   loading = false,
+  error = '',
   nameOf,
   selectedIndex,
   onSelectedIndex,
   onResume,
   onDiscard,
   onClose,
-  toggleRef,
 }) => {
   const { lang } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -89,7 +89,6 @@ export const HeldInvoicesPanel: React.FC<HeldInvoicesPanelProps> = ({
         return;
       }
       onClose();
-      toggleRef?.current?.focus();
     } else if (discardFor !== null) {
       e.stopPropagation();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -119,7 +118,14 @@ export const HeldInvoicesPanel: React.FC<HeldInvoicesPanelProps> = ({
     >
       {loading && <div className="text-xs text-slate-400">{L('بتحميل الفواتير المعلّقة…', 'Loading held invoices…')}</div>}
 
-      {!loading && rows.length === 0 && (
+      {!loading && error ? (
+        <div className="flex items-center gap-1.5 text-xs text-rose-700" data-testid="held-error">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="min-w-0">{error}</span>
+        </div>
+      ) : null}
+
+      {!loading && !error && rows.length === 0 && (
         <div className="flex items-center gap-1.5 text-xs text-slate-400">
           <PackageOpen className="w-4 h-4" />
           {L('مفيش فواتير معلّقة', 'No held invoices')}

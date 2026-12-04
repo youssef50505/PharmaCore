@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScanBarcode,
-  Trash2,
   RotateCcw,
   ShieldCheck,
   ShoppingCart,
@@ -15,7 +14,7 @@ import {
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { qrToDataURL } from '@/shared/lib/qrCode';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatEGP, formatNum } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { sameBarcode, unwrapInternalQr } from '@/shared/lib/barcodeCheck';
@@ -33,6 +32,7 @@ import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { AlternativesModal, AlternativeMedicine } from '@/modules/catalog/components/AlternativesModal';
 import { ClinicalAlertsBanner, ClinicalAlert } from '@/modules/catalog/components/ClinicalAlertsBanner';
+import { HeldInvoicesPanel, HeldInvoiceRow } from '@/modules/pos/components/HeldInvoicesPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 import {
@@ -53,15 +53,6 @@ const DRAFT_KEY = 'pharmacore_pos_tabs_v2';
 const loadDraft = (): any => {
   try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}') || {}; } catch { return {}; }
 };
-
-interface HeldCart {
-  id: string;
-  at: string;
-  cart: CartLine[];
-  customerId: number | '';
-  invoiceDiscount: number;
-  notes?: string;
-}
 
 const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
@@ -134,19 +125,23 @@ export const POSPage: React.FC = () => {
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
   const [savedReturn, setSavedReturn] = useState<ReturnVoucherData | null>(null);
   const [currentShift, setCurrentShift] = useState<{ shift?: any } | null | undefined>(undefined);
-  const [held, setHeld] = useState<HeldCart[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('pharmacore_held_carts') || '[]');
-    } catch {
-      return [];
-    }
-  });
+  // Carts parked at the tills, from the server: a hold survives a refresh, belongs to the branch and can be
+  // served from another till. Nothing is reserved by a hold - it is only the cart, waiting.
+  const [held, setHeld] = useState<HeldInvoiceRow[]>([]);
+  const [heldLoading, setHeldLoading] = useState(false);
+  // a failed read must never look like "nothing is waiting": the cashier would tell a customer their cart is gone
+  const [heldError, setHeldError] = useState('');
   const [showHeld, setShowHeld] = useState(false);
   // Keyboard-first held list: F7 opens the panel straight into the first row,
   // arrows move between rows, Enter resumes, Del removes, Esc closes back to the toggle.
   const [heldSel, setHeldSel] = useState(0);
   const heldToggleRef = useRef<HTMLButtonElement>(null);
   const heldPanelRef = useRef<HTMLDivElement>(null);
+  // read at effect time, not captured: a slow list refresh must not pull focus back into a panel the
+  // cashier already closed, and must not reset the row they moved to
+  const heldOpenRef = useRef(false);
+  // Escape closed the list, not a resume: put the cashier back on the toggle they opened it from
+  const heldReturnFocus = useRef(false);
   const insuranceSelRef = useRef<HTMLSelectElement>(null);
   const [altMedicineId, setAltMedicineId] = useState<number | null>(null);
   const [altReplaceLid, setAltReplaceLid] = useState<string | null>(null);
@@ -229,6 +224,7 @@ export const POSPage: React.FC = () => {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const paidRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
+  const heldSubmitting = useRef(false);
 
   // Each load gets a number and only the newest may write state, so a slow answer for a previous branch cannot
   // replace the current branch's stock. A failed load is shown, never thrown: after a sale it would otherwise
@@ -358,22 +354,43 @@ export const POSPage: React.FC = () => {
     setAltReplaceLid(null);
   };
 
+  const loadHeld = () => {
+    setHeldLoading(true);
+    apiRequest<{ count: number; held_invoices: HeldInvoiceRow[] }>(`/api/held-invoices?branch_id=${activeBranchId}`)
+      .then((r) => { setHeld(Array.isArray(r?.held_invoices) ? r.held_invoices : []); setHeldError(''); })
+      .catch((err: any) => setHeldError(err?.message || L('تعذر تحميل الفواتير المعلّقة', 'Could not load held invoices')))
+      .finally(() => setHeldLoading(false));
+  };
   useEffect(() => {
-    localStorage.setItem('pharmacore_held_carts', JSON.stringify(held));
-  }, [held]);
+    loadHeld();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBranchId]);
+  useEffect(() => {
+    if (showHeld) loadHeld();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showHeld]);
 
   // Opening the held list drops focus on the first row so F7 -> Enter resumes without a
   // mouse; after a Del the focus moves to the next row, or onto the panel itself when the
   // list just emptied, so Escape can still close it.
+  heldOpenRef.current = showHeld;
   useEffect(() => {
-    if (!showHeld) return;
-    const btns = heldPanelRef.current?.querySelectorAll<HTMLButtonElement>('[data-held-resume]');
-    if (btns && btns.length > 0) {
-      const next = Math.min(heldSel, btns.length - 1);
-      setHeldSel(next);
-      if (!heldPanelRef.current?.contains(document.activeElement)) btns[next]?.focus();
-    } else if (heldPanelRef.current && !heldPanelRef.current.contains(document.activeElement)) {
-      heldPanelRef.current.focus();
+    if (showHeld || !heldReturnFocus.current) return;
+    heldReturnFocus.current = false;
+    heldToggleRef.current?.focus();
+  }, [showHeld]);
+  useEffect(() => {
+    if (!heldOpenRef.current) return;
+    const wrap = heldPanelRef.current;
+    if (!wrap) return;
+    const btns = wrap.querySelectorAll<HTMLButtonElement>('[data-held-resume]');
+    if (btns.length > 0) {
+      // clamp with the live value: a refresh that lands while the cashier is on row 3 keeps them there
+      setHeldSel((cur) => Math.min(cur, btns.length - 1));
+      if (!wrap.contains(document.activeElement)) btns[Math.min(heldSel, btns.length - 1)]?.focus();
+    } else if (!wrap.contains(document.activeElement)) {
+      const el = wrap.querySelector<HTMLElement>('[data-testid="held-panel"]') || wrap;
+      el.focus();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showHeld, held]);
@@ -824,27 +841,88 @@ export const POSPage: React.FC = () => {
   };
 
   // ---- Hold / resume ----
+  // What the cart is, as the server takes it: the same item list a sale sends, so a held cart and a sold cart
+  // price the same way. A hold carries no payment: the money is only settled when the sale is completed.
+  const holdBody = () => ({
+    branch_id: activeBranchId,
+    customer_id: customerId ? Number(customerId) : null,
+    items: cart.flatMap(splitLineDiscount),
+    discount_amount: invoiceDiscount,
+    tax_rate: 0,
+    payment_method: 'cash',
+    amount_paid: 0,
+    notes: notes.trim(),
+    customer_name: customerId ? '' : walkName.trim(),
+    customer_phone: customerId ? '' : walkPhone.trim(),
+    customer_address: addr.trim(),
+    order_type: orderType,
+    driver_id: orderType === 'delivery' && driverId ? Number(driverId) : null,
+  });
+
   const holdCart = () => {
-    if (!hasCart) return;
-    setHeld((h) => [...h, { id: `h-${Date.now()}`, at: new Date().toISOString(), cart, customerId, invoiceDiscount, notes }]);
-    resetDraft();
-    notify(L('تم تعليق الفاتورة', 'Invoice put on hold'), 'info');
-    openSearch();
+    if (!hasCart || heldSubmitting.current) return;
+    heldSubmitting.current = true;
+    apiRequest<HeldInvoiceRow>('/api/held-invoices', { method: 'POST', body: JSON.stringify(holdBody()) })
+      .then(() => {
+        resetDraft();
+        notify(L('تم تعليق الفاتورة', 'Invoice put on hold'), 'info');
+        loadHeld();
+        openSearch();
+      })
+      .catch((err: any) => notify(err?.message || L('تعذر تعليق الفاتورة', 'Could not hold the invoice'), 'error'))
+      .finally(() => { heldSubmitting.current = false; });
   };
-  const resumeCart = (h: HeldCart) => {
+
+  /** The cart a resumed hold comes back as: today's prices, and a line whose stock fell stays visible. */
+  const cartFromPayload = (items: any[]): CartLine[] =>
+    (items || []).map((i) => {
+      const med = medicines.find((m) => m.id === i.medicine_id);
+      return {
+        lid: newLid(),
+        medicine: med || ({ id: i.medicine_id, name_en: '', name_ar: '', selling_price: i.unit_price } as unknown as MedicineItem),
+        boxes: (i.unit || 'box') === 'box' ? Number(i.quantity) || 0 : 0,
+        strips: i.unit === 'strip' ? Number(i.quantity) || 0 : 0,
+        tabs: i.unit === 'tablet' ? Number(i.quantity) || 0 : 0,
+        discount: Number(i.discount_amount) || 0,
+      };
+    });
+
+  const resumeCart = (row: HeldInvoiceRow) => {
     if (hasCart) {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    // refresh stock info from the latest medicine list; a line that is now short stays so the cashier sees it
-    const fresh = h.cart
-          .map((l: any) => ({ lid: l.lid || newLid(), medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine, boxes: l.boxes ?? l.quantity ?? 1, strips: l.strips || 0, tabs: l.tabs || 0, discount: l.discount || 0 }));
-    setNotes(h.notes || '');
-    setCart(fresh);
-    setCustomerId(h.customerId);
-    setInvoiceDiscount(h.invoiceDiscount);
-    setHeld((x) => x.filter((y) => y.id !== h.id));
-    setShowHeld(false);
+    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[] }>(
+      `/api/held-invoices/${row.id}/resume`,
+      { method: 'POST' }
+    )
+      .then((res) => {
+        const payload = res?.sale_payload || {};
+        setCart(cartFromPayload(payload.items));
+        setCustomerId(payload.customer_id ?? '');
+        setInvoiceDiscount(Number(payload.discount_amount) || 0);
+        setNotes(payload.notes || '');
+        setShowHeld(false);
+        loadHeld();
+        const moved = res?.price_changes || [];
+        if (moved.length) {
+          // name every line that was re-priced: the customer was quoted the old figure, the till now shows today's
+          const list = moved
+            .map((c) => `${pick(c.name_en, c.name_ar) || `#${c.medicine_id}`} ${formatEGP(c.old_unit_price, lang)} ← ${formatEGP(c.new_unit_price, lang)}`)
+            .join(' • ');
+          notify(`${L('اتحدّثت أسعار', 'Prices changed')}: ${list}`, 'info');
+        }
+      })
+      .catch((err: any) => notify(err?.message || L('تعذر استكمال الفاتورة', 'Could not resume the invoice'), 'error'));
+  };
+
+  const discardCart = (row: HeldInvoiceRow, reason: string) => {
+    apiRequest(`/api/held-invoices/${row.id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) })
+      .then(() => {
+        notify(L('تم حذف الفاتورة المعلّقة', 'Held invoice discarded'), 'info');
+        loadHeld();
+      })
+      .catch((err: any) => notify(err?.message || L('تعذر حذف الفاتورة المعلّقة', 'Could not discard the held invoice'), 'error'));
   };
 
   // ---- Keyboard shortcuts ----
@@ -1017,48 +1095,21 @@ export const POSPage: React.FC = () => {
       )}
 
       {showHeld && (
-        <div
-          ref={heldPanelRef}
-          role="group"
-          aria-label={L('الفواتير المعلّقة', 'Held invoices')}
-          data-testid="held-panel"
-          tabIndex={-1}
-          className="rounded-2xl bg-white border border-amber-200 p-3 space-y-2"
-          onKeyDown={(e) => {
-            // stopPropagation keeps the window-level POS keys (Del removes a cart line,
-            // arrows move cells) from firing while the cashier is in the held list
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setShowHeld(false); heldToggleRef.current?.focus(); }
-            else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault(); e.stopPropagation();
-              const btns = heldPanelRef.current?.querySelectorAll<HTMLButtonElement>('[data-held-resume]');
-              if (btns && btns.length > 0) {
-                const next = Math.max(0, Math.min(heldSel + (e.key === 'ArrowDown' ? 1 : -1), btns.length - 1));
-                setHeldSel(next);
-                btns[next]?.focus();
-              }
-            } else if (e.key === 'Delete') {
-              e.preventDefault(); e.stopPropagation();
-              const target = held[heldSel];
-              if (target) setHeld((x) => x.filter((y) => y.id !== target.id));
-            }
-          }}
-        >
-          {held.length === 0 ? (
-            <div className="text-xs text-slate-400">{L('مفيش فواتير معلّقة', 'No held invoices')}</div>
-          ) : (
-            held.map((h, idx) => (
-              <div key={h.id} className="flex items-center justify-between gap-2 text-xs p-2 rounded-xl bg-amber-50">
-                <span>
-                  {formatDate(h.at, lang, true)} • {N(h.cart.reduce((s, l) => s + lineCount(l), 0))} {L('عبوة', 'items')} •{' '}
-                  {h.cart.map((l) => pick(l.medicine.name_en, l.medicine.name_ar)).slice(0, 3).join('، ')}
-                </span>
-                <span className="flex gap-1.5">
-                  <button data-held-resume={h.id} onFocus={() => setHeldSel(idx)} onClick={() => resumeCart(h)} className="px-2.5 py-1 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{L('استكمال', 'Resume')}</button>
-                  <button aria-label={L('حذف المعلّقة', 'Delete held invoice')} onClick={() => setHeld((x) => x.filter((y) => y.id !== h.id))} className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-rose-600 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
-                </span>
-              </div>
-            ))
-          )}
+        <div ref={heldPanelRef} tabIndex={-1} className="outline-none">
+          <HeldInvoicesPanel
+            rows={held}
+            loading={heldLoading}
+            error={heldError}
+            nameOf={(id) => {
+              const m = medicines.find((x) => x.id === id);
+              return m ? pick(m.name_en, m.name_ar) : `#${id}`;
+            }}
+            selectedIndex={heldSel}
+            onSelectedIndex={setHeldSel}
+            onResume={resumeCart}
+            onDiscard={discardCart}
+            onClose={() => { heldReturnFocus.current = true; setShowHeld(false); }}
+          />
         </div>
       )}
 
