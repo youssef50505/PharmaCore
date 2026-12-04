@@ -51,6 +51,15 @@ export function newIdempotencyKey(): string {
   return `k-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** One Idempotency-Key per distinct submit. The key is kept in `store` under the request's signature until the server
+ *  confirms it, so a second tap after a dropped connection (the server may already have saved the first one) carries
+ *  the same key and the server replays the first answer instead of recording the money move twice. A different body
+ *  is a different signature and gets a new key. A failed (4xx) request is never stored by the server, so reusing its
+ *  key after the person fixed nothing and tapped again is safe. Delete the entry when the request succeeds. */
+export function retryKeyFor(store: Record<string, string>, sig: string): string {
+  return (store[sig] ||= newIdempotencyKey());
+}
+
 /** Client-side error text in the screen language (Arabic unless the person chose English). */
 const say = (ar: string, en: string) => (localStorage.getItem('pharmacore_lang') === 'en' ? en : ar);
 

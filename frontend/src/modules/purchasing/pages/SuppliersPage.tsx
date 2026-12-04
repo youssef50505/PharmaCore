@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -7,7 +7,7 @@ import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode } from 'lucide-react';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
-import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
@@ -26,6 +26,7 @@ const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'م
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
+  const writeKeys = useRef<Record<string, string>>({}); // Idempotency-Key per distinct money write, kept until the server confirms it
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging' | 'prices'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
@@ -171,10 +172,10 @@ export const SuppliersPage: React.FC = () => {
       try {
         const q = parseCount(returnForm.quantity);
         if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity.', 'اكتب الكمية.'), 'error'); return; }
-        const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, {
-          method: 'POST',
-          body: JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: q.value, reason: returnForm.reason }),
-        });
+        const body = JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: q.value, reason: returnForm.reason });
+        const sig = `ret:${statement.supplier_id}:${body}`;
+        const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(writeKeys.current, sig) }, body });
+        delete writeKeys.current[sig];
         notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
         await openStatement({ id: statement.supplier_id });
         load();
@@ -207,10 +208,10 @@ export const SuppliersPage: React.FC = () => {
       try {
         const amt = parseMoney(payForm.amount);
         if (amt === null || amt <= 0) { notify(pick('Type the amount.', 'اكتب المبلغ.'), 'error'); return; }
-        await apiRequest('/api/suppliers/payments', {
-          method: 'POST',
-          body: JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: amt }),
-        });
+        const body = JSON.stringify({ supplier_id: paySupplier.id, ...payForm, amount: amt });
+        const sig = `pay:${body}`;
+        await apiRequest('/api/suppliers/payments', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(writeKeys.current, sig) }, body });
+        delete writeKeys.current[sig];
         notify(lang === 'ar' ? 'تم تسجيل دفعة المورد' : 'Supplier payment recorded');
         setPaySupplier(null);
         load();
@@ -235,16 +236,16 @@ export const SuppliersPage: React.FC = () => {
         const taxRaw = poForm.tax_amount.trim();
         const tax = taxRaw === '' ? null : parseMoney(taxRaw);
         if (taxRaw !== '' && (tax === null || tax < 0)) { notify(pick('Type the invoice VAT.', 'اكتب ضريبة الفاتورة.'), 'error'); return; }
-        await apiRequest('/api/purchases', {
-          method: 'POST',
-          body: JSON.stringify({
-            supplier_id: Number(poForm.supplier_id),
-            branch_id: Number(poForm.branch_id),
-            notes: poForm.notes,
-            ...(tax !== null ? { tax_amount: tax } : {}),  // input VAT from the supplier invoice; unit costs are net of it
-            items: cleanItems,
-          }),
+        const body = JSON.stringify({
+          supplier_id: Number(poForm.supplier_id),
+          branch_id: Number(poForm.branch_id),
+          notes: poForm.notes,
+          ...(tax !== null ? { tax_amount: tax } : {}),  // input VAT from the supplier invoice; unit costs are net of it
+          items: cleanItems,
         });
+        const sig = `po:${body}`;
+        await apiRequest('/api/purchases', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(writeKeys.current, sig) }, body });
+        delete writeKeys.current[sig];
         notify(lang === 'ar' ? 'تم إنشاء أمر الشراء' : 'Purchase order created');
         setPoModal(false);
         load();
@@ -366,10 +367,10 @@ export const SuppliersPage: React.FC = () => {
           notify(pick('Nothing to receive: type a quantity for at least one line.', 'مفيش حاجة للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
           return;
         }
-        await apiRequest(`/api/purchases/${receivePO.id}/receive`, {
-          method: 'POST',
-          body: JSON.stringify({ items }),
-        });
+        const body = JSON.stringify({ items });
+        const sig = `rcv:${receivePO.id}:${body}`;
+        await apiRequest(`/api/purchases/${receivePO.id}/receive`, { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(writeKeys.current, sig) }, body });
+        delete writeKeys.current[sig];
         notify(lang === 'ar' ? 'تم استلام أمر الشراء وإنشاء تشغيلات المخزون!' : 'Purchase order received & stock batches created!');
         setReceivePO(null);
         load();

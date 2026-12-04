@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { matchesSearch } from '@/shared/lib/searchText';
 import { csvCell } from '@/shared/lib/csvCell';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { parseMoney } from '@/shared/lib/countInput';
 import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
-import { apiDownload, apiRequest } from '@/shared/api/api';
+import { apiDownload, apiRequest, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { formatDate, formatPct } from '@/shared/i18n/i18n';
@@ -128,6 +128,7 @@ export const FinancePage: React.FC = () => {
   // The branch the expense form shows: the one picked, else the selected branch, else the first one in the list.
   const expBranchId = branches.some((b) => b.id === expForm.branch_id) ? expForm.branch_id : selectedBranchId || branches[0]?.id || 0;
 
+  const expenseKeys = useRef<Record<string, string>>({});
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expForm.description.trim()) {
@@ -142,10 +143,10 @@ export const FinancePage: React.FC = () => {
     await guard(async () => {
       setSaving(true);
       try {
-        await apiRequest('/api/finance/expenses', {
-          method: 'POST',
-          body: JSON.stringify({ ...expForm, branch_id: expBranchId, amount }),
-        });
+        const body = JSON.stringify({ ...expForm, branch_id: expBranchId, amount });
+        // a retry after a dropped connection carries the same key, so the server never records the expense twice
+        await apiRequest('/api/finance/expenses', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(expenseKeys.current, body) }, body });
+        delete expenseKeys.current[body];
         notify(tr('Expense recorded', 'تم تسجيل المصروف'));
         setExpForm({ ...expForm, description: '', amount: '500' });
         load();
