@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.core.security import log_audit, require_roles
-from app.models import User
+from app.models import Branch, User
 from app.modules.catalog import controlled_service
 from app.schemas import ControlledDispensingIn
 from app.shared.pagination import MAX_LIMIT
@@ -53,6 +53,7 @@ def export_controlled_register(
     """Download the register (same filters as the viewer) as a CSV for inspectors; the download itself is audited."""
     ar = lang == "ar"
     entries = controlled_service.register_export_rows(db, current_user, medicine_id, branch_id, date_from, date_to, missing_only)
+    branch_names = {b.id: (b.name_ar or b.name_en) if lang == "ar" else b.name_en for b in db.query(Branch).all()}  # an inspector reads a name, not an id
     log_audit(db, "CONTROLLED_REGISTER_EXPORTED", "controlled_register", "",
               f"{current_user.username} exported the controlled register: {len(entries)} rows", user=current_user, request=request)
     db.commit()
@@ -74,7 +75,7 @@ def export_controlled_register(
             e["patient_national_id"] or "",
             e["prescriber_name"] or "",
             e["prescriber_license"] or "",
-            e["branch_id"] if e["branch_id"] is not None else "",
+            branch_names.get(e["branch_id"], e["branch_id"]) if e["branch_id"] is not None else "",
             e["reason"] or "",
             ("نعم" if ar else "Yes") if e["missing_prescription"] else ("لا" if ar else "No"),
         ]
