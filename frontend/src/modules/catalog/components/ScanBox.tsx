@@ -58,7 +58,13 @@ export const ScanBox: React.FC<Props> = ({ lang, onResult }) => {
     if (!f) return;
     const img = new Image();
     img.src = URL.createObjectURL(f);
-    try { await img.decode(); await run(img, img.naturalWidth, img.naturalHeight); } finally { URL.revokeObjectURL(img.src); }
+    try {
+      await img.decode();
+      await run(img, img.naturalWidth, img.naturalHeight);
+    } catch {
+      // a file the browser cannot decode (HEIC, a broken image) rejects here: say so instead of staying silent
+      setMsg(ar ? 'مقدرتش أفتح الصورة. جرّب صورة JPG أو PNG.' : 'Could not open that photo. Try a JPG or PNG.');
+    } finally { URL.revokeObjectURL(img.src); }
   };
 
   return (
