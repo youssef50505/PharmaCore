@@ -10,7 +10,6 @@ from sqlalchemy import (
     DateTime,
     Text,
     ForeignKey,
-    CheckConstraint,
     UniqueConstraint,
     Index,
     event,
@@ -113,7 +112,7 @@ class MedicineImage(Base):
 class MedicineBatch(Base):
     __tablename__ = "medicine_batches"
     __table_args__ = (
-        CheckConstraint("quantity >= 0", name="ck_batch_quantity_non_negative"),
+        *db_constraints.value_checks("medicine_batches"),  # quantity >= 0 and loose_units >= 0
         Index("ix_batches_branch_status_expiry", "branch_id", "status", "expiry_date"),
         Index("ix_batches_supplier", "supplier_id"),  # returnable-batches / supplier returns
         # One active batch (same number and expiry) per medicine and branch; a transfer may open the same number with another expiry: the duplicate guard in the service is check-then-insert,

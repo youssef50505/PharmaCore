@@ -36,6 +36,12 @@ def _old_database(name: str):
         # an old database has no indexes of the new columns: drop every explicit index first (SQLite refuses otherwise)
         for (ix,) in conn.execute(text("SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL")).fetchall():
             conn.execute(text(f"DROP INDEX IF EXISTS {ix}"))
+        # an old table has no CHECK on its stock columns (SQLite refuses to drop a column a CHECK names)
+        import re
+        ddl = conn.execute(text("SELECT sql FROM sqlite_master WHERE type='table' AND name='medicine_batches'")).scalar()
+        conn.execute(text("ALTER TABLE medicine_batches RENAME TO medicine_batches_checked"))
+        conn.execute(text(re.sub(r",\s*CONSTRAINT ck_batch_\w+ CHECK \([^)]*\)", "", ddl)))
+        conn.execute(text("DROP TABLE medicine_batches_checked"))
         for table, cols in OLD_COLUMNS.items():
             for col in cols:
                 conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {col}"))
