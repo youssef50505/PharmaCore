@@ -83,6 +83,15 @@ class CodeTableTests(unittest.TestCase):
         for code in STATUS_CODES.values():
             self.assertIn(f"`{code}`", text)
 
+    def test_the_code_table_has_no_duplicate_keys(self):
+        """A repeated key silently overwrites the first definition (purchasing_forbidden sat in the table twice)."""
+        tree = ast.parse((APP_DIR / "core" / "error_codes.py").read_text(encoding="utf-8"))
+        for node in (n for n in ast.walk(tree) if isinstance(n, ast.AnnAssign)):
+            if isinstance(node.value, ast.Dict) and getattr(node.target, "id", "") in ("SPECIFIC_CODES", "STATUS_CODES"):
+                keys = [k.value for k in node.value.keys if isinstance(k, ast.Constant)]
+                dupes = sorted({k for k in keys if keys.count(k) > 1})
+                self.assertEqual(dupes, [], f"duplicate keys in {node.target.id}")
+
     def test_no_service_module_raises_a_bare_http_exception(self):
         """Business rules live in *_service.py / shift_*.py / cash_out.py and raise ApiError with a code."""
         offenders = []

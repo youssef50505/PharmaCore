@@ -680,7 +680,6 @@
 | `einvoice_invalid` | The receipt cannot be built, `detail.problems` lists why (422). |
 | `einvoice_conflict` | The receipt cannot be re-issued in its current state (409). |
 | `eptts_invalid` | The EPTTS request failed its checks (422). |
-| `purchasing_forbidden` | The user has no purchasing access (403). |
 | `date_range_invalid` | date_from is not before date_to, or a report date is outside the years 2000 to 2100 (400). |
 | `date_range_too_long` | The report period is longer than 2 years (400). |
 | `export_rate_limited` | Too many exports in a short time (429, Retry-After set). |
