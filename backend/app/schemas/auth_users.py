@@ -20,7 +20,11 @@ class ChangePasswordRequest(_Base):
 
 
 class UserCreate(_Base):
-    username: str = Field(min_length=3, max_length=60, pattern=r"^[\w.@-]+$")
+    # ASCII only: Python's \w matches Unicode letters, so a Cyrillic lookalike username
+    # ("аdmin") passed both the pattern and the case-insensitive uniqueness check, giving
+    # two visually identical names in the roster and the audit trail (D73). The setup
+    # wizard has always enforced ASCII; this path now matches it.
+    username: str = Field(min_length=3, max_length=60, pattern=r"^[A-Za-z0-9_.@-]+$")
     password: str = Field(min_length=8, max_length=128)
     full_name_en: str = Field(min_length=1, max_length=120)
     full_name_ar: str = Field(min_length=1, max_length=120)
