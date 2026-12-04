@@ -189,6 +189,8 @@
 | `GET /api/ledger/trial-balance?date_from=&date_to=&branch_id=` | ميزان المراجعة: مدين ودائن لكل حساب، `balanced`، `net_income`. الأرصدة الافتتاحية تدخل من `/api/ledger/opening-balances` (`opening_balances_recorded`, `opening_as_of`; `opening_included` is true when they fall inside the period and the view is shop-wide) | admin |
 | `GET /api/ledger/opening-balances` | الأرصدة الافتتاحية المعمول بها (`recorded=false` لو لم تُدخل) | admin |
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, receivables, insurance_receivables, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
+| `GET/POST /api/ledger/opening-balances/parties` | الرصيد الافتتاحي لكل مورد (اللي علينا) ولكل عميل (اللي علينا). POST: `as_of`, `suppliers:[{id,amount}]`, `customers:[{id,amount}]`, `already_in_balance` (لدين اتكتب بإيد على كارت العميل قبل كده). بيتكرر بأمان: نفس المبلغ بيتخطى، مبلغ مختلف 409 `opening_already_recorded` ومفيش حاجة بتتحفظ. بيزوّد رصيد المورد/العميل وإجمالي 2000/1100 فالمطابقة تقفل | admin |
+| `POST /api/ledger/opening-balances/parties/correct` | تعديل رصيد افتتاحي متسجل: `kind, party_id, amount, reason` (السبب مطلوب). بيتسجل في سجل المراجعة كتحذير بالمبلغ القديم والجديد | admin |
 | `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
 | `GET /api/ledger/cash-flow?date_from=&date_to=&branch_id=` | حركة الخزنة والبنك في الفترة: سطر لكل مصدر (مبيعات، مرتجعات، دفعات موردين، مصروفات، افتتاحي)، الرصيد الافتتاحي والختامي (`opening_known=false` مع فلتر فرع) | admin |
 | `GET /api/ledger/reconciliation?as_of=` | مطابقة الدفتر مع السجلات: رصيد الموردين في الدفتر مقابل مجموع مستحقات الموردين (`receivables` للعملاء و`insurance` للشركات بنفس الشكل؛ `payables.difference`, `matches`) وهل الميزانية متوازنة | admin |
@@ -566,6 +568,13 @@
 | `attendance_report_forbidden` | The user may not use the attendance report or payroll action (403). |
 | `payroll_month_locked` | The payroll month is locked (409). |
 | `payroll_month_not_locked` | The payroll run needs a locked payroll month (409). |
+| `opening_already_recorded` | This supplier or customer already has an opening balance with a different amount; use the audited correction (409). |
+| `opening_as_of_mismatch` | The opening date differs from the one already recorded (409). |
+| `opening_itemised` | Payables or receivables are itemised per supplier or customer; change them through the correction (409). |
+| `opening_not_recorded` | No opening balance is recorded for this supplier or customer (404). |
+| `opening_balance_negative` | The correction would take the balance below zero (409). |
+| `opening_exceeds_balance` | The opening is more than the balance the supplier or customer has now (409). |
+| `opening_duplicate_party` | The same supplier or customer is listed twice (422). |
 | `period_closed` | The accounting month is closed; expenses dated in it cannot change (409). |
 | `expense_shift_closed` | A cash expense of a closed shift cannot be edited or deleted (409). |
 | `period_already_closed` | The month is already closed (409). |

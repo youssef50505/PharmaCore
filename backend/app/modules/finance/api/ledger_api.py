@@ -13,8 +13,8 @@ from app.core.database import get_db
 from app.core.errors import ApiError
 from app.core.permissions import can_see_profit, is_owner
 from app.core.security import get_current_user, log_audit
-from app.models import Branch, OpeningBalance, User
-from app.modules.finance import ledger, period_close
+from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
+from app.modules.finance import ledger, opening_parties, period_close
 from app.shared.services import money_float
 
 router = APIRouter()
@@ -109,6 +109,12 @@ def set_opening_balances(body: OpeningBalancesIn, db: Session = Depends(get_db),
     """Owner enters what the shop had on `as_of` (cash, bank, stock value, owed by customers, owed to suppliers). Each save is a new
     version; earlier versions are kept, so nothing is lost."""
     _owner_write(current_user)
+    # payables and receivables that are itemised per supplier / customer are changed through the correction, never overwritten here
+    cur = ledger.current_opening(db)
+    for kind, acct, sent in (("supplier", "2000", body.payables), ("customer", "1100", body.receivables)):
+        if db.query(PartyOpeningBalance.id).filter(PartyOpeningBalance.kind == kind).first() and Decimal(str(cur["amounts"].get(acct, 0))) != sent:
+            raise ApiError(409, "opening_itemised", f"The {'payables' if kind == 'supplier' else 'receivables'} opening is itemised per {kind}; "
+                           "change it with the per-party correction. Send the current figure to leave it as it is.")
     version = int(db.query(func.max(OpeningBalance.version)).scalar() or 0) + 1
     for code, amount in (("1000", body.cash), ("1010", body.bank), ("1200", body.inventory), ("1100", body.receivables), ("1110", body.insurance_receivables), ("2000", body.payables)):
         db.add(OpeningBalance(version=version, as_of=body.as_of, account=code, amount=money_float(amount), note=body.note,
@@ -117,6 +123,49 @@ def set_opening_balances(body: OpeningBalancesIn, db: Session = Depends(get_db),
               f"as of {body.as_of}: cash {body.cash}, bank {body.bank}, stock {body.inventory}, receivables {body.receivables}, insurers {body.insurance_receivables}, payables {body.payables}", user=current_user)
     db.commit()
     return _opening_out(ledger.current_opening(db))
+
+
+class PartyLineIn(BaseModel):
+    id: int
+    amount: Decimal = Field(ge=0, le=Decimal("999999999999"), decimal_places=2)
+
+
+class PartyOpeningsIn(BaseModel):
+    as_of: date
+    suppliers: list[PartyLineIn] = Field(default_factory=list, max_length=2000)
+    customers: list[PartyLineIn] = Field(default_factory=list, max_length=5000)
+    note: str = Field(default="", max_length=255)
+    already_in_balance: bool = False
+
+
+class PartyCorrectionIn(BaseModel):
+    kind: str = Field(pattern="^(supplier|customer)$")
+    party_id: int
+    amount: Decimal = Field(ge=0, le=Decimal("999999999999"), decimal_places=2)
+    reason: str = Field(min_length=5, max_length=200)
+
+
+@router.get("/api/ledger/opening-balances/parties")
+def get_party_openings(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    _owner(current_user)
+    return opening_parties.party_list(db)
+
+
+@router.post("/api/ledger/opening-balances/parties")
+def post_party_openings(body: PartyOpeningsIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """First-day setup: what each supplier is owed and what each customer owes, on `as_of`. Safe to repeat: a party that already
+    has the same amount is skipped, a different amount is refused (409) and nothing is saved. The amounts go into the supplier and
+    customer balances and into the opening ledger totals, so the reconciliation matches."""
+    _owner_write(current_user)
+    return opening_parties.post_party_openings(db, current_user, body.as_of, [(l.id, l.amount) for l in body.suppliers],
+                                               [(l.id, l.amount) for l in body.customers], body.note, body.already_in_balance)
+
+
+@router.post("/api/ledger/opening-balances/parties/correct")
+def correct_party_opening(body: PartyCorrectionIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Change one recorded opening. Needs a reason; written to the audit log as a warning with the old and new amount."""
+    _owner_write(current_user)
+    return opening_parties.correct_party_opening(db, current_user, body.kind, body.party_id, body.amount, body.reason.strip())
 
 
 @router.get("/api/ledger/balance-sheet")

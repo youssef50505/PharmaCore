@@ -60,7 +60,7 @@ class FirstDayTests(unittest.TestCase):
             self.assertEqual(s["staff"]["status"], "FAIL")
             self.assertEqual(s["staff"]["page"], "employees")
             self.assertFalse(body["all_done"])
-            self.assertEqual((body["done"], body["total"]), (1, 6))
+            self.assertEqual((body["done"], body["total"]), (1, 7))
         with mock.patch.dict(os.environ, {"PHARMACORE_SECRET_KEY": "k" * 40}):
             self.assertEqual(steps(self.c, h)[0]["secret_key"]["status"], "PASS")
         # change the password through the real endpoint, make a backup, dry-run it, add staff
@@ -77,6 +77,11 @@ class FirstDayTests(unittest.TestCase):
         db.commit()
         db.close()
         with mock.patch.dict(os.environ, {"PHARMACORE_SECRET_KEY": "k" * 40}):
+            s, body = steps(self.c, h)
+            self.assertEqual(s["opening_balances"]["status"], "FAIL")  # the only step left
+            self.assertEqual(s["opening_balances"]["page"], "finance")
+            self.assertEqual((body["done"], body["total"]), (6, 7))
+            self.assertEqual(self.c.put("/api/ledger/opening-balances", headers=h, json={"as_of": "2026-12-01", "cash": 500}).status_code, 200)
             s, body = steps(self.c, h)
         self.assertTrue(body["all_done"], {k: v["status"] for k, v in s.items()})
         self.assertTrue(all(v["fix_en"] == "" and v["page"] is None for v in s.values()))
