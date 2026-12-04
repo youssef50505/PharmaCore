@@ -49,6 +49,30 @@ def test_bad_scans_raise(bad):
         parse(bad)
 
 
+def _in_arabic_indic_digits(text: str) -> str:
+    return text.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+
+
+def test_arabic_indic_digits_parse_as_the_same_pack():
+    """A pack typed on an Arabic keyboard (HRI with Arabic-Indic digits) IS the same pack: the
+    double-sale guard matches GTIN and serial as stored strings, so a second scan in another
+    script must not slip past it. The catalogue GS1 parser already normalizes these digits."""
+    ascii_scan = f"(01){GTIN}(21)A12345XYZ(17)260430(10)BATCH123"
+    arabic_scan = _in_arabic_indic_digits(ascii_scan)
+    assert parse(arabic_scan) == parse(ascii_scan)
+
+
+def test_digits_outside_the_normalized_scripts_are_rejected():
+    """Normalization covers Arabic-Indic and Persian; any other Unicode decimal digits (Python's
+    isdigit and int() accept them, e.g. Devanagari) must never validate as a GTIN or expiry."""
+    devanagari_gtin = "०६२२१००१००००१४"  # 06221001000014 in Devanagari digits, valid check digit
+    assert not gtin_check_digit_ok(devanagari_gtin)
+    with pytest.raises(Gs1Error):
+        expiry_from_yymmdd("२६१२३१")
+    with pytest.raises(Gs1Error):
+        parse(f"(01){devanagari_gtin}(21)S1(17)260430(10)B")
+
+
 def test_serial_too_long():
     with pytest.raises(Gs1Error):
         parse(f"(01){GTIN}(21){'A' * 21}(17)260430(10)B")
