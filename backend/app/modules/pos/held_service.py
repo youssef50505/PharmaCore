@@ -298,7 +298,11 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     # the cart goes back to the screen priced at today's catalogue, so completing it is not refused as a price change
     for item, line in zip(payload.items, cart["lines"]):
         item.unit_price = line["unit_price"]
-    payload.amount_paid = cart["customer_share"]  # what the customer owes after the insurer's share
+    if (payload.payment_method or "").lower() == "credit":
+        # a credit cart keeps what the customer paid up front: handing it back "fully paid" would wipe the debt
+        payload.amount_paid = money_float(D(stored.get("amount_paid") or 0))
+    else:
+        payload.amount_paid = cart["customer_share"]  # what the customer owes after the insurer's share
     payload.payments = None
 
     with WRITE_LOCK:

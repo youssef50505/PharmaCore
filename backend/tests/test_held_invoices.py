@@ -221,5 +221,28 @@ class HeldInvoiceTests(unittest.TestCase):
         self.assertEqual(self.stock(), stock - 2, "the sale did not take the stock it billed")
 
 
+    def test_g_a_held_credit_sale_still_goes_on_the_customer_account(self):
+        """A credit cart resumed at today's price must not come back as fully paid: the debt is the point of it."""
+        r = self.c.post("/api/customers", headers=self.admin,
+                        json={"name_en": "Held Credit", "phone": "01200099333", "address": "12 Nile Street"})
+        self.assertEqual(r.status_code, 200, r.text)
+        customer_id = r.json()["id"]
+        held = self.c.post("/api/held-invoices", headers=self.pharm, json={
+            "branch_id": 1, "customer_id": customer_id, "payment_method": "credit", "amount_paid": 0,
+            "items": [{"medicine_id": self.med_id, "quantity": 2, "unit_price": float(self.price)}]}).json()
+        res = self.c.post(f"/api/held-invoices/{held['id']}/resume", headers=self.pharm)
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        self.assertEqual(Decimal(str(body["sale_payload"]["amount_paid"])), Decimal("0.00"),
+                         "the resumed credit cart is handed back as fully paid, so the customer's debt disappears")
+        sale = self.c.post("/api/sales", headers=self.pharm, json=body["sale_payload"])
+        self.assertEqual(sale.status_code, 200, sale.text)
+        total = Decimal(str(sale.json()["total_amount"]))
+        debt = self.c.get(f"/api/customers/{customer_id}/statement", headers=self.admin)
+        self.assertEqual(debt.status_code, 200, debt.text)
+        self.assertEqual(Decimal(str(debt.json()["current_debt_balance"])), total,
+                         "the credit sale made from a held cart left no debt behind")
+
+
 if __name__ == "__main__":
     unittest.main()
