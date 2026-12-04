@@ -189,6 +189,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "credit_limit_exceeded": "The credit sale would take the customer over their credit limit (400).",
     "driver_forbidden": "Only the owner or a pharmacist may manage drivers (403).",
     "driver_name_required": "A driver needs a name of at least 2 characters (400).",
+    "driver_has_orders_out": "The driver still has orders out for delivery and cannot be deactivated (409).",
     "driver_not_found": "No such driver (404).",
     "loyalty_insufficient": "The customer has too few loyalty points (400).",
     "medicine_not_found": "No such medicine (404).",

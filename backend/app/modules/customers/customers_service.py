@@ -371,6 +371,11 @@ def update_driver(db: Session, current_user: User, driver_id: int, payload: Driv
     if payload.phone is not None:
         d.phone = payload.phone.strip()[:40]
     if payload.is_active is not None:
+        if payload.is_active is False and d.is_active:
+            # the goods and the cash are with him: an inactive driver can no longer close his own run
+            out = db.query(Sale.id).filter(Sale.driver_id == d.id, Sale.delivery_status == "out_for_delivery").first()
+            if out:
+                raise ApiError(409, "driver_has_orders_out", "السائق معاه طلبات خرجت للتوصيل. سجّلها الأول وبعدها وقّفه.")
         d.is_active = payload.is_active
     db.commit()
     db.refresh(d)
