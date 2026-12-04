@@ -175,6 +175,21 @@ class MedicineWrites(unittest.TestCase):
         r = self.batch(batch_number=" MW-DUP ")
         self.assertEqual(r.status_code, 400, r.text)
 
+    def test_manual_selling_price_edit_shows_in_price_history(self):
+        """A pharmacist who changes a selling price on the medicine form sees that change in the price history,
+        not only imports (the list stayed empty and read 'No price changes recorded yet')."""
+        r = self.put(selling_price=41.5)
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.put(selling_price=41.5)  # same value: nothing new to record
+        self.assertEqual(r.status_code, 200, r.text)
+        self.put(selling_price=43)
+        rows = self.c.get(f"/api/catalog/medicines/{self.mid}/price-history", headers=self.h).json()
+        manual = [x for x in rows if x["rule"] == "manual"]
+        self.assertEqual([(x["field"], x["new"]) for x in manual], [("selling_price", 43.0), ("selling_price", 41.5)], rows)
+        self.assertEqual(manual[0]["old"], 41.5)
+        self.assertIsNone(manual[0]["run_id"])
+        self.assertIsNotNone(manual[0]["user_id"])
+
 
 if __name__ == "__main__":
     unittest.main()
