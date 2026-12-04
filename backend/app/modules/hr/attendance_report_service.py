@@ -146,6 +146,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     check_year_month(y, m)
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
+    month_end = datetime.combine(last + timedelta(days=1), time.min)  # first midnight of the next month
     now = clock.now()
 
     # Someone deactivated mid-month still gets paid for the hours he worked: include inactive staff who have
@@ -237,6 +238,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     # a check-in after the scheduled end (evening cover) is bounded by the cap alone;
                     # clamping to a sched_end before the check-in would record real work as 0 hours
                     end = min(sched_end, cap) if sched_end and sched_end > a.check_in else cap
+                    # A row without a check-out is still running (or was never closed): it can never count hours that
+                    # have not been worked yet, and hours past this month's last midnight belong to the next month.
+                    # Without the month cut a night shift started on the last day of the month paid its whole night
+                    # here, and the next month counted the same hours again once the session closed.
+                    end = min(end, now, month_end)
                     if d.isoformat() not in unclosed_days:
                         unclosed_days.append(d.isoformat())
                 if end > a.check_in:
