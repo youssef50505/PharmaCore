@@ -66,6 +66,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D61, P3, delivery): a driver with an order out for delivery could be deactivated from the drivers screen, so he could no longer close his run (the goods and cash are with him). Deactivating now returns 409 driver_has_orders_out. Test: test_driver_deactivate_out.py (failed before).
 
+- PR (D62, P3, branches): editing a branch accepted a name of only spaces and stored it (create already refused it), leaving a branch with an invisible name in every picker. Blank names are now 422 and padded names are stored trimmed. Test: test_branch_blank_name_update.py (failed before).
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
