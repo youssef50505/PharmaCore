@@ -73,6 +73,37 @@ describe('InsurancePage', () => {
     expect(writes[0].body).toMatchObject({ amount: 100, method: 'bank' });
   });
 
+  it('keeps the safe as the default for company cash and names the drawer when the money went into one', async () => {
+    const writes: { body: any }[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/registers')) return Promise.resolve(json(200, [{ id: 3, branch_id: 1, name: 'Window 2', is_active: true, open_shift_id: 9 }]));
+      if (init?.method === 'POST') { writes.push({ body: JSON.parse(init.body) }); return Promise.resolve(json(200, {})); }
+      if (url.includes('/statement')) return Promise.resolve(json(200, STMT));
+      if (url.includes('/api/insurance/companies')) return Promise.resolve(json(200, [CO]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><InsurancePage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));
+    await screen.findByText('INV-7');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.change(screen.getByLabelText('Amount received'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'cash' } });
+    expect(screen.getByText(/goes to the safe, never the till/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].body).toMatchObject({ amount: 100, method: 'cash' });
+    expect(writes[0].body.shift_id).toBeUndefined();  // the safe: no drawer counts it
+
+    fireEvent.change(screen.getByLabelText('Amount received'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'cash' } });
+    fireEvent.change(screen.getByLabelText('Cash paid into'), { target: { value: '3' } });
+    expect(screen.queryByText(/goes to the safe, never the till/i)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Record payment' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1].body).toMatchObject({ amount: 100, method: 'cash', branch_id: 1, shift_id: 9 });
+  });
+
   it('takes Arabic-Indic digits in the payment amount', async () => {
     const writes = setup();
     await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));

@@ -206,6 +206,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "policy_expired": "The policy is outside its validity dates (400).",
     "policy_inactive": "The policy or its company is not active (400).",
     "settlement_exceeds_outstanding": "The settlement is more than the company owes (400).",
+    "settlement_drawer_not_cash": "A drawer was named for a settlement that is not cash (400).",
+    "settlement_shift_not_open": "The drawer named for a cash settlement is not open (400).",
     "settlement_amount_invalid": "The settlement amount rounds to zero (400).",
     "settlement_method_invalid": "The settlement method must be bank, cash or cheque (400).",
     "insurance_company_not_found": "No such insurance company (404).",
