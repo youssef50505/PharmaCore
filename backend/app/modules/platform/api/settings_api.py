@@ -43,7 +43,8 @@ def update_settings(
         floor = Decimal(clean.get("payroll_insurance_floor", saved.get("payroll_insurance_floor") or "0") or "0")
         ceiling = Decimal(clean.get("payroll_insurance_ceiling", saved.get("payroll_insurance_ceiling") or "0") or "0")
         if ceiling > 0 and floor > ceiling:
-            raise ApiError(422, "settings_invalid", "Invalid settings. payroll_insurance_floor: cannot be above the ceiling")
+            detail = "payroll_insurance_floor: cannot be above the ceiling"
+            raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")  # same shape as above: the generic Arabic prefix applies
     old = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(list(clean.keys()))).all()}
     for k, v in clean.items():
         row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
