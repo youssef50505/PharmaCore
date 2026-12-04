@@ -68,6 +68,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D62, P3, branches): editing a branch accepted a name of only spaces and stored it (create already refused it), leaving a branch with an invisible name in every picker. Blank names are now 422 and padded names are stored trimmed. Test: test_branch_blank_name_update.py (failed before).
 
+- PR (D63, P2, auth): the Idempotency-Key middleware runs before auth, so a signed-out (revoked), expired, locked or deactivated session that still held a token could replay a stored 2xx money answer (expense, payment) with the same key and body. It now only replays for a valid session; otherwise the request goes to the endpoint, which answers 401. Test: test_idempotency_after_logout.py (failed before).
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
