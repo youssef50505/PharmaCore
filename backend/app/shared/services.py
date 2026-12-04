@@ -502,6 +502,17 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
         owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
         if owed > 0:
             rows.append(["", "", "", "On account", f"{owed:.2f}"])
+    if getattr(sale, "cash_at_door", False) and (sale.delivery_status or "") not in ("failed", "cancelled"):
+        # the driver collects this invoice at the door: the paper has to say how much he must bring back, and once
+        # it is delivered, what he actually collected and the shortfall the customer now owes
+        total = D(sale.total_amount)
+        collected = max(Decimal("0"), D(sale.delivery_collected or 0))
+        if sale.delivery_status == "delivered":
+            rows.append(["", "", "", "Collected at the door", f"{collected:.2f}"])
+            if total - collected > 0 and sale.payment_method != "credit":  # a credit sale already shows its debt above
+                rows.append(["", "", "", "On account", f"{total - collected:.2f}"])
+        else:
+            rows.append(["", "", "", "To collect at the door", f"{max(Decimal('0'), total - collected):.2f}"])
     if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
         # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
         # and the receipt shows both (NULL on older rows: their split is not known)
