@@ -4,6 +4,11 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { AuthUser } from '@/shared/types';
 import { FirstRunRestore } from '@/modules/dashboard/components/FirstRunRestore';
+import { digitsToAscii } from '@/shared/lib/countInput';
+
+/** The tax field is typed on an Arabic or an English keyboard; the server only takes ASCII digits.
+ *  Empty means "no tax" (the field's own label says 0 = none), never an empty string the server refuses. */
+const taxRateForServer = (raw: string): string => digitsToAscii(raw).replace(/[\s٪%]/g, '') || '0';
 
 /** Text fields are sent trimmed (the form validates the trimmed value); the password is sent exactly as typed. */
 const trimmedForm = <T extends Record<string, string>>(f: T): T =>
@@ -37,14 +42,16 @@ export const SetupWizard: React.FC = () => {
   const stepValid = [
     f.pharmacy_name_ar.trim() && f.pharmacy_name_en.trim() && f.branch_name_ar.trim() && f.branch_name_en.trim(),
     /^[a-zA-Z0-9_.-]{3,60}$/.test(f.owner_username.trim()) && f.owner_full_name_ar.trim() && f.owner_full_name_en.trim() && f.owner_password.length >= 8,
-    f.currency.trim() && f.currency_symbol_ar.trim() && /^\d+(\.\d+)?$/.test(f.tax_rate.trim() || '0'),
+    f.currency.trim() && f.currency_symbol_ar.trim() && /^\d+(\.\d+)?$/.test(taxRateForServer(f.tax_rate)),
   ][step];
+  const taxRateTyped = f.tax_rate.trim() !== '';
+  const taxRateBad = taxRateTyped && !/^\d+(\.\d+)?$/.test(taxRateForServer(f.tax_rate));
 
   const submit = async () => {
     setError('');
     setLoading(true);
     try {
-      await apiRequest('/api/setup/bootstrap', { method: 'POST', body: JSON.stringify(trimmedForm(f)) });
+      await apiRequest('/api/setup/bootstrap', { method: 'POST', body: JSON.stringify({ ...trimmedForm(f), tax_rate: taxRateForServer(f.tax_rate) }) });
       const res = await apiRequest<{ access_token: string; user: AuthUser }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username: f.owner_username.trim(), password: f.owner_password }),
@@ -140,6 +147,9 @@ export const SetupWizard: React.FC = () => {
               {field('رمز العملة بالعربي', 'Currency symbol (Arabic)', 'currency_symbol_ar')}
             </div>
             {field('نسبة الضريبة % (0 يعني بدون)', 'Tax rate % (0 for none)', 'tax_rate', { dir: 'ltr' })}
+            {taxRateBad && (
+              <p data-testid="tax-hint" className="text-xs text-amber-400 -mt-1">{ar ? 'نسبة الضريبة أرقام بس (مثال: 14). سيبها 0 لو مفيش ضريبة.' : 'Tax rate: digits only, like 14. Leave it 0 when there is no tax.'}</p>
+            )}
             {field('ساعات العمل (اختياري، مثال: 9ص - 11م)', 'Working hours (optional)', 'working_hours')}
           </>)}
         </div>

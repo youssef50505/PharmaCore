@@ -87,4 +87,47 @@ describe('SetupWizard (Arabic first-run)', () => {
     setup();
     expect(screen.getByText('التالي')).toBeDisabled();
   });
+
+  /** Fill steps 1 and 2 with valid values so step 3 (currency, tax, hours) is reachable. */
+  function reachStep3() {
+    for (const [ph, v] of [['اسم الصيدلية بالعربي', 'صيدلية النور'], ['اسم الصيدلية بالإنجليزي', 'El Noor'], ['اسم الفرع الأول بالعربي', 'الرئيسي'], ['اسم الفرع الأول بالإنجليزي', 'Main']]) {
+      fireEvent.change(screen.getByPlaceholderText(ph), { target: { value: v } });
+    }
+    fireEvent.click(screen.getByText('التالي'));
+    fireEvent.change(screen.getByPlaceholderText('اسم المستخدم'), { target: { value: 'yousef' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالعربي'), { target: { value: 'يوسف حسن' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالإنجليزي'), { target: { value: 'Yousef Hassan' } });
+    fireEvent.change(screen.getByLabelText('كلمة المرور (8 حروف على الأقل)'), { target: { value: 'Str0ng-Pass!' } });
+    fireEvent.click(screen.getByText('التالي'));
+  }
+
+  it('accepts a tax rate typed on an Arabic keyboard (١٤) and sends 14', async () => {
+    const calls = setup();
+    reachStep3();
+    fireEvent.change(screen.getByPlaceholderText(/نسبة الضريبة/), { target: { value: '١٤' } });
+    expect(screen.getByText('ابدأ الشغل')).not.toBeDisabled();
+    fireEvent.click(screen.getByText('ابدأ الشغل'));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/setup/bootstrap'))).toBe(true));
+    const boot = calls.find((c) => c.url.includes('/api/setup/bootstrap'))!.body;
+    expect(boot.tax_rate).toBe('14');
+  });
+
+  it('treats a cleared tax rate as no tax, not as an empty string the server refuses', async () => {
+    const calls = setup();
+    reachStep3();
+    fireEvent.change(screen.getByPlaceholderText(/نسبة الضريبة/), { target: { value: '   ' } });
+    expect(screen.getByText('ابدأ الشغل')).not.toBeDisabled();
+    fireEvent.click(screen.getByText('ابدأ الشغل'));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/api/setup/bootstrap'))).toBe(true));
+    const boot = calls.find((c) => c.url.includes('/api/setup/bootstrap'))!.body;
+    expect(boot.tax_rate).toBe('0');
+  });
+
+  it('says why it will not finish when the tax rate is not a number (decimal comma)', () => {
+    setup();
+    reachStep3();
+    fireEvent.change(screen.getByPlaceholderText(/نسبة الضريبة/), { target: { value: '14,5' } });
+    expect(screen.getByTestId('tax-hint')).toBeInTheDocument();
+    expect(screen.getByText('ابدأ الشغل')).toBeDisabled();
+  });
 });
