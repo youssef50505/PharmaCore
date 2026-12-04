@@ -19,7 +19,7 @@ from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
-from app.core.config_checks import admin_password_problem, blocking_config_errors, deployment_warnings, secret_key_problem, strict_enabled
+from app.core.config_checks import admin_password_problem, api_docs_enabled, blocking_config_errors, deployment_warnings, secret_key_problem, strict_enabled
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
 from app.modules.platform.system_status import record_server_error
@@ -144,10 +144,16 @@ async def lifespan(app: FastAPI):
         logger.info("PharmaCore stopped cleanly")
 
 
+# The interactive API pages list every endpoint; they stay on for development and are off in production
+# (PHARMACORE_STRICT_CONFIG=1) unless PHARMACORE_API_DOCS=1 turns them back on.
+_docs_on = api_docs_enabled(os.getenv("PHARMACORE_API_DOCS"), os.getenv("PHARMACORE_STRICT_CONFIG"))
 app = FastAPI(
     title="PharmaCore — Complete Pharmacy Management System API",
     version="2.0.6",
     lifespan=lifespan,
+    docs_url="/docs" if _docs_on else None,
+    redoc_url="/redoc" if _docs_on else None,
+    openapi_url="/openapi.json" if _docs_on else None,
 )
 
 allowed_origins_env = os.getenv(

@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.config_checks import (  # noqa: E402
+    api_docs_enabled,
     admin_password_problem,
     blocking_config_errors,
     deployment_warnings,
@@ -99,3 +100,37 @@ class StartupRefusal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApiDocsSwitch(unittest.TestCase):
+    """/docs, /redoc and /openapi.json list every endpoint: on for development, off in production by default."""
+
+    def test_default_is_on_for_dev_and_off_in_strict_mode(self):
+        self.assertTrue(api_docs_enabled(None, None))
+        self.assertFalse(api_docs_enabled(None, "1"))
+        self.assertFalse(api_docs_enabled("", "true"))
+
+    def test_explicit_switch_wins_either_way(self):
+        self.assertFalse(api_docs_enabled("0", None))
+        self.assertFalse(api_docs_enabled("off", None))
+        self.assertTrue(api_docs_enabled("1", "1"))
+        self.assertTrue(api_docs_enabled("yes", "1"))
+
+    def test_unknown_value_falls_back_to_the_safe_default(self):
+        self.assertFalse(api_docs_enabled("maybe", "1"))
+        self.assertTrue(api_docs_enabled("maybe", None))
+
+    def test_the_running_app_hides_the_pages_when_switched_off(self):
+        import os
+        import subprocess
+        code = (
+            "import os,tempfile;d=tempfile.mkdtemp();os.environ['DATABASE_URL']='sqlite:///'+d+'/t.db';"
+            "from fastapi.testclient import TestClient;from app.main import app;c=TestClient(app);"
+            "print([c.get(p).status_code for p in ('/docs','/redoc','/openapi.json','/api/health')])"
+        )
+        base = dict(os.environ, PHARMACORE_DEMO_DATA="0")
+        backend = Path(__file__).resolve().parent.parent
+        off = subprocess.run([sys.executable, "-c", code], cwd=backend, env=dict(base, PHARMACORE_API_DOCS="0"), capture_output=True, text=True, timeout=120)
+        self.assertIn("[404, 404, 404, 200]", off.stdout, off.stdout + off.stderr[-800:])
+        on = subprocess.run([sys.executable, "-c", code], cwd=backend, env=dict(base, PHARMACORE_API_DOCS="1"), capture_output=True, text=True, timeout=120)
+        self.assertIn("[200, 200, 200, 200]", on.stdout, on.stdout + on.stderr[-800:])
