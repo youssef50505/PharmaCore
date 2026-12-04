@@ -125,6 +125,7 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "shift_difference_threshold": _decimal(Decimal("0"), Decimal("1000000")),
     "assistant_can_purchase": _choice("true", "false"),
     "cash_out_approval_threshold": _decimal(Decimal("0"), Decimal("1000000")),
+    "held_invoice_ttl_hours": _int(1, 168),  # how long a cart parked at the till waits before it drops off the list
     "alert_low_stock": _flag,
     "alert_expiry": _flag,
     "alert_payables": _flag,

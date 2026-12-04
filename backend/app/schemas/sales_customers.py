@@ -57,6 +57,19 @@ class SaleCreate(_Base):
     driver_id: Optional[int] = None
 
 
+class HeldDiscardIn(_Base):
+    """Why a parked cart was thrown away. The reason is the audit line: it is required, not optional."""
+    reason: str = Field(min_length=1, max_length=255)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("reason_required")
+        return v
+
+
 class CustomerCreate(_Base):
     name_en: str = Field(min_length=1, max_length=140)
     name_ar: str = Field(default="", max_length=140)

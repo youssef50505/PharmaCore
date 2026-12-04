@@ -38,6 +38,7 @@ from app.schemas.catalog_inventory import (
 from app.schemas.sales_customers import (
     CustomerCreate,
     CustomerUpdate,
+    HeldDiscardIn,
     ReturnInvoiceCreate,
     ReturnInvoiceLine,
     ReturnLine,

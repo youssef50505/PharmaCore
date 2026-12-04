@@ -42,6 +42,7 @@ from app.models.insurance import (
 )
 from app.models.sales_pos import (
     Customer,
+    HeldInvoice,
     CustomerPayment,
     DeliveryEvent,
     DeliveryRemittance,
@@ -129,6 +130,7 @@ __all__ = [
     "ClaimSettlementAllocation",
     "Customer",
     "CustomerPayment",
+    "HeldInvoice",
     "DeliveryEvent",
     "DeliveryRemittance",
     "Sale",
