@@ -222,6 +222,9 @@ class MoneyReconciliationTests(unittest.TestCase):
         rows = rows if isinstance(rows, list) else rows.get("items", [])
         return next(x for x in rows if x["id"] == mid)
 
+    def live_price(self, mid):
+        return float(self.medicine_row(mid)["selling_price"])
+
     def set_price(self, mid, value):
         row = self.medicine_row(mid)
         headers = {**self.admin}
@@ -242,6 +245,7 @@ class MoneyReconciliationTests(unittest.TestCase):
         })
         self.assertEqual(r.status_code, 409, "charged a price the cashier never showed: " + r.text[:240])
         self.assertEqual(r.json().get("code"), "price_changed")
+        self.set_price(mid, price)  # put the catalogue back for the tests that follow
 
     # ---- 6. the books' cash account and the drawer move together ------------------------
     def cash_account(self):
@@ -260,6 +264,102 @@ class MoneyReconciliationTests(unittest.TestCase):
         books1, drawer1 = self.cash_account(), self.expected_cash()
         self.assertEqual(q2(books1 - books0), q2(s["total_amount"]), "the cash sale must reach the books")
         self.assertEqual(q2(drawer1 - drawer0), q2(books1 - books0), "drawer and cash account must move by the same money")
+
+
+    # ---- 7. an insured sale splits the bill and a return never refunds the insurer ------
+    def test_insured_sale_splits_the_bill_and_the_return_excludes_the_insurer(self):
+        mid = self.meds[0][0]
+        price = self.live_price(mid)
+        cust = self.customer()
+        co = self.c.post("/api/insurance/companies", headers=self.admin,
+                         json={"name_en": "Recon Insurer", "default_coverage_pct": 60})
+        self.assertEqual(co.status_code, 200, co.text)
+        pol = self.c.post(f"/api/customers/{cust}/policies", headers=self.admin,
+                          json={"company_id": co.json()["id"], "coverage_pct": 60})
+        self.assertEqual(pol.status_code, 200, pol.text)
+        s = self.sale([(mid, 1)], customer_id=cust, insurance_policy_id=pol.json()["id"],
+                      payment_method="cash", amount_paid=price)
+        total = q2(s["total_amount"])
+        legs = {p["method"]: q2(p["amount"]) for p in s["payments"]}
+        self.assertEqual(q2(legs.get("insurance", 0)), q2(total * Decimal("0.60")), "the insurer owes its share")
+        self.assertEqual(q2(sum(legs.values()) - q2(s["change_amount"])), total, "the tenders less change must equal the bill")
+        ret = self.return_items(s, [(s["items"][0]["id"], 1)])
+        refund = q2(ret["refund_amount"])
+        company = q2(ret.get("company_part") or 0)
+        rails = ret.get("rails") or {}
+        self.assertEqual(refund, total, "returning the only unit returns the whole invoice value")
+        self.assertEqual(company, q2(total * Decimal("0.60")), "the insurer's share of the return is claimed back from the insurer")
+        self.assertEqual(q2(sum(Decimal(str(v)) for v in rails.values())), q2(refund - company),
+                         "the cash the customer gets back is his own share, never the insurer's")
+        self.assertNotIn("insurance", rails, "an insurance share is never a refund rail")
+
+    # ---- 8. a drawer shortfall reaches the books ---------------------------------------
+    def test_drawer_shortfall_reaches_the_books(self):
+        mid = self.meds[1][0]
+        price = self.live_price(mid)
+        self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        expected = self.expected_cash()
+        books_before = self.cash_account()
+        counted = q2(expected - Decimal("5.00"))
+        closed = self.c.post(f"/api/shifts/{self.shift_id}/close", headers=self.admin,
+                             json={"counted_cash": float(counted), "notes": "recon short",
+                                   "difference_reason": "drawer short 5"})
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(q2(closed.json()["difference"]), Decimal("-5.00"))
+        self.assertEqual(q2(self.cash_account() - books_before), Decimal("-5.00"),
+                         "a short drawer must come out of the books' cash, or the books hold money that is not there")
+        reopened = self.c.post("/api/shifts/open", headers=self.admin, json={"branch_id": 1, "opening_cash": 100})
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        type(self).shift_id = reopened.json()["id"]
+
+    # ---- 9. money cannot be paid out twice by racing requests --------------------------
+    def test_two_debt_payments_cannot_overpay_the_debt(self):
+        mid = self.meds[0][0]
+        price = self.live_price(mid)
+        cust = self.customer()
+        self.sale([(mid, 1)], customer_id=cust, payment_method="credit", amount_paid=0)
+        def pay():
+            return TestClient(app).post(f"/api/customers/{cust}/payments", headers=self.admin,
+                                        json={"amount": price, "method": "cash", "branch_id": 1})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            res = list(pool.map(lambda _: pay(), range(2)))
+        codes = sorted(r.status_code for r in res)
+        self.assertEqual(codes, [200, 400], [r.text for r in res])
+        rows = self.c.get("/api/customers?limit=200", headers=self.admin).json()
+        row = next(x for x in rows if x["id"] == cust)
+        self.assertEqual(q2(row["debt_balance"]), Decimal("0.00"), "debt must land on zero, never below")
+
+    def test_two_returns_of_the_only_unit_pay_out_once(self):
+        mid = self.meds[0][0]
+        price = self.live_price(mid)
+        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        item = s["items"][0]["id"]
+        drawer0 = self.expected_cash()
+        def ret(key):
+            return TestClient(app).post(f"/api/sales/{s['id']}/returns", headers={**self.admin, "Idempotency-Key": key},
+                                        json={"items": [{"sale_item_id": item, "quantity": 1}]})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            res = list(pool.map(ret, ["recon-race-a", "recon-race-b"]))
+        self.assertEqual(sorted(r.status_code for r in res), [200, 400], [r.text for r in res])
+        self.assertEqual(q2(drawer0 - self.expected_cash()), q2(s["total_amount"]), "the drawer pays the refund once")
+
+    def test_the_same_return_key_replays_instead_of_paying_twice(self):
+        mid = self.meds[0][0]
+        price = self.live_price(mid)
+        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        item = s["items"][0]["id"]
+        body = {"items": [{"sale_item_id": item, "quantity": 1}]}
+        a = self.c.post(f"/api/sales/{s['id']}/returns", headers={**self.admin, "Idempotency-Key": "recon-same-key"}, json=body)
+        b = self.c.post(f"/api/sales/{s['id']}/returns", headers={**self.admin, "Idempotency-Key": "recon-same-key"}, json=body)
+        self.assertEqual((a.status_code, b.status_code), (200, 200))
+        self.assertEqual(q2(a.json()["refund_amount"]), q2(b.json()["refund_amount"]))
+        from app.models import SaleReturn
+        db = SessionLocal()
+        try:
+            rows = db.query(SaleReturn).filter(SaleReturn.sale_id == s["id"]).all()
+            self.assertEqual(len(rows), 1, "a replayed key must not write a second return")
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":
