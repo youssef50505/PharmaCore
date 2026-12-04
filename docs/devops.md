@@ -32,7 +32,7 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 | Image | Source | Base (floating tag, watched by Dependabot) |
 | --- | --- | --- |
 | api | `backend/Dockerfile` | `python:3.13-slim` plus the PostgreSQL 16 client (must match the database image major, checked by `tests/test_deploy_files.py`) |
-| web | `frontend/Dockerfile` | `node:22-alpine` to build, `nginx:1.27-alpine` to serve |
+| web | `frontend/Dockerfile` | `node:22-alpine` to build, `nginx:1.30-alpine` to serve |
 | db | `docker-compose.yml` | `postgres:16-alpine` |
 | caddy (https profile) | `docker-compose.yml` | `caddy:2-alpine` |
 
