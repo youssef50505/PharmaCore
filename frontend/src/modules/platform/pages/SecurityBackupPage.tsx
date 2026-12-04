@@ -200,11 +200,22 @@ export const SecurityBackupPage: React.FC = () => {
     return guard(async () => {
       try {
         // The server asks for the exact filename back, so a restore can never fire by accident.
-        await apiRequest(`/api/security/restore/${encodeURIComponent(filename)}`, {
-          method: 'POST',
-          body: JSON.stringify({ confirm: filename }),
-        });
-        notify(lang === 'ar' ? `تمت الاستعادة من \u2066${filename}\u2069. جارٍ التحديث...` : `Restored ${filename}. Refreshing...`, 'info');
+        const res = await apiRequest<{ schema_upgraded?: boolean; schema_needs_upgrade?: boolean; safety_backup?: string }>(
+          `/api/security/restore/${encodeURIComponent(filename)}`,
+          { method: 'POST', body: JSON.stringify({ confirm: filename }) },
+        );
+        if (res?.schema_needs_upgrade) {
+          // The copy is from an older version and could not be brought up to this code: say it plainly,
+          // because the app will not answer until it is upgraded, and name the way back.
+          notify(lang === 'ar'
+            ? `تمت الاستعادة من \u2066${filename}\u2069 لكن النسخة دي من إصدار أقدم ومقدرناش نحدّثها تلقائياً، والنظام مش هيشتغل عليها. النسخة اللي قبل الاستعادة محفوظة باسم \u2066${res.safety_backup ?? ''}\u2069. حدّث قاعدة البيانات (safe_upgrade) أو استرجع النسخة دي.`
+            : `Restored ${filename}, but that copy is from an older version and could not be upgraded automatically; the app will not run on it. The database from before this restore is kept as ${res.safety_backup ?? ''}. Run the upgrade (safe_upgrade) or restore that copy.`, 'error');
+          return;
+        }
+        const upgraded = res?.schema_upgraded
+          ? (lang === 'ar' ? ' وتم تحديث قاعدة البيانات للإصدار الحالي' : ' and the database was upgraded to this version')
+          : '';
+        notify(lang === 'ar' ? `تمت الاستعادة من \u2066${filename}\u2069${upgraded}. جارٍ التحديث...` : `Restored ${filename}${upgraded}. Refreshing...`, 'info');
         setTimeout(() => window.location.reload(), 1000);
       } catch (err: any) {
         notify(err.message, 'error');
