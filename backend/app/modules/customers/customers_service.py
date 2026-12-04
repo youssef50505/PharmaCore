@@ -204,6 +204,12 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, customer_etag(cust)):
         raise ApiError(412, "customer_changed_elsewhere", PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
+    # a null is "not sent" for the debt and "empty" for the free text; only the credit limit and the refill date mean something when null
+    if data.get("debt_balance", 0) is None:
+        data.pop("debt_balance")
+    for k in ("name_ar", "email", "allergies", "chronic_conditions", "notes"):
+        if k in data and data[k] is None:
+            data[k] = ""
     if not has_role(current_user, "admin", "pharmacist"):
         if "debt_balance" in data:
             raise ApiError(403, "customer_debt_forbidden", "Only administrators or pharmacists can modify customer debt balances.")
