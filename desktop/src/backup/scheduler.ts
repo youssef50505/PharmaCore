@@ -122,11 +122,17 @@ export class BackupScheduler {
     return null;
   }
 
+  /** The newest backup whose timestamp is not in the future; a file dated ahead of the clock is ignored for
+   *  scheduling, so a clock that was ahead once cannot make every later tick look overdue. */
+  private newestUsable(nowMs: number) {
+    return listRoutineBackups(this.deps.getDirs().backupDir).find((f) => f.mtimeMs <= nowMs) ?? null;
+  }
+
   getStatus(): DesktopBackupStatus {
     const cfg = this.deps.getConfig();
     const dirs = this.deps.getDirs();
     const skip = this.inapplicable(cfg);
-    const newest = listRoutineBackups(dirs.backupDir)[0];
+    const newest = this.newestUsable(this.now().getTime());
     let nextDueAt: string | undefined;
     if (!skip) {
       const base = newest ? newest.mtimeMs + cfg.autoBackupIntervalHours * 3_600_000 : this.now().getTime();
@@ -173,8 +179,8 @@ export class BackupScheduler {
     const cfg = this.deps.getConfig();
     if (this.inapplicable(cfg)) return { ok: true, skipped: 'not applicable' };
     const dirs = this.deps.getDirs();
-    const newest = listRoutineBackups(dirs.backupDir)[0] ?? null;
     const nowMs = this.now().getTime();
+    const newest = this.newestUsable(nowMs);
     if (!isBackupDue(newest?.mtimeMs ?? null, cfg.autoBackupIntervalHours, nowMs)) {
       this.checkStale(cfg, nowMs);
       return { ok: true, skipped: 'not due' };
@@ -190,8 +196,9 @@ export class BackupScheduler {
   async runOnExit(): Promise<DesktopBackupRunResult> {
     const cfg = this.deps.getConfig();
     if (!cfg.backupOnExit || this.inapplicable(cfg)) return { ok: true, skipped: 'not applicable' };
-    const newest = listRoutineBackups(this.deps.getDirs().backupDir)[0];
-    if (newest && this.now().getTime() - newest.mtimeMs < EXIT_BACKUP_MIN_AGE_MS) return { ok: true, skipped: 'recent backup exists' };
+    const nowMs = this.now().getTime();
+    const newest = this.newestUsable(nowMs);
+    if (newest && nowMs - newest.mtimeMs < EXIT_BACKUP_MIN_AGE_MS) return { ok: true, skipped: 'recent backup exists' };
     return this.runNow('exit');
   }
 
@@ -260,8 +267,8 @@ export class BackupScheduler {
   /** A pharmacy must not discover on the day of a disk failure that the last good backup is a month old. */
   private checkStale(cfg: DesktopConfig, nowMs: number): void {
     const last = this.state.lastSuccessAt ? Date.parse(this.state.lastSuccessAt) : null;
-    const newest = listRoutineBackups(this.deps.getDirs().backupDir)[0];
-    const latest = Math.max(last ?? 0, newest?.mtimeMs ?? 0);
+    const newest = this.newestUsable(nowMs);
+    const latest = Math.max(last && last <= nowMs ? last : 0, newest?.mtimeMs ?? 0);
     if (latest > 0 && nowMs - latest > cfg.autoBackupIntervalHours * 3_600_000 * 3 && this.state.consecutiveFailures === 0 && !this.staleNotified) {
       this.staleNotified = true;
       this.deps.onProblem?.('No backup has been made for a long time. Open Settings and check the backup folder.');

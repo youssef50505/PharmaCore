@@ -47,6 +47,21 @@ describe('isBackupDue', () => {
 });
 
 describe('BackupScheduler', () => {
+  it('does not make a backup on every tick just because one file carries a future date', async () => {
+    const backups = path.join(root, 'backups');
+    fs.mkdirSync(backups, { recursive: true });
+    const future = path.join(backups, 'pharmacore_backup_20350101_000000.db');
+    fs.writeFileSync(future, '');
+    const ahead = new Date(Date.now() + 9 * 365 * 86_400_000);
+    fs.utimesSync(future, ahead, ahead);
+
+    const s = make();
+    const first = await s.runNow('manual');
+    expect(first.ok).toBe(true);
+    const second = await s.tick();
+    expect(second.skipped).toBe('not due');
+  });
+
   it('backs up, verifies by restore test and records the status', async () => {
     const s = make();
     const r = await s.runNow('manual');
