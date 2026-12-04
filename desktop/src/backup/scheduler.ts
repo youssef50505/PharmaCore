@@ -51,6 +51,10 @@ export interface BackupSchedulerDeps {
 /** True when a new backup should be made: automatic backups are on and the newest one is older than the interval. */
 export function isBackupDue(newestMtimeMs: number | null, intervalHours: number, nowMs: number): boolean {
   if (newestMtimeMs === null) return true;
+  // A backup dated after "now" means the clock was set back (a dead CMOS battery after a power cut, or someone
+  // correcting the date). Without this the machine would count that file as newer than now for days and quietly
+  // stop taking backups until the clock caught up again.
+  if (newestMtimeMs > nowMs) return true;
   return nowMs - newestMtimeMs >= intervalHours * 3_600_000;
 }
 

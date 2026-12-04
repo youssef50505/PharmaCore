@@ -38,6 +38,12 @@ describe('isBackupDue', () => {
     expect(isBackupDue(0, 12, 11 * 3_600_000)).toBe(false);
     expect(isBackupDue(0, 12, 12 * 3_600_000)).toBe(true);
   });
+
+  it('is due when the newest backup is dated in the future, so a reset clock does not stop backups', () => {
+    const now = 1_800_000_000_000;
+    // a till whose clock jumped back (dead CMOS battery after a power cut) sees its own backups as "later than now"
+    expect(isBackupDue(now + 5 * 86_400_000, 12, now)).toBe(true);
+  });
 });
 
 describe('BackupScheduler', () => {
