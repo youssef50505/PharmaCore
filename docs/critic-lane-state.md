@@ -74,6 +74,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D65, P3, audit): server errors are stored with severity 'error', but the audit viewer and export only accepted info, warning and critical, so the log could not be filtered to server errors (422), the Arabic export printed the raw word, and the Security page had no option or label for it. The filter, the export label and the page option and badge now cover 'error'. Test: test_audit_severity_error.py (failed before).
 
+- D66 (P0 for CI and fresh builds, fixed by the factory's #1049, not by this lane): opentelemetry-api 1.46.0 (published 2026-12-04 17:20 UTC) changed get_logger, so FastAPI telemetry raised TypeError on every request; backend CI, postgres-smoke and compose-smoke failed. Reproduced locally; #1049 pinned 1.45.3. Lesson: pin transitive packages that FastAPI only lower-bounds.
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
