@@ -4,7 +4,8 @@
 #   docker compose up -d --build                      # http://localhost:8080
 #   docker compose --profile https up -d --build      # https://$DOMAIN (set DOMAIN in .env)
 #
-# Not verified in CI yet (no Docker runner). See docs/deployment-docker.md.
+# CI builds this stack and runs deploy/smoke.sh against it (job compose-smoke in ci.yml; the https profile is not part of that run).
+# See docs/deployment-docker.md.
 services:
   db:
     image: postgres:16-alpine
