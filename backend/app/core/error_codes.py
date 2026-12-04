@@ -273,6 +273,10 @@ SPECIFIC_CODES: dict[str, str] = {
     "branch_required": "The request needs a branch and none was given (400).",
     "refund_price_forbidden": "Only the owner or a pharmacist may change the refund price (403).",
     "return_batch_required": "The medicine has no batch in the branch, give a batch number and expiry date (400).",
+    "held_invoice_not_found": "No such held invoice (404).",
+    "held_invoice_decided": "The held invoice was already resumed, discarded or expired (409).",
+    "held_invoice_empty": "A held invoice needs at least one line (400).",
+    "held_invoice_line_gone": "A medicine on the held invoice is no longer sold, so the cart cannot be resumed (409).",
     # hr and analytics
     "attendance_managed_by_sessions": "The row is mirrored from a work session, correct the session instead (409).",
     "branch_missing": "No branch exists yet (400).",

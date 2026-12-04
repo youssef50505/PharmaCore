@@ -1,0 +1,335 @@
+"""Held invoices: a cart parked at the till while the customer steps away.
+
+A hold is a saved cart and nothing else. It never reserves stock, never touches the drawer, the ledger or the
+customer's debt, and it never creates an invoice: the sale is still made by `POST /api/sales`, which prices and books
+it exactly like any other sale. What the hold carries is the cart as the till sent it plus the figure the till
+showed, and when it is resumed every line is priced again from the catalogue - a cart that waited through a price
+change comes back at today's price and the screen is told which lines moved, so nobody bills the customer a price he
+was never quoted.
+
+A hold belongs to the branch and to the drawer that parked it, is listed for its branch (the owner sees every
+branch), can be discarded with a reason, and expires after `held_invoice_ttl_hours` so yesterday's carts never crowd
+the till. Every hold, resume, discard and expiry leaves an audit line.
+"""
+import json
+from datetime import timedelta
+from decimal import Decimal
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.core.database import WRITE_LOCK
+from app.core.errors import ApiError
+from app.core.permissions import has_role, is_owner
+from app.core.security import in_own_branch, log_audit
+from app.models import Branch, Customer, HeldInvoice, Medicine, User
+from app.modules.pos import insurance_service
+from app.modules.pos.shift_lifecycle import open_drawer_or_none
+from app.shared.services import (
+    D,
+    get_settings_dict,
+    money_float,
+    money_round,
+    serialize_medicine,
+    tablets_per_box,
+    unit_size,
+)
+
+STAFF = ("admin", "pharmacist", "cashier", "shift_manager")
+DEFAULT_TTL_HOURS = 24
+LIST_LIMIT = 200
+
+
+def _require_staff(user: User) -> None:
+    if not has_role(user, *STAFF):
+        raise ApiError(403, "role_forbidden", "Your role cannot work the till.")
+
+
+def _ttl_hours(db: Session) -> int:
+    """How long a parked cart waits before it drops off the list (owner setting, 1-168 hours)."""
+    try:
+        raw = get_settings_dict(db).get("held_invoice_ttl_hours", DEFAULT_TTL_HOURS)
+        return max(1, min(168, int(float(raw or DEFAULT_TTL_HOURS))))
+    except (TypeError, ValueError):
+        return DEFAULT_TTL_HOURS
+
+
+def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "default_price") -> dict:
+    """Price the cart from today's catalogue without allocating, locking or reserving anything.
+
+    This is the figure the till shows. It is not the invoice: `POST /api/sales` prices and allocates again when the
+    sale is completed, so a cart priced here can never become a bill by itself.
+    """
+    settings = get_settings_dict(db)
+    try:
+        tax_rate = D(settings.get("tax_rate", "0") or "0")
+    except Exception:
+        tax_rate = Decimal("0")
+    sent_tax = D(getattr(payload, "tax_rate", 0) or 0)
+    if sent_tax:
+        tax_rate = sent_tax  # the estimate only needs a number; the sale refuses a rate the owner did not set
+
+    lines, stock = [], []
+    gross = item_discounts = Decimal("0")
+    for item in payload.items:
+        med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
+        unit = (item.unit or "box").lower()
+        if med is None or not med.is_active:
+            lines.append({"medicine_id": item.medicine_id, "name_en": "", "name_ar": "", "unit": unit,
+                          "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0, "missing": True})
+            continue
+        try:
+            if unit == "box":
+                unit_price = money_round(D(med.selling_price))
+                needed = item.quantity * tablets_per_box(med)
+            else:
+                size = unit_size(med, unit)
+                unit_price = money_round(D(med.selling_price) * D(size) / D(tablets_per_box(med)))
+                needed = item.quantity * size
+        except ValueError:
+            lines.append({"medicine_id": item.medicine_id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
+                          "unit": unit, "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0, "missing": True})
+            continue
+        line_gross = money_round(unit_price * D(item.quantity))
+        line_disc = money_round(D(item.discount_amount))
+        if line_disc > line_gross:
+            line_disc = line_gross
+        gross += line_gross
+        item_discounts += line_disc
+        available = int(serialize_medicine(med, branch_id)["available_tablets"])
+        stock.append({"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
+                      "available_tablets": available, "needed_tablets": int(needed), "ok": needed <= available})
+        lines.append({"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "", "unit": unit,
+                      "quantity": item.quantity, "unit_price": money_float(unit_price),
+                      "line_total": money_float(money_round(line_gross - line_disc)), "missing": False})
+
+    net_subtotal = money_round(gross - item_discounts)
+    invoice_discount = min(money_round(D(payload.discount_amount)), net_subtotal)
+    taxable = max(Decimal("0"), net_subtotal - invoice_discount)
+    tax = money_round(taxable * (tax_rate / Decimal("100")))
+    total = money_round(taxable + tax)
+    out = {"lines": lines, "stock": stock, "gross": money_float(gross), "item_discounts": money_float(item_discounts),
+           "invoice_discount": money_float(invoice_discount), "tax_rate": money_float(tax_rate),
+           "tax": money_float(tax), "total": money_float(total), "customer_share": money_float(total),
+           "company_share": 0.0, "insurance": None}
+    if getattr(payload, "insurance_policy_id", None) and getattr(payload, "customer_id", None):
+        try:
+            plan = insurance_service.plan_claim(db, payload.customer_id, payload.insurance_policy_id, total)
+        except ApiError:
+            plan = None  # a policy that lapsed while the cart waited: the sale will say so when it is completed
+        if plan:
+            out["company_share"] = money_float(plan["company_share"])
+            out["customer_share"] = money_float(plan["customer_share"])
+            out["insurance"] = {"company_id": plan["company"].id, "company_name_en": plan["company"].name_en,
+                                "company_name_ar": plan["company"].name_ar, "coverage_pct": money_float(plan["pct"]),
+                                "company_share": money_float(plan["company_share"]),
+                                "customer_share": money_float(plan["customer_share"])}
+    return out
+
+
+def _person(user: Optional[User]) -> dict:
+    if user is None:
+        return {"id": None, "en": "", "ar": ""}
+    return {"id": user.id, "en": user.full_name_en or user.username, "ar": user.full_name_ar or user.full_name_en or user.username}
+
+
+def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict:
+    """One held invoice as the till and the owner see it. `cart` prices it from today's catalogue; without it the
+    stored lines and the figure the till showed are returned."""
+    try:
+        payload = json.loads(row.payload or "{}")
+    except ValueError:
+        payload = {}
+    items = payload.get("items") or []
+    if cart is None:
+        items_out = [{"medicine_id": i.get("medicine_id"), "unit": i.get("unit") or "box",
+                      "quantity": i.get("quantity") or 0, "unit_price": money_float(D(i.get("unit_price") or 0)),
+                      "discount_amount": money_float(D(i.get("discount_amount") or 0))} for i in items]
+        cart_out = None
+    else:
+        items_out = cart["lines"]
+        cart_out = cart
+    customer = db.get(Customer, row.customer_id) if row.customer_id else None
+    return {
+        "id": row.id, "status": row.status, "branch_id": row.branch_id,
+        "shift_id": row.shift_id, "register_id": row.register_id,
+        "customer_id": row.customer_id,
+        "customer_name": (customer.name_en or customer.name_ar) if customer else (row.customer_name or ""),
+        "customer_name_ar": (customer.name_ar or customer.name_en) if customer else "",
+        "note": row.note or "",
+        "item_count": int(row.item_count or 0),
+        "estimated_total": money_float(D(row.estimated_total or 0)),
+        "items": items_out,
+        "estimate": cart_out,
+        "created_by": _person(db.get(User, row.created_by) if row.created_by else None),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        "resumed_at": row.resumed_at.isoformat() if row.resumed_at else None,
+        "discard_reason": row.discard_reason or "",
+    }
+
+
+def _expire_row(db: Session, row: HeldInvoice) -> bool:
+    """A cart past its expiry stops being offered to the till, with one audit line. Returns True when it expired."""
+    if row.status != "held" or row.expires_at is None or row.expires_at >= clock.now():
+        return False
+    row.status = "expired"
+    log_audit(db, "HELD_INVOICE_EXPIRED", "held_invoice", str(row.id),
+              f"{row.item_count} items parked at the till expired", severity="info")
+    return True
+
+
+def expire_stale(db: Session, branch_id: Optional[int] = None) -> int:
+    """Mark every cart that waited past its expiry. Called by the list, so a hold never sits in front of the till."""
+    q = db.query(HeldInvoice).filter(HeldInvoice.status == "held", HeldInvoice.expires_at.isnot(None),
+                                     HeldInvoice.expires_at < clock.now())
+    if branch_id:
+        q = q.filter(HeldInvoice.branch_id == branch_id)
+    rows = q.limit(500).all()
+    if not rows:
+        return 0
+    with WRITE_LOCK:
+        changed = sum(1 for row in rows if _expire_row(db, row))
+        if changed:
+            db.commit()
+    return changed
+
+
+def hold(db: Session, payload, user: User) -> dict:
+    """Park a cart at the till. Nothing is reserved and nothing is booked."""
+    _require_staff(user)
+    if not in_own_branch(user, payload.branch_id):
+        raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
+    if not payload.items:
+        raise ApiError(400, "held_invoice_empty", "A held invoice needs at least one line.")
+    branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()  # noqa: E712
+    if not branch:
+        raise ApiError(400, "branch_invalid", "Invalid or inactive branch.")
+    settings = get_settings_dict(db)
+    cart = _price_cart(db, payload.branch_id, payload, settings.get("pricing_policy", "default_price"))
+    missing = [line["medicine_id"] for line in cart["lines"] if line.get("missing")]
+    if missing:
+        raise ApiError(404, "medicine_not_found", f"Medicine #{missing[0]} not found or no longer sold.")
+
+    with WRITE_LOCK:
+        drawer = open_drawer_or_none(db, payload.branch_id, user)  # the drawer that parks it, when there is one
+        customer_name = (payload.customer_name or "").strip()[:140]
+        if payload.customer_id:
+            customer = db.get(Customer, payload.customer_id)
+            if not customer:
+                raise ApiError(404, "customer_not_found", "Customer not found.")
+            customer_name = (customer.name_en or customer.name_ar or "")[:140]
+        now = clock.now()
+        row = HeldInvoice(
+            branch_id=payload.branch_id,
+            shift_id=drawer.id if drawer else None,
+            register_id=drawer.register_id if drawer else None,
+            customer_id=payload.customer_id,
+            customer_name=customer_name,
+            note=(payload.notes or "").strip()[:255],
+            payload=json.dumps(payload.model_dump(mode="json"), ensure_ascii=False),
+            item_count=sum(int(i.quantity) for i in payload.items),
+            estimated_total=money_float(cart["total"]),
+            status="held",
+            created_by=user.id,
+            created_at=now,
+            expires_at=now + timedelta(hours=_ttl_hours(db)),
+        )
+        db.add(row)
+        db.flush()
+        log_audit(db, "HELD_INVOICE_HELD", "held_invoice", str(row.id),
+                  f"{row.item_count} items, {row.estimated_total:.2f} EGP parked at the till", user=user)
+        db.commit()
+        db.refresh(row)
+        return held_out(db, row, cart)
+
+
+def list_held(db: Session, user: User, branch_id: Optional[int] = None, shift_id: Optional[int] = None) -> dict:
+    """The carts waiting at the tills: the user's branch, or every branch for the owner."""
+    _require_staff(user)
+    expire_stale(db, branch_id)
+    q = db.query(HeldInvoice).filter(HeldInvoice.status == "held")
+    if branch_id:
+        q = q.filter(HeldInvoice.branch_id == branch_id)
+    elif not is_owner(user):
+        q = q.filter(HeldInvoice.branch_id == user.branch_id)
+    if shift_id:
+        q = q.filter(HeldInvoice.shift_id == shift_id)
+    rows = q.order_by(HeldInvoice.created_at.desc(), HeldInvoice.id.desc()).limit(LIST_LIMIT).all()
+    return {"count": len(rows), "held_invoices": [held_out(db, row) for row in rows]}
+
+
+def _load(db: Session, held_id: int, user: User) -> HeldInvoice:
+    row = db.get(HeldInvoice, held_id)
+    if not row:
+        raise ApiError(404, "held_invoice_not_found", "This held invoice is not here.")
+    if not in_own_branch(user, row.branch_id):
+        raise ApiError(403, "branch_forbidden", "This held invoice belongs to another branch.")
+    return row
+
+
+def resume(db: Session, held_id: int, user: User) -> dict:
+    """Hand the cart back to the till at today's prices, with the lines that moved named."""
+    _require_staff(user)
+    row = _load(db, held_id, user)
+    if _expire_row(db, row):
+        db.commit()
+    if row.status != "held":
+        raise ApiError(409, "held_invoice_decided",
+                       f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
+    stored = json.loads(row.payload or "{}")
+    settings = get_settings_dict(db)
+    from app.schemas import SaleCreate  # local: the schema package imports models at module load
+
+    payload = SaleCreate(**stored)
+    cart = _price_cart(db, row.branch_id, payload, settings.get("pricing_policy", "default_price"))
+    if any(line.get("missing") for line in cart["lines"]):
+        raise ApiError(409, "held_invoice_line_gone",
+                       "أحد الأدوية في الفاتورة المعلقة لم يعد متاحًا. (A medicine on this held invoice is no longer sold.)")
+
+    price_changes = []
+    for line, stored_item in zip(cart["lines"], stored.get("items") or []):
+        old = money_round(D(stored_item.get("unit_price") or 0))
+        if old > 0 and old != money_round(D(line["unit_price"])):
+            price_changes.append({"medicine_id": line["medicine_id"], "name_en": line["name_en"],
+                                  "name_ar": line["name_ar"], "old_unit_price": money_float(old),
+                                  "new_unit_price": line["unit_price"]})
+    # the cart goes back to the screen priced at today's catalogue, so completing it is not refused as a price change
+    for item, line in zip(payload.items, cart["lines"]):
+        item.unit_price = line["unit_price"]
+    payload.amount_paid = cart["customer_share"]  # what the customer owes after the insurer's share
+    payload.payments = None
+
+    with WRITE_LOCK:
+        row.status = "resumed"
+        row.resumed_at = clock.now()
+        row.resumed_by = user.id
+        log_audit(db, "HELD_INVOICE_RESUMED", "held_invoice", str(row.id),
+                  f"{row.item_count} items resumed at {cart['total']:.2f} EGP"
+                  + (f", {len(price_changes)} line(s) re-priced" if price_changes else ""), user=user)
+        db.commit()
+        db.refresh(row)
+    return {"held_invoice": held_out(db, row, cart), "sale_payload": payload.model_dump(mode="json"),
+            "estimate": cart, "price_changes": price_changes, "stock": cart["stock"]}
+
+
+def discard(db: Session, held_id: int, reason: str, user: User) -> dict:
+    """Throw the cart away, with the reason the owner can read later."""
+    _require_staff(user)
+    row = _load(db, held_id, user)
+    if _expire_row(db, row):
+        db.commit()
+    if row.status != "held":
+        raise ApiError(409, "held_invoice_decided",
+                       f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
+    with WRITE_LOCK:
+        row.status = "discarded"
+        row.discarded_at = clock.now()
+        row.discarded_by = user.id
+        row.discard_reason = (reason or "").strip()[:255]
+        log_audit(db, "HELD_INVOICE_DISCARDED", "held_invoice", str(row.id),
+                  f"{row.item_count} items discarded: {row.discard_reason}", user=user, severity="warning")
+        db.commit()
+        db.refresh(row)
+        return held_out(db, row)

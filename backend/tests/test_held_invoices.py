@@ -1,0 +1,208 @@
+"""A held invoice: the customer walks off to get cash and the till serves the next person.
+
+Holding must not reserve stock and must not touch the drawer or the books - it is a saved cart, nothing more. When
+the customer comes back the prices are checked again, because the catalogue may have moved while the cart waited.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_held_"))
+os.environ["PHARMACORE_DEMO_DATA"] = "1"
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'h.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import AuditLog, HeldInvoice, Medicine, Sale, Shift, ShiftMember, StockMovement  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.pos.shift_read_model import shift_figures  # noqa: E402
+from app.shared.services import serialize_medicine  # noqa: E402
+
+
+def login(c, u, p):
+    r = c.post("/api/auth/login", json={"username": u, "password": p})
+    assert r.status_code == 200, (u, r.text)
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+class HeldInvoiceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            med = db.query(Medicine).filter(Medicine.requires_prescription == False,  # noqa: E712
+                                            Medicine.controlled_class == "").first()
+            cls.med_id, cls.price = med.id, Decimal(str(med.selling_price))
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.admin = login(cls.c, "admin", "admin123")
+        cls.pharm = login(cls.c, "pharmacist", "pharma123")
+        r = cls.c.post("/api/shifts/open", headers=cls.pharm, json={"branch_id": 1, "opening_cash": 500})
+        assert r.status_code == 200, r.text
+        cls.shift_id = r.json()["id"]
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def cart(self, quantity=2, unit_price=None):
+        return {"branch_id": 1, "payment_method": "cash", "amount_paid": 0,
+                "items": [{"medicine_id": self.med_id, "quantity": quantity,
+                           "unit_price": float(unit_price if unit_price is not None else self.price)}]}
+
+    def hold(self, headers=None, **kwargs):
+        return self.c.post("/api/held-invoices", headers=headers or self.pharm, json=self.cart(**kwargs))
+
+    def held_list(self, headers=None):
+        r = self.c.get("/api/held-invoices", headers=headers or self.pharm, params={"branch_id": 1})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def stock(self):
+        db = SessionLocal()
+        try:
+            return serialize_medicine(db.get(Medicine, self.med_id), 1)["available_tablets"]
+        finally:
+            db.close()
+
+    def drawer_cash(self):
+        db = SessionLocal()
+        try:
+            return Decimal(str(shift_figures(db, db.get(Shift, self.shift_id))["expected_cash"]))
+        finally:
+            db.close()
+
+    def test_a_holding_a_cart_moves_no_stock_and_no_money(self):
+        stock, cash = self.stock(), self.drawer_cash()
+        db = SessionLocal()
+        try:
+            sales, moves = db.query(Sale).count(), db.query(StockMovement).count()
+        finally:
+            db.close()
+
+        r = self.hold()
+        self.assertEqual(r.status_code, 200, r.text)
+        held = r.json()
+        self.assertEqual(held["status"], "held")
+        self.assertEqual(held["item_count"], 2)
+        self.assertEqual(Decimal(str(held["estimated_total"])), self.price * 2)
+        self.assertEqual(held["shift_id"], self.shift_id)
+
+        self.assertEqual(self.stock(), stock, "holding a cart reserved stock")
+        self.assertEqual(self.drawer_cash(), cash, "holding a cart moved the drawer")
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(Sale).count(), sales, "holding a cart created an invoice")
+            self.assertEqual(db.query(StockMovement).count(), moves, "holding a cart wrote a stock movement")
+        finally:
+            db.close()
+
+        listed = self.held_list()
+        self.assertIn(held["id"], [h["id"] for h in listed["held_invoices"]])
+        row = [h for h in listed["held_invoices"] if h["id"] == held["id"]][0]
+        self.assertEqual(row["item_count"], 2)
+        self.assertTrue(row["created_by"]["en"], row)
+
+    def test_b_resuming_re_prices_at_todays_price_and_hands_the_cart_back(self):
+        r = self.hold(unit_price=self.price)
+        self.assertEqual(r.status_code, 200, r.text)
+        held_id = r.json()["id"]
+
+        db = SessionLocal()
+        try:
+            med = db.get(Medicine, self.med_id)
+            old_price = Decimal(str(med.selling_price))
+            med.selling_price = float(old_price + Decimal("12.00"))
+            db.commit()
+            new_price = Decimal(str(med.selling_price))
+        finally:
+            db.close()
+
+        res = self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm)
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        line = body["sale_payload"]["items"][0]
+        self.assertEqual(Decimal(str(line["unit_price"])), new_price,
+                         "the resumed cart still carries the price it was held at")
+        self.assertEqual(Decimal(str(body["estimate"]["total"])), new_price * 2)
+        self.assertTrue(body["price_changes"], "the screen is not told the price moved while the cart waited")
+        self.assertEqual(Decimal(str(body["price_changes"][0]["old_unit_price"])), old_price)
+        self.assertEqual(Decimal(str(body["price_changes"][0]["new_unit_price"])), new_price)
+
+        self.assertNotIn(held_id, [h["id"] for h in self.held_list()["held_invoices"]],
+                         "a resumed cart is still on the held list")
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.get(HeldInvoice, held_id).status, "resumed")
+        finally:
+            db.close()
+
+    def test_c_resuming_the_same_hold_twice_is_refused(self):
+        held_id = self.hold().json()["id"]
+        self.assertEqual(self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm).status_code, 200)
+        again = self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm)
+        self.assertEqual(again.status_code, 409, again.text)
+        self.assertEqual(again.json()["code"], "held_invoice_decided")
+
+    def test_d_discarding_needs_a_reason_and_leaves_an_audit_line(self):
+        held_id = self.hold().json()["id"]
+        bare = self.c.post(f"/api/held-invoices/{held_id}/discard", headers=self.pharm, json={"reason": "  "})
+        self.assertEqual(bare.status_code, 422, bare.text)
+
+        r = self.c.post(f"/api/held-invoices/{held_id}/discard", headers=self.pharm,
+                        json={"reason": "customer changed his mind"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(held_id, [h["id"] for h in self.held_list()["held_invoices"]])
+        db = SessionLocal()
+        try:
+            row = db.get(HeldInvoice, held_id)
+            self.assertEqual(row.status, "discarded")
+            self.assertEqual(row.discard_reason, "customer changed his mind")
+            audit = db.query(AuditLog).filter(AuditLog.action == "HELD_INVOICE_DISCARDED",
+                                              AuditLog.entity_id == str(held_id)).first()
+            self.assertIsNotNone(audit, "discarding a held invoice left no audit line")
+            self.assertIn("customer changed his mind", audit.details)
+        finally:
+            db.close()
+
+    def test_e_a_hold_past_its_expiry_drops_off_the_list_with_an_audit_line(self):
+        held_id = self.hold().json()["id"]
+        db = SessionLocal()
+        try:
+            row = db.get(HeldInvoice, held_id)
+            row.expires_at = clock.now() - timedelta(minutes=1)
+            db.commit()
+        finally:
+            db.close()
+
+        self.assertNotIn(held_id, [h["id"] for h in self.held_list()["held_invoices"]],
+                         "an expired cart is still offered to the till")
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.get(HeldInvoice, held_id).status, "expired")
+            audit = db.query(AuditLog).filter(AuditLog.action == "HELD_INVOICE_EXPIRED",
+                                              AuditLog.entity_id == str(held_id)).first()
+            self.assertIsNotNone(audit, "an expired hold left no audit line")
+        finally:
+            db.close()
+        res = self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm)
+        self.assertEqual(res.status_code, 409, res.text)
+
+
+if __name__ == "__main__":
+    unittest.main()

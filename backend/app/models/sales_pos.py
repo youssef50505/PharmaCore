@@ -240,3 +240,40 @@ class SaleReturnItem(Base):
     sale_return = relationship("SaleReturn", back_populates="items")
     sale_item = relationship("SaleItem", back_populates="return_items")
     medicine = relationship("Medicine")
+
+
+class HeldInvoice(Base):
+    """A cart parked at the till while the customer steps away (to fetch cash, to ask the doctor).
+
+    A hold is a saved cart and nothing else: it never reserves stock and never touches the drawer, the ledger or the
+    customer's debt. `payload` keeps the cart exactly as the till sent it and `estimated_total` is what the till
+    showed; when the hold is resumed every line is priced again from the catalogue, because the price may have moved
+    while the cart waited. A hold belongs to the drawer that parked it, is listed for its branch, can be discarded
+    with a reason, and expires (`expires_at`) so yesterday's carts never crowd the till."""
+    __tablename__ = "held_invoices"
+    __table_args__ = (
+        Index("ix_held_invoices_branch_status", "branch_id", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer that parked it (no FK: see migration 0039)
+    register_id = Column(Integer, nullable=True)
+    customer_id = Column(Integer, nullable=True, index=True)
+    customer_name = Column(String(140), default="")
+    note = Column(String(255), default="")
+    payload = Column(Text, nullable=False)  # JSON of the cart as the till sent it (SaleCreate)
+    item_count = Column(Integer, nullable=False, default=0)
+    estimated_total = Column(Money, nullable=False, default=0.0)  # display only: the sale prices itself when completed
+    status = Column(String(12), nullable=False, default="held", index=True)  # held, resumed, discarded, expired
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=local_now, index=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
+    resumed_at = Column(DateTime, nullable=True)
+    resumed_by = Column(Integer, nullable=True)
+    discarded_at = Column(DateTime, nullable=True)
+    discarded_by = Column(Integer, nullable=True)
+    discard_reason = Column(String(255), nullable=True)
+
+    branch = relationship("Branch")
+    user = relationship("User", foreign_keys=[created_by])
