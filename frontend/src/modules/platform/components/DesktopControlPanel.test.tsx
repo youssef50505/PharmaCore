@@ -1,6 +1,6 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { DesktopControlPanel } from '@/modules/platform/components/DesktopControlPanel';
@@ -159,6 +159,96 @@ describe('DesktopControlPanel', () => {
       </AppProvider>
     );
     expect(await screen.findByTestId('no-printers')).toHaveTextContent(/could not be read|مقدرناش نقرا/);
+  });
+
+  it('shows the offline line when the update check cannot reach the internet', async () => {
+    const bridge = createDesktopMock({
+      checkUpdate: vi.fn(async () => ({
+        state: 'error' as const,
+        currentVersion: '2.0.0',
+        errorCode: 'offline' as const,
+        error: 'net::ERR_INTERNET_DISCONNECTED',
+      })),
+    });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await user.click(await screen.findByRole('button', { name: /Check for Updates/i }));
+    const card = await screen.findByTestId('desktop-update-result');
+    expect(within(card).getByText(/No internet connection/i)).toBeInTheDocument();
+    expect(within(card).getByText('net::ERR_INTERNET_DISCONNECTED')).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: /Try again/i })).toBeInTheDocument();
+  });
+
+  it('says the desktop app is on the latest version when the check finds no update', async () => {
+    const bridge = createDesktopMock({
+      checkUpdate: vi.fn(async () => ({ state: 'none' as const, currentVersion: '2.0.0' })),
+    });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await user.click(await screen.findByRole('button', { name: /Check for Updates/i }));
+    expect(await screen.findByText(/You are on the latest version \(v2\.0\.0\)/i)).toBeInTheDocument();
+  });
+
+  it('recovers when the update check itself throws, instead of leaving the button spinning', async () => {
+    const bridge = createDesktopMock({
+      checkUpdate: vi.fn(async () => { throw new Error('release feed unavailable'); }),
+    });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    const button = await screen.findByRole('button', { name: /Check for Updates/i });
+    await user.click(button);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Check for Updates/i })).not.toBeDisabled());
+    expect(screen.queryByTestId('desktop-update-result')).not.toBeInTheDocument();
+  });
+
+  it('offers the release page instead of an in-app download on an older build', async () => {
+    const bridge = createDesktopMock({ checkUpdate: undefined, downloadUpdate: undefined });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await user.click(await screen.findByRole('button', { name: /Check for Updates/i }));
+    expect(await screen.findByRole('link', { name: /Open Release Page/i })).toHaveAttribute(
+      'href',
+      'https://releases.pharmacore.local/v2.1.0',
+    );
+    expect(screen.queryByRole('button', { name: /Download update/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps a saved printer visible as "not found" when it is missing from the machine, instead of showing System Default', async () => {
+    const bridge = createDesktopMock({
+      listPrinters: vi.fn(async () => [{ name: 'EPSON-TM', displayName: 'Epson TM-T20III', isDefault: true, status: 0 }]),
+    });
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    const picker = (await screen.findByLabelText(/Thermal Receipt Printer/i)) as HTMLSelectElement;
+    await waitFor(() => expect(screen.getByRole('option', { name: /Epson TM-T20III/ })).toBeInTheDocument());
+    // the saved config still points at XP-80C, which this machine no longer has
+    expect(picker.value).toBe('XP-80C');
+    expect(within(picker).getByRole('option', { name: /XP-80C.*not found/i })).toBeInTheDocument();
+    expect(screen.getByTestId('printer-missing')).toHaveTextContent(/not on this machine|مش موجودة/);
   });
 
   it('accepts Arabic-Indic digits in the engine port field', async () => {
