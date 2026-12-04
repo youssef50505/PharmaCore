@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import security as sec  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AdvanceInstallment, AuditLog, EmployeeAdvance  # noqa: E402
+from app.models import AdvanceInstallment, AuditLog, EmployeeAdvance, PayrollMonthLock  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -72,8 +72,8 @@ class RaceAdvanceTests(unittest.TestCase):
         cls.c = TestClient(app, raise_server_exceptions=False)
         cls.h = login(cls.c, "admin", "admin123")
 
-    def make(self, note, amount=300, installments=3):
-        r = self.c.post("/api/advances", headers=self.h, json={"user_id": 2, "amount": amount, "advance_date": "2026-04-10",
+    def make(self, note, amount=300, installments=3, day="2026-04-10"):
+        r = self.c.post("/api/advances", headers=self.h, json={"user_id": 2, "amount": amount, "advance_date": day,
                                                                "installments": installments, "note": note})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
@@ -100,8 +100,14 @@ class RaceAdvanceTests(unittest.TestCase):
         self.assertEqual(audits("ADVANCE_CANCELLED", a["id"]), 1)
 
     def test_settle_burst_pays_each_installment_once(self):
-        a = self.make("settle-race", amount=200, installments=2)
+        a = self.make("settle-race", amount=200, installments=2, day="2026-08-10")
         period = sorted(i["period"] for i in a["schedule"])[0]
+        db = SessionLocal()
+        try:  # settle only records a month whose payroll is final (locked)
+            db.add(PayrollMonthLock(month=period, locked_by=1, note="t"))
+            db.commit()
+        finally:
+            db.close()
         res = burst(lambda: self.c.post("/api/advances/settle", headers=self.h, json={"period": period}))
         self.assertNotIn(500, [r.status_code for r in res])
         counted = [r.json()["settled_installments"] for r in res]

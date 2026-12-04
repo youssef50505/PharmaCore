@@ -176,6 +176,12 @@ class AdvanceTests(unittest.TestCase):
         self.assertEqual(rep("2026-01")["advance_deduction"], 100.0)
         self.assertEqual(rep("2026-02")["advance_deduction"], 0.0)
         self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["shift"]).status_code, 403)
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month="2026-01", locked_by=self.pharm, note="t"))
+            db.commit()
+        finally:
+            db.close()
         r = self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["settled_installments"], 1)
@@ -186,9 +192,34 @@ class AdvanceTests(unittest.TestCase):
         self.assertEqual(mine["outstanding"], 200.0)
         self.assertEqual(self.c.post("/api/advances/settle", json={"period": "2026-01"}, headers=self.h["admin"]).json()["settled_installments"], 0)
 
-    def test_settle_an_unlocked_month_still_marks_everything_paid(self):
-        a = self.make(self.cashier, 120, 1, "2026-12-05")
-        r = self.c.post("/api/advances/settle", json={"period": "2026-12"}, headers=self.h["admin"])
+    def test_settle_an_open_month_is_refused_until_payroll_is_final(self):
+        # Settling a month that was never locked marked its installments paid although payroll withheld nothing,
+        # so the advance looked repaid while the employee still held the money.
+        a = self.make(self.cashier, 120, 1, "2025-08-05")
+        r = self.c.post("/api/advances/settle", json={"period": "2025-08"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "advance_settle_month_not_locked")
+        mine = [x for x in self.c.get("/api/advances", headers=self.h["admin"]).json()["advances"] if x["id"] == a["id"]][0]
+        self.assertEqual((mine["status"], mine["outstanding"]), ("active", 120.0))
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month="2025-08", locked_by=self.pharm, note="t"))
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post("/api/advances/settle", json={"period": "2025-08"}, headers=self.h["admin"])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["settled_installments"], r.json()["total"]), (1, 120.0))
+
+    def test_settle_a_locked_month_without_a_snapshot_still_marks_everything_paid(self):
+        a = self.make(self.cashier, 120, 1, "2025-09-05")
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month="2025-09", locked_by=self.pharm, note="t"))  # locked before snapshots existed
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.post("/api/advances/settle", json={"period": "2025-09"}, headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual((r.json()["settled_installments"], r.json()["total"]), (1, 120.0))
         self.assertEqual((r.json()["carried_installments"], r.json()["carried_total"]), (0, 0.0))
@@ -244,8 +275,14 @@ class AdvanceTests(unittest.TestCase):
         self.assertEqual(mine["outstanding"], 300.0)
 
     def test_advance_fully_repaid_becomes_settled(self):
-        a = self.make(self.cashier, 50, 1, "2026-05-01")
-        self.c.post("/api/advances/settle", json={"period": "2026-05"}, headers=self.h["admin"])
+        a = self.make(self.cashier, 50, 1, "2025-12-01")
+        db = SessionLocal()
+        try:
+            db.add(PayrollMonthLock(month="2025-12", locked_by=self.pharm, note="t"))
+            db.commit()
+        finally:
+            db.close()
+        self.c.post("/api/advances/settle", json={"period": "2025-12"}, headers=self.h["admin"])
         got = [x for x in self.c.get("/api/advances?status=settled", headers=self.h["admin"]).json()["advances"] if x["id"] == a["id"]]
         self.assertEqual(len(got), 1)
 
