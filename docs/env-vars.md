@@ -14,6 +14,7 @@
 | `PHARMACORE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | origins المتصفح المسموح لها تنادي الـ API، مفصولة بفواصل. مع HTTPS: `https://pharmacy.example.com`. |
 | `PHARMACORE_LOG_FORMAT` | `text` | `json` = سطر JSON واحد لكل رسالة في اللوج (ts, level, logger, message, request_id, exception) عشان Loki أو Datadog أو CloudWatch. `PHARMACORE_LOG_LEVEL` بيتحكم في المستوى زي الأول. |
 | `PHARMACORE_STRICT_CONFIG` | `0` | `1` = السيرفر يرفض يشتغل لو الإعداد مش آمن (سر ضعيف، ديمو شغال، كلمة سر مالك ضعيفة، لوج DEBUG). طبّق `docs/production-checklist.md` الأول وبعدين فعّلها. |
+| `PHARMACORE_API_DOCS` | تلقائي | صفحات `/docs` و`/redoc` و`/openapi.json` (قايمة بكل الـ endpoints). `1` تشغّلها، `0` توقفها. لو مش متحدد: شغالة في التطوير ومقفولة لما `PHARMACORE_STRICT_CONFIG=1` (الإنتاج). |
 | `PHARMACORE_BACKUP_KEY` | فاضي (بدون تشفير) | لو متعيّن: النسخ الاحتياطية بتتشفّر، والاسترجاع مستحيل بدونها. خزّنها في مكان آمن خارج السيرفر. |
 | `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف docs/resilience-review.md. |
 | `PHARMACORE_TZ` | `Africa/Cairo` | منطقة التوقيت اللي بتتخزن بيها كل الأوقات وبتتحسب بيها حدود اليوم (شيفتات، إقفال يومي، تقارير). اسم IANA. شوف [timezone.md](architecture/timezone.md). |

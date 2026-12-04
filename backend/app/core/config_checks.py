@@ -16,6 +16,17 @@ def deployment_warnings(is_sqlite: bool, demo_enabled: bool, cors_origins: list[
 WEAK_VALUES = {"admin123", "password", "changeme", "change-me", "secret", "12345678", "a-long-random-string", "choose-a-strong-password", "pharma123", "cash123", "inv123", "shift123", "deliver123"}
 
 
+def api_docs_enabled(docs_env: str | None, strict_env: str | None) -> bool:
+    """Whether /docs, /redoc and /openapi.json are served. PHARMACORE_API_DOCS=1/0 decides when set to a clear value;
+    otherwise they are on for development and off when PHARMACORE_STRICT_CONFIG is on (production)."""
+    value = (docs_env or "").strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    return not strict_enabled(strict_env)
+
+
 def strict_enabled(value: str | None) -> bool:
     return (value or "").strip().lower() in ("1", "true", "yes", "on")
 
