@@ -153,6 +153,32 @@ class BackupTests(unittest.TestCase):
             set_setting("backup_auto_enabled", "false")
             self._cleanup(*created)
 
+    def test_scheduled_backup_is_not_stopped_by_a_snapshot_dated_in_the_future(self):
+        """A snapshot written while the server clock was ahead must not suspend the schedule."""
+        from app.modules.platform.backups import run_scheduled_backup_if_due
+
+        def set_setting(key, value):
+            r = self.client.put("/api/settings", json={"settings": {key: value}}, headers=self.admin)
+            self.assertEqual(r.status_code, 200, r.text)
+
+        set_setting("backup_auto_enabled", "true")
+        set_setting("backup_interval_hours", "24")
+        set_setting("backup_keep_last", "3")
+        ahead = _dbm.BACKUP_DIR / "pharmacore_backup_29990101_000000.db"
+        ahead.write_bytes(b"x")
+        when = time.time() + 5 * 86_400
+        os.utime(ahead, (when, when))
+        made = []
+        try:
+            first = run_scheduled_backup_if_due()
+            self.assertIsNotNone(first, "a snapshot dated in the future must not stop the schedule")
+            made.append(first)
+            # and exactly one: the interval takes over instead of a backup on every tick
+            self.assertIsNone(run_scheduled_backup_if_due(), "one backup per interval, not one per tick")
+        finally:
+            set_setting("backup_auto_enabled", "false")
+            self._cleanup(ahead.name, *made)
+
 
 if __name__ == "__main__":
     unittest.main()
