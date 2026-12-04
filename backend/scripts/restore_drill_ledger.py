@@ -120,7 +120,7 @@ def figures(url: str) -> dict:
         rec = ledger.reconciliation(db, clock.today())
         out["reconciliation_differences"] = {k: D(rec[k]["difference"]) for k in ("payables", "receivables", "insurance")}
         owner = db.query(User).filter(User.username == "owner").first()
-        out["owner_password_verifies"] = bool(owner and verify_password(OWNER_PASSWORD, owner.password_hash))
+        out["owner_login_ok"] = bool(owner and verify_password(OWNER_PASSWORD, owner.password_hash))
         return out
     finally:
         db.close()
@@ -152,7 +152,7 @@ def main() -> int:
                 cmp(f"rows[{t}]", a["rows"].get(t), b["rows"].get(t))
         else:
             cmp(k, a[k], b[k])
-    if a["integrity_check"] != "ok" or not b["owner_password_verifies"] or not b["ledger_balanced"]:
+    if a["integrity_check"] != "ok" or not b["owner_login_ok"] or not b["ledger_balanced"]:
         problems.append("integrity, login or ledger balance failed on the restored copy")
     if "--json" in sys.argv:
         print(json.dumps({"source": a, "restored": b, "problems": problems}, indent=1, ensure_ascii=False))
@@ -165,7 +165,7 @@ def main() -> int:
             print(f"  {code:6} {a['ledger'][code]:>12} | {b['ledger'].get(code):>12}")
         print("balance sheet:", a["balance_sheet"], "|", b["balance_sheet"])
         print("reconciliation differences:", a["reconciliation_differences"], "|", b["reconciliation_differences"])
-        print("integrity_check:", a["integrity_check"], "|", b["integrity_check"], " owner login on copy:", b["owner_password_verifies"])
+        print("integrity_check:", a["integrity_check"], "|", b["integrity_check"], " owner login on copy:", b["owner_login_ok"])
         print("RESULT:", "IDENTICAL" if not problems else "MISMATCH")
         for p in problems:
             print("  -", p)
