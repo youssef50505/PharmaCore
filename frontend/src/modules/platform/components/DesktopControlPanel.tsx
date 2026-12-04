@@ -483,6 +483,7 @@ export const DesktopControlPanel: React.FC = () => {
           : { state: 'none', currentVersion: updateInfo.currentVersion }
       : null);
   const canInstallUpdate = typeof bridge?.downloadUpdate === 'function' && typeof bridge?.checkUpdate === 'function';
+  const savedPrinterMissing = !!cfg?.printerName && !printers.some((p) => p.name === cfg!.printerName);
 
   const statusMeta = status ? STATUS_STYLES[status.state] : null;
   const versionLabel = status?.version || bridge.appVersion || '2.0.0';
@@ -793,6 +794,13 @@ export const DesktopControlPanel: React.FC = () => {
                   className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
                 >
                   <option value="">{L('الطابعة الافتراضية للنظام', 'System Default Printer')}</option>
+                  {/* A saved printer that this machine no longer has: keep it selectable and named, so the
+                      picker never pretends the till is on System Default while the config still points at it. */}
+                  {savedPrinterMissing && (
+                    <option value={cfg.printerName}>
+                      {cfg.printerName} ({L('مش موجودة على الجهاز', 'not found on this machine')})
+                    </option>
+                  )}
                   {printers.map((p) => (
                     <option key={p.name} value={p.name}>
                       {p.displayName}
@@ -817,6 +825,13 @@ export const DesktopControlPanel: React.FC = () => {
                 </select>
               </label>
             </div>
+
+            {savedPrinterMissing && !printersFailed && printers.length > 0 && (
+              <p data-testid="printer-missing" className="text-[11px] font-semibold text-amber-700">
+                {L('الطابعة المحفوظة مش موجودة على الجهاز. اختار طابعة من القائمة، أو وصّل الطابعة وشغّلها وبعدين اضغط تحديث الطابعات.',
+                    'The saved printer is not on this machine. Pick one from the list, or connect the printer and refresh.')}
+              </p>
+            )}
 
             {printers.length === 0 && (
               <p data-testid="no-printers" className="text-[11px] font-semibold text-amber-700">
