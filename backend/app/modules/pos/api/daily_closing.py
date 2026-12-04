@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
-from app.models import AuditLog, Branch, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
+from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, SupplierPayment, User
 from app.core.permissions import can_see_expected_cash
 from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
@@ -149,7 +149,16 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     if branch_id:
         rmq = rmq.filter(DeliveryRemittance.branch_id == branch_id)
     remit_cash = sum((D(r.amount) for r in rmq.all()), Decimal("0"))
-    net_cash_recorded = cash_sales + debt_cash + remit_cash - refunds_cash - expenses_cash - supplier_cash
+    # cash a company paid for its claims into a drawer today: the shift's expected cash counts it, so the day's
+    # recorded drawer cash has to count it too. Cash that went to the safe (no drawer) is not drawer cash.
+    csq = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi,
+                                           ClaimSettlement.method == "cash")
+    if branch_id:
+        csq = csq.filter(ClaimSettlement.branch_id == branch_id)
+    settle_rows = csq.all()
+    settle_total = sum((D(s.amount) for s in settle_rows), Decimal("0"))
+    settle_cash = sum((D(s.amount) for s in settle_rows if s.shift_id is not None), Decimal("0"))
+    net_cash_recorded = cash_sales + debt_cash + remit_cash + settle_cash - refunds_cash - expenses_cash - supplier_cash
     return {
         "day": day.isoformat(),
         "branch_id": branch_id,
@@ -161,6 +170,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         "expenses": {"count": len(expenses), "total": money_float(expenses_total), "cash": money_float(expenses_cash),
                      "supplier_payments_total": money_float(supplier_total), "supplier_payments_cash": money_float(supplier_cash)},
         "debt_collections": {"count": len(debt_rows), "total": money_float(debt_total), "cash": money_float(debt_cash)},
+        "claim_settlements": {"count": len(settle_rows), "total": money_float(settle_total), "cash_into_drawer": money_float(settle_cash)},
         "net_sales": money_float(gross - refunds_total),
         "shifts": rows,
         "reconciliation": {
@@ -168,6 +178,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
             "net_cash_recorded": money_float(net_cash_recorded),
             "cash_delivery_remittances": money_float(remit_cash),
+            "claim_settlements_cash": money_float(settle_cash),
             "cash_sales_outside_shifts": money_float(cash_sales_out),
             "cash_expenses_outside_shifts": money_float(cash_exp_out),
             "balanced": open_count == 0 and var_sum == 0 and cash_sales_out == 0 and cash_exp_out == 0 and bool(rows),
@@ -234,6 +245,7 @@ def daily_closing_export(
         [t("Variance", "الفرق"), m(r["variance"]), ""],
         [t("Cash sales outside any shift", "مبيعات كاش خارج أي شيفت"), m(r["cash_sales_outside_shifts"]), ""],
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
+        [t("Company cash paid into a drawer", "كاش شركات دخل الدرج"), m(r.get("claim_settlements_cash", 0)), str(d.get("claim_settlements", {}).get("count", 0))],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
     stamp = clock.now().strftime("%Y-%m-%d %H:%M")
