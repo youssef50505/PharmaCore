@@ -152,17 +152,30 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     def in_shift(ts: Optional[datetime], bid: int) -> bool:
         return bool(drawers_at(ts, bid))
 
-    def outside_drawers(e) -> bool:
+    def outside_drawers(ts: Optional[datetime], bid: Optional[int], shift_id: Optional[int]) -> bool:
         """Cash out that no drawer counted: written outside every shift, or untagged while several drawers were open
         (see shift_read_model.untagged_cash_counts - such a row belongs to no drawer)."""
-        if not in_shift(e.created_at, e.branch_id):
+        if not in_shift(ts, bid):
             return True
-        return e.shift_id is None and len(drawers_at(e.created_at, e.branch_id)) != 1
+        return shift_id is None and len(drawers_at(ts, bid)) != 1
 
     cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
                           for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not s.cash_at_door
                           and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
-    cash_exp_out = sum((D(e.amount) for e in expenses if e.payment_method == "cash" and outside_drawers(e)), Decimal("0"))
+    cash_exp_out = sum((D(e.amount) for e in expenses
+                        if e.payment_method == "cash" and outside_drawers(e.created_at, e.branch_id, e.shift_id)),
+                       Decimal("0"))
+
+    def supplier_outside(p) -> bool:
+        """A cash supplier payment no drawer can own. It may be recorded without a drawer at all (a supplier is
+        paid after the tills closed, or from office cash), so the day's recorded cash falls with nothing to count
+        it - the same hole a cash expense had. A row from before the branch column existed (branch NULL) is
+        charged to every drawer whose segment covers the moment, so it reaches a drawer whenever one was open."""
+        if p.branch_id is None:
+            ts = p.paid_at
+            return not any(ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
+        return outside_drawers(p.paid_at, p.branch_id, p.shift_id)
+    supplier_cash_out = sum((D(p.amount) for p in sup if p.payment_method == "cash" and supplier_outside(p)), Decimal("0"))
 
     dcq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
     if branch_id:
@@ -214,10 +227,11 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "claim_settlements_cash": money_float(settle_cash),
             "cash_sales_outside_shifts": money_float(cash_sales_out),
             "cash_expenses_outside_shifts": money_float(cash_exp_out),
+            "cash_supplier_payments_outside_shifts": money_float(supplier_cash_out),
             # a day balances when every drawer was counted, nothing was recorded outside a shift, and the variance
             # the shifts left behind is fully explained by the corrections recorded on them
             "balanced": (open_count == 0 and abs(unexplained) < Decimal("0.005") and cash_sales_out == 0
-                         and cash_exp_out == 0 and bool(rows)),
+                         and cash_exp_out == 0 and supplier_cash_out == 0 and bool(rows)),
         },
     }
 
@@ -274,6 +288,8 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Still unexplained", "لسه مش مفسر"), m(r["unexplained_variance"]), ""],
         [t("Cash sales outside any shift", "مبيعات كاش خارج أي شيفت"), m(r["cash_sales_outside_shifts"]), ""],
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
+        [t("Cash paid to suppliers outside any shift", "مدفوعات موردين كاش خارج أي شيفت"),
+         m(r.get("cash_supplier_payments_outside_shifts", 0)), ""],
         [t("Company cash paid into a drawer", "كاش شركات دخل الدرج"), m(r.get("claim_settlements_cash", 0)), str(d.get("claim_settlements", {}).get("count", 0))],
     ]
     r = d["reconciliation"]
