@@ -172,6 +172,14 @@ def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: U
         driver = db.query(Driver).filter(Driver.id == driver_id, Driver.is_active == True).first()
         if not driver:
             raise ApiError(400, "delivery_driver_invalid", "السائق غير موجود أو غير نشط.")
+        # a driver's login works in its own branch only (start/deliver run the same guard): assigning across branches
+        # would leave the order with someone who gets 403 the moment he taps Start, and nobody notices until the
+        # customer calls. A driver with no login has no branch of his own and stays assignable.
+        if driver.user_id is not None:
+            driver_user = db.get(User, driver.user_id)
+            if driver_user is not None and not in_own_branch(driver_user, sale.branch_id):
+                raise ApiError(400, "delivery_driver_other_branch",
+                               "السائق ده تابع لفرع تاني ومش هيعرف يبدأ الطلب. اختار سائق من فرع الطلب.")
         if sale.delivery_status == "delivered":
             raise ApiError(409, "delivery_already_done", "الطلب ده اتسلّم بالفعل.")
         if sale.delivery_status == "cancelled":

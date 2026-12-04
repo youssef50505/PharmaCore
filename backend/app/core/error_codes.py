@@ -255,6 +255,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "discount_needs_admin": "Discounts above the pharmacist cap (20%) need the owner (403).",
     "delivery_driver_required": "A delivery sale needs a driver (400).",
     "delivery_driver_invalid": "Driver is unknown or inactive (400).",
+    "delivery_driver_other_branch": "The driver's login belongs to another branch and could never start this order (400).",
     "delivery_address_required": "A delivery sale needs an address (400).",
     "sale_not_found": "No such sale (404).",
     "sale_has_returns": "The invoice already has returns, use a return for the rest (400).",
