@@ -153,6 +153,8 @@ export const POSPage: React.FC = () => {
   const [clinicalAlerts, setClinicalAlerts] = useState<ClinicalAlert[]>([]);
   const [clinicalLoading, setClinicalLoading] = useState(false);
   const [clinicalNotice, setClinicalNotice] = useState<{ en: string; ar: string } | undefined>();
+  // A safety check that could not run must not look like a basket with no interactions: the banner says so.
+  const [clinicalCheckFailed, setClinicalCheckFailed] = useState(false);
   const [shortageOpen, setShortageOpen] = useState(false);
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
@@ -282,6 +284,7 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     if (cart.length === 0) {
       setClinicalAlerts([]);
+      setClinicalCheckFailed(false);
       setClinicalLoading(false);
       return;
     }
@@ -298,11 +301,18 @@ export const POSPage: React.FC = () => {
       })
         .then((res) => {
           if (!ctl.signal.aborted && Array.isArray(res?.alerts)) {
+            setClinicalCheckFailed(false);
             setClinicalAlerts(res.alerts);
             setClinicalNotice(res.notice_en ? { en: res.notice_en, ar: res.notice_ar || res.notice_en } : undefined);
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          // offline, a server error, a timeout: the pharmacist must know the basket was never checked
+          if (!ctl.signal.aborted) {
+            setClinicalAlerts([]);
+            setClinicalCheckFailed(true);
+          }
+        })
         .finally(() => {
           if (!ctl.signal.aborted) setClinicalLoading(false);
         });
@@ -1194,7 +1204,7 @@ export const POSPage: React.FC = () => {
           )}
 
           {/* Clinical Safety Guardrails */}
-          <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} />
+          <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
