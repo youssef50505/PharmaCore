@@ -48,6 +48,29 @@ class PdfRtlWrapTests(unittest.TestCase):
         en = build_pdf_report("Report", "Generated", ["Date", "Branch"], [["2026-12-01", "Main Branch"]], lang="en")
         self.assertTrue(en.startswith(b"%PDF"))
 
+    def test_arabic_cell_in_an_english_report_is_shaped(self):
+        # Receipts and several exports are built with lang="en", but a medicine or pharmacy name can still be
+        # Arabic. Unshaped Arabic prints as disconnected letters in reverse order, so the cell must go through
+        # RtlParagraph whatever the report language.
+        import app.shared.services as svc
+        seen = []
+        orig = svc.RtlParagraph
+
+        class Probe(orig):
+            def __init__(self, text, style, esc=lambda t: t):
+                seen.append(text)
+                super().__init__(text, style, esc)
+
+        svc.RtlParagraph = Probe
+        try:
+            pdf = svc.build_pdf_report("Sales Receipt", "Invoice: INV-1", ["Medicine", "Qty"],
+                                       [["بنادول اكسترا", "2"]], lang="en")
+        finally:
+            svc.RtlParagraph = orig
+        self.assertTrue(pdf.startswith(b"%PDF"))
+        self.assertEqual(seen, ["بنادول اكسترا"],
+                         "an Arabic cell in an English report must be shaped, not printed as raw logical text")
+
 
 if __name__ == "__main__":
     unittest.main()
