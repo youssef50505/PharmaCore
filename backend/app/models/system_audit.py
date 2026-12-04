@@ -66,6 +66,11 @@ class AuditChainState(Base):
     id = Column(Integer, primary_key=True)
     tip = Column(String(64), nullable=False)
     updated_at = Column(DateTime, default=local_now)
+    # Sealed chain-state (migration 0062): the number of sealed rows the tip covers and an
+    # HMAC over (tip, sealed_count). Without these, an attacker with SQL access could delete
+    # the newest audit rows and rewind tip to the new tail's own stored hash undetected.
+    sealed_count = Column(Integer, nullable=True)
+    mac = Column(String(64), nullable=True)
 
 
 class LoginThrottle(Base):
