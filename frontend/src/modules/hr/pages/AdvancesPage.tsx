@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { HandCoins } from 'lucide-react';
-import { apiRequest } from '@/shared/api/api';
+import { apiRequest, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { formatEGP, formatNum } from '@/shared/i18n/i18n';
@@ -66,10 +66,14 @@ export const AdvancesPage: React.FC = () => {
 
   const amountN = parseMoney(String(form.amount)) ?? 0;  // Arabic-Indic digits and Arabic separators are fine
   const installmentsN = parseMoney(String(form.installments)) ?? 0;
+  const advanceKeys = useRef<Record<string, string>>({}); // a retry after a dropped connection reuses the key, so no second advance
   const create = () =>
     act(
-      () => apiRequest('/api/advances', { method: 'POST', body: JSON.stringify({ user_id: Number(form.user_id), amount: amountN, installments: installmentsN, advance_date: form.advance_date, note: form.note }) })
-        .then(() => setForm({ ...form, amount: '', note: '' })),
+      () => {
+        const body = JSON.stringify({ user_id: Number(form.user_id), amount: amountN, installments: installmentsN, advance_date: form.advance_date, note: form.note });
+        return apiRequest('/api/advances', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(advanceKeys.current, body) }, body })
+          .then(() => { delete advanceKeys.current[body]; setForm({ ...form, amount: '', note: '' }); });
+      },
       ar ? 'تم تسجيل السلفة' : 'Advance recorded',
     );
   const skip = (a: Advance, period: string) => {
