@@ -114,7 +114,8 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
     want_exp = rule_enabled(settings, "expiry")
     if not (want_low or want_exp):
         return 0
-    branches = {b.id: b for b in db.query(Branch).all()}
+    # a closed branch holds no stock (deactivation refuses otherwise) but keeps its emptied batch rows: no alerts for it
+    branches = {b.id: b for b in db.query(Branch).filter(Branch.is_active == True).all()}  # noqa: E712
     # #188 (kept): medicines with no batch rows never alert. A catalog import of tens of thousands of
     # items must not flood the bell, and batches are never hard-deleted, so a medicine that ever had
     # stock keeps its emptied rows and still alerts at zero. Reversal: also scan batch-less medicines
