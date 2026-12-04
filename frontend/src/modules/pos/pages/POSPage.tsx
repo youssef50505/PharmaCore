@@ -107,6 +107,8 @@ export const POSPage: React.FC = () => {
   const [invoiceDiscount, setInvoiceDiscount] = useState<number>(Number(DRAFT0.invoiceDiscount) || 0);
   const [notes, setNotes] = useState<string>(DRAFT0.notes || '');
   const [custQuery, setCustQuery] = useState('');
+  // customers the server found for the typed term: the till only loads the first 1000 at start-up
+  const [custRemote, setCustRemote] = useState<any[]>([]);
   const [custOpen, setCustOpen] = useState(false);
   const [custHi, setCustHi] = useState(0);
   const custRef = useRef<HTMLInputElement>(null);
@@ -477,23 +479,52 @@ export const POSPage: React.FC = () => {
 
   useEffect(() => setHi(0), [search]);
 
+  useEffect(() => {
+    const q = custQuery.trim();
+    if (q.length < 2) {
+      setCustRemote([]);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      apiRequest<any[]>(`/api/customers?search=${encodeURIComponent(q)}&limit=8`)
+        .then((rows) => {
+          if (alive) setCustRemote(rows);
+        })
+        .catch(() => {
+          if (alive) setCustRemote([]);
+        });
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [custQuery]);
+
   const custMatches = useMemo(() => {
     const q = normalizeSearch(custQuery);
     if (!q) return [] as any[];
     const digits = q.replace(/^#/, '').replace(/^0+/, '');
-    return customers
-      .filter(
-        (c) =>
-          (/^#?\d+$/.test(q) && String(c.id) === digits) ||
-          matchesSearch(c.name_en, custQuery) ||
-          matchesSearch(c.name_ar, custQuery) ||
-          matchesSearch(c.phone, custQuery) ||
-          matchesSearch(c.code, custQuery)
-      )
+    const local = customers.filter(
+      (c) =>
+        (/^#?\d+$/.test(q) && String(c.id) === digits) ||
+        matchesSearch(c.name_en, custQuery) ||
+        matchesSearch(c.name_ar, custQuery) ||
+        matchesSearch(c.phone, custQuery) ||
+        matchesSearch(c.code, custQuery)
+    );
+    // the till holds the first 1000 customers, so a number or a name past that (or a number spelled
+    // another way) is only reachable through the server's own search
+    const seen = new Set(local.map((c) => c.id));
+    const remote = custRemote.filter((c) => !seen.has(c.id));
+    return [...local, ...remote]
       .sort((x, y) => (String(y.id) === digits ? 1 : 0) - (String(x.id) === digits ? 1 : 0))
       .slice(0, 8);
-  }, [customers, custQuery]);
+  }, [customers, custRemote, custQuery]);
   const chooseCustomer = (c: any) => {
+    // a customer the server search found is not in the list the till loaded: keep it here, or the
+    // field and the invoice would show nothing for the person just picked
+    setCustomers((prev) => (prev.some((x) => x.id === c.id) ? prev : [...prev, c]));
     setCustomerId(c.id);
     setAddr(c.address || '');
     setCustQuery('');
