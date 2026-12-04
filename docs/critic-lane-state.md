@@ -72,6 +72,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D64, P2, stock integrity, owner-requested via main): medicine_batches.loose_units had no database guard and quantity had a CHECK only on installs built from the models, so existing installs could store negative stock. Migration 0060 adds both (PostgreSQL CHECK, SQLite triggers), refuses with a row listing and changes nothing if a negative row already exists, is idempotent, and downgrades cleanly. Models share the rule through db_constraints.STOCK_CHECKS. Tests: test_migration_0060_batch_nonneg.py (upgrade from a 0059 snapshot, dirty-row refusal, downgrade, fresh DB). PostgreSQL path uses the same pg_constraint pattern as 0023 and is exercised by CI postgres-smoke only.
 
+- PR (D66, P0 for CI and any fresh engine build): requirements.txt left opentelemetry-api unpinned (fastapi 0.165 asks for >=1.44). opentelemetry-api 1.46.0 was published 2026-12-04 17:20 UTC and changes get_logger, so every request through FastAPI's telemetry raised TypeError (162 failed and 1154 errors in backend CI, compose-smoke and postgres-smoke failing). Reproduced locally by installing 1.46.0 (a plain test failed) and 1.45.3 (passed). Pinned to 1.45.3. Revisit when fastapi ships a fix.
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
