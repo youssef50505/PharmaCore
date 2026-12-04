@@ -257,6 +257,69 @@ def seed_database(db: Session):
     db.add_all(medicines)
     db.flush()
 
+    # Customers (list defined here so the sales plan below can draw from it; flushed in section 6)
+    customers = [
+        Customer(
+            name_en="Mahmoud El-Gamal",
+            name_ar="محمود الجمل",
+            phone="01012349876",
+            email="m.elgamal@mail.eg",
+            address="Nasr City, Cairo",
+            allergies="Penicillin",
+            chronic_conditions="Hypertension (Concor 5mg)",
+            notes="Prefers WhatsApp refill reminder",
+            loyalty_points=340,
+            debt_balance=0.0,
+            next_refill_date=today + timedelta(days=5),
+        ),
+        Customer(
+            name_en="Nadia Abdelrahman",
+            name_ar="نادية عبدالرحمن",
+            phone="01122334455",
+            email="nadia.a@mail.eg",
+            address="Heliopolis, Cairo",
+            allergies="None reported",
+            chronic_conditions="Type 2 Diabetes (Glucophage, Lantus)",
+            notes="Monthly insulin refill on 1st of month",
+            loyalty_points=620,
+            debt_balance=180.0,
+            next_refill_date=today + timedelta(days=3),
+        ),
+        Customer(
+            name_en="Mostafa Kamel",
+            name_ar="مصطفى كامل",
+            phone="01277889900",
+            address="Maadi, Cairo",
+            allergies="Aspirin / NSAIDs sensitivity",
+            chronic_conditions="GERD",
+            loyalty_points=190,
+            debt_balance=0.0,
+            next_refill_date=today + timedelta(days=12),
+        ),
+        Customer(
+            name_en="Salma Hisham",
+            name_ar="سلمى هشام",
+            phone="01555667788",
+            address="New Cairo",
+            allergies="Sulfonamides",
+            chronic_conditions="Seasonal Asthma",
+            loyalty_points=410,
+            debt_balance=0.0,
+            next_refill_date=today + timedelta(days=9),
+        ),
+        Customer(
+            name_en="Hassan El-Shazly",
+            name_ar="حسن الشاذلي",
+            phone="01099887766",
+            address="Sheikh Zayed, Giza",
+            allergies="None",
+            chronic_conditions="High Cholesterol (Lipitor 20mg)",
+            loyalty_points=275,
+            debt_balance=95.0,
+            next_refill_date=today + timedelta(days=7),
+        ),
+    ]
+
     # 5. Medicine Batches
     batches = []
     for idx, med in enumerate(medicines):
@@ -353,85 +416,12 @@ def seed_database(db: Session):
                 )
             )
 
-    db.add_all(batches)
-    db.flush()
-
-    # 6. Customers
-    customers = [
-        Customer(
-            name_en="Mahmoud El-Gamal",
-            name_ar="محمود الجمل",
-            phone="01012349876",
-            email="m.elgamal@mail.eg",
-            address="Nasr City, Cairo",
-            allergies="Penicillin",
-            chronic_conditions="Hypertension (Concor 5mg)",
-            notes="Prefers WhatsApp refill reminder",
-            loyalty_points=340,
-            debt_balance=0.0,
-            next_refill_date=today + timedelta(days=5),
-        ),
-        Customer(
-            name_en="Nadia Abdelrahman",
-            name_ar="نادية عبدالرحمن",
-            phone="01122334455",
-            email="nadia.a@mail.eg",
-            address="Heliopolis, Cairo",
-            allergies="None reported",
-            chronic_conditions="Type 2 Diabetes (Glucophage, Lantus)",
-            notes="Monthly insulin refill on 1st of month",
-            loyalty_points=620,
-            debt_balance=180.0,
-            next_refill_date=today + timedelta(days=3),
-        ),
-        Customer(
-            name_en="Mostafa Kamel",
-            name_ar="مصطفى كامل",
-            phone="01277889900",
-            address="Maadi, Cairo",
-            allergies="Aspirin / NSAIDs sensitivity",
-            chronic_conditions="GERD",
-            loyalty_points=190,
-            debt_balance=0.0,
-            next_refill_date=today + timedelta(days=12),
-        ),
-        Customer(
-            name_en="Salma Hisham",
-            name_ar="سلمى هشام",
-            phone="01555667788",
-            address="New Cairo",
-            allergies="Sulfonamides",
-            chronic_conditions="Seasonal Asthma",
-            loyalty_points=410,
-            debt_balance=0.0,
-            next_refill_date=today + timedelta(days=9),
-        ),
-        Customer(
-            name_en="Hassan El-Shazly",
-            name_ar="حسن الشاذلي",
-            phone="01099887766",
-            address="Sheikh Zayed, Giza",
-            allergies="None",
-            chronic_conditions="High Cholesterol (Lipitor 20mg)",
-            loyalty_points=275,
-            debt_balance=95.0,
-            next_refill_date=today + timedelta(days=7),
-        ),
-    ]
-    db.add_all(customers)
-    db.flush()
-
-    # 7. Historical Sales
-    rng = random.Random(42)
-    payment_methods = ["cash", "cash", "card", "instapay", "wallet"]
-    cashiers = [u_admin, u_pharma, u_cashier]
-    inv_counter = 1001
-
-    # Sellable stock per (branch, medicine), FEFO order. Seeded sales deduct from these batches and
-    # write the same SALE stock movements a real POS sale writes, so a fresh demo database passes the
-    # sale-vs-stock reconciliation the integrity scan enforces instead of flagging its own seed data.
+    # Sellable stock per (branch, medicine), FEFO order. The historical sales in section 7 sell
+    # from these batches and write the same SALE stock movements a real POS sale writes, so a fresh
+    # demo database passes the sale-vs-stock reconciliation the integrity scan enforces instead of
+    # flagging its own seed data.
     stock_pools = {}
-    for b in sorted(batches, key=lambda x: (x.expiry_date, x.id)):
+    for _i, b in sorted(enumerate(batches), key=lambda t: (t[1].expiry_date, t[0])):
         if b.status == "active" and b.expiry_date > today:
             stock_pools.setdefault((b.branch_id, b.medicine_id), []).append(b)
 
@@ -439,10 +429,13 @@ def seed_database(db: Session):
         # the medicine's batches on the sale's branch, falling back to the main branch's stock
         return stock_pools.get((branch_id, medicine_id)) or stock_pools.get((b_main.id, medicine_id))
 
-    # Pass 1: replay the exact rng draw sequence the sales below use and tally what each pool sells.
-    # Each pool's first batch is then topped up by what it sells, so after the sales deduct it again
-    # the stock left on every batch is exactly the quantity the demo data advertises, and no seeded
-    # sale ever runs a batch dry.
+    # The sales plan, drawn here with the exact rng sequence section 7 executes. Each used batch's
+    # initial_quantity is raised by what the plan sells, so the batch is inserted once, already at
+    # its advertised post-sale quantity: no seeded batch row is updated after insert (an update
+    # would move the row under Postgres and scramble unordered reads), and no sale runs a batch dry.
+    cashiers = [u_admin, u_pharma, u_cashier]
+    rng = random.Random(42)
+    payment_methods = ["cash", "cash", "card", "instapay", "wallet"]
     sale_plan = []  # (created_ts, branch, customer_index|None, cashier_index, payment_method, [(medicine_index, qty, pool)])
     for days_ago in range(13, -1, -1):
         sale_day = now - timedelta(days=days_ago)
@@ -453,26 +446,37 @@ def seed_database(db: Session):
             cash_i = rng.choice(range(len(cashiers)))
             pm = rng.choice(payment_methods)
             branch_for_sale = b_main if (days_ago == 0 or rng.random() < 0.72) else rng.choice([b_maadi, b_zayed])
-            lines = []
+            planned = []
             for mi in chosen_idx:
                 qty = rng.randint(1, 3)
                 pool = _pool_for(branch_for_sale.id, medicines[mi].id)
                 if pool:
-                    lines.append((mi, qty, pool))
+                    planned.append((mi, qty, pool))
             # fixed daytime hours, never "minutes before now": a database created just after
             # midnight would otherwise backdate today's first sales into yesterday
             created_ts = sale_day.replace(hour=9 + (s_idx * 2) % 12, minute=rng.randint(5, 55), second=0, microsecond=0)
-            if lines:
-                sale_plan.append((created_ts, branch_for_sale, cust_i, cash_i, pm, lines))
+            if planned:
+                sale_plan.append((created_ts, branch_for_sale, cust_i, cash_i, pm, planned))
 
-    sold_totals = {}
-    for _ts, _br, _ci, _ki, _pm, lines in sale_plan:
-        for _mi, qty, pool in lines:
-            b = pool[0]
-            sold_totals[id(b)] = (b, sold_totals.get(id(b), (b, 0))[1] + qty)
-    for b, total in sold_totals.values():
-        b.quantity += total
-        b.initial_quantity += total
+    initial_boost = {}
+    for _ts, _br, _ci, _ki, _pm, _lines in sale_plan:
+        for _mi, _qty, _pool in _lines:
+            b0 = _pool[0]
+            initial_boost[id(b0)] = (b0, initial_boost.get(id(b0), (b0, 0))[1] + _qty)
+    for b0, boost in initial_boost.values():
+        b0.initial_quantity += boost
+
+    db.add_all(batches)
+    db.flush()
+
+    # 6. Customers
+    db.add_all(customers)
+    db.flush()
+
+    # 7. Historical Sales (executes the plan drawn above; the batches were inserted already
+    # deducted to their advertised quantities, so nothing is updated here - only sales, items and
+    # the SALE movements that account for the difference are inserted)
+    inv_counter = 1001
 
     for created_ts, branch_for_sale, cust_i, cash_i, pm, lines in sale_plan:
         cust = customers[cust_i] if cust_i is not None else None
@@ -485,7 +489,6 @@ def seed_database(db: Session):
         for mi, qty, pool in lines:
             m = medicines[mi]
             batch = pool[0]
-            batch.quantity -= qty
             line_total = round(m.selling_price * qty, 2)
             subtotal += line_total
             total_cost += round(m.purchase_price * qty, 2)
