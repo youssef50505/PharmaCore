@@ -76,6 +76,28 @@ class RefillReminderMessageTests(unittest.TestCase):
         self.assertIn("مريض دوري", text)
         self.assertIn("إعادة صرف", text)
 
+    def test_a_patient_whose_refill_date_has_gone_by_is_told_it_is_late(self):
+        """The radar's whole point is the patient who skipped: their message must not read as an appointment
+        that is still coming. The suite's clock is frozen at 2026-12-15, so this customer (2026-12-07) is late."""
+        text = self.reminder()
+        self.assertIn("فات معاد", text)
+        self.assertNotIn("نود تذكيركم بموعد", text)
+        self.assertIn("٧/١٢/٢٠٢٦", text)
+
+    def test_a_patient_who_is_not_due_yet_still_gets_the_appointment_reminder(self):
+        r = self.c.post("/api/customers", headers=self.h, json={
+            "name_en": "Upcoming Patient", "name_ar": "مريض جاي", "phone": "0100 777 8912",
+            "address": "الإسماعيلية", "next_refill_date": "2026-12-18",
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        upcoming_id = r.json()["id"]
+        r = self.c.get("/api/shortages/refills-due", headers=self.h, params={"days": 30})
+        row = next(x for x in r.json()["items"] if x["customer_id"] == upcoming_id)
+        text = message_of(row["whatsapp_url"])
+        self.assertIn("نود تذكيركم بموعد", text)
+        self.assertNotIn("فات معاد", text)
+        self.assertIn("١٨/١٢/٢٠٢٦", text)
+
     def test_the_number_the_link_opens_is_still_the_customer(self):
         r = self.c.get("/api/shortages/refills-due", headers=self.h, params={"days": 30})
         row = next(x for x in r.json()["items"] if x["customer_id"] == self.customer_id)

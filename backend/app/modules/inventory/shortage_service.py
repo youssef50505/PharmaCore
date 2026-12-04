@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Optional
 
 from sqlalchemy import func, or_
@@ -247,11 +247,18 @@ def message_date(value) -> str:
     return f"{value.day}/{value.month}/{value.year}".translate(_ARABIC_DIGITS)
 
 
-def _refill_reminder_message(cust: Customer, medicines: list[dict]) -> str:
+def _refill_reminder_message(cust: Customer, medicines: list[dict], today: Optional[date] = None) -> str:
     name = (cust.name_ar or cust.name_en or "").strip()
     due_str = message_date(cust.next_refill_date)
     med_names = [m["medicine_name_ar"] or m["medicine_name_en"] for m in medicines[:3] if (m.get("medicine_name_ar") or m.get("medicine_name_en"))]
     meds_part = f" ({'، '.join(med_names)})" if med_names else ""
+    if cust.next_refill_date is not None and cust.next_refill_date < (today or clock.today()):
+        # the date has already gone by: a "reminder of the appointment" for a past day reads as if the
+        # pharmacy lost track of the patient, so the message says the refill is late instead
+        return (
+            f"السلام عليكم أ/ {name}، فات معاد إعادة صرف علاجكم الدوري{meds_part} "
+            f"(كان المفروض بتاريخ {due_str}). نطمن عليكم، ولو محتاجين تجهيز الطلب إحنا في الصيدلية."
+        )
     return (
         f"السلام عليكم أ/ {name}، نود تذكيركم بموعد إعادة صرف علاجكم الدوري{meds_part} "
         f"بتاريخ {due_str}. يسعدنا تجهيز الطلب لكم في الصيدلية."
@@ -334,7 +341,7 @@ def list_refills_due(db: Session, current_user: User, days: int, branch_id: Opti
                 "last_sale_id": sale.id if sale else None,
                 "last_sale_date": sale.created_at.isoformat() if (sale and sale.created_at) else None,
                 "last_medicines": last_medicines,
-                "whatsapp_url": whatsapp_url(c.phone or "", _refill_reminder_message(c, last_medicines)),
+                "whatsapp_url": whatsapp_url(c.phone or "", _refill_reminder_message(c, last_medicines, today)),
             }
         )
 
