@@ -198,6 +198,17 @@ def clean_phone(raw: Any) -> str:
     return normalize_digits(clean_text(raw)).replace(" ", "").replace("-", "").replace("(", "").replace(")", "")
 
 
+def restore_mobile_zero(phone: str) -> tuple[str, bool]:
+    """Put back the leading zero Excel drops when a mobile is stored as a number.
+
+    A pharmacist exporting the old system's sheet gets 01012345678 as 1012345678, and a customer stored
+    that way can never be reached by a refill reminder or found by typing the real number.
+    """
+    if re.fullmatch(r"1[0125]\d{8}", phone):
+        return "0" + phone, True
+    return phone, False
+
+
 @dataclass
 class RowOutcome:
     line: int
@@ -234,6 +245,7 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
                                        f"{long_field} أطول من {lim} حرفًا."))
             continue
         phone = clean_phone(v.get("phone", ""))
+        phone, zero_restored = restore_mobile_zero(phone) if kind == "customers" else (phone, False)
         # compare the number itself: a stored "0100 123 4567" or "+201012345678" is the same line as 01001234567
         phone_id = phone_key(phone)
         if kind == "customers" and not phone:
@@ -272,5 +284,11 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
                 if v.get(f):
                     rec[f] = v[f]
         to_create.append(rec)
-        outcomes.append(RowOutcome(row.line, "create", "", "", name_en))
+        if zero_restored:
+            outcomes.append(RowOutcome(
+                row.line, "create",
+                f"The number had no leading zero (Excel drops it); it is saved as {phone}.",
+                f"الرقم كان ناقص الصفر (إكسل بيرميه)؛ هيتحفظ {phone}.", name_en))
+        else:
+            outcomes.append(RowOutcome(row.line, "create", "", "", name_en))
     return outcomes, to_create
