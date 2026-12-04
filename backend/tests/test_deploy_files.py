@@ -97,6 +97,17 @@ class WebServerHeaders(unittest.TestCase):
     def test_the_nginx_version_is_not_announced(self):
         # Server header and error pages would otherwise say "nginx/1.30.x": a free hint for anyone looking for a known bug.
         self.assertRegex(NGINX, r"(?m)^\s*server_tokens\s+off\s*;")
+    def test_static_locations_send_a_report_only_content_security_policy(self):
+        # Report-only first: the browser logs what a policy WOULD block, nothing is blocked. Checked against the built SPA
+        # in a real browser (28 pages, 0 violations); enforce it once a pilot pharmacy has run a few weeks without reports.
+        for path, body in self.locations().items():
+            if path == "/api/":
+                continue
+            self.assertIn("Content-Security-Policy-Report-Only", body, f"location {path} is missing the report-only CSP")
+            for part in ("default-src 'self'", "script-src 'self'", "object-src 'none'", "frame-ancestors 'none'"):
+                self.assertIn(part, body, f"location {path}: CSP lacks {part}")
+            self.assertNotIn("unsafe-eval", body)
+            self.assertNotRegex(body, r"script-src[^;]*unsafe-inline")
 
     def test_values_match_the_api_middleware(self):
         main_py = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
