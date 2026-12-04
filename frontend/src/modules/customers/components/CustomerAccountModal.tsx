@@ -9,7 +9,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate } from '@/shared/i18n/i18n';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 
-interface Line { date: string | null; type: 'sale' | 'return' | 'refund' | 'payment' | 'delivery_shortfall'; reference: string; description: string; description_ar?: string; debit: number; credit: number; balance: number }
+interface Line { date: string | null; type: 'opening' | 'sale' | 'return' | 'refund' | 'payment' | 'delivery_shortfall'; reference: string; description: string; description_ar?: string; debit: number; credit: number; balance: number }
 interface Statement { opening_balance: number; lines: Line[]; closing_balance: number; current_debt_balance: number; unreconciled: number }
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -69,7 +69,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
     });
   };
 
-  const typeLabel = (t: Line['type']) => ({ sale: pick('Credit sale', 'بيع آجل'), return: pick('Return', 'مرتجع'), refund: pick('Refund', 'استرجاع'), payment: pick('Payment', 'دفعة'), delivery_shortfall: pick('Door shortfall', 'تحصيل ناقص') })[t];
+  const typeLabel = (t: Line['type']) => ({ opening: pick('Opening balance', 'رصيد افتتاحي'), sale: pick('Credit sale', 'بيع آجل'), return: pick('Return', 'مرتجع'), refund: pick('Refund', 'استرجاع'), payment: pick('Payment', 'دفعة'), delivery_shortfall: pick('Door shortfall', 'تحصيل ناقص') })[t];
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
   const th = 'px-2 py-2 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-2 py-2 text-xs tabular-nums';
