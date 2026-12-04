@@ -84,7 +84,7 @@ class DailyClosingExportPathsTests(unittest.TestCase):
     def test_the_exported_sheet_lists_those_paths_and_the_day_s_cash_total(self):
         d = {
             "day": "2026-12-04", "sales": {"invoices": 2, "gross": 200.0, "by_method": [{"method": "cash", "amount": 200.0}]},
-            "returns": {"count": 0, "total": 0.0, "cash": 0.0},
+            "returns": {"count": 0, "total": 0.0, "cash": 0.0, "by_method": []},
             "expenses": {"count": 0, "total": 0.0, "cash": 0.0, "supplier_payments_total": 0.0, "supplier_payments_cash": 0.0},
             "debt_collections": {"count": 1, "total": 68.0, "cash": 68.0},
             "claim_settlements": {"count": 1, "total": 28.0, "cash_into_drawer": 28.0},
