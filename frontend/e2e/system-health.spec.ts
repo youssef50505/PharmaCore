@@ -24,6 +24,9 @@ test('system health panel (Arabic)', async ({ page }) => {
   await page.getByRole('button', { name: 'إنشاء نسخة احتياطية الآن' }).click();
   await expect(page.getByTestId('first-day-backup_made')).toHaveAttribute('data-done', '1', { timeout: 15_000 });
   await expect(page.getByTestId('first-day-restore_tested')).toHaveAttribute('data-done', '0');
+  // the step says "press «فحص» on a backup": the check must exist and must be what completes it
+  await page.getByRole('button', { name: 'فحص', exact: true }).first().click();
+  await expect(page.getByTestId('first-day-restore_tested')).toHaveAttribute('data-done', '1', { timeout: 15_000 });
   await expect(panel.getByTestId('health-backup')).toContainText('أقل من ساعة', { timeout: 15_000 });
   await expect(panel.getByTestId('health-errors')).toContainText('مفيش أخطاء');
   // diagnostics bundle downloads as one JSON file with no secrets

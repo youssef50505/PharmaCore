@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive } from 'lucide-react';
+import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive, BadgeCheck } from 'lucide-react';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -167,6 +167,32 @@ export const SecurityBackupPage: React.FC = () => {
     }
   };
 
+  const [checkedCount, setCheckedCount] = useState(0);
+  const [checking, setChecking] = useState<string | null>(null);
+  // The dry run is the only way to know a snapshot will open before a restore replaces the database;
+  // it is also what the first-day checklist counts (BACKUP_DRY_RUN in the audit trail).
+  const checkBackup = (filename: string) => {
+    return guard(async () => {
+      setChecking(filename);
+      try {
+        const res = await apiRequest<{ tables?: string[]; counts?: Record<string, number> }>(
+          `/api/security/restore/${encodeURIComponent(filename)}/dry-run`, { method: 'POST' },
+        );
+        const tables = res.tables?.length ?? 0;
+        const users = res.counts?.users ?? 0;
+        notify(lang === 'ar'
+          ? `النسخة سليمة: ${formatNum(tables, lang)} جدول، ${formatNum(users, lang)} مستخدم. مفيش حاجة اتغيرت.`
+          : `Backup is good: ${formatNum(tables, lang)} tables, ${formatNum(users, lang)} users. Nothing was changed.`);
+        setCheckedCount((n) => n + 1);
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      } finally {
+        setChecking(null);
+      }
+    });
+  };
+
   const restoreBackup = (filename: string) => {
     if (!window.confirm(lang === 'ar'
       ? `استعادة من \u2066${filename}\u2069؟ هيتبدل كل قاعدة البيانات الحالية (بيتحفظ نسخة أمان).`
@@ -231,9 +257,9 @@ export const SecurityBackupPage: React.FC = () => {
         </div>
       </div>
 
-      <FirstDayChecklist refreshKey={backups.length} />
+      <FirstDayChecklist refreshKey={backups.length + checkedCount} />
 
-      <SystemHealthPanel refreshKey={backups.length} />
+      <SystemHealthPanel refreshKey={backups.length + checkedCount} />
 
       {/* Backups List */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5">
@@ -249,6 +275,13 @@ export const SecurityBackupPage: React.FC = () => {
                   <div className="text-slate-400">{formatNum(b.size_kb, lang)} {lang === 'ar' ? 'ك.ب' : 'KB'} • {formatDate(b.created_at, lang, true)}</div>
                 </div>
                 <div className="flex gap-2">
+                  <button
+                    onClick={() => checkBackup(b.filename)}
+                    disabled={checking === b.filename}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-teal-200 text-teal-800 font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <BadgeCheck className="w-3.5 h-3.5" /> {checking === b.filename ? (lang === 'ar' ? 'بيفحص...' : 'Checking...') : (lang === 'ar' ? 'فحص' : 'Check')}
+                  </button>
                   <button
                     onClick={() => download(`/api/security/backup/download/${encodeURIComponent(b.filename)}`, b.filename)}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 font-bold text-slate-700 cursor-pointer"
