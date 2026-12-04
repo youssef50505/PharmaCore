@@ -8,6 +8,7 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { PartyOpeningPanel } from '@/modules/finance/components/PartyOpeningPanel';
 
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
 
@@ -371,6 +372,7 @@ export const LedgerPage: React.FC = () => {
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{pick('Save opening balances', 'حفظ الأرصدة الافتتاحية')}</button>
             </form>
           )}
+          {tab === 'opening' && opening && <PartyOpeningPanel asOf={opForm.as_of} onSaved={() => setTick((t) => t + 1)} />}
           {tab === 'periods' && periods && (
             <div className="space-y-3">
               <div className="flex items-center gap-3">

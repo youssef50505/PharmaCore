@@ -123,7 +123,7 @@ def _step(key, ar, en, ok, detail_ar, detail_en, fix_ar, fix_en, page=None):
 
 
 def first_day_checklist(db: Session, env: dict) -> dict:
-    """Six things a new owner must do before opening to staff. Read-only. A step is FAIL until done."""
+    """Seven things a new owner must do before opening to staff. Read-only. A step is FAIL until done."""
     from app.models import AuditLog, Branch
     from app.modules.platform.backups import list_backup_files
 
@@ -135,6 +135,8 @@ def first_day_checklist(db: Session, env: dict) -> dict:
     dry = db.query(AuditLog).filter(AuditLog.action == "BACKUP_DRY_RUN").count()
     branches = db.query(Branch).count()
     staff = db.query(User).filter(User.is_active.is_(True), User.role.notin_(list(OWNER_ROLES))).count()
+    from app.modules.finance.ledger import current_opening
+    opening = current_opening(db)
     steps = [
         _step("owner_password", "غيّرت كلمة سر المالك", "Owner password changed", not weak,
               "كلمة سر المالك مش من الكلمات المعروفة", "Owner password is not a known default",
@@ -156,6 +158,11 @@ def first_day_checklist(db: Session, env: dict) -> dict:
         _step("staff", "الموظفين مضافين بأدوارهم", "Staff created with roles", staff >= 1,
               f"{staff} موظف شغال", f"{staff} active staff", "ضيف الموظفين من «الموظفون والورديات» وادّي كل واحد دوره.",
               "Add your staff under Employees and give each one a role.", "employees"),
+        _step("opening_balances", "سجّلت الأرصدة الافتتاحية (الخزنة، المخزون، الموردين، العملاء)", "Opening balances recorded (cash, stock, suppliers, customers)", bool(opening),
+              "الأرصدة الافتتاحية مسجلة بتاريخ " + (opening["as_of"].isoformat() if opening else ""),
+              "Opening balances are recorded, dated " + (opening["as_of"].isoformat() if opening else ""),
+              "سجّل اللي في الخزنة وقيمة المخزون واللي علينا للموردين واللي على العملاء لنا، عشان الدفاتر تبدأ صح.",
+              "Enter the cash in the drawer, the stock value, what you owe each supplier and what each customer owes you, so the books start right.", "finance"),
     ]
     done = sum(1 for s in steps if s["status"] == "PASS")
     return {"steps": steps, "done": done, "total": len(steps), "all_done": done == len(steps)}

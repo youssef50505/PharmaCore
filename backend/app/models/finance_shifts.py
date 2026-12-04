@@ -199,6 +199,24 @@ class OpeningBalance(Base):
     created_at = Column(DateTime, default=local_now)
 
 
+class PartyOpeningBalance(Base):
+    """What one supplier is owed (kind "supplier") or one customer owes (kind "customer") on the day the books start.
+    One row per party, ever: posting the same party twice never doubles it. The amount is also added to the party's
+    balance (suppliers.balance_due, customers.debt_balance) and to the opening ledger totals 2000 / 1100, so the
+    reconciliation matches. Changing it afterwards is only done through the audited correction."""
+    __tablename__ = "party_opening_balances"
+    __table_args__ = (UniqueConstraint("kind", "party_id", name="uq_party_opening"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String(10), nullable=False)  # supplier | customer
+    party_id = Column(Integer, nullable=False)
+    as_of = Column(Date, nullable=False)
+    amount = Column(Money, nullable=False, default=0.0)
+    note = Column(String(255), default="")
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=local_now)
+
+
 class AccountingPeriodClose(Base):
     """A finished month the owner closed. While a row exists, expenses dated in that month cannot be added, changed or
     deleted. `summary` keeps the month's figures as they were when it was closed (JSON). Reopening deletes the row and is
