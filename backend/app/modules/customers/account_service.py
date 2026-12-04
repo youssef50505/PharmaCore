@@ -9,7 +9,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Branch, Customer, CustomerPayment, Sale, SaleReturn, Shift, User
+from app.models import AuditLog, Branch, Customer, CustomerPayment, PartyOpeningBalance, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, money_float, money_round
@@ -119,8 +119,15 @@ _PAYMENT_METHOD_AR = {"cash": "نقدي", "card": "فيزا", "instapay": "إن�
 
 
 def _movements(db: Session, customer_id: int) -> list:
-    """Every change to the customer's debt, rebuilt from what happened: credit sales, returns, refunds and payments."""
+    """Every change to the customer's debt, rebuilt from what happened: the first-day opening, credit sales, returns,
+    refunds and payments."""
     moves = []
+    # the debt the shop recorded on its first day is real debt it entered on purpose: the statement shows it as a line,
+    # the way the supplier statement shows the supplier's opening, instead of leaving it in `unreconciled`
+    opening = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=customer_id).first()
+    if opening is not None and D(opening.amount) > 0:
+        moves.append((datetime.combine(opening.as_of, time.min), -1, "opening", "OPENING",
+                      "Opening balance", "رصيد افتتاحي", D(opening.amount), Decimal("0")))
     sales = db.query(Sale).filter(Sale.customer_id == customer_id, Sale.payment_method == "credit").order_by(Sale.id).all()
     by_id = {s.id: s for s in sales}
     for s in sales:
