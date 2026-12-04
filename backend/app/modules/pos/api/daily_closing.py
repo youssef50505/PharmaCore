@@ -21,13 +21,38 @@ from app.core.security import get_current_user
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
-    credit_down_payment, credit_return_cash_parts, is_split, return_cash_part, refund_cash_out, split_cash_in, split_method_amounts,
+    credit_down_payment, credit_return_cash_parts, is_split, return_cash_part, return_rails, refund_cash_out, split_cash_in,
+    split_method_amounts,
 )
 from app.core import clock
 
 router = APIRouter()
 
 AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
+
+
+def _refund_rails(sale: Sale) -> dict:
+    """The rails a whole-invoice refund handed money back on.
+
+    A split sale refunds each leg on its own rail, so a wallet or card statement can be tied to the day. A credit or
+    pay-at-the-door sale only ever handed over what the customer actually paid: the rest of the refund cancelled debt
+    that never was money, and it stays out of the rails."""
+    if is_split(sale):
+        return {m: D(v) for m, v in split_method_amounts(sale).items() if m != "insurance" and D(v) != 0}
+    if sale.refund_debt_cancelled is not None or getattr(sale, "cash_at_door", False) or sale.payment_method == "credit":
+        paid = refund_cash_out(sale)
+        return {"cash": paid} if paid > 0 else {}
+    return {sale.payment_method: D(sale.total_amount)}
+
+
+def _return_rails(ret) -> dict:
+    """The rails a partial or stand-alone return paid back on: the stored split, or the single refund method minus the
+    part that was a company share or cancelled debt."""
+    rails = return_rails(ret)
+    if rails:
+        return {m: D(v) for m, v in rails.items() if D(v) != 0}
+    amount = D(ret.refund_amount) - D(ret.company_part or 0) - D(ret.debt_part or 0)
+    return {(ret.refund_method or "cash"): amount} if amount > 0 else {}
 
 
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -71,6 +96,18 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     refunds_total += sum((D(r.refund_amount) for r in returns_rows), Decimal("0"))
     refunds_cash += sum((return_cash_part(r) for r in returns_rows), Decimal("0"))
     refunds_cash += sum(credit_return_cash_parts(db, returns_rows).values(), Decimal("0"))
+    # the rail each refund went back on: cash is already the drawer figure above (it includes the cash part of a credit
+    # return paid later), so only the card, wallet and instapay rails are added here
+    refunds_by_method = {"cash": refunds_cash}
+    for s in refunded:
+        for method, amount in _refund_rails(s).items():
+            if method != "cash" and amount != 0:
+                refunds_by_method[method] = refunds_by_method.get(method, Decimal("0")) + amount
+    for ret in returns_rows:
+        for method, amount in _return_rails(ret).items():
+            if method != "cash" and amount != 0:
+                refunds_by_method[method] = refunds_by_method.get(method, Decimal("0")) + amount
+    refunds_by_method = {k: v for k, v in refunds_by_method.items() if v != 0}
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
@@ -204,7 +241,8 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "invoices": len(sales), "gross": money_float(gross),
             "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
         },
-        "returns": {"count": len(refunded) + len(returns_rows), "total": money_float(refunds_total), "cash": money_float(refunds_cash)},
+        "returns": {"count": len(refunded) + len(returns_rows), "total": money_float(refunds_total), "cash": money_float(refunds_cash),
+                    "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(refunds_by_method.items())]},
         "expenses": {"count": len(expenses), "total": money_float(expenses_total), "cash": money_float(expenses_cash),
                      "supplier_payments_total": money_float(supplier_total), "supplier_payments_cash": money_float(supplier_cash)},
         "debt_collections": {"count": len(debt_rows), "total": money_float(debt_total), "cash": money_float(debt_cash)},
@@ -268,6 +306,9 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
     rows += [
         [t("Returns", "المرتجعات"), m(d["returns"]["total"]), str(d["returns"]["count"])],
+    ]
+    rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["returns"].get("by_method", [])]
+    rows += [
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
         [t("Supplier payments", "دفعات الموردين"), m(d["expenses"]["supplier_payments_total"]), ""],

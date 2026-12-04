@@ -75,7 +75,8 @@ class DailyClosingTests(unittest.TestCase):
         self.assertEqual(d["sales"]["invoices"], 4)
         self.assertEqual(d["sales"]["gross"], 200.10)
         self.assertEqual({m["method"]: m["amount"] for m in d["sales"]["by_method"]}, {"cash": 150.10, "card": 50.0})
-        self.assertEqual(d["returns"], {"count": 1, "total": 20.0, "cash": 20.0})
+        self.assertEqual(d["returns"], {"count": 1, "total": 20.0, "cash": 20.0,
+                                        "by_method": [{"method": "cash", "amount": 20.0}]})
         self.assertEqual(d["net_sales"], 180.10)
         self.assertEqual(d["expenses"]["total"], 15.0)
         self.assertEqual(d["expenses"]["cash"], 10.0)
