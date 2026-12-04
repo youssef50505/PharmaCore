@@ -18,6 +18,8 @@ export interface ClinicalAlertsBannerProps {
   alerts: ClinicalAlert[];
   loading?: boolean;
   notice?: { en: string; ar: string };
+  /** The check itself did not run (offline, a server error): say so instead of showing an empty banner. */
+  failed?: boolean;
   onMedicineClick?: (medicineId: number) => void;
 }
 
@@ -46,6 +48,7 @@ export const ClinicalAlertsBanner: React.FC<ClinicalAlertsBannerProps> = ({
   alerts,
   loading = false,
   notice,
+  failed = false,
   onMedicineClick,
 }) => {
   const { lang } = useApp();
@@ -62,12 +65,12 @@ export const ClinicalAlertsBanner: React.FC<ClinicalAlertsBannerProps> = ({
     if (criticalCount > 0 || warningCount > 0) setExpanded(true);
   }, [criticalCount, warningCount]);
 
-  if (!loading && alerts.length === 0) return null;
+  if (!loading && !failed && alerts.length === 0) return null;
 
   const topTone =
     criticalCount > 0
       ? 'border-rose-300 bg-rose-50/90 text-rose-900'
-      : warningCount > 0
+      : warningCount > 0 || failed
       ? 'border-amber-300 bg-amber-50/90 text-amber-900'
       : 'border-sky-200 bg-sky-50/90 text-sky-900';
 
@@ -107,6 +110,18 @@ export const ClinicalAlertsBanner: React.FC<ClinicalAlertsBannerProps> = ({
           {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
         </span>
       </button>
+
+      {failed && (
+        <div data-testid="clinical-check-failed" className="mt-2.5 flex items-start gap-1.5 font-bold text-amber-900">
+          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span className="flex-1 leading-snug">
+            {L(
+              'تعذر فحص التداخلات الدوائية. راجع المريض يدويًا قبل الصرف.',
+              'The interaction check could not run. Review the patient manually before dispensing.'
+            )}
+          </span>
+        </div>
+      )}
 
       {expanded && alerts.length > 0 && (
         <div className="mt-2.5 space-y-1.5">
