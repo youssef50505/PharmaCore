@@ -212,11 +212,15 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
                           [(money_account(p.method), a, ZERO), ("1100", ZERO, a)]))
 
     sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
-    if not branch_id:  # a settlement from a company carries no branch
-        for st in sq_.all():
-            a = _dec(st.amount)
-            out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
-                              [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
+    if branch_id:
+        # a settlement names a branch only when the cash went into that branch's drawer: that branch's cash account has
+        # to see it, because the drawer's expected cash counts it. Everything else (a transfer, a cheque, the safe, or
+        # a row recorded before drawers were recorded) has no branch and belongs to the shop's books only.
+        sq_ = sq_.filter(ClaimSettlement.branch_id == branch_id)
+    for st in sq_.all():
+        a = _dec(st.amount)
+        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
+                          [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
 
     eq = db.query(Expense).filter(Expense.expense_date >= first, Expense.expense_date <= last)
     if branch_id:
