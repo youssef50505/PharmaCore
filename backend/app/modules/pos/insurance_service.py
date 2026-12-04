@@ -285,9 +285,11 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         method = payload.method.strip() or "bank"
         if method not in SETTLEMENT_METHODS:
             raise ApiError(400, "settlement_method_invalid", "Method must be bank, cash or cheque.")
-        open_claims = [c for c in db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
-                       if claim_outstanding(c) > 0]
-        owed = sum((claim_outstanding(c) for c in open_claims), Decimal("0"))
+        claims = db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
+        open_claims = [c for c in claims if claim_outstanding(c) > 0]
+        # a claim the company already paid for and then took back leaves a credit on its line: that money is owed back
+        # to the company and nets against what it still owes elsewhere, so a settlement can only collect the net.
+        owed = max(Decimal("0"), sum((claim_outstanding(c) for c in claims), Decimal("0")))
         if amount > owed:
             raise ApiError(400, "settlement_exceeds_outstanding", f"The company owes {money_float(owed):.2f}; cannot settle more.")
         s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=method,
