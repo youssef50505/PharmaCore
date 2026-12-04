@@ -23,6 +23,10 @@ from app.main import app  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+SQLITE = engine.url.get_backend_name() == "sqlite"
+
+
+@unittest.skipUnless(SQLITE, "drops a column with the sqlite3 module; the PostgreSQL restore path is covered by the migration drill")
 class RestoreOldSchemaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
