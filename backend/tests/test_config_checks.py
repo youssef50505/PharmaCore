@@ -29,6 +29,14 @@ class ConfigChecks(unittest.TestCase):
         self.assertEqual(len(w), 1)
         self.assertIn("CORS", w[0])
 
+    def test_wildcard_cors_origin_warns_on_any_database(self):
+        # "*" lets any website's script call the API from a pharmacy browser; the API also allows credentials.
+        for sqlite in (True, False):
+            w = deployment_warnings(sqlite, False, ["*"])
+            self.assertEqual(len(w), 1, w)
+            self.assertIn("*", w[0])
+            self.assertIn("CORS", w[0])
+
     def test_clean_production_is_quiet(self):
         self.assertEqual(deployment_warnings(False, False, ["https://pharmacy.example.com"]), [])
 
