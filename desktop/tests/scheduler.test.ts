@@ -38,9 +38,30 @@ describe('isBackupDue', () => {
     expect(isBackupDue(0, 12, 11 * 3_600_000)).toBe(false);
     expect(isBackupDue(0, 12, 12 * 3_600_000)).toBe(true);
   });
+
+  it('is due when the newest backup is dated in the future, so a reset clock does not stop backups', () => {
+    const now = 1_800_000_000_000;
+    // a till whose clock jumped back (dead CMOS battery after a power cut) sees its own backups as "later than now"
+    expect(isBackupDue(now + 5 * 86_400_000, 12, now)).toBe(true);
+  });
 });
 
 describe('BackupScheduler', () => {
+  it('does not make a backup on every tick just because one file carries a future date', async () => {
+    const backups = path.join(root, 'backups');
+    fs.mkdirSync(backups, { recursive: true });
+    const future = path.join(backups, 'pharmacore_backup_20350101_000000.db');
+    fs.writeFileSync(future, '');
+    const ahead = new Date(Date.now() + 9 * 365 * 86_400_000);
+    fs.utimesSync(future, ahead, ahead);
+
+    const s = make();
+    const first = await s.runNow('manual');
+    expect(first.ok).toBe(true);
+    const second = await s.tick();
+    expect(second.skipped).toBe('not due');
+  });
+
   it('backs up, verifies by restore test and records the status', async () => {
     const s = make();
     const r = await s.runNow('manual');
