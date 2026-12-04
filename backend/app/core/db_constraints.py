@@ -66,7 +66,19 @@ VALUE_CHECKS = {
 }
 
 
+# 4. Stock guards (revision 0060). Kept apart from VALUE_CHECKS so the older revisions 0023 and 0030 keep doing exactly what
+#    they did. quantity was only a model CHECK (fresh installs); loose_units had no guard at all. Existing installs get both
+#    through revision 0060 (PostgreSQL CHECK, SQLite triggers), which refuses with a listing when old rows break one.
+STOCK_CHECKS = {
+    "medicine_batches": [
+        ("ck_batch_quantity_non_negative", "quantity >= 0"),
+        ("ck_batch_loose_units_non_negative", "loose_units >= 0"),
+    ],
+}
+
+
 def value_checks(table: str) -> list:
     """The CheckConstraint objects for one table, for the model's __table_args__."""
     from sqlalchemy import CheckConstraint
-    return [CheckConstraint(cond, name=name) for name, cond in VALUE_CHECKS.get(table, [])]
+    rules = VALUE_CHECKS.get(table, []) + STOCK_CHECKS.get(table, [])
+    return [CheckConstraint(cond, name=name) for name, cond in rules]

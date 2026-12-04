@@ -70,6 +70,8 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - PR (D63, P2, auth): the Idempotency-Key middleware runs before auth, so a signed-out (revoked), expired, locked or deactivated session that still held a token could replay a stored 2xx money answer (expense, payment) with the same key and body. It now only replays for a valid session; otherwise the request goes to the endpoint, which answers 401. Test: test_idempotency_after_logout.py (failed before).
 
+- PR (D64, P2, stock integrity, owner-requested via main): medicine_batches.loose_units had no database guard and quantity had a CHECK only on installs built from the models, so existing installs could store negative stock. Migration 0060 adds both (PostgreSQL CHECK, SQLite triggers), refuses with a row listing and changes nothing if a negative row already exists, is idempotent, and downgrades cleanly. Models share the rule through db_constraints.STOCK_CHECKS. Tests: test_migration_0060_batch_nonneg.py (upgrade from a 0059 snapshot, dirty-row refusal, downgrade, fresh DB). PostgreSQL path uses the same pg_constraint pattern as 0023 and is exercised by CI postgres-smoke only.
+
 ## Hypotheses disproven
 - H3 invoice discount above the net subtotal: rejected with 400, clamp unreachable.
 - H4 stocktake with loose_units: counts boxes, leaves loose tablets alone. No loss, no screen counts loose tablets. By design.
