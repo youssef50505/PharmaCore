@@ -56,6 +56,9 @@ export const DeliveryPage: React.FC = () => {
 
   const collectedValue = (o: Order): number => {
     const raw = (got[o.id] ?? String(o.total_amount)).trim();
+    // an emptied box is not "the driver collected nothing": reading it as 0 would book the whole bill as
+    // the customer's debt and leave the cash with the driver. Zero has to be typed on purpose.
+    if (raw === '') return NaN;
     return Number(digitsToAscii(raw).replace(/[٫,]/g, '.'));
   };
 
