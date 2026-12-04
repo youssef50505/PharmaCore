@@ -16,7 +16,7 @@ Tailwind CSS v4 utility classes (no component library), React 19, `lucide-react`
 ## Typography
 - Arabic (`dir="rtl"`): **Cairo**. English: **Plus Jakarta Sans**. Each falls back to the other, then to system fonts. Weights bundled: 400-800.
 - Use Tailwind sizes (`text-xs` to `text-2xl`); headings `font-bold`, labels `font-semibold`/`font-medium`. `tabular-nums` is used in 25 files (money and count columns); use it for any column of numbers.
-- Format money, dates and numbers with the project's shared formatters (see `frontend/src/shared/lib`), never by hand, so digits and signs follow the language setting.
+- Format money, dates and numbers with the project's shared formatters (`formatEGP` in `shared/i18n/i18n.ts`; `formatDate`, `formatDateTime`, `formatHM`, `formatMonth` in `shared/i18n/dateFormat.ts`), never by hand, so digits and signs follow the language setting.
 
 ## Spacing and shape
 - Spacing is Tailwind's 4 px scale. The common ones: `px-4 py-2` buttons and inputs, `px-3`, `p-4` cards, `gap-2` and `gap-3` rows.
