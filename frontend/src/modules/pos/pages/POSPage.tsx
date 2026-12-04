@@ -792,8 +792,16 @@ export const POSPage: React.FC = () => {
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
       notify(err.message, 'error');
-      // the catalogue moved under the cart: reload so the cashier re-quotes the price the till now shows
-      if (err?.code === 'price_changed') await loadData();
+      // the catalogue moved under the cart: re-read it and put the new price on the line, so the cashier
+      // sees what the till now charges instead of pressing F9 into the same refusal
+      if (err?.code === 'price_changed') {
+        const fresh = await fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`).catch(() => null);
+        if (fresh) {
+          setMedicines(fresh);
+          setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
+        }
+        await loadData();
+      }
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
