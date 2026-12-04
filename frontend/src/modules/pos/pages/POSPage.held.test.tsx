@@ -8,9 +8,9 @@ import { json } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['pos'] } };
 
-const med = (available_tablets: number) => ({
+const med = (available_tablets: number, selling_price = 30) => ({
   id: 10, name_en: 'Heldol 400', name_ar: 'هيلدول', brand_name: '', active_ingredient: '', barcode: '123', category: 'x', manufacturer: 'm',
-  dosage_form: 'Tablet', strength: '', package_size: '', purchase_price: 20, selling_price: 30, margin_percent: 30, min_stock: 0,
+  dosage_form: 'Tablet', strength: '', package_size: '', purchase_price: 20, selling_price, margin_percent: 30, min_stock: 0,
   storage_requirements: '', image_url: '', strips_per_box: 2, tablets_per_strip: 10, available_tablets, requires_prescription: false,
   is_active: true, available_quantity: Math.floor(available_tablets / 20), expired_quantity: 0, is_low_stock: false, nearest_expiry: '2028-01-01',
   nearest_batch_number: 'B1', days_to_expiry: 400, is_near_expiry: false, batches: [],
@@ -24,12 +24,18 @@ const heldRow = (boxes: number) => ({
 });
 
 /** The server the till talks to: one held cart, resumable once, optionally failing to list. */
-function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any }) {
-  const server: { rows: any[]; held: any[] } = { rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [] };
+function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number }) {
+  const server: { rows: any[]; held: any[]; medicineReads: number } = {
+    rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0,
+  };
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     const method = (init?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-    if (url.includes('/api/medicines')) return Promise.resolve(json(200, [med(opts.available)]));
+    if (url.includes('/api/medicines')) {
+      server.medicineReads += 1;
+      // the till loads the catalogue at page start; a cart that waited through a price change must show the new one
+      return Promise.resolve(json(200, [med(opts.available, server.medicineReads === 1 ? 30 : (opts.repricedTo || 30))]));
+    }
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
     if (url.includes('/api/held-invoices')) {
@@ -44,7 +50,7 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
             items: row.items.map((i: any) => ({ medicine_id: i.medicine_id, quantity: i.quantity, unit: i.unit, unit_price: 30, discount_amount: 0 })),
           },
           estimate: { total: row.estimated_total },
-          price_changes: [],
+          price_changes: opts.priceChanges || [],
           stock: {},
         }));
       }
@@ -60,7 +66,7 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
   return server;
 }
 
-async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any }) {
+async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number }) {
   const server = stubServer(opts);
   const user = userEvent.setup();
   render(<AppProvider><POSPage /></AppProvider>);
@@ -109,6 +115,19 @@ describe('POS held invoices', () => {
     expect(body.customer_address).toBe('Ismailia, Sheik Zayed');
     expect(body.redeem_loyalty_points).toBe(50);
     expect(body.amount_paid).toBe(0); // a hold settles nothing
+  });
+
+  it('TC-POS-HELD-05 a resumed cart shows today\'s price, not the one the till loaded this morning', async () => {
+    await openHeldAndResume({
+      available: 200, boxes: 1, repricedTo: 32,
+      priceChanges: [{ medicine_id: 10, name_en: 'Heldol 400', name_ar: 'هيلدول', old_unit_price: 30, new_unit_price: 32 }],
+    });
+    // the note names the move; the line itself has to agree, or the cashier quotes 30 and F9 refuses the sale
+    await waitFor(() => {
+      const tr = screen.getByLabelText('Heldol 400 - boxes').closest('tr') as HTMLElement;
+      expect(tr.textContent).toContain('32.00');
+      expect(tr.textContent).not.toContain('30.00');
+    });
   });
 
   it('TC-POS-HELD-03 a failed held-list read says so instead of showing an empty list', async () => {

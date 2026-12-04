@@ -922,6 +922,17 @@ export const POSPage: React.FC = () => {
             .map((c) => `${pick(c.name_en, c.name_ar) || `#${c.medicine_id}`} ${formatEGP(c.old_unit_price, lang)} ← ${formatEGP(c.new_unit_price, lang)}`)
             .join(' • ');
           notify(`${L('اتحدّثت أسعار', 'Prices changed')}: ${list}`, 'info');
+          // the cart came back priced from today's catalogue, so the screen's copy has to move with it: a line left
+          // on the price the till loaded this morning is a figure the cashier quotes and F9 then refuses
+          fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`)
+            .then((fresh) => {
+              setMedicines(fresh);
+              setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
+            })
+            .catch(() => notify(
+              L('تعذر تحديث قائمة الأسعار. راجع السعر قبل التحصيل.',
+                'Could not refresh the price list. Check the price before taking the money.'),
+              'error'));
         }
       })
       .catch((err: any) => notify(err?.message || L('تعذر استكمال الفاتورة', 'Could not resume the invoice'), 'error'));
