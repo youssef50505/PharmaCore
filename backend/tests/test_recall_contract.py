@@ -13,7 +13,7 @@ from app.shared.pagination import MAX_LIMIT  # noqa: E402
 _INHERITED = {n: None for n in dir(_Lot) if n.startswith("test_")}
 
 HEAD_KEYS = {"id", "medicine_id", "medicine_name_en", "medicine_name_ar", "batch_number", "reason", "status",
-             "close_action", "units_quarantined", "created_at", "closed_at"}
+             "close_action", "units_quarantined", "units_held_now", "created_at", "closed_at"}
 
 
 class RecallContractTests(_Lot):
@@ -55,6 +55,7 @@ class RecallContractTests(_Lot):
         self.assertEqual(set(j), HEAD_KEYS)
         self.assertEqual((j["batch_number"], j["reason"], j["status"], j["close_action"], j["units_quarantined"]),
                          ("LOT-A", "bad seal", "open", "", 10))
+        self.assertEqual(j["units_held_now"], 10)  # open recall: live units still held
         self.assertIsNotNone(j["created_at"])
         self.assertIsNone(j["closed_at"])
 
