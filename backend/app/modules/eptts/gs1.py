@@ -14,12 +14,13 @@ from datetime import date
 from typing import Optional
 
 from app.core import clock
+from app.shared.search import normalize_digits
 
 GS = "\x1d"
 FIXED = {"01": 14, "17": 6}
 VARIABLE_MAX = {"21": 20, "10": 20}
 SYMBOLOGY_PREFIXES = ("]d2", "]D2", "]Q3")
-_HRI = re.compile(r"\((\d{2})\)([^(]*)")
+_HRI = re.compile(r"\(([0-9]{2})\)([^(]*)")  # \d would match Unicode digits; AIs are ASCII
 
 
 class Gs1Error(ValueError):
@@ -40,7 +41,8 @@ class PackCode:
 
 
 def gtin_check_digit_ok(gtin: str) -> bool:
-    if len(gtin) != 14 or not gtin.isdigit():
+    # isdigit/int() accept every Unicode decimal script (Devanagari, ...): only ASCII digits are a GTIN.
+    if len(gtin) != 14 or not gtin.isascii() or not gtin.isdigit():
         return False
     total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(gtin[:13]))
     return (10 - total % 10) % 10 == int(gtin[13])
@@ -48,7 +50,7 @@ def gtin_check_digit_ok(gtin: str) -> bool:
 
 def expiry_from_yymmdd(text: str) -> date:
     """GS1 rule: day 00 means the last day of the month. EDA uses the last day when only month/year is known."""
-    if len(text) != 6 or not text.isdigit():
+    if len(text) != 6 or not text.isascii() or not text.isdigit():
         raise Gs1Error("expiry must be 6 digits (YYMMDD)")
     year, month, day = 2000 + int(text[:2]), int(text[2:4]), int(text[4:])
     if not 1 <= month <= 12:
@@ -108,7 +110,10 @@ def parse_scan(scan: str) -> "tuple[PackCode | None, str | None]":
 
 def parse(scan: str) -> PackCode:
     """Return the pack identity or raise Gs1Error with a reason the cashier can read."""
-    text = (scan or "").strip("\r\n\t ")
+    # A cashier typing the human-readable form on an Arabic keyboard produces Arabic-Indic digits;
+    # normalize them (and Persian) so the same pack always parses to the same ASCII identity -
+    # the double-sale guard matches GTIN and serial as stored strings.
+    text = normalize_digits(scan or "").strip("\r\n\t ")
     for prefix in SYMBOLOGY_PREFIXES:
         if text.startswith(prefix):
             text = text[len(prefix):]
