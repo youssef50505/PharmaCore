@@ -1,5 +1,6 @@
 """Load a catalog or an official price list from the command line (first install, big files, no browser).
 
+    python scripts/import_catalog.py catalog file.csv --dry-run          # same as no flag: report what WOULD change, write nothing
     python scripts/import_catalog.py catalog scripts/sample_data/egypt_catalog_sample.csv            # preview only
     python scripts/import_catalog.py catalog file.xlsx --apply --user admin
     python scripts/import_catalog.py price-list prices.csv --apply --label "EDA price list 2026-11"
@@ -25,6 +26,7 @@ def main(argv=None) -> int:
     ap.add_argument("kind", choices=["catalog", "price-list"])
     ap.add_argument("file")
     ap.add_argument("--apply", action="store_true", help="write the changes (default: preview only)")
+    ap.add_argument("--dry-run", action="store_true", help="say so explicitly: report what would change and write nothing (the default)")
     ap.add_argument("--user", default="admin", help="username recorded in the audit trail (must exist)")
     ap.add_argument("--label", default="", help="source label stored with the run, e.g. 'EDA price list 2026-11'")
     ap.add_argument("--overwrite", action="store_true", help="replace values that already exist")
@@ -33,6 +35,9 @@ def main(argv=None) -> int:
     ap.add_argument("--max-change-pct", type=int, default=50)
     ap.add_argument("--show", type=int, default=25, help="how many problem rows to print")
     args = ap.parse_args(argv)
+    if args.apply and args.dry_run:
+        print("Choose one: --dry-run (write nothing) or --apply.", file=sys.stderr)
+        return 2
 
     kind = args.kind.replace("-", "_")
     path = Path(args.file)
@@ -65,6 +70,16 @@ def main(argv=None) -> int:
     print("counts:", ", ".join(f"{k} {v}" for k, v in sorted(report["counts"].items())), f"| warnings {report['warnings']}")
     if report["stats"]:
         print("written:", ", ".join(f"{k} {v}" for k, v in report["stats"].items()))
+    c = report["counts"]
+    verb = "Created" if args.apply else "Would create"
+    print(f"{verb} {c.get('create', 0)}, {'updated' if args.apply else 'would update'} {c.get('update', 0)}, unchanged {c.get('unchanged', 0)}, "
+          f"price held for a check {c.get('held', 0)}, need a person {c.get('conflict', 0) + c.get('unmatched', 0)}, "
+          f"rejected {c.get('error', 0)}." + ("" if args.apply else " Nothing was written."))
+    shown = 0
+    for it in report["items"]:
+        if it["action"] == "update" and it.get("changes") and shown < args.show:
+            print(f"  row {','.join(map(str, it['lines']))}  update    {it['label']}: " + "; ".join(f"{k} {a} -> {b}" for k, (a, b) in it["changes"].items()))
+            shown += 1
     shown = 0
     for it in report["items"]:
         if it["action"] in ("error", "conflict", "unmatched", "held") and shown < args.show:
