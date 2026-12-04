@@ -28,6 +28,26 @@ jobs:
         working-directory: backend
         run: python -m pytest tests -q --durations=10
 
+  restore-drill:
+    # A backup that was never restored is not a backup. Builds a populated pharmacy database through the real API, snapshots it,
+    # restores it into a clean instance and compares every table's row count, sales, purchases, supplier payments and every
+    # ledger account (cash included). Fails the night if one number differs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Restore drill with ledger totals
+        working-directory: backend
+        run: |
+          python scripts/restore_drill_ledger.py | tee /tmp/drill.txt
+          { echo '### Restore drill'; echo '```'; cat /tmp/drill.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   dependency-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
