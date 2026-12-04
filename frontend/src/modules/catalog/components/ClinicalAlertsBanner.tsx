@@ -57,9 +57,10 @@ export const ClinicalAlertsBanner: React.FC<ClinicalAlertsBannerProps> = ({
 
   const [expanded, setExpanded] = useState(criticalCount > 0 || warningCount > 0);
 
+  // alerts arrive after the first render (the cart changes), so a new critical or warning opens the banner here too
   useEffect(() => {
-    if (criticalCount > 0) setExpanded(true);
-  }, [criticalCount]);
+    if (criticalCount > 0 || warningCount > 0) setExpanded(true);
+  }, [criticalCount, warningCount]);
 
   if (!loading && alerts.length === 0) return null;
 
