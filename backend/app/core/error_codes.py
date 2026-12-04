@@ -320,6 +320,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "advance_not_active": "The advance is settled or cancelled (409).",
     "advance_unsettled_locked_month": "Cancelling an advance whose installment sits in a locked payroll month that is not settled yet (409).",
     "advance_settle_future_month": "Settling an advance month that has not started yet (400).",
+    "advance_settle_month_not_locked": "Settling an advance month whose payroll is not finalized (locked) yet (409).",
     "advance_installment_not_found": "The advance has no installment in that month (404).",
     "advance_month_already_skipped": "That month is already skipped (409).",
     "rota_times_equal": "A rota slot cannot start and end at the same time (422).",

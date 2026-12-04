@@ -206,6 +206,11 @@ def settle_month(payload: SettleIn, request: Request, db: Session = Depends(get_
         raise ApiError(400, "advance_settle_future_month", "A month that has not started yet cannot be settled.")
     with WRITE_LOCK:
         pg_serialize(db, "advances-write")
+        # Settling is the record of what payroll actually withheld. An open month withheld nothing yet, so settling
+        # it would mark installments paid, show the advance repaid and let the employee keep the money.
+        if not db.get(PayrollMonthLock, payload.period):
+            raise ApiError(409, "advance_settle_month_not_locked",
+                           "Payroll for this month is not finalized yet. Lock the month, then settle the advance.")
         snap = locked_snapshot(db, payload.period)
         # A locked month's frozen sheet is the truth about what payroll could withhold. The run never pays an
         # employee whose installments pass pay + bonus (net <= 0), so nothing above that was really withheld from
