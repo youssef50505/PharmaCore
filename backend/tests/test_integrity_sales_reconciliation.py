@@ -34,7 +34,7 @@ def new_findings(db):
 
 
 def only_new(found, baseline):
-    """Findings minus what the demo seed already had (its sales were written without stock movements)."""
+    """Findings minus the baseline taken before the test sales (the demo seed itself is clean since D68)."""
     out = {k: [i for i in v if i not in baseline.get(k, [])] for k, v in found.items()}
     return {k: v for k, v in out.items() if v}
 
@@ -74,6 +74,14 @@ class SalesReconciliationTests(unittest.TestCase):
         r = self.c.post("/api/sales", headers=self.h, json=body)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
+
+    def test_0_demo_seed_is_reconciled(self):
+        """D68: the seed deducts stock and writes SALE movements, so a fresh demo database raises no sales finding."""
+        db = SessionLocal()
+        try:
+            self.assertEqual(new_findings(db), {})
+        finally:
+            db.close()
 
     def test_1_real_sales_raise_no_finding_and_tampering_is_found(self):
         m = self.mid
