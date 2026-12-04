@@ -12,6 +12,7 @@ export const DELIVERY_ERRORS: Record<string, [string, string]> = {
   delivery_shortfall_needs_customer: ['السائق حصّل أقل من الفاتورة والطلب من غير عميل يتسجل عليه الفرق.', 'The driver collected less than the bill and the order has no customer to carry the difference.'],
   delivery_driver_required: ['طلب التوصيل لازم يكون له سائق.', 'A delivery sale needs a driver.'],
   delivery_driver_invalid: ['السائق مش موجود أو متوقف.', 'That driver is unknown or inactive.'],
+  delivery_driver_other_branch: ['السائق ده تابع لفرع تاني ومش هيعرف يبدأ الطلب. اختار سائق من فرع الطلب.', 'That driver\'s login belongs to another branch and could never start this order.'],
   driver_has_orders_out: ['السواق معاه طلبات خرجت للتوصيل. سجّلها الأول وبعدها وقّفه.', 'The driver still has orders out for delivery.'],
   delivery_address_required: ['طلب التوصيل لازم يكون له عنوان.', 'A delivery sale needs an address.'],
   driver_forbidden: ['إدارة السائقين للمالك أو الصيدلي بس.', 'Only the owner or a pharmacist may manage drivers.'],
