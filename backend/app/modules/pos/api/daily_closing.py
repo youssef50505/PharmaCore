@@ -243,6 +243,6 @@ def daily_closing_export(
     if fmt == "pdf":
         return Response(content=build_pdf_report(title, subtitle, headers, rows, lang=lang), media_type="application/pdf",
                         headers={"Content-Disposition": f"attachment; filename=pharmacore_daily_closing_{d['day']}.pdf"})
-    data = build_excel_report("الإغلاق اليومي" if ar else "daily_closing", headers, rows, lang=lang, money_cols=[], text_cols=[0, 1, 2])
+    data = build_excel_report("الإغلاق اليومي" if ar else "daily_closing", headers, rows, lang=lang, money_cols=[1], text_cols=[0])
     return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f"attachment; filename=pharmacore_daily_closing_{d['day']}.xlsx"})

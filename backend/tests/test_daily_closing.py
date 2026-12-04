@@ -133,6 +133,17 @@ class DailyClosingTests(unittest.TestCase):
         self.assertTrue(ws.sheet_view.rightToLeft)
         self.assertEqual(ws["A1"].value, "البند")
 
+    def test_xlsx_amounts_are_numbers_the_owner_can_sum(self):
+        """Every amount cell is a real number with the money format, not text (Excel showed 'number stored as text' and SUM gave 0)."""
+        x = self.c.get(f"/api/finance/daily-closing/export?day={DAY}&fmt=xlsx&lang=ar", headers=self.h["admin"])
+        ws = load_workbook(io.BytesIO(x.content)).active
+        amounts = [ws.cell(row=r, column=2) for r in range(2, ws.max_row + 1) if ws.cell(row=r, column=2).value not in (None, "")]
+        self.assertTrue(amounts)
+        for c in amounts:
+            self.assertIsInstance(c.value, (int, float), f"B{c.row} is {c.value!r}")
+            self.assertEqual(c.number_format, "#,##0.00")
+        self.assertIsInstance(ws["C2"].value, (int, float))  # the invoice count
+
 
 if __name__ == "__main__":
     unittest.main()
