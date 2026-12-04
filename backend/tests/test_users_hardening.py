@@ -43,6 +43,17 @@ class UsersHardeningTests(unittest.TestCase):
     def _row(self, uid):
         return next(u for u in self.c.get("/api/users", headers=self.h).json() if u["id"] == uid)
 
+    def test_username_is_ascii_only(self):
+        # A Cyrillic lookalike ("аdmin" with U+0430) would pass a \w pattern and the
+        # case-insensitive uniqueness check, giving two visually identical usernames in the
+        # roster and the audit trail. The setup wizard already enforces ASCII; so must this path.
+        r = self._create("аdmin")
+        self.assertEqual(r.status_code, 422, r.text)
+        r = self._create("mоhamed")
+        self.assertEqual(r.status_code, 422, r.text)
+        r = self._create("plain.ascii-1")
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_weekly_off_is_saved_on_create(self):
         r = self._create("wk_off", weekly_off="Saturday")
         self.assertEqual(r.status_code, 200, r.text)
