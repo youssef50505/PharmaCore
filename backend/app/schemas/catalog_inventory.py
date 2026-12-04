@@ -143,6 +143,11 @@ class BranchUpdate(_Base):
 
     _phone = field_validator("phone", mode="after")(_check_phone)
 
+    @field_validator("name_en", "name_ar", mode="after")
+    @classmethod
+    def _trim_present(cls, v):
+        return _strip_required(cls, v) if v is not None else v
+
 
 class StockTransferCreate(_Base):
     from_branch_id: int
