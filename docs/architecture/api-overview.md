@@ -489,6 +489,7 @@
 | `customer_debt_forbidden` | Only the owner or a pharmacist may change a customer debt balance (403). |
 | `credit_limit_owner_only` | Only the owner may set a customer credit limit (403). |
 | `credit_limit_exceeded` | The credit sale would take the customer over their credit limit (400). |
+| `price_changed` | The unit price the till showed is no longer the catalogue price, so the line must be re-scanned (409). |
 | `driver_forbidden` | Only the owner or a pharmacist may manage drivers (403). |
 | `driver_name_required` | A driver needs a name of at least 2 characters (400). |
 | `driver_has_orders_out` | The driver still has orders out for delivery and cannot be deactivated (409). |

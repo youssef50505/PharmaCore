@@ -792,6 +792,8 @@ export const POSPage: React.FC = () => {
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
       notify(err.message, 'error');
+      // the catalogue moved under the cart: reload so the cashier re-quotes the price the till now shows
+      if (err?.code === 'price_changed') await loadData();
     } finally {
       submittingRef.current = false;
       setSubmitting(false);

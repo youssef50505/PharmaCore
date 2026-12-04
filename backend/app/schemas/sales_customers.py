@@ -10,6 +10,10 @@ class SaleItemIn(_Base):
     quantity: int = Field(gt=0, le=100_000)
     discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     unit: str = "box"  # box, strip or tablet
+    # the unit price the till showed the cashier when the line was scanned. The server still prices the
+    # line itself; this is only compared against that price so a catalogue change between scan and F9
+    # cannot silently bill a price the customer never agreed to (price_changed).
+    unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class ControlledCaptureIn(_Base):

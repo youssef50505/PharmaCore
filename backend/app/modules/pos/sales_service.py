@@ -308,6 +308,18 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 price_per_unit = money_round(D(med.selling_price) * D(usize) / D(tablets_per_box(med)))
                 line_gross = money_round(price_per_unit * D(item.quantity))
 
+            # the till sent the price it showed: if the catalogue moved under the cart, refuse instead of
+            # billing a price the cashier never quoted (a wrong bill the customer did not agree to)
+            if getattr(item, "unit_price", None) is not None and item.quantity:
+                charged = money_round(line_gross / D(item.quantity))
+                if abs(D(item.unit_price) - charged) > Decimal("0.01"):
+                    raise ApiError(
+                        409,
+                        "price_changed",
+                        f"{med.name_en}: السعر اتغير من {money_float(D(item.unit_price)):.2f} لـ {money_float(charged):.2f} جنيه. امسح السطر وضيفه تاني بالسعر الجديد. "
+                        f"(The price changed from {money_float(D(item.unit_price)):.2f} to {money_float(charged):.2f} EGP. Remove the line and add it again at the new price.)",
+                    )
+
             item_disc = money_round(D(item.discount_amount))
             if item_disc > line_gross:
                 raise ApiError(400, "discount_exceeds_line", f"Item discount on {med.name_en} cannot exceed line subtotal.")

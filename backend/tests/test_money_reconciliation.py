@@ -1,0 +1,266 @@
+"""Money has to add up to the piaster: discounts and tax rounding, partial returns across rails,
+the drawer against the shift figures, and two tills selling the last unit at the same time.
+
+These are reconciliation checks, not feature tests: every assertion compares one money figure
+the pharmacy acts on against another figure computed from the same sale, so a lost or doubled
+piaster anywhere in the chain fails here.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_recon_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'recon.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+def q2(v) -> Decimal:
+    return Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def login(c, u, p):
+    return {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": u, "password": p}).json()["access_token"]}
+
+
+class MoneyReconciliationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            rows = (
+                db.query(Medicine, MedicineBatch)
+                .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
+                .filter(
+                    Medicine.requires_prescription == False,  # noqa: E712
+                    Medicine.controlled_class == "",
+                    MedicineBatch.branch_id == 1,
+                    MedicineBatch.status == "active",
+                    MedicineBatch.quantity >= 10,
+                )
+                .order_by(Medicine.selling_price.desc())
+                .all()
+            )
+            seen, cls.meds, cls.batches = set(), [], {}
+            for med, batch in rows:
+                if med.id in seen:
+                    continue
+                seen.add(med.id)
+                cls.meds.append((med.id, float(med.selling_price), int(batch.quantity)))
+                cls.batches[med.id] = batch.id
+            assert len(cls.meds) >= 3, cls.meds
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.admin = login(cls.c, "admin", "admin123")
+        cls.cashier = login(cls.c, "cashier", "cash123")
+        r = cls.c.post("/api/shifts/open", headers=cls.admin, json={"branch_id": 1, "opening_cash": 100})
+        assert r.status_code == 200, r.text
+        cls.shift_id = r.json()["id"]
+        cls.n = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    # ---- helpers -------------------------------------------------------------------------
+    def sale(self, items, expect=200, headers=None, **kw):
+        body = {"branch_id": 1, "items": [{"medicine_id": mid, "quantity": q} for mid, q in items], **kw}
+        r = self.c.post("/api/sales", headers=headers or self.cashier, json=body)
+        self.assertEqual(r.status_code, expect, r.text)
+        return r.json()
+
+    def customer(self):
+        type(self).n += 1
+        r = self.c.post("/api/customers", headers=self.admin,
+                        json={"name_en": f"Recon{self.n}", "phone": f"0150000{self.n:04d}", "address": "9 Corniche"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["id"]
+
+    def drawer(self):
+        r = self.c.get("/api/finance/daily-closing", headers=self.admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        rows = body["shifts"] if isinstance(body, dict) and "shifts" in body else body
+        row = next(x for x in rows if x["id"] == self.shift_id)
+        return row
+
+    def return_items(self, sale, pairs):
+        type(self).n += 1
+        r = self.c.post(
+            f"/api/sales/{sale['id']}/returns",
+            headers={**self.cashier, "Idempotency-Key": f"recon-{sale['id']}-{self.n}"},
+            json={"items": [{"sale_item_id": it, "quantity": q} for it, q in pairs]},
+        )
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    # ---- 1. discount + tax rounding to the piaster ---------------------------------------
+    def test_discount_and_tax_rounding_lands_on_the_piaster(self):
+        (m1, p1, _), (m2, p2, _), (m3, p3, _) = self.meds[0], self.meds[1], self.meds[2]
+        items = [(m1, 1), (m2, 2), (m3, 3)]
+        gross = q2(Decimal(str(p1)) + Decimal(str(p2)) * 2 + Decimal(str(p3)) * 3)
+        disc = Decimal("5.55")
+        taxable = gross - disc
+        tax = q2(taxable * Decimal("7") / Decimal("100"))
+        total = q2(taxable + tax)
+        s = self.sale(items, headers=self.admin, discount_amount=float(disc), tax_rate=7, payment_method="cash", amount_paid=float(total))
+        self.assertEqual(q2(s["total_amount"]), total, f"total {s['total_amount']} vs {total}")
+        self.assertEqual(q2(s["tax_amount"]), tax)
+        self.assertEqual(q2(s["discount_amount"]), disc)
+        # the lines still add up to the gross, and the tenders cover the total exactly
+        self.assertEqual(q2(sum(Decimal(str(i["line_total"])) for i in s["items"])), gross)
+        self.assertEqual(q2(sum(Decimal(str(p["amount"])) for p in s["payments"])), total)
+        self.assertEqual(q2(s["change_amount"]), Decimal("0.00"))
+
+    # ---- 2. partial returns across rails add back up to the sale --------------------------
+    def test_partial_returns_across_rails_add_back_to_the_sale(self):
+        mid, price, _ = self.meds[0]
+        total = q2(Decimal(str(price)) * 2)
+        cash_leg = q2(total / 2)
+        card_leg = q2(total - cash_leg)
+        s = self.sale([(mid, 2)], payment_method="cash", amount_paid=float(total),
+                      payments=[{"method": "cash", "amount": float(cash_leg)}, {"method": "card", "amount": float(card_leg)}])
+        self.assertEqual(q2(s["total_amount"]), total)
+        item_id = s["items"][0]["id"]
+        r1 = self.return_items(s, [(item_id, 1)])
+        r2 = self.return_items(s, [(item_id, 1)])
+        refunds = q2(Decimal(str(r1["refund_amount"])) + Decimal(str(r2["refund_amount"])))
+        self.assertEqual(refunds, total, f"refunds {refunds} vs sale {total}")
+        cash_back = q2(sum(Decimal(str((r.get("rails") or {}).get("cash", 0))) for r in (r1, r2)))
+        card_back = q2(sum(Decimal(str((r.get("rails") or {}).get("card", 0))) for r in (r1, r2)))
+        self.assertEqual(cash_back, cash_leg, f"cash back {cash_back} vs cash leg {cash_leg}")
+        self.assertEqual(card_back, card_leg, f"card back {card_back} vs card leg {card_leg}")
+
+    def test_three_returns_of_one_unit_never_lose_a_piaster(self):
+        mid, price, _ = self.meds[1]
+        total = q2(Decimal(str(price)) * 3)
+        s = self.sale([(mid, 3)], payment_method="cash", amount_paid=float(total))
+        item_id = s["items"][0]["id"]
+        got = [q2(self.return_items(s, [(item_id, 1)])["refund_amount"]) for _ in range(3)]
+        self.assertEqual(q2(sum(got)), total, f"refunds {got} vs sale {total}")
+
+    # ---- 3. the drawer agrees with the shift figures ------------------------------------
+    def expected_cash(self) -> Decimal:
+        return q2(Decimal(str(self.drawer()["expected_cash"])))
+
+    def test_drawer_matches_the_shift_figures(self):
+        mid, price, _ = self.meds[2]
+        e0 = self.expected_cash()
+        s_cash = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        e1 = self.expected_cash()
+        self.assertEqual(q2(e1 - e0), q2(s_cash["total_amount"]), "a cash sale must land in the drawer to the piaster")
+        # a credit sale takes nothing at the till, so the drawer must not move at all
+        cust = self.customer()
+        s_credit = self.sale([(mid, 1)], customer_id=cust, payment_method="credit", amount_paid=0)
+        self.assertEqual(self.expected_cash(), e1, "a credit sale must not move drawer cash")
+        self.assertAlmostEqual(float(s_credit["amount_paid"]), 0.0)
+        # collecting 20 of that debt in cash does move it
+        pay = self.c.post(f"/api/customers/{cust}/payments", headers=self.cashier,
+                          json={"amount": 20, "method": "cash", "branch_id": 1})
+        self.assertEqual(pay.status_code, 200, pay.text)
+        e2 = self.expected_cash()
+        self.assertEqual(q2(e2 - e1), Decimal("20.00"), "a cash debt collection must land in the drawer")
+        # and refunding the cash sale takes exactly its refund back out
+        item_id = s_cash["items"][0]["id"]
+        ret = self.return_items(s_cash, [(item_id, 1)])
+        e3 = self.expected_cash()
+        self.assertEqual(q2(e2 - e3), q2(ret["refund_amount"]), "a cash refund must leave the drawer by its own amount")
+        self.assertEqual(q2(ret["refund_amount"]), q2(s_cash["total_amount"]), "returning the only unit refunds the invoice")
+
+    # ---- 4. two tills selling the last unit at the same time ----------------------------
+    def test_two_tills_cannot_sell_the_same_last_unit(self):
+        mid, price, available = self.meds[3] if len(self.meds) > 3 else self.meds[0]
+        db = SessionLocal()
+        try:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.id == self.batches[mid]).first()
+            batch.quantity = 1
+            batch.initial_quantity = 1
+            db.commit()
+        finally:
+            db.close()
+        def sell():
+            return TestClient(app).post("/api/sales", headers=self.cashier,
+                                         json={"branch_id": 1, "items": [{"medicine_id": mid, "quantity": 1}],
+                                               "payment_method": "cash", "amount_paid": price})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: sell(), range(2)))
+        codes = sorted(r.status_code for r in results)
+        # one till wins; the other is refused by the stock guard (400 stock_insufficient today, 409 stock_conflict
+        # when the batch lock loses the race). What matters is that exactly one sale exists and stock never dips.
+        self.assertEqual(codes[0], 200, [r.text for r in results])
+        self.assertIn(codes[1], (400, 409), [r.text for r in results])
+        db = SessionLocal()
+        try:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.id == self.batches[mid]).first()
+            self.assertGreaterEqual(int(batch.quantity), 0, "stock went negative")
+        finally:
+            db.close()
+
+
+    # ---- 5. a price change between scan and checkout is not charged silently ------------
+    def medicine_row(self, mid):
+        r = self.c.get("/api/medicines?limit=200", headers=self.admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = r.json()
+        rows = rows if isinstance(rows, list) else rows.get("items", [])
+        return next(x for x in rows if x["id"] == mid)
+
+    def set_price(self, mid, value):
+        row = self.medicine_row(mid)
+        headers = {**self.admin}
+        if row.get("etag"):
+            headers["If-Match"] = row["etag"]
+        r = self.c.put(f"/api/medicines/{mid}", headers=headers, json={"selling_price": value})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_price_change_between_scan_and_checkout_is_refused(self):
+        """The till quoted one price; the catalogue changed before F9. Charging the new price silently is a
+        wrong bill the customer never agreed to, so the sale has to be refused and the line re-read."""
+        mid, price, _ = self.meds[0]
+        new_price = round(price + 14, 2)
+        self.set_price(mid, new_price)
+        r = self.c.post("/api/sales", headers=self.cashier, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": new_price,
+            "items": [{"medicine_id": mid, "quantity": 1, "unit_price": price}],
+        })
+        self.assertEqual(r.status_code, 409, "charged a price the cashier never showed: " + r.text[:240])
+        self.assertEqual(r.json().get("code"), "price_changed")
+
+    # ---- 6. the books' cash account and the drawer move together ------------------------
+    def cash_account(self):
+        from app.core.clock import today
+        t = today()
+        r = self.c.get("/api/ledger/trial-balance", headers=self.admin,
+                       params={"date_from": t.replace(day=1).isoformat(), "date_to": t.isoformat()})
+        self.assertEqual(r.status_code, 200, r.text)
+        acc = next(a for a in r.json()["accounts"] if a["code"] == "1000")
+        return q2(Decimal(str(acc["balance"])))
+
+    def test_books_cash_account_moves_with_the_drawer(self):
+        mid, price, _ = self.meds[2]
+        books0, drawer0 = self.cash_account(), self.expected_cash()
+        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        books1, drawer1 = self.cash_account(), self.expected_cash()
+        self.assertEqual(q2(books1 - books0), q2(s["total_amount"]), "the cash sale must reach the books")
+        self.assertEqual(q2(drawer1 - drawer0), q2(books1 - books0), "drawer and cash account must move by the same money")
+
+
+if __name__ == "__main__":
+    unittest.main()
