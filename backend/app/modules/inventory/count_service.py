@@ -15,10 +15,12 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch, log_audit
+from app.modules.catalog.medicines_service import _barcode_forms
 from app.modules.inventory import stocktake_approval
 from app.models import Branch, MedicineBatch, Medicine, StockCount, StockCountLine, User
 from app.models.base import local_now
 from app.schemas import StocktakeItemIn
+from app.shared.search import normalize_digits
 
 _NOT_COUNTABLE = ("disposed", "returned")
 
@@ -111,11 +113,11 @@ def _require_open(c: StockCount) -> None:
 
 
 def scan(db: Session, user: User, count_id: int, barcode: str, batch_number: str, quantity: int, mode: str) -> dict:
-    barcode = (barcode or "").strip()
+    barcode = normalize_digits(barcode).strip()  # a scanner, an Arabic keypad and a carton GTIN-14 all name the same medicine
     with WRITE_LOCK:
         c = _load(db, user, count_id)
         _require_open(c)
-        med = db.query(Medicine).filter(Medicine.barcode == barcode).first()
+        med = db.query(Medicine).filter(Medicine.barcode.in_(_barcode_forms(barcode))).order_by(Medicine.barcode != barcode, Medicine.id).first()
         if not med:
             raise ApiError(404, "medicine_not_found", "No medicine has this barcode.")
         batches = db.query(MedicineBatch).filter(

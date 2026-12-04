@@ -62,6 +62,17 @@ class StockCountTests(_Base):
         self.assertEqual(r.status_code, 404, r.text)
         self.assertEqual(r.json()["code"], "branch_not_found")
 
+    def test_scan_finds_the_medicine_by_arabic_digits_and_by_a_carton_gtin14(self):
+        """A keypad in Arabic digits or a carton scan (GTIN-14 = 0 + the stored EAN-13) used to answer 'No medicine has this barcode'."""
+        med, (b,), br = self.med("6221001999015", [("L1", 10)])
+        cid = self.open(br)
+        arabic = "6221001999015".translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+        for code in (arabic, "06221001999015", " 6221001999015 "):
+            r = self.scan(cid, code)
+            self.assertEqual((r.status_code, r.json().get("status")), (200, "counted"), (code, r.text))
+        d = self.call("admin", "GET", f"/api/inventory/counts/{cid}").json()
+        self.assertEqual(d["units_counted"], 3)
+
     def test_scans_add_up_and_stock_is_untouched_until_apply(self):
         med, (b,), br = self.med("SC1", [("L1", 10)])
         cid = self.open(br)
