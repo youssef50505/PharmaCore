@@ -16,6 +16,7 @@ import {
 import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { MedicineItem } from '@/shared/types';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -891,7 +892,7 @@ export const MedicinesPage: React.FC = () => {
                     <div className="flex items-center gap-3">
                       <span className={b.days_left <= 0 ? 'text-rose-600 font-bold' : b.days_left <= 60 ? 'text-amber-700 font-bold' : 'text-slate-600'}>
                         {lang === 'ar'
-                          ? <>الصلاحية: <span dir="ltr">{formatDate(b.expiry_date, lang)}</span> ({b.days_left <= 0 ? `منذ ${formatNum(Math.abs(b.days_left), lang)} يوم` : `باقي ${formatNum(b.days_left, lang)} يوم`})</>
+                          ? <>الصلاحية: <span dir="ltr">{formatDate(b.expiry_date, lang)}</span> ({b.days_left <= 0 ? `منذ ${arCountPhrase(Math.abs(b.days_left), AR_DAYS, (n) => formatNum(n, lang))}` : `باقي ${arCountPhrase(b.days_left, AR_DAYS, (n) => formatNum(n, lang))}`})</>
                           : <>Exp: {b.expiry_date} ({b.days_left}d)</>}
                       </span>
                       <span className="font-bold px-2 py-0.5 rounded bg-white border border-slate-200">{lang === 'ar' ? `الكمية: ${formatNum(b.quantity, lang)}` : `Qty: ${b.quantity}`}</span>

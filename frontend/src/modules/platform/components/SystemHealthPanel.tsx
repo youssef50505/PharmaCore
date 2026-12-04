@@ -4,6 +4,7 @@ import { apiRequest, apiDownload } from '@/shared/api/api';
 import { getDesktopBridge } from '@/shared/lib/desktop';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
+import { AR_DAYS, AR_HOURS, arCountPhrase } from '@/shared/i18n/arabicCount';
 
 export interface SystemStatus {
   generated_at: string;
@@ -34,10 +35,10 @@ export function backupAgeText(hours: number | null, ar: boolean): string {
   if (hours < 1) return ar ? 'من أقل من ساعة' : 'less than an hour ago';
   if (hours < 48) {
     const h = Math.round(hours);
-    return ar ? `من ${formatNum(h, 'ar')} ساعة` : `${h} h ago`;
+    return ar ? `من ${arCountPhrase(h, AR_HOURS, (n) => formatNum(n, 'ar'))}` : `${h} h ago`;
   }
   const d = Math.round(hours / 24);
-  return ar ? `من ${formatNum(d, 'ar')} يوم` : `${d} days ago`;
+  return ar ? `من ${arCountPhrase(d, AR_DAYS, (n) => formatNum(n, 'ar'))}` : `${d} days ago`;
 }
 
 export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: number }) {

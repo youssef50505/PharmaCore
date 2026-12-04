@@ -4,6 +4,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { ProfitLoss } from '@/modules/finance/components/ProfitLoss';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -234,7 +235,7 @@ export const ReportsPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {[7, 30, 90].map((n) => (
             <button key={n} onClick={() => setLastDays(n)} className="px-2.5 py-1.5 min-h-10 rounded-lg border border-slate-200 hover:bg-slate-50 font-bold cursor-pointer">
-              {lang === 'ar' ? `آخر ${formatNum(n, lang)} يوم` : `Last ${n} days`}
+              {lang === 'ar' ? `آخر ${arCountPhrase(n, AR_DAYS, (v) => formatNum(v, lang))}` : `Last ${n} days`}
             </button>
           ))}
           <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
@@ -354,7 +355,7 @@ export const ReportsPage: React.FC = () => {
           <div className="p-5 border-b border-slate-100">
             <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'قيمة الصلاحية المعرضة للخسارة حسب الفرع' : 'Expiry Value at Risk by Branch'}</h3>
             <p className="text-xs text-slate-500">
-              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${formatNum(expiryBr.near_expiry_days, lang)} يوم` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
+              {lang === 'ar' ? `بسعر التكلفة: المنتهي وما ينتهي خلال ${arCountPhrase(expiryBr.near_expiry_days, AR_DAYS, (v) => formatNum(v, lang))}` : `At cost: expired stock and stock expiring within ${expiryBr.near_expiry_days} days`}
             </p>
           </div>
           <div className="overflow-x-auto">

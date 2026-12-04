@@ -7,6 +7,7 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { ExpiryDiscountsPanel } from '@/modules/inventory/pages/ExpiryDiscountsPanel';
 import { matchesSearch } from '@/shared/lib/searchText';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { hasAnyRole } from '@/shared/lib/roles';
 
 export const ExpirationsPage: React.FC = () => {
@@ -182,10 +183,10 @@ export const ExpirationsPage: React.FC = () => {
                     <span dir="ltr">{formatDate(b.expiry_date, lang)}</span>{' '}
                     ({b.days_left <= 0
                       ? lang === 'ar'
-                        ? `منذ ${formatNum(Math.abs(b.days_left), lang)} يوم`
+                        ? `منذ ${arCountPhrase(Math.abs(b.days_left), AR_DAYS, (n) => formatNum(n, lang))}`
                         : `${Math.abs(b.days_left)}d ago`
                       : lang === 'ar'
-                        ? `باقي ${formatNum(b.days_left, lang)} يوم`
+                        ? `باقي ${arCountPhrase(b.days_left, AR_DAYS, (n) => formatNum(n, lang))}`
                         : `${b.days_left}d left`})
                   </span>
                 </td>
