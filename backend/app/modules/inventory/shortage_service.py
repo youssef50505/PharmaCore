@@ -234,9 +234,22 @@ def update_shortage(db: Session, current_user: User, shortage_id: int, payload: 
     return _serialize_shortage(row)
 
 
+_ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def message_date(value) -> str:
+    """A date as the patient reads it in Egypt: ٧/١٢/٢٠٢٦ (day/month/year, Arabic-Indic digits).
+
+    The reminder is written for the customer and sent on WhatsApp, so it must not carry the stored
+    2026-12-07 form that only the database uses."""
+    if not value:
+        return ""
+    return f"{value.day}/{value.month}/{value.year}".translate(_ARABIC_DIGITS)
+
+
 def _refill_reminder_message(cust: Customer, medicines: list[dict]) -> str:
     name = (cust.name_ar or cust.name_en or "").strip()
-    due_str = cust.next_refill_date.isoformat() if cust.next_refill_date else ""
+    due_str = message_date(cust.next_refill_date)
     med_names = [m["medicine_name_ar"] or m["medicine_name_en"] for m in medicines[:3] if (m.get("medicine_name_ar") or m.get("medicine_name_en"))]
     meds_part = f" ({'، '.join(med_names)})" if med_names else ""
     return (
