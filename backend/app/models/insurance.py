@@ -75,8 +75,8 @@ class ClaimSettlement(Base):
     # the drawer that took the cash, when the company paid at the counter. NULL for a transfer or a cheque, for cash
     # that went to the safe, and for every settlement recorded before drawers were recorded: those stay out of every
     # drawer's expected cash, exactly as they were counted then.
-    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)
-    shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=True, index=True)
+    branch_id = Column(Integer, nullable=True, index=True)  # the drawer's branch (plain column, like sales.shift_id)
+    shift_id = Column(Integer, nullable=True, index=True)   # the drawer that took the cash (NULL: the safe, or an older row)
 
     company = relationship("InsuranceCompany")
     allocations = relationship("ClaimSettlementAllocation", cascade="all, delete-orphan", order_by="ClaimSettlementAllocation.id")
