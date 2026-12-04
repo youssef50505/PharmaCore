@@ -15,12 +15,19 @@ import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { isOwnerRole } from '@/shared/lib/roles';
 
+const PAGE_SIZE = 100;  // the API's default page, asked for explicitly so paging can continue past it
+
 export const CustomersPage: React.FC = () => {
   const { user, lang, pick, money, notify } = useApp();
   const [policyCust, setPolicyCust] = useState<any>(null);
   const [accountCust, setAccountCust] = useState<any>(null);
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  // The list comes a page at a time: a pharmacy passes 100 customers in its first months, and the
+  // endpoint answers at most 100 rows when no limit is asked for, so a single request silently hid
+  // everyone past the first hundred.
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -39,18 +46,25 @@ export const CustomersPage: React.FC = () => {
     next_refill_date: '',
   });
 
-  const load = async () => {
+  const load = async (append = false) => {
     const signal = nextSignal();
-    setLoading(true);
-    const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+    const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(append ? customers.length : 0) });
+    if (search.trim()) params.set('search', search.trim());
     try {
-      const data = await apiRequest<any[]>(`/api/customers${qs}`, { signal });
-      if (!signal.aborted) setCustomers(data);
+      const data = await apiRequest<any[]>(`/api/customers?${params.toString()}`, { signal });
+      if (signal.aborted) return;
+      setCustomers((prev) => (append ? [...prev, ...data] : data));
+      setHasMore(data.length === PAGE_SIZE);
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
     } finally {
-      if (!signal.aborted) setLoading(false);
+      if (!signal.aborted) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -217,6 +231,18 @@ export const CustomersPage: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {hasMore && (
+        <div className="text-center">
+          <button
+            onClick={() => load(true)}
+            disabled={loadingMore}
+            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer disabled:opacity-60"
+          >
+            {loadingMore ? (lang === 'ar' ? 'بيتحمّل...' : 'Loading...') : (lang === 'ar' ? 'عرض المزيد' : 'Show more')}
+          </button>
+        </div>
+      )}
 
       <RefillRadarPanel />
 
