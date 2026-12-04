@@ -204,5 +204,22 @@ class HeldInvoiceTests(unittest.TestCase):
         self.assertEqual(res.status_code, 409, res.text)
 
 
+    def test_f_the_cart_a_resume_hands_back_is_the_cart_the_till_bills(self):
+        """The whole point of the hold: what the till showed is what the sale charges, to the piaster."""
+        stock, cash = self.stock(), self.drawer_cash()
+        held = self.hold().json()
+        res = self.c.post(f"/api/held-invoices/{held['id']}/resume", headers=self.pharm)
+        self.assertEqual(res.status_code, 200, res.text)
+        body = res.json()
+        sale = self.c.post("/api/sales", headers=self.pharm, json=body["sale_payload"])
+        self.assertEqual(sale.status_code, 200, sale.text)
+        self.assertEqual(Decimal(str(sale.json()["total_amount"])), Decimal(str(body["estimate"]["total"])),
+                         "the completed sale does not charge what the resumed cart showed")
+        self.assertEqual(Decimal(str(sale.json()["change_amount"])), Decimal("0.00"))
+        self.assertEqual(self.drawer_cash() - cash, Decimal(str(body["estimate"]["total"])),
+                         "the drawer does not hold what the held cart came to")
+        self.assertEqual(self.stock(), stock - 2, "the sale did not take the stock it billed")
+
+
 if __name__ == "__main__":
     unittest.main()
