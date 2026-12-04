@@ -1,0 +1,60 @@
+name: Image SBOM
+
+# After a release is published, builds the api and web images from the tagged source and attaches a
+# CycloneDX SBOM (list of every package inside each image) to the release and to this run as an artifact.
+# Free tools only (Trivy). Same pinning rule as image-scan.yml: the action is pinned to a full commit.
+
+on:
+  workflow_run:
+    workflows: ["Desktop Release (Windows x64)"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sbom:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Find the newest published release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "SBOM for $tag"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.rel.outputs.tag }}
+      - name: Build the images
+        run: |
+          set -euo pipefail
+          docker build -t pharmacore-api:sbom backend
+          docker build -t pharmacore-web:sbom frontend
+      - name: SBOM for the api image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: pharmacore-api:sbom
+          version: v0.76.2
+          format: cyclonedx
+          output: sbom-api-${{ steps.rel.outputs.tag }}.cdx.json
+      - name: SBOM for the web image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: pharmacore-web:sbom
+          version: v0.76.2
+          format: cyclonedx
+          output: sbom-web-${{ steps.rel.outputs.tag }}.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ steps.rel.outputs.tag }}
+          path: sbom-*.cdx.json
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ steps.rel.outputs.tag }}" sbom-*.cdx.json --clobber --repo "$GITHUB_REPOSITORY"

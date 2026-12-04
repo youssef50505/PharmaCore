@@ -1,0 +1,71 @@
+name: Image scan
+
+# Builds the api and web images from the Dockerfiles and scans them with Trivy (free, open source).
+# HIGH or CRITICAL findings that already have a fixed version fail the run; findings with no fix
+# yet are ignored, there is nothing to do about them. It is its own workflow, not a job in CI, so a
+# new advisory on a base image never turns the CI result of main red (Auto Release waits for a green CI).
+#
+# Runs when an image input changes, and weekly, because new advisories appear without any commit.
+# Not a required check yet: watch it for a few weeks first, then require it.
+#
+# The scanner action is pinned to a full commit (v0.36.0), not a movable tag: in March 2026 the tags
+# of aquasecurity/trivy-action were force-pushed to malware (GHSA-69fq-xp46-6x23).
+
+on:
+  pull_request:
+    paths:
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - frontend/Dockerfile
+      - frontend/nginx.conf
+      - frontend/package-lock.json
+      - docker-compose.yml
+      - .github/workflows/image-scan.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/Dockerfile
+      - backend/requirements.txt
+      - frontend/Dockerfile
+      - frontend/nginx.conf
+      - frontend/package-lock.json
+      - docker-compose.yml
+      - .github/workflows/image-scan.yml
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: scan ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            context: backend
+          - image: web
+            context: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the ${{ matrix.image }} image
+        run: docker build -t pharmacore-${{ matrix.image }}:scan ${{ matrix.context }}
+      - name: Trivy scan (HIGH and CRITICAL with a fixed version fail the run)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: pharmacore-${{ matrix.image }}:scan
+          version: v0.76.2
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library
+          exit-code: "1"
+          format: table
