@@ -139,6 +139,10 @@ Adversarial review of PharmaCore, page by page, in risk order. Method: falsifiab
 
 - Delta review (Dec 5, 12:21 AM): #1098 (a split-tender receipt names each rail with its amount and the header joins them; single-tender sales keep the one line; the insurer leg stays in its own row). Clean; no defect found.
 
+- Probe, expirations disposal flow (handle_expired_batch): no defect. The conditional UPDATE clears exactly the stock read under the WRITE_LOCK, an empty batch is refused, another branch's batch 404s, disposal books the full remaining cost (whole boxes plus loose tablets at per-tablet cost) as damage_loss with an audit line, and a supplier return creates a credit note capped against the owed balance with the remainder kept as unapplied credit, same money treatment as the ordinary supplier-return flow. Nits, not filed: the action route takes any batch id, not only expired ones (a pharmacist can "dispose" healthy stock, but the books stay right and it is audited), and the credit note's quantity counts boxes only while its amount includes the loose tablets' value.
+
+- Delta review (Dec 5, 12:37 AM): #1099 (the day sheet names cash paid to a supplier that no drawer counted and refuses "balanced" while any exists; legacy branch-NULL rows are charged to a covering drawer), #1100 (a wallet sale's receipt names the provider fee the customer paid on top of the total). Clean; no defect found.
+
 - Probe, licensing beyond the guard (license_guard/license_service/licensing): disproven as a defect. Every write route lives under /api (checked the route registry and router prefixes), so the middleware sees them all; the only side-effect GETs are the export endpoints writing their audit line, which the design intentionally keeps working in read-only mode (exports, backups and restores must never be held hostage). evaluate() binds to the machine fingerprint, verifies the Ed25519 signature, and runs the grace window off a high-water date file, so a rolled-back PC clock does not extend a license. Nits, not filed: the .license_clock high-water file can be deleted by the PC's owner (the expiry message itself says so, by design - it only stops a casual clock change), and a vendor-issued license with machine_id "*" skips the machine binding on purpose.
 
 ## Open owner question
@@ -151,11 +155,11 @@ A CASH settlement from an insurer raises ledger cash (1000) but no drawer figure
 Should a single card/instapay/wallet tender above the bill be allowed (it prints a change amount, no cash moves)? Note: split sales also accept a non-cash overtender; an earlier claim that they reject it was wrong (probe payload error).
 
 ## Page coverage (30 pages)
-Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay). Code read, no defect: Customers (payments, statement), PayrollRun, Settings, StockLedger/stocktake, Insurance (plan_claim).
-Not started: BarcodeStudio, CatalogImport, ControlledRegister, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Expirations, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
+Partly covered: POS, Shifts, Delivery (cash at door, refund and return interplay). Code read, no defect: Customers (payments, statement), PayrollRun, Settings, StockLedger/stocktake, Insurance (plan_claim), ControlledRegister (page + export; backend already probed), BarcodeStudio (debounced bounded search, GS1 folding, check-digit warning, copies capped at 24, svg data URL encoded), Expirations (see probe above).
+Not started: CatalogImport, Medicines, Dashboard, OwnerDigest, Finance, Ledger, Advances, Employees, Hours, Rota, Inventory, Recalls, Transfers, Notifications, Branches, SecurityBackup, Suppliers, Reports.
 
 ## Queue
-Delivery cash at door is covered by the delivery probe (clean). Probes done: delivery, transfers, insurance, suppliers, reports P&L and VAT, sales export, low-stock alerts, attendance hours, controlled register, FEFO and recalls. Next: PDF receipt in Arabic, rota coverage rules, advances installments vs payroll net, Licensing beyond the guard. Backup restore is skipped (heavily tested, durability audit rule).
+Probes done: delivery, transfers, insurance, suppliers, reports P&L and VAT, sales export, low-stock alerts, attendance hours, controlled register, FEFO and recalls, PDF receipt in Arabic (D74 found and fixed), rota coverage rules, advances installments vs payroll net, licensing beyond the guard, expirations disposal flow. Remaining page reads: see Page coverage. Backup restore is skipped (heavily tested, durability audit rule).
 
 ## Local test notes
 Python 3.10 box, older fastapi and SQLAlchemy than the pins. test_db_availability needs psycopg2 and only runs in CI.
