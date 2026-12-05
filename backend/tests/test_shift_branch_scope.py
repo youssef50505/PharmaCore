@@ -1,10 +1,10 @@
 """Branch scoping on the shift endpoints: a privileged non-owner works only in their own branch.
 
 The owner can hand a single employee the `see_expected_cash` override (staff page). That employee then
-passes the owner-only guard on the shift summary, reopen and corrections endpoints - so those endpoints
-must still keep the branch check their siblings have (`list_shift_corrections`, `close_shift`,
-`handover_shift`, `shift_cash_out`). Without it the override leaks another branch's drawer figures and
-lets the employee reopen or annotate another branch's shifts.
+passes the guard on the shift summary and corrections endpoints - so those endpoints must still keep the
+branch check their siblings have (`list_shift_corrections`, `close_shift`, `handover_shift`,
+`shift_cash_out`). Without it the override leaks another branch's drawer figures and lets the employee
+annotate another branch's shifts. Reopen is no longer on that list: it is the owner's alone (#1218).
 """
 import os
 import sys
@@ -122,7 +122,8 @@ class ShiftBranchScopeTests(unittest.TestCase):
         shift_id = self.closed_shift_in_other_branch()
         r = self.call("scoped", "POST", f"/api/shifts/{shift_id}/reopen", {"reason": "should not reopen"})
         self.assertEqual(r.status_code, 403, r.text)
-        self.assertEqual(r.json()["code"], "shift_wrong_branch", r.json())
+        # the owner-only guard answers first now: the grant no longer reaches a reopen at all (#1218)
+        self.assertEqual(r.json()["code"], "shift_owner_only", r.json())
         db = SessionLocal()
         try:
             shift = db.query(Shift).filter(Shift.id == shift_id).first()
@@ -147,7 +148,8 @@ class ShiftBranchScopeTests(unittest.TestCase):
                       {"adjustment_amount": -10, "reason": "own branch correction"})
         self.assertEqual(r.status_code, 200, r.text)
         r = self.call("scoped", "POST", f"/api/shifts/{shift_id}/reopen", {"reason": "recount the drawer fully"})
-        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.status_code, 403, f"a reopen is the owner's alone, grant or no grant: {r.text}")
+        self.assertEqual(r.json()["code"], "shift_owner_only", r.json())
 
     # -- the owner is never branch-blocked ----------------------------------------
 

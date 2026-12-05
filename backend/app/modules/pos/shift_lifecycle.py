@@ -463,7 +463,9 @@ def list_shifts(db: Session, current_user: User, branch_id: Optional[int], limit
 
 def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftReopen):
     """A closed shift is locked. Only the owner can reopen it, with a written reason that is logged."""
-    if not can_see_expected_cash(current_user):
+    # the owner, not whoever holds the grantable "see expected cash" capability: a reopen unlocks the drawer, voids
+    # the live count and takes the day out of balance, which is not what that capability was handed over for
+    if not is_owner(current_user):
         raise ApiError(403, "shift_owner_only", "Only the owner can reopen a closed shift.")
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
