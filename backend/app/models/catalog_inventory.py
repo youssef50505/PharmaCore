@@ -48,6 +48,10 @@ class Medicine(Base):
     image_url = Column(String(255), default="")
     requires_prescription = Column(Boolean, default=False)
     controlled_class = Column(String(20), nullable=False, default="", server_default="")  # '' | narcotic | psychotropic: kept in the controlled-drug register
+    # when the medicine was flagged as controlled. NULL = for as long as its history goes (a medicine created already
+    # controlled, or one flagged before this column existed). The register starts here: sales made earlier were not
+    # controlled dispensing and must not be listed as missing prescriptions.
+    controlled_since = Column(DateTime, nullable=True)
     strips_per_box = Column(Integer, default=1)      # strips in one box (1 = not sold by strip)
     tablets_per_strip = Column(Integer, default=1)   # tablets/capsules in one strip (tablets per box if strips_per_box = 1)
     egs_tax_code = Column(String(60), default="")    # ETA EGS/GS1 tax code (e.g. EG-100001-...)

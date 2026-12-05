@@ -17,6 +17,7 @@ from app.core.concurrency import advisory_write_lock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicinePriceHistory, StockMovement, Supplier, User
+from app.models.base import local_now
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
@@ -571,7 +572,8 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             if field in update_data and D(getattr(med, field, None)) != money_round(D(update_data[field]))
         ]
         class_change = None
-        if "controlled_class" in update_data and (med.controlled_class or "") != (update_data["controlled_class"] or ""):
+        class_before = (med.controlled_class or "").strip()
+        if "controlled_class" in update_data and class_before != (update_data["controlled_class"] or "").strip():
             class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
         old_selling = D(med.selling_price)
         for key, value in update_data.items():
@@ -589,6 +591,13 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         if class_change:
             # un-flagging a medicine drops it from the controlled register, so the change is a warning in the audit log
             log_audit(db, "CONTROLLED_CLASS_CHANGED", "medicine", str(med.id), f"{med.name_en}: {class_change}", user=current_user, severity="warning")
+            # the register starts when the medicine became controlled: its earlier sales were ordinary sales, not
+            # dispensing, and must not appear there as "missing prescription". Un-flagging clears the mark, so
+            # flagging it again later starts a fresh window instead of reaching back over the gap.
+            if not (med.controlled_class or "").strip():
+                med.controlled_since = None
+            elif not class_before:
+                med.controlled_since = local_now()
         log_audit(db, "MEDICINE_UPDATED", "medicine", str(med.id), f"Updated fields: {', '.join(update_data.keys())}", user=current_user)
         db.commit()
         db.refresh(med)

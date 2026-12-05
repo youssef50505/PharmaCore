@@ -8,7 +8,7 @@ enforcement at the till belong to the POS. This module only records and reports.
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -100,7 +100,17 @@ def _register_query(db: Session, current_user: User, medicine_id: Optional[int],
         flt.append(inner.c.cat >= lo)
     if hi is not None:
         flt.append(inner.c.cat < hi)
-    base = db.query(inner.c.mid, inner.c.balance_after).filter(*flt)
+    base = db.query(inner.c.mid, inner.c.balance_after).join(StockMovement, StockMovement.id == inner.c.mid).filter(*flt)
+    # A medicine flagged as controlled after it had already been selling: the register starts at the flag, because the
+    # sales made before it were ordinary sales, not dispensing, and listing them flags each one "missing prescription".
+    # Filtered OUTSIDE the windowed subquery like the date window, so the running balance still accumulates over the
+    # full history and the last balance keeps tying to the stock on hand.
+    since = {mid: m.controlled_since for mid, m in meds.items() if m.controlled_since}
+    if since:
+        base = base.filter(or_(
+            StockMovement.medicine_id.notin_(list(since)),
+            *[and_(StockMovement.medicine_id == mid, inner.c.cat >= ts) for mid, ts in since.items()],
+        ))
     if missing_only:
         # Sale rows that left stock with no dispensing recorded. Filtered OUTSIDE the windowed subquery: the
         # running balance must accumulate over full history before any row is dropped.
@@ -108,8 +118,7 @@ def _register_query(db: Session, current_user: User, medicine_id: Optional[int],
             ControlledDispensing.sale_id == StockMovement.reference_id,
             ControlledDispensing.medicine_id == StockMovement.medicine_id,
         ).exists()
-        base = (base.join(StockMovement, StockMovement.id == inner.c.mid)
-                    .filter(StockMovement.reference_type == "SALE", StockMovement.quantity_change < 0, ~disp_exists))
+        base = base.filter(StockMovement.reference_type == "SALE", StockMovement.quantity_change < 0, ~disp_exists)
     return meds, base, inner
 
 
