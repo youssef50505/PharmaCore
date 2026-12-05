@@ -175,7 +175,12 @@ const Chart: React.FC<ChartProps> = ({ data, children }) => {
   // x tick labels: draw as many as fit without overlapping, keeping the first and last
   const widest = Math.max(1, ...xLabels.map(textW)) + 6;
   const every = Math.max(1, Math.ceil(widest / Math.max(1, band)));
-  const showX = (i: number) => i % every === 0 || i === n - 1;
+  const showX = (i: number) => {
+    if (i !== n - 1) return i % every === 0;
+    // the last label is kept only when it does not run into the one before it
+    const prev = Math.floor((n - 1) / every) * every;
+    return prev === n - 1 || (n - 1 - prev) * band >= widest;
+  };
 
   const hoverRow = hover !== null ? rows[hover] : null;
   const tipX = hover !== null ? centerX(hover) : 0;
@@ -205,7 +210,7 @@ const Chart: React.FC<ChartProps> = ({ data, children }) => {
             <text key={t} className="chart-text" x={plot.x - 6} y={yFor(t) + 3.5} textAnchor="end" fontSize={tickFont}>{fmtY(t)}</text>
           ))}
           {labels.map((l, i) => (showX(i) ? (
-            <text key={i} className="chart-text" x={centerX(i)} y={height - 6} textAnchor="middle" fontSize={tickFont}>{fmtX(l)}</text>
+            <text key={i} className="chart-text chart-x-text" x={centerX(i)} y={height - 6} textAnchor="middle" fontSize={tickFont}>{fmtX(l)}</text>
           ) : null))}
         </g>
         {hover !== null && <line className="chart-cursor" x1={centerX(hover)} x2={centerX(hover)} y1={plot.y} y2={plot.y + plot.h} stroke="#94a3b8" strokeDasharray="3 3" />}

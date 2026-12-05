@@ -4,7 +4,7 @@
  * layout, so the component falls back to 600x240 and the geometry is still asserted.
  */
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { BarChart, Bar, LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from '@/shared/ui/charts';
 
@@ -79,6 +79,33 @@ describe('charts', () => {
     expect(screen.getByText('on Nov 2')).toBeInTheDocument();
     expect(screen.getByText('300.00')).toBeInTheDocument();
     expect(screen.getByText('Sales')).toBeInTheDocument();
+  });
+
+  it('drops the last x label at a 420px Arabic card instead of printing two on top of each other', () => {
+    const ar = Array.from({ length: 14 }, (_, i) => ({ label: `${String(i + 22).padStart(2, '0')} نوفمبر`, v: i }));
+    ar[13].label = '٠٥ ديسمبر';
+    const box = { width: 420, height: 240, top: 0, left: 0, right: 420, bottom: 240, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(box);
+    try {
+      const { container } = render(
+        <div style={{ width: 420, height: 240 }}>
+          <ResponsiveContainer>
+            <LineChart data={ar}>
+              <XAxis dataKey="label" />
+              <YAxis />
+              <Line dataKey="v" />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>,
+      );
+      const xs = Array.from(container.querySelectorAll('.chart-x-text')).map((n) => n.textContent);
+      expect(xs.length).toBeGreaterThan(1);
+      // two labels printed on top of each other is worse than a missing last tick
+      expect(xs).not.toContain(ar[13].label);
+      expect(xs).toContain(ar[0].label);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('renders an empty range as bare axes instead of crashing', () => {
