@@ -1,7 +1,9 @@
 """Daily closing: one page for the owner with the day's sales, returns, expenses, the drawer counts of every shift
 and a reconciliation of the counted cash against what the system recorded.
 
-Owner only: the expected drawer amount and the variances are exactly what the blind close hides from everyone else.
+Owner, or a shift manager holding the expected-cash grant: the expected drawer amount and the variances are what
+the blind close hides from everyone else, so an assistant holding that grant (or anyone outside the shift-manager
+role) does not get the branch's day.
 All money is Decimal; floats appear only in the JSON output."""
 from datetime import date
 from typing import Optional
@@ -14,7 +16,7 @@ from app.core.errors import ApiError
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.models import Branch, User
-from app.core.permissions import can_see_expected_cash
+from app.core.permissions import can_see_expected_cash, has_role, is_owner
 from app.core.security import get_current_user
 from app.shared.services import build_excel_report, build_pdf_report
 # build_closing and closing_export_rows live in pos/daily_closing_service.py; they stay importable from here.
@@ -24,9 +26,15 @@ from app.core import clock
 router = APIRouter()
 
 
-def _owner(user: User) -> None:
-    if not can_see_expected_cash(user):
-        raise ApiError(403, "report_owner_only", "This report is for the owner only.")
+def _require_report_access(user: User) -> None:
+    """The owner, or a shift manager the owner granted the expected-cash capability (the person who reconciles the
+    day). The grant alone is not enough: handed to an assistant it would open every drawer's variance."""
+    if is_owner(user):
+        return
+    if has_role(user, "shift_manager", "pharmacist") and can_see_expected_cash(user):
+        return
+    raise ApiError(403, "report_owner_only",
+                   "Only the owner, or a shift manager with the expected-cash permission, can see this report.")
 
 
 def _branch(db: Session, branch_id: Optional[int]) -> Optional[int]:
@@ -42,7 +50,7 @@ def daily_closing(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _owner(current_user)
+    _require_report_access(current_user)
     return build_closing(db, day or clock.today(), _branch(db, branch_id))
 
 
@@ -57,7 +65,7 @@ def daily_closing_export(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
     _guard: None = Depends(export_guard_dependency)):
-    _owner(current_user)
+    _require_report_access(current_user)
     d = build_closing(db, day or clock.today(), _branch(db, branch_id))
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
