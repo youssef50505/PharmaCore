@@ -1,0 +1,218 @@
+"""Reports: the per-medicine sales report and its export tie to the ledger for the same period.
+
+The analytics report only shows the top few medicines. This report is the whole table for a period, net of the
+refunds made in that period (accounting.sale_effects rules), and its totals must equal what the ledger says:
+revenue net of tax, profit, and units sold. The export the owner sends must carry the same total as the API, and a
+pharmacist without see_profit must never see a profit figure. Isolated temporary SQLite database.
+"""
+import io
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_medsales_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'medsales.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+from openpyxl import load_workbook  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Branch, Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, User  # noqa: E402
+from app.modules.analytics.reports_service import reports_analytics, sales_by_medicine_report  # noqa: E402
+from app.modules.finance.accounting import sale_effects, totals as acct_totals  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+def _at(day, hour=10):
+    return datetime.combine(day, datetime.min.time()) + timedelta(hours=hour)
+
+
+class SalesByMedicineReportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_database(db)
+            # a quiet window long before the seed data, so only these invoices fall inside it
+            cls.end = clock.today() - timedelta(days=400)
+            cls.d1, cls.d2, cls.d3 = cls.end - timedelta(days=6), cls.end - timedelta(days=4), cls.end - timedelta(days=1)
+            b = db.query(Branch).first()
+            u = db.query(User).filter(User.username == "admin").first()
+            cls.branch_id = b.id
+
+            def medicine(en, ar, spb=1, tps=1):
+                m = Medicine(name_en=en, name_ar=ar, barcode=en[:4], purchase_price=60.0, selling_price=100.0,
+                             strips_per_box=spb, tablets_per_strip=tps, min_stock=0, is_active=True)
+                db.add(m)
+                db.flush()
+                return m
+
+            cls.a = medicine("Amoxil 500", "أموكسيل ٥٠٠")
+            cls.b = medicine("Panadol", "بنادول", spb=2, tps=10)  # 20 tablets in a box
+
+            def sale(inv, day, items, status="completed"):
+                total = sum(line for _, _, _, line, _ in items)
+                cost = sum(c * q for _, q, _, _, c in items)
+                s = Sale(invoice_number=inv, branch_id=b.id, cashier_id=u.id, subtotal=total, total_amount=total,
+                         tax_amount=0.0, total_cost=cost, status=status, payment_method="cash", created_at=_at(day))
+                db.add(s)
+                db.flush()
+                for med, qty, unit, line, unit_cost in items:
+                    db.add(SaleItem(sale_id=s.id, medicine_id=med.id, medicine_name_en=med.name_en,
+                                    medicine_name_ar=med.name_ar, quantity=qty, unit=unit,
+                                    unit_price=line / qty, unit_cost=unit_cost, line_total=line))
+                db.flush()
+                return s
+
+            # A: 2 boxes day 1, 1 box day 2; B: 1 box day 1, 5 tablets day 2, 2 boxes day 1
+            s1 = sale("MS-1", cls.d1, [(cls.a, 2, "box", 200.0, 60.0), (cls.b, 1, "box", 200.0, 100.0)])
+            sale("MS-2", cls.d2, [(cls.a, 1, "box", 100.0, 60.0)])
+            sale("MS-3", cls.d2, [(cls.b, 5, "tablet", 50.0, 2.0)])
+            s5 = sale("MS-5", cls.d1, [(cls.b, 2, "box", 400.0, 100.0)])
+            # an invoice refunded in full: the sale keeps its day, the refund lands on the refund day (day 3)
+            refunded = sale("MS-4", cls.d2, [(cls.a, 1, "box", 100.0, 60.0)], status="refunded")
+            db.add(StockMovement(medicine_id=cls.a.id, branch_id=b.id, movement_type="REFUND", quantity_change=1,
+                                 reference_type="REFUND", reference_id=refunded.id, created_at=_at(cls.d3, 11)))
+            # a partial return on a completed invoice: 1 of the 2 boxes of B comes back on day 3
+            ret = SaleReturn(sale_id=s5.id, branch_id=b.id, user_id=u.id, refund_method="cash",
+                             refund_amount=200.0, reason="returned", created_at=_at(cls.d3, 12))
+            db.add(ret)
+            db.flush()
+            item = db.query(SaleItem).filter(SaleItem.sale_id == s5.id).first()
+            db.add(SaleReturnItem(return_id=ret.id, sale_item_id=item.id, medicine_id=cls.b.id, unit="box",
+                                  unit_price=200.0, quantity=1, amount=200.0))
+            db.commit()
+        cls.client = TestClient(app)
+        cls.tok = {}
+        for role, (u, p) in {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123")}.items():
+            r = cls.client.post("/api/auth/login", json={"username": u, "password": p})
+            assert r.status_code == 200, r.text
+            cls.tok[role] = r.json()["access_token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def report(self, date_from=None, date_to=None, role="admin", branch_id=None):
+        q = f"/api/reports/sales-by-medicine?date_from={date_from or self.d1}&date_to={date_to or self.end}"
+        if branch_id:
+            q += f"&branch_id={branch_id}"
+        r = self.client.get(q, headers={"Authorization": f"Bearer {self.tok[role]}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def ledger(self, date_from, date_to):
+        with SessionLocal() as db:
+            lo = datetime.combine(date_from, datetime.min.time())
+            hi = datetime.combine(date_to + timedelta(days=1), datetime.min.time())
+            return acct_totals(sale_effects(db, lo, hi))
+
+    def export(self, role="admin", lang="en", extra=""):
+        r = self.client.get(f"/api/reports/export?report_type=sales_by_medicine&fmt=xlsx&lang={lang}"
+                            f"&date_from={self.d1}&date_to={self.end}{extra}",
+                            headers={"Authorization": f"Bearer {self.tok[role]}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        ws = load_workbook(io.BytesIO(r.content)).active
+        return [[c.value for c in row] for row in ws.iter_rows()]
+
+    # --- the numbers themselves -------------------------------------------------------------
+
+    def test_net_revenue_and_units_per_medicine(self):
+        d = {r["name_en"]: r for r in self.report()["rows"]}
+        self.assertEqual(d["Amoxil 500"]["units_sold"], 3)  # 2 + 1 sold, the refunded box taken back
+        self.assertEqual(d["Amoxil 500"]["unit"], "box")
+        self.assertEqual(Decimal(str(d["Amoxil 500"]["revenue"])), Decimal("300.00"))
+        self.assertEqual(d["Panadol"]["units_sold"], 45)  # 1 + 2 boxes - 1 returned = 2 boxes of 20, plus 5 tablets
+        self.assertEqual(d["Panadol"]["unit"], "tablet")
+        self.assertEqual(Decimal(str(d["Panadol"]["revenue"])), Decimal("450.00"))
+
+    def test_totals_equal_the_ledger_for_the_same_period(self):
+        d = self.report()
+        led = self.ledger(self.d1, self.end)
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), led["revenue"])
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), led["revenue"] - led["cogs"])
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("750.00"))
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), Decimal("360.00"))
+        self.assertEqual(d["totals"]["units_sold"], 48)
+        self.assertEqual(d["totals"]["medicines"], 2)
+        self.assertEqual(d["totals"]["revenue"], round(sum(r["revenue"] for r in d["rows"]), 2))
+
+    def test_totals_equal_the_analytics_profit_for_the_same_period(self):
+        with SessionLocal() as db:
+            admin = db.query(User).filter(User.username == "admin").first()
+            an = reports_analytics(None, self.d1, self.end, False, db, admin)
+        self.assertEqual(Decimal(str(self.report()["totals"]["profit"])), Decimal(str(an["summary"]["total_profit"])))
+
+    def test_the_same_numbers_whichever_way_the_period_is_sliced(self):
+        whole = self.report()["totals"]
+        days = [self.report(self.d1 + timedelta(days=i), self.d1 + timedelta(days=i))["totals"]
+                for i in range((self.end - self.d1).days + 1)]
+        weeks = [self.report(self.d1, self.d1 + timedelta(days=3))["totals"],
+                 self.report(self.d1 + timedelta(days=4), self.end)["totals"]]
+        for label, parts in (("days", days), ("weeks", weeks)):
+            self.assertEqual(round(sum(p["revenue"] for p in parts), 2), whole["revenue"], label)
+            self.assertEqual(round(sum(p["profit"] for p in parts), 2), whole["profit"], label)
+            self.assertEqual(sum(p["units_sold"] for p in parts), whole["units_sold"], label)
+        self.assertEqual(round(sum(d["revenue"] for d in days), 2), 750.00)
+
+    def test_per_medicine_totals_are_slice_invariant_too(self):
+        whole = {r["name_en"]: Decimal(str(r["revenue"])) for r in self.report()["rows"]}
+        parts = {}
+        for i in range((self.end - self.d1).days + 1):
+            day = self.d1 + timedelta(days=i)
+            for r in self.report(day, day)["rows"]:
+                parts[r["name_en"]] = parts.get(r["name_en"], Decimal("0")) + Decimal(str(r["revenue"]))
+        self.assertEqual(parts, whole)
+
+    def test_a_branch_filter_keeps_the_same_totals_for_that_branch(self):
+        d = self.report(branch_id=self.branch_id)
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("750.00"))
+        # an unknown branch is refused, never silently empty
+        r = self.client.get(f"/api/reports/sales-by-medicine?date_from={self.d1}&date_to={self.end}&branch_id=999999",
+                            headers={"Authorization": f"Bearer {self.tok['admin']}"})
+        self.assertGreaterEqual(r.status_code, 400, r.text)
+
+    # --- who sees profit -------------------------------------------------------------------
+
+    def test_a_pharmacist_gets_no_profit_figure_at_all(self):
+        d = self.report(role="pharmacist")
+        self.assertNotIn("profit", d["totals"])
+        for r in d["rows"]:
+            self.assertNotIn("profit", r)
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("750.00"))
+
+    # --- the export the owner sends --------------------------------------------------------
+
+    def test_export_total_row_equals_the_api_total(self):
+        grid = self.export()
+        total = next(r for r in grid if r and str(r[0]).startswith(("TOTAL", "Total")))
+        self.assertEqual(Decimal(str(total[3])), Decimal(str(self.report()["totals"]["revenue"])))
+        self.assertEqual(int(total[2]), self.report()["totals"]["units_sold"])
+
+    def test_export_has_arabic_headers_and_no_emoji(self):
+        grid = self.export(lang="ar")
+        header = next([str(c) for c in row] for row in grid
+                      if row and all(c not in (None, "") for c in row) and len(row) > 1)
+        for h in header:
+            self.assertTrue(any("\u0600" <= ch <= "\u06ff" for ch in h), h)
+        flat = " ".join(str(c) for row in grid for c in row if c)
+        self.assertFalse(any(ord(ch) > 0x2100 and not ("\u0600" <= ch <= "\u06ff") for ch in flat), flat[:200])
+
+    def test_export_restricted_role_has_no_profit_column(self):
+        grid = self.export(role="pharmacist")
+        header = next([str(c) for c in row] for row in grid
+                      if row and all(c not in (None, "") for c in row) and len(row) > 1)
+        self.assertFalse(any("profit" in h.lower() or "ربح" in h for h in header), header)
+        self.assertEqual(len(header), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

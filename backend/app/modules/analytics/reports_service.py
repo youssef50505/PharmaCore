@@ -270,7 +270,7 @@ ANALYTICS_DEFAULT_DAYS = 90
 
 
 _PAGE = "reports"
-_REPORTS_PAGE_EXPORTS = {"sales", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
 
 
 def check_export_access(report_type: str, user: User) -> None:
@@ -469,6 +469,37 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
     if not can_see_profit(current_user):
         without_profit(result)
     return result
+
+
+def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+                             db: Session, current_user: User):
+    """Every medicine sold in the period, net of refunds, with the period totals the other reports show.
+
+    The analytics report only lists the leaders; this one is the whole table, and its totals are meant to equal
+    the analytics summary, the day sheets and the ledger for the same period - the test that pins it is
+    tests/test_sales_by_medicine_report.py.
+    """
+    check_branch(db, branch_id)
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    scope = _Scope(branch_id, datetime.combine(d_start, datetime.min.time()),
+                   datetime.combine(d_end + timedelta(days=1), datetime.min.time()))
+    rows = medicine_rows(db, scope)
+    rows.sort(key=lambda r: (-D(r["revenue"]), r["medicine_id"]))
+    totals = {
+        "medicines": len(rows),
+        "units_sold": sum(r["units_sold"] for r in rows),
+        "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0"))),
+        "profit": money_float(sum((D(r["profit"]) for r in rows), Decimal("0"))),
+    }
+    if not can_see_profit(current_user):
+        for r in rows:
+            r.pop("profit", None)
+        totals.pop("profit", None)
+    return {
+        "period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+        "rows": rows,
+        "totals": totals,
+    }
 
 
 def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):

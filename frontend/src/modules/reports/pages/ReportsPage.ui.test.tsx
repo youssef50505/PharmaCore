@@ -49,7 +49,7 @@ describe('ReportsPage date range, categories and financial export', () => {
     fireEvent.change(from, { target: { value: '2999-01-01' } });
     expect(await findByTestId('an-range-error')).toHaveTextContent('تاريخ البداية لازم يكون قبل تاريخ النهاية');
     const before = seen.length;
-    fireEvent.click(getAllByText('PDF')[5]); // financial export (attendance first)
+    fireEvent.click(getAllByText('PDF')[6]); // financial export (attendance first, then the two sales cards)
     await new Promise((r) => setTimeout(r, 50));
     expect(seen.slice(before).some((u) => u.includes('/api/reports/export'))).toBe(false);
   });
@@ -59,8 +59,8 @@ describe('ReportsPage date range, categories and financial export', () => {
     mockApi(seen);
     const { findAllByLabelText, getAllByText } = render(<AppProvider><ReportsPage /></AppProvider>);
     await findAllByLabelText('من تاريخ');
-    // attendance card comes first for the owner, then sales, inventory, low stock, expired, financial
-    fireEvent.click(getAllByText('PDF')[5]);
+    // attendance card comes first for the owner, then sales, sales by medicine, inventory, low stock, expired, financial
+    fireEvent.click(getAllByText('PDF')[6]);
     await waitFor(() => expect(seen.some((u) => u.includes('report_type=financial'))).toBe(true));
     const url = seen.find((u) => u.includes('report_type=financial'))!;
     expect(url).toMatch(/date_from=\d{4}-\d{2}-\d{2}/);

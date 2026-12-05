@@ -56,6 +56,7 @@ _AR_HEADERS = {
     "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
     "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
     "Net of returns (EGP)": "صافي بعد المرتجعات (ج.م)",
+    "Unit": "الوحدة", "Units Sold": "الوحدات المباعة", "Revenue (EGP)": "الإيراد (ج.م)",
     "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
     "Qty": "الكمية", "Loose Tablets": "أقراص سائبة", "Cost (EGP)": "التكلفة (ج.م)", "Total Cost (EGP)": "إجمالي التكلفة (ج.م)",
     "Barcode": "الباركود", "Category": "التصنيف", "Available Qty": "الكمية المتاحة",
@@ -78,7 +79,7 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
 _AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
@@ -377,6 +378,36 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
     return sheet
 
 
+def _sales_by_medicine_sheet(req: ExportRequest) -> Sheet:
+    """The whole per-medicine sales table for the period, net of refunds, with a totals row that equals the
+    analytics summary and the day sheets for the same dates."""
+    from app.modules.analytics.reports_service import _Scope, medicine_rows
+    start, end = _open_range(req.date_from, req.date_to)
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    rows = medicine_rows(req.db, _Scope(req.branch_id, lo, hi))
+    rows.sort(key=lambda r: (-D(r["revenue"]), r["medicine_id"]))
+    show_profit = can_see_profit(req.user)
+    headers = ["Medicine", "Unit", "Units Sold", "Revenue (EGP)"]
+    if show_profit:
+        headers.append("Profit (EGP)")
+    body = []
+    for r in rows:
+        name = (r["name_ar"] or r["name_en"]) if req.ar else (r["name_en"] or r["name_ar"])
+        line = [name, req.value(r["unit"]), str(r["units_sold"]), _money(r["revenue"])]
+        if show_profit:
+            line.append(_money(r["profit"]))
+        body.append(line)
+    total_units = sum(r["units_sold"] for r in rows)
+    total_revenue = sum((D(r["revenue"]) for r in rows), Decimal("0"))
+    total = [req.total_label(), "", str(total_units), _money(total_revenue)]
+    if show_profit:
+        total.append(_money(sum((D(r["profit"]) for r in rows), Decimal("0"))))
+    body.append(total)
+    sheet = Sheet(headers, body, money_cols=[3] + ([4] if show_profit else []), text_cols=[0, 1], period=req.range_title(start, end))
+    return sheet
+
+
 def _inventory_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
     if req.branch_id:
@@ -549,6 +580,7 @@ SHEET_BUILDERS: dict[str, Callable[[ExportRequest], Sheet]] = {
     "daily_profit": _daily_profit_sheet,
     "payables_aging": _payables_aging_sheet,
     "sales": _sales_sheet,
+    "sales_by_medicine": _sales_by_medicine_sheet,
     "inventory": _inventory_sheet,
     "low_stock": _low_stock_sheet,
     "expired": _expired_sheet,
