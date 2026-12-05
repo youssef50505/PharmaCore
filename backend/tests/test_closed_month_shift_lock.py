@@ -74,6 +74,15 @@ class ClosedMonthShiftLockTests(unittest.TestCase):
                         json={"correction_type": "drawer_short", "adjustment_amount": -10, "reason": "found the ten"})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(r.json()["code"], "period_closed")
+        self.assertIn("accounting month is closed", r.json()["detail"])  # names the lock
+        # not the owner: the owner-only refusal fires first and says so, the closed month is never the answer
+        ph = self.c.post("/api/auth/login", json={"username": "pharmacist", "password": "pharma123"}).json()["access_token"]
+        hp = {"Authorization": f"Bearer {ph}"}
+        r = self.c.post(f"/api/shifts/{sid}/reopen", headers=hp, json={"reason": "recount please"})
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "shift_owner_only"), r.text)
+        r = self.c.post(f"/api/shifts/{sid}/corrections", headers=hp,
+                        json={"correction_type": "drawer_short", "adjustment_amount": -10, "reason": "found the ten"})
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "shift_owner_only"), r.text)
         self.assertEqual(self.stored(sid), ("closed", 290.0))  # nothing moved
         self.assertEqual(self.c.get(f"/api/shifts/{sid}/corrections", headers=self.h).json()["corrections"], [])
 
