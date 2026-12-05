@@ -84,7 +84,7 @@ describe('StockCountPanel quantity entry', () => {
 
   it('reads an Arabic quantity and an Arabic-keyboard barcode', async () => {
     const calls = await openCount();
-    const q = screen.getByLabelText('Quantity');
+    const q = screen.getByLabelText('Boxes');
     await userEvent.clear(q); await userEvent.type(q, '١٢');
     await userEvent.type(screen.getByLabelText('Barcode'), '٦٢٢١{enter}');
     await waitFor(() => expect(calls.some((c) => c.url.includes('/scan'))).toBe(true));
@@ -93,7 +93,7 @@ describe('StockCountPanel quantity entry', () => {
 
   it('rejects decimals, negatives and blank without calling the server', async () => {
     const calls = await openCount();
-    const q = screen.getByLabelText('Quantity');
+    const q = screen.getByLabelText('Boxes');
     for (const [v, msg] of [['2.5', /whole number/], ['-1', /negative/], ['', /Type the quantity/]] as const) {
       await userEvent.clear(q); if (v) await userEvent.type(q, v);
       await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
@@ -104,7 +104,7 @@ describe('StockCountPanel quantity entry', () => {
 
   it('refuses adding zero but allows setting the count to zero', async () => {
     const calls = await openCount();
-    const q = screen.getByLabelText('Quantity');
+    const q = screen.getByLabelText('Boxes');
     await userEvent.clear(q); await userEvent.type(q, '0');
     await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
     expect(await screen.findByRole('alert')).toHaveTextContent(/at least 1/);
@@ -117,7 +117,7 @@ describe('StockCountPanel quantity entry', () => {
 
   it('goes back to 1 after a scan so the next box is not added twice', async () => {
     await openCount();
-    const q = screen.getByLabelText('Quantity') as HTMLInputElement;
+    const q = screen.getByLabelText('Boxes') as HTMLInputElement;
     await userEvent.clear(q); await userEvent.type(q, '6');
     await userEvent.type(screen.getByLabelText('Barcode'), '123{enter}');
     await waitFor(() => expect(q.value).toBe('1'));

@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.models import User
-from app.shared.services import D, get_settings_dict, money_float
+from app.shared.services import D, get_settings_dict, money_float, tablets_per_box
 
 DEFAULT_VALUE_LIMIT = Decimal("500")
 DEFAULT_PCT_LIMIT = Decimal("10")
@@ -29,6 +29,21 @@ def _setting(settings: dict, key: str, default: Decimal) -> Decimal:
         return max(Decimal("0"), Decimal(str(raw)))
     except Exception:
         return default
+
+
+def boxes_equivalent(batch, counted_qty: int, counted_loose: int, expected_qty, expected_loose):
+    """The (system, counted, cost) triple the limits read, for a batch counted in boxes plus loose tablets.
+
+    An opened box holds no whole boxes but still holds tablets, so the loose ones count as their share of a box under
+    the same drift rule as the boxes; otherwise a shortfall of tablets is invisible to the approval limits.
+    """
+    pack = max(1, tablets_per_box(batch.medicine) if batch.medicine is not None else 1)
+    now_boxes, now_loose = batch.quantity, batch.loose_units or 0
+    new_boxes = counted_qty if expected_qty is None else max(0, counted_qty + now_boxes - expected_qty)
+    new_loose = counted_loose if expected_loose is None else max(0, counted_loose + now_loose - expected_loose)
+    system = D(now_boxes) + D(now_loose) / D(pack)
+    counted = D(new_boxes) + D(new_loose) / D(pack)
+    return (system, counted, batch.purchase_price)
 
 
 def assess(db: Session, lines: Iterable[Tuple[int, int, object]]) -> dict:

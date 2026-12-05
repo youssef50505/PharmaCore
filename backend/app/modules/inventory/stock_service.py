@@ -452,10 +452,25 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
         # the batch becomes counted + (system now - shown), the same rule the scan counts use
         target = {i.batch_id: (i.physical_quantity if i.expected_quantity is None
                                else max(0, i.physical_quantity + found[i.batch_id].quantity - i.expected_quantity)) for i in items}
+        # the opened box's tablets follow the same drift rule; None means the caller did not count them
+        target_loose = {}
+        for i in items:
+            b = found[i.batch_id]
+            if i.physical_loose is None:
+                target_loose[i.batch_id] = None
+            elif i.expected_loose is None:
+                target_loose[i.batch_id] = i.physical_loose
+            else:
+                target_loose[i.batch_id] = max(0, i.physical_loose + (b.loose_units or 0) - i.expected_loose)
         for item in items:
             if found[item.batch_id].status in ("disposed", "returned") and target[item.batch_id] > found[item.batch_id].quantity:
                 raise ApiError(400, "batch_not_active", "A disposed or returned batch cannot get stock back through a stocktake.")
-        stocktake_approval.refuse_if_needed(db, current_user, [(found[i.batch_id].quantity, target[i.batch_id], found[i.batch_id].purchase_price) for i in items])
+        stocktake_approval.refuse_if_needed(db, current_user, [
+            stocktake_approval.boxes_equivalent(found[i.batch_id], target[i.batch_id], target_loose[i.batch_id],
+                                                found[i.batch_id].quantity, found[i.batch_id].quantity)
+            if target_loose[i.batch_id] is not None
+            else (found[i.batch_id].quantity, target[i.batch_id], found[i.batch_id].purchase_price)
+            for i in items])
         branches = {found[i.batch_id].branch_id for i in items}
         session = StocktakeSession(branch_id=branches.pop() if len(branches) == 1 else None, created_by=current_user.id,
                                    lines_counted=len(items))
@@ -465,30 +480,57 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
         for item in items:
             batch = found[item.batch_id]
             diff = target[item.batch_id] - batch.quantity
+            loose_target = target_loose[item.batch_id]
+            loose_now = batch.loose_units or 0
+            loose_diff = 0 if loose_target is None else loose_target - loose_now
+            pack = tablets_per_box(batch.medicine)
             session.lines.append(StocktakeLine(
                 batch_id=batch.id, medicine_id=batch.medicine_id, system_quantity=batch.quantity,
                 counted_quantity=target[item.batch_id], variance=diff, unit_cost=batch.purchase_price, reason=item.reason,
+                system_loose_units=loose_now, counted_loose_units=loose_now if loose_target is None else loose_target,
+                variance_loose_units=loose_diff,
             ))
-            if diff == 0:
+            if diff == 0 and loose_diff == 0:
                 continue
-            net_units += diff
-            net_value += D(diff) * D(batch.purchase_price)
+            net_units += diff  # whole boxes; the tablets of an opened box are on the line and in the value
+            net_value += (D(diff) + D(loose_diff) / D(pack)) * D(batch.purchase_price)
             batch.quantity = target[item.batch_id]
-            db.add(
-                StockMovement(
-                    medicine_id=batch.medicine_id,
-                    batch_id=batch.id,
-                    branch_id=batch.branch_id,
-                    movement_type="stocktake",
-                    **ledger_row(batch.medicine, diff),
-                    unit_cost=batch.purchase_price,
-                    reference_type="STOCKTAKE",
-                    reference_id=session.id,
-                    reason=item.reason,
-                    user_id=current_user.id,
+            if loose_target is not None:
+                batch.loose_units = loose_target
+            if diff:
+                db.add(
+                    StockMovement(
+                        medicine_id=batch.medicine_id,
+                        batch_id=batch.id,
+                        branch_id=batch.branch_id,
+                        movement_type="stocktake",
+                        **ledger_row(batch.medicine, diff),
+                        unit_cost=batch.purchase_price,
+                        reference_type="STOCKTAKE",
+                        reference_id=session.id,
+                        reason=item.reason,
+                        user_id=current_user.id,
+                    )
                 )
-            )
-            results.append({"batch_id": batch.id, "variance": diff, "new_quantity": batch.quantity})
+            if loose_diff:
+                # tablets: the change is already in tablets and the pack goes on the row so the ledger can read it
+                db.add(
+                    StockMovement(
+                        medicine_id=batch.medicine_id,
+                        batch_id=batch.id,
+                        branch_id=batch.branch_id,
+                        movement_type="stocktake",
+                        quantity_change=loose_diff,
+                        units_per_box=pack,
+                        unit_cost=batch.purchase_price,
+                        reference_type="STOCKTAKE",
+                        reference_id=session.id,
+                        reason=item.reason,
+                        user_id=current_user.id,
+                    )
+                )
+            results.append({"batch_id": batch.id, "variance": diff, "new_quantity": batch.quantity,
+                            "variance_loose": loose_diff, "new_loose_units": batch.loose_units or 0})
         session.lines_with_variance = len(results)
         session.variance_units = net_units
         session.variance_value = money_float(net_value)
@@ -804,10 +846,15 @@ def get_stocktake(session_id: int, db: Session, current_user: User):
             "system_quantity": ln.system_quantity,
             "counted_quantity": ln.counted_quantity,
             "variance": ln.variance,
+            # the opened box's tablets, beside the boxes and never added to them
+            "system_loose_units": ln.system_loose_units or 0,
+            "counted_loose_units": ln.counted_loose_units or 0,
+            "variance_loose_units": ln.variance_loose_units or 0,
             "reason": ln.reason,
         }
         if show_cost:
-            row["variance_value"] = money_float(D(ln.variance) * D(ln.unit_cost))
+            pack = tablets_per_box(med) if med is not None else 1
+            row["variance_value"] = money_float((D(ln.variance) + D(ln.variance_loose_units or 0) / D(pack)) * D(ln.unit_cost))
         lines.append(row)
     out["lines"] = lines
     return out

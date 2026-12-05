@@ -26,12 +26,13 @@ class CountScan(BaseModel):
     model_config = ConfigDict(extra="forbid")
     barcode: str = Field(min_length=1, max_length=80)
     batch_number: str = Field(default="", max_length=80)
-    quantity: int = Field(default=1, ge=0, le=100000)
+    quantity: int = Field(default=1, ge=0, le=100000)   # whole boxes
+    loose_quantity: int = Field(default=0, ge=0, le=100000)  # tablets of an opened box, counted beside the boxes
     mode: str = Field(default="add", pattern="^(add|set)$")
 
     @model_validator(mode="after")
     def _add_needs_units(self):
-        if self.mode == "add" and self.quantity < 1:
+        if self.mode == "add" and self.quantity < 1 and self.loose_quantity < 1:
             raise ValueError("quantity must be at least 1 when adding")
         return self
 
@@ -54,7 +55,8 @@ def count_detail(count_id: int, db: Session = Depends(get_db), current_user: Use
 
 @router.post("/api/inventory/counts/{count_id}/scan")
 def scan(count_id: int, payload: CountScan, db: Session = Depends(get_db), current_user: User = Depends(require_page_roles("inventory", _ROLES))):
-    return svc.scan(db, current_user, count_id, payload.barcode, payload.batch_number, payload.quantity, payload.mode)
+    return svc.scan(db, current_user, count_id, payload.barcode, payload.batch_number, payload.quantity, payload.mode,
+                    payload.loose_quantity)
 
 
 @router.delete("/api/inventory/counts/{count_id}/lines/{batch_id}")

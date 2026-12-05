@@ -20,6 +20,7 @@ from app.modules.inventory import stocktake_approval
 from app.models import Branch, MedicineBatch, Medicine, StockCount, StockCountLine, User
 from app.models.base import local_now
 from app.schemas import StocktakeItemIn
+from app.shared.services import tablets_per_box
 from app.shared.search import normalize_digits
 
 _NOT_COUNTABLE = ("disposed", "returned")
@@ -75,14 +76,22 @@ def list_counts(db: Session, user: User, status: str, limit: int, offset: int) -
 def _line_row(l: StockCountLine, cost_visible: bool) -> dict:
     b = l.batch
     variance = l.counted_quantity - l.system_snapshot
+    loose_counted = l.loose_quantity or 0
+    loose_at_scan = l.system_snapshot_loose or 0
     row = {
         "batch_id": l.batch_id, "medicine_id": b.medicine_id,
         "medicine_name_en": b.medicine.name_en, "medicine_name_ar": b.medicine.name_ar, "barcode": b.medicine.barcode,
-        "batch_number": b.batch_number, "expiry_date": b.expiry_date.isoformat(), "counted_quantity": l.counted_quantity,
-        "system_quantity": b.quantity, "system_at_scan": l.system_snapshot, "variance": variance,
+        "batch_number": b.batch_number, "expiry_date": b.expiry_date.isoformat(),
+        # the boxes and the opened box's tablets, each with the unit it is counted in
+        "counted_quantity": l.counted_quantity, "counted_loose_quantity": loose_counted,
+        "system_quantity": b.quantity, "system_loose_units": b.loose_units or 0,
+        "system_at_scan": l.system_snapshot, "system_at_scan_loose": loose_at_scan,
+        "variance": variance, "variance_loose": loose_counted - loose_at_scan,
     }
     if cost_visible:
-        row["variance_value"] = round(variance * float(b.purchase_price or 0), 2)
+        # a tablet of an opened box is worth its share of the box at the same price
+        pack = tablets_per_box(b.medicine) if b.medicine is not None else 1
+        row["variance_value"] = round((variance + row["variance_loose"] / pack) * float(b.purchase_price or 0), 2)
     return row
 
 
@@ -91,15 +100,20 @@ def count_detail(db: Session, user: User, count_id: int) -> dict:
     cost = can_see_cost(user)
     rows = sorted((_line_row(l, cost) for l in c.lines), key=lambda r: (r["variance"] == 0, r["medicine_name_en"], r["batch_number"]))
     scanned = {l.batch_id for l in c.lines}
+    # an opened box holds no whole boxes but still holds tablets: a loose-only batch is stock left to count
     uncounted = db.query(MedicineBatch.id).filter(
-        MedicineBatch.branch_id == c.branch_id, MedicineBatch.quantity > 0, MedicineBatch.status.notin_(_NOT_COUNTABLE),
+        MedicineBatch.branch_id == c.branch_id,
+        (MedicineBatch.quantity > 0) | (MedicineBatch.loose_units > 0),
+        MedicineBatch.status.notin_(_NOT_COUNTABLE),
     ).all()
     out = _head(c)
     out.update({
         "rows": rows,
-        "units_counted": sum(r["counted_quantity"] for r in rows),
-        "lines_with_variance": sum(1 for r in rows if r["variance"]),
+        "units_counted": sum(r["counted_quantity"] for r in rows), "unit": "box",
+        "units_counted_loose": sum(r["counted_loose_quantity"] for r in rows), "loose_unit": "tablet",
+        "lines_with_variance": sum(1 for r in rows if r["variance"] or r["variance_loose"]),
         "variance_units": sum(r["variance"] for r in rows),
+        "variance_loose_units": sum(r["variance_loose"] for r in rows),
         "uncounted_batches": sum(1 for (i,) in uncounted if i not in scanned),
     })
     if cost:
@@ -112,7 +126,8 @@ def _require_open(c: StockCount) -> None:
         raise ApiError(400, "count_not_open", f"Stock count #{c.id} is {c.status}.")
 
 
-def scan(db: Session, user: User, count_id: int, barcode: str, batch_number: str, quantity: int, mode: str) -> dict:
+def scan(db: Session, user: User, count_id: int, barcode: str, batch_number: str, quantity: int, mode: str,
+         loose_quantity: int = 0) -> dict:
     barcode = normalize_digits(barcode).strip()  # a scanner, an Arabic keypad and a carton GTIN-14 all name the same medicine
     with WRITE_LOCK:
         c = _load(db, user, count_id)
@@ -135,7 +150,8 @@ def scan(db: Session, user: User, count_id: int, barcode: str, batch_number: str
         line = db.query(StockCountLine).filter(StockCountLine.count_id == c.id, StockCountLine.batch_id == batch.id).first()
         created = False
         if line is None:
-            line = StockCountLine(count_id=c.id, batch_id=batch.id, counted_quantity=quantity, system_snapshot=batch.quantity)
+            line = StockCountLine(count_id=c.id, batch_id=batch.id, counted_quantity=quantity, loose_quantity=loose_quantity,
+                                  system_snapshot=batch.quantity, system_snapshot_loose=batch.loose_units or 0)
             db.add(line)
             try:
                 db.flush()
@@ -145,7 +161,10 @@ def scan(db: Session, user: User, count_id: int, barcode: str, batch_number: str
                 line = db.query(StockCountLine).filter(StockCountLine.count_id == c.id, StockCountLine.batch_id == batch.id).first()
         if not created:
             expr = StockCountLine.counted_quantity + quantity if mode == "add" else quantity  # in SQL so parallel scans add up
-            db.execute(update(StockCountLine).where(StockCountLine.id == line.id).values(counted_quantity=expr, system_snapshot=batch.quantity))
+            loose_expr = StockCountLine.loose_quantity + loose_quantity if mode == "add" else loose_quantity
+            db.execute(update(StockCountLine).where(StockCountLine.id == line.id).values(
+                counted_quantity=expr, loose_quantity=loose_expr,
+                system_snapshot=batch.quantity, system_snapshot_loose=batch.loose_units or 0))
         db.commit()
         line = db.query(StockCountLine).filter(StockCountLine.count_id == c.id, StockCountLine.batch_id == batch.id).first()
         return {"status": "counted", **_line_row(line, can_see_cost(user)), "batch_id": batch.id}
@@ -178,12 +197,14 @@ def _items(c: StockCount) -> list:
     # send the raw count with its snapshot: apply_stocktake re-reads each batch FOR UPDATE and keeps any
     # sale committed between the read here and the write there; adjusting here would bake a pre-lock read
     return [StocktakeItemIn(batch_id=l.batch_id, physical_quantity=l.counted_quantity, expected_quantity=l.system_snapshot,
+                            physical_loose=l.loose_quantity or 0, expected_loose=l.system_snapshot_loose or 0,
                             reason=f"Stock count #{c.id}") for l in c.lines]
 
 
 def _assess(db: Session, user: User, c: StockCount) -> dict:
     return stocktake_approval.requires_owner(
-        db, user, [(l.batch.quantity, max(0, l.counted_quantity + l.batch.quantity - l.system_snapshot), l.batch.purchase_price) for l in c.lines])
+        db, user, [stocktake_approval.boxes_equivalent(l.batch, l.counted_quantity, l.loose_quantity or 0,
+                                                       l.system_snapshot, l.system_snapshot_loose or 0) for l in c.lines])
 
 
 def _run_apply(db: Session, user: User, count_id: int, from_status: str, items: list) -> dict:
