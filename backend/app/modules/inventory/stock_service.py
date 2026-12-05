@@ -607,7 +607,13 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "batch_number": batch_no,
             "expiry_date": expiry.isoformat(),
             "days_left": days_left,
+            # an opened box holds no whole boxes but still holds tablets: both numbers travel with their unit, so the
+            # page the owner decides disposal from cannot show an opened box as nothing
             "quantity": qty,
+            "unit": "box",
+            "loose_units": loose or 0,
+            "loose_unit": "tablet",
+            "units_per_box": tpb,
             "status": "expired" if (days_left <= 0 and status == "active") else status,
         }
         if show_cost:

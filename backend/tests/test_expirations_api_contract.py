@@ -103,7 +103,8 @@ class ExpirationsApiContractTests(unittest.TestCase):
         row_keys = {
             "id", "medicine_id", "medicine_name_en", "medicine_name_ar", "barcode",
             "branch_name_en", "branch_name_ar", "supplier_name", "batch_number",
-            "expiry_date", "days_left", "quantity", "cost_value", "status",
+            "expiry_date", "days_left", "quantity", "unit", "loose_units", "loose_unit",
+            "units_per_box", "cost_value", "status",
         }
         for rows in d["buckets"].values():
             for row in rows:

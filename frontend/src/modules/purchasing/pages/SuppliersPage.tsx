@@ -1187,7 +1187,8 @@ export const SuppliersPage: React.FC = () => {
                       <option value="">{lang === 'ar' ? '-- اختر التشغيلة --' : '-- Select batch --'}</option>
                       {statement.batches.map((b: any) => (
                         <option key={b.batch_id} value={b.batch_id}>
-                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {formatNum(b.quantity, lang)}
+                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {formatNum(b.quantity, lang)} {b.unit === 'box' ? pick('boxes', 'علب') : (b.unit || '')}
+                          {Number(b.loose_units) > 0 ? ` + ${formatNum(b.loose_units, lang)} ${pick('tablets', 'أقراص')}` : ''}
                         </option>
                       ))}
                     </select>
