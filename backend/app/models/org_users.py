@@ -62,6 +62,9 @@ class User(Base):
     # Payroll (owner-only): the monthly salary social insurance is charged on when it differs from the
     # real salary. NULL = insurance on the real gross; an explicit 0 = no insurance for this employee.
     insured_salary = Column(Money, nullable=True)
+    # Fixed monthly allowance (بدل): part of the gross, never deducted, its own line on the payroll sheet.
+    # Additive: existing employees start at 0, so no recorded payroll and no net changes.
+    allowance = Column(Money, default=0.0)
     shift_schedule = Column(String(120), default="Morning (09:00 - 17:00)")
     # Weekly day off per employee (day name, e.g. "Friday"; comma-separated names allowed). Default Friday.
     weekly_off = Column(String(120), default="Friday")

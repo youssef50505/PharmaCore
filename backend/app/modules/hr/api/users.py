@@ -77,6 +77,7 @@ def list_users(
                 "branch_name_en": u.branch.name_en if u.branch else "",
                 "branch_name_ar": u.branch.name_ar if u.branch else "",
                 "salary": u.salary if is_owner(current_user) else 0.0,
+                "allowance": (u.allowance or 0.0) if is_owner(current_user) else 0.0,
                 "shift_schedule": u.shift_schedule,
                 "weekly_off": u.weekly_off or "Friday",
                 "overtime_limit_hours": u.overtime_limit_hours if is_owner(current_user) else None,
@@ -123,6 +124,8 @@ def create_user(
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
         if payload.insured_salary is not None:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
+        if payload.allowance:
+            raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد البدل.")
         if payload.role in ("admin", "owner"):
             raise ApiError(403, "owner_only", "فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
@@ -142,6 +145,7 @@ def create_user(
         branch_id=branch_id,
         salary=money_float(D(payload.salary)),
         insured_salary=money_float(D(payload.insured_salary)) if payload.insured_salary is not None else None,
+        allowance=money_float(D(payload.allowance)),
         shift_schedule=payload.shift_schedule,
         weekly_off=payload.weekly_off,
     )
@@ -177,7 +181,7 @@ def salary_history(
 
 _USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
                   "overtime_limit_hours", "overtime_multiplier", "is_active", "hire_date", "termination_date", "contract_type",
-                  "contract_end_date", "contract_notes", "insured_salary")
+                  "contract_end_date", "contract_notes", "insured_salary", "allowance")
 
 
 def user_etag(u: User) -> str:
@@ -246,7 +250,7 @@ def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
 
 def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
     """Write the pay/privilege audit rows for this edit (before the values change) and return the change list."""
-    watched = ("role", "branch_id", "is_active", "salary") + EMPLOYMENT_FIELDS
+    watched = ("role", "branch_id", "is_active", "salary", "allowance") + EMPLOYMENT_FIELDS
     changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
     # Pay and privilege changes get their own audit entries (warning level) so they can be found
     # and filtered without reading every USER_UPDATED line.
@@ -258,6 +262,10 @@ def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, sa
         log_audit(db, "USER_SALARY_CHANGED", "user", str(u.id),
                   f"{current_user.username} changed the salary of {u.username}: {u.salary or 0} -> {data['salary']}"
                   + (f" ({salary_reason})" if salary_reason else ""),
+                  user=current_user, severity="warning")
+    if "allowance" in data and data["allowance"] is not None and float(data["allowance"]) != float(u.allowance or 0):
+        log_audit(db, "USER_ALLOWANCE_CHANGED", "user", str(u.id),
+                  f"{current_user.username} changed the allowance of {u.username}: {u.allowance or 0} -> {data['allowance']}",
                   user=current_user, severity="warning")
     if data.get("is_active") is not None and bool(data["is_active"]) != bool(u.is_active):
         log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
@@ -291,6 +299,8 @@ def _update_user_locked(user_id, payload, db, current_user, if_match):
     salary_reason = (data.pop("salary_reason", None) or "").strip()
     if "salary" in data and data["salary"] is not None and not is_owner(current_user):
         raise ApiError(403, "owner_only", "فقط المالك يقدر يغيّر المرتب.")
+    if "allowance" in data and data["allowance"] is not None and not is_owner(current_user):
+        raise ApiError(403, "owner_only", "فقط المالك يقدر يغيّر البدل.")
     if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
         db.add(SalaryHistory(user_id=u.id, old_salary=u.salary, new_salary=money_float(D(data["salary"])), reason=salary_reason, changed_by=current_user.id))
     changes = _audit_user_changes(db, u, data, current_user, salary_reason)
