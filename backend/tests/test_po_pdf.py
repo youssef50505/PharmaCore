@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_po_pdf_"))
@@ -22,7 +23,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, PurchaseOrder, Shift, ShiftMember  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from app.modules.purchasing.purchases_service import po_document_rows  # noqa: E402
+from app.modules.purchasing.purchases_service import po_document_rows, _po_number as _ar  # noqa: E402
 
 
 def login(c, u, p):
@@ -96,6 +97,28 @@ class PrintedPurchaseOrderTests(unittest.TestCase):
         rows = po_document_rows(po, "en")
         self.assertIn("62.50", [row[-1] for row in rows], rows)
         self.assertEqual(rows[-1][-1], "62.50")
+
+    def test_a_multi_line_order_prints_the_total_its_lines_add_up_to(self):
+        """The page goes to a supplier: a total that does not match the lines under it is a wrong order on paper."""
+        r = self.c.post("/api/purchases", headers=self.admin,
+                        json={"supplier_id": self.sup["id"], "branch_id": 1,
+                              "items": [{"medicine_id": self.med_id, "quantity_ordered": 20, "unit_cost": 50.0},
+                                        {"medicine_id": self.med_id, "quantity_ordered": 1, "unit_cost": 120.5},
+                                        {"medicine_id": self.med_id, "quantity_ordered": 12, "unit_cost": 33.25}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            po = db.get(PurchaseOrder, r.json()["id"])
+            stored = Decimal(str(po.total_amount))
+            lines = sum((Decimal(str(it.quantity_ordered)) * Decimal(str(it.unit_cost)) for it in po.items), Decimal("0"))
+            self.assertEqual(lines, Decimal("1519.50"))
+            self.assertEqual(stored, lines, "the order is stored with a total its own lines do not add up to")
+            rows = po_document_rows(po, "ar")
+        finally:
+            db.close()
+        self.assertEqual(rows[-1][-1], "١٥١٩.٥٠", rows)
+        self.assertEqual(rows[-1][-1], _ar(stored, "ar"))
+
 
     def test_the_order_downloads_as_a_pdf(self):
         po = self.order(qty=5)
