@@ -79,7 +79,8 @@ class DailyClosingExportPathsTests(unittest.TestCase):
         finally:
             db.close()
         self.assertEqual(self.c.post(f"/api/shifts/{shift['id']}/close", headers=self.admin,
-                                     json={"counted_cash": expected}).status_code, 200)
+                                     json={"counted_cash": expected,
+                                           "close_reason": "the owner counted the till"}).status_code, 200)
 
     def test_the_exported_sheet_lists_those_paths_and_the_day_s_cash_total(self):
         d = {

@@ -141,7 +141,8 @@ class DayIntegrityTests(unittest.TestCase):
         # the second window counts and closes; from here one drawer is open, so office money is tagged to it
         gain_b = self.expected(self.drawer_b) - self.opening(self.drawer_b)
         r = self.c.post(f"/api/shifts/{self.drawer_b}/close", headers=self.admin,
-                        json={"counted_cash": float(self.expected(self.drawer_b)), "difference_reason": "counted"})
+                        json={"counted_cash": float(self.expected(self.drawer_b)), "difference_reason": "counted",
+                              "close_reason": "the owner counted the till"})
         self.assertEqual(r.status_code, 200, r.text)
 
         r = self.c.post("/api/finance/expenses", headers=self.admin, json={
@@ -164,7 +165,8 @@ class DayIntegrityTests(unittest.TestCase):
         # the first window counts and closes at what it should hold
         gain = gain_b + self.expected(self.drawer_a) - self.opening(self.drawer_a)
         r = self.c.post(f"/api/shifts/{self.drawer_a}/close", headers=self.admin,
-                        json={"counted_cash": float(self.expected(self.drawer_a)), "difference_reason": "counted"})
+                        json={"counted_cash": float(self.expected(self.drawer_a)), "difference_reason": "counted",
+                              "close_reason": "the owner counted the till"})
         self.assertEqual(r.status_code, 200, r.text)
 
         d = self.closing()

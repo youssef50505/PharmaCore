@@ -73,7 +73,8 @@ class ClaimSettlementDrawerTests(unittest.TestCase):
 
     def close_shift(self, shift_id, counted):
         return self.c.post(f"/api/shifts/{shift_id}/close", headers=self.admin,
-                           json={"counted_cash": counted, "difference_reason": "probe"})
+                           json={"counted_cash": counted, "difference_reason": "probe",
+                                 "close_reason": "the owner counted the till"})
 
     def insured_sale(self, pct=100, tag="1"):
         co = self.c.post("/api/insurance/companies", headers=self.admin, json={"name_en": f"Co{tag}", "default_coverage_pct": 0}).json()

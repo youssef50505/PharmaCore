@@ -106,7 +106,8 @@ class DailyClosingSupplierCashTests(unittest.TestCase):
 
     def close_at_expected(self, shift_id):
         r = self.c.post(f"/api/shifts/{shift_id}/close", headers=self.admin,
-                        json={"counted_cash": float(self.expected_cash(shift_id)), "difference_reason": "counted"})
+                        json={"counted_cash": float(self.expected_cash(shift_id)), "difference_reason": "counted",
+                              "close_reason": "the owner counted the till"})
         self.assertEqual(r.status_code, 200, r.text)
 
     def pay_supplier(self, amount, branch_id=1):

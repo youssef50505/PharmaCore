@@ -117,7 +117,8 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                     self.assertEqual(r.status_code, 403, r.text)
                     self.assertEqual(r.json()["code"], "shift_owner_only")
         expected = self.call("admin", "GET", "/api/shifts/current").json()["shift"]["figures"]["expected_cash"]
-        r = self.call("admin", "POST", f"/api/shifts/{sid}/close", {"counted_cash": expected})
+        r = self.call("admin", "POST", f"/api/shifts/{sid}/close",
+                      {"counted_cash": expected, "close_reason": "the owner counted the till"})
         self.assertEqual(r.status_code, 200, r.text)
         for role in ROLES:
             with self.subTest(role=role):

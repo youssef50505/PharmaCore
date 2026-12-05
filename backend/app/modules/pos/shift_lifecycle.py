@@ -279,6 +279,29 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
                     and abs(float(shift.counted_cash or 0) - float(payload.counted_cash)) < 0.005):
                 return closed_view(db, shift, current_user, [])
             raise ApiError(400, "shift_closed", "This shift is already closed.")
+        # Who holds this drawer: the person who opened it, a member of this shift (after a handover, the person
+        # holding it), or the owner counting it closed deliberately with a written reason. Anyone else counting it
+        # would record a cash difference on a till they never touched.
+        member_ids = {m.user_id for m in shift.members}
+        responsible = next((m.user_id for m in shift.members if m.is_responsible), None)
+        handed_over = db.query(ShiftHandover.id).filter(ShiftHandover.shift_id == shift.id).first() is not None
+        owner_outside = (is_owner(current_user) and current_user.id != shift.opened_by
+                         and current_user.id not in member_ids)
+        # once the drawer has been handed over, only the person holding it (or the owner) may close it, so the
+        # person who handed it over cannot count a till they no longer hold
+        holds_drawer = is_owner(current_user) or (
+            (current_user.id == shift.opened_by or current_user.id in member_ids)
+            and (not handed_over or current_user.id == responsible))
+        if not holds_drawer:
+            log_audit(db, "SHIFT_CLOSE_REFUSED", "shift", str(shift.id),
+                      f"{current_user.username} tried to close a drawer they do not hold.",
+                      user=current_user, severity="warning")
+            db.commit()
+            raise ApiError(403, "shift_not_your_drawer", "Only the person holding this drawer can count it closed.")
+        close_reason = (payload.close_reason or "").strip()
+        if owner_outside and len(close_reason) < 5:
+            raise ApiError(409, "reason_required",
+                           "reason_required: you are closing someone else's drawer, write the reason.")
         shift.closed_at = clock.now()
         fig = shift_figures(db, shift)
         counted = D(payload.counted_cash)
@@ -310,8 +333,12 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
                 for ws in db.query(WorkSession).filter(WorkSession.user_id.in_(ids), WorkSession.status == "open").all():
                     close_session(db, ws, "shift_close", actor=current_user)
                     ended.append(person_name(ws.user) if getattr(ws, "user", None) else person_name(db.query(User).get(ws.user_id)))
+        behalf = ""
+        if owner_outside:
+            opener = db.get(User, shift.opened_by) if shift.opened_by else None
+            behalf = f" Closed on behalf of {opener.username if opener else 'the opener'}. Reason: {close_reason}"
         log_audit(db, "SHIFT_CLOSED", "shift", str(shift.id),
-                  f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}",
+                  f"Expected {shift.expected_cash:.2f}, counted {shift.counted_cash:.2f}, difference {shift.difference:.2f}. Reason: {reason}{behalf}",
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
         db.commit()
     db.refresh(shift)
