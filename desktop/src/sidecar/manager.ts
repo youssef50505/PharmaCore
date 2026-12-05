@@ -114,8 +114,8 @@ export class SidecarManager extends EventEmitter {
       | 'sleepFn'
       | 'backoffMs'
       | 'maxRestarts'
-      | 'healthPollAttempts'
       | 'healthPollIntervalMs'
+      | 'healthStartBudgetMs'
       | 'stopGraceMs'
       | 'upgradeTimeoutMs'
       | 'stableAfterMs'
@@ -138,8 +138,12 @@ export class SidecarManager extends EventEmitter {
   /** Output of the current launch (upgrade step and engine), for the failure screen. */
   private readonly output = new TailBuffer();
 
+  /** An attempt count the caller set explicitly (tests, a bespoke caller); unset means the time budget applies. */
+  private readonly explicitAttempts?: number;
+
   constructor(options: SidecarManagerOptions) {
     super();
+    this.explicitAttempts = options.healthPollAttempts;
     this.opts = {
       platform: process.platform,
       envSource: process.env,
@@ -556,8 +560,8 @@ export class SidecarManager extends EventEmitter {
     const interval = this.opts.healthPollIntervalMs;
     // An explicit per-call count (the setup wizard) is the whole budget; otherwise the configured budget applies,
     // and a first start of a version or a start right after an upgrade gets at least the wider first-start budget.
-    const baseBudgetMs = this.opts.healthPollAttempts != null
-      ? this.opts.healthPollAttempts * interval
+    const baseBudgetMs = this.explicitAttempts != null
+      ? this.explicitAttempts * interval
       : this.opts.healthStartBudgetMs;
     const budgetMs = healthAttempts != null
       ? healthAttempts * interval
