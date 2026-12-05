@@ -39,7 +39,7 @@ async function pinClockTimes(page: Page) {
 const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; prepare?: (page: Page) => Promise<void> }[] = [
   // dashboard: seed sales are dated relative to today, so amounts, percentages,
   // the 7-day chart and its date range move daily -> mask them, compare layout/chrome
-  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
+  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   // hours/payroll: the demo seed stamps every attendance row with the moment the database was
   // created (check_in=now), so the clock cells and the "since hh:mm" lines of the who-is-working list differ
@@ -51,7 +51,7 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; 
   // finance/reports: seed money movements are dated relative to today -> mask amounts,
   // percentages, charts and date widgets, compare layout/chrome
   { id: 'finance', nav: 'الإدارة المالية', mask: (p) => [p.getByText(/ج\.م/), p.locator('input[type="date"]')] },
-  { id: 'reports', nav: 'التقارير والتحليلات', mask: (p) => [p.locator('.recharts-wrapper'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.locator('input[type="month"], input[type="date"]')] },
+  { id: 'reports', nav: 'التقارير والتحليلات', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.locator('input[type="month"], input[type="date"]')] },
 ];
 
 for (const vp of VIEWPORTS) {
