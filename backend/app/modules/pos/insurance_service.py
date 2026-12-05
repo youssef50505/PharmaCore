@@ -259,7 +259,10 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
                       "outstanding": money_float(out), "credit": money_float(-out if out < 0 else Decimal("0"))})
         tot["claimed"] += D(c.company_share)
         tot["reversed"] += D(c.reversed_amount)
-        tot["settled"] += D(c.settled_amount)
+        # a dated statement's Received card is filled from its own settlements below, so it can never report money the
+        # page does not list; the undated statement (what the screen opens with) keeps the lifetime figures
+        if not (df or dt):
+            tot["settled"] += D(c.settled_amount)
         tot["outstanding"] += out
     # the statement covers its own dates: money banked in another period belongs to that period's statement, and the
     # header totals already count only the claims inside the range.
@@ -269,6 +272,9 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     if dt:
         sq = sq.filter(ClaimSettlement.created_at <= datetime.combine(dt, time.max))
     sq = sq.order_by(ClaimSettlement.id).all()
+    if df or dt:
+        # what the settlements inside this window allocated: the card and the list under it are the same money
+        tot["settled"] = sum((D(a.amount) for s in sq for a in s.allocations), Decimal("0"))
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}
