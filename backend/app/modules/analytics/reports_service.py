@@ -8,7 +8,8 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
-from app.models import Branch, Customer, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, SystemSetting, User
+from app.models import (Branch, Customer, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
+                         StockMovement, Supplier, SupplierPayment, SystemSetting, User)
 from app.core.permissions import can_see_profit, effective_roles, permissions_for
 from app.modules.analytics.report_export import (
     ExportRequest,
@@ -290,7 +291,7 @@ ANALYTICS_DEFAULT_DAYS = 90
 
 
 _PAGE = "reports"
-_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "sales_by_customer", "expiry_action", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "sales_by_customer", "expiry_action", "inventory", "low_stock", "financial", "suppliers", "purchases", "purchases_by_supplier", "daily_profit", "payables_aging"}
 
 
 def check_export_access(report_type: str, user: User) -> None:
@@ -610,6 +611,68 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
               "invoices": sum(r["invoices"] for r in rows),  # same rule as the ledger: a fully refunded invoice is not counted
               "refunded_invoices": sum(b["refunded_invoices"] for b in books.values()),
               "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0")))}
+    return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+            "rows": rows, "totals": totals}
+
+
+def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
+    """What the pharmacy bought from and paid to each supplier in the period, on the supplier statement's own
+    basis: what was actually received (received quantity x unit cost, plus the supplier invoice's VAT) on the
+    order day, and the payments made in the window. The months of a period add up to the whole period, and the
+    all-time figures equal suppliers_service.supplier_statement's total_purchased and total_paid, so a supplier
+    can be handed this row instead of the statement.
+
+    Supplier accounts are pharmacy-wide: a PO's branch says where the goods landed, not who is owed, so there
+    is no branch filter here (payables aging is the same). The balance due is the supplier's balance now, not
+    a period figure, so it is reported as such and never added into the period's movement.
+    """
+    from app.modules.purchasing.purchases_service import po_owed_value
+
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo = datetime.combine(d_start, datetime.min.time())
+    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    books: dict = {}
+
+    def book(sid):
+        return books.setdefault(sid, {"supplier_id": sid, "orders": 0, "purchased": Decimal("0"), "paid": Decimal("0")})
+
+    # purchased: only goods actually received (a pending or cancelled order buys nothing), valued the way the
+    # statement values it, on the day the order was placed
+    for po in (db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items))
+               .filter(PurchaseOrder.status.in_(("received", "partial"))).all()):
+        day = po.order_date or (po.created_at.date() if po.created_at else None)
+        if day is None or day < d_start or day > d_end:
+            continue
+        b = book(po.supplier_id)
+        b["orders"] += 1
+        b["purchased"] += po_owed_value(po)
+
+    for amount, sid in (db.query(SupplierPayment.amount, SupplierPayment.supplier_id)
+                        .filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi).all()):
+        book(sid)["paid"] += D(amount or 0)
+
+    ids = list(books)
+    sups: dict = {}
+    for i in range(0, len(ids), 500):
+        sups.update({s.id: s for s in db.query(Supplier).filter(Supplier.id.in_(ids[i:i + 500])).all()})
+    rows = []
+    for sid, b in books.items():
+        s = sups.get(sid)
+        rows.append({
+            "supplier_id": sid,
+            "name_en": s.name_en if s else "",
+            "name_ar": (s.name_ar or s.name_en) if s else "",
+            "orders": b["orders"],
+            "purchased": money_float(b["purchased"]),
+            "paid": money_float(b["paid"]),
+            "net_movement": money_float(b["purchased"] - b["paid"]),
+            "balance_due": money_float(D(s.balance_due)) if s else 0.0,
+        })
+    rows.sort(key=lambda r: (-D(r["purchased"]), r["supplier_id"]))
+    totals = {"suppliers": len(rows), "orders": sum(r["orders"] for r in rows),
+              "purchased": money_float(sum((D(r["purchased"]) for r in rows), Decimal("0"))),
+              "paid": money_float(sum((D(r["paid"]) for r in rows), Decimal("0"))),
+              "balance_due": money_float(sum((D(r["balance_due"]) for r in rows), Decimal("0")))}
     return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
             "rows": rows, "totals": totals}
 
