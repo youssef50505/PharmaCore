@@ -198,8 +198,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="text-[10px] text-slate-400">
                         {formatNum(it.quantity, lang)}{' '}
-                        {it.unit === 'tablet' ? L('قرص', 'tablets') : it.unit === 'strip' ? L('شريط', 'strips') : '×'}{' '}
-                        {money(it.unit_price)} ({L('تشغيلة', 'Batch')}: {it.batch_number})
+                        {/* the unit is named on every line, box included: "5 × 20.00" leaves the customer unable to
+                            tell a box of 20 from a strip of 10, and the return voucher already names all three */}
+                        {it.unit === 'tablet' ? L('قرص', 'tablets') : it.unit === 'strip' ? L('شريط', 'strips') : L('علبة', 'box')}{' '}
+                        × {money(it.unit_price)} ({L('تشغيلة', 'Batch')}: {it.batch_number})
                       </div>
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
