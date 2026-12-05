@@ -8,8 +8,8 @@ on:
 
 # What runs where:
 #   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes.
-#   push to main  the integration smoke set only: secret-scan, dependency-audit, postgres-smoke, e2e,
-#                 compose-smoke, desktop-resilience. Keyed by the commit, so a merged commit always gets its own
+#   push to main  the integration smoke set only: secret-scan, migration-head, dependency-audit,
+#                 postgres-smoke, e2e, compose-smoke, desktop-resilience. Keyed by the commit, so a merged commit always gets its own
 #                 run. Keying by ref alone let a second merge land while the first run was still queued and
 #                 GitHub cancelled the queued one with zero jobs, so that commit had no checks at all and
 #                 "main is green" could be true only because nothing had run.
@@ -41,6 +41,20 @@ jobs:
           ./gitleaks version
       - name: Scan the full history
         run: ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
+  migration-head:
+    # A branch can be green on every test and still land main with two alembic heads, where
+    # `alembic upgrade head` refuses and a deploy stops at the migration step. Standard library only, so it
+    # costs about a second, and it runs on every merge for that reason.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fail when the migrations have more than one head
+        run: python backend/scripts/check_single_alembic_head.py
+
   dependency-audit:
     # Known-vulnerability gate for pinned dependencies. pip-audit and npm audit block on any high finding
     # (the Electron 45 bump cleared the old electron/extract-zip findings).

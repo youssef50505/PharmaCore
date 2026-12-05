@@ -70,6 +70,7 @@ class CiWorkflow(unittest.TestCase):
     # request, where the change was reviewed and its diff tested, and on the nightly full matrix.
     MAIN_MERGE_SMOKE_JOBS = {
         "secret-scan",
+        "migration-head",
         "dependency-audit",
         "postgres-smoke",
         "e2e",
