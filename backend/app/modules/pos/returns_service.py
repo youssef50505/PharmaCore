@@ -243,7 +243,7 @@ def _put_sale_item_back(db: Session, it, qty: int) -> Optional[int]:
     if (it.unit or "box") == "tablet":
         rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
         if rm:
-            restore_tablets(target, qty, tablets_per_box(rm))
+            restore_tablets(target, qty, tablets_per_box(rm), db=db)
     else:
         db.execute(update(MedicineBatch).where(MedicineBatch.id == target.id).values(quantity=MedicineBatch.quantity + qty))
     return target.id
@@ -659,9 +659,16 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 else:
                     db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
             if unit == "tablet":
-                restore_tablets(batch, qty, tpb)
+                restore_tablets(batch, qty, tpb, db=db)
             else:
-                batch.quantity = (batch.quantity or 0) + qty
+                # a SQL increment, not an absolute write: a tablet line on the same batch may already have
+                # restored through its own statement, and an ORM write of a stale read would undo it
+                if getattr(batch, "id", None) is None:
+                    batch.quantity = (batch.quantity or 0) + qty
+                else:
+                    db.execute(update(MedicineBatch).where(MedicineBatch.id == batch.id)
+                               .values(quantity=MedicineBatch.quantity + qty))
+                    db.expire(batch, ["quantity", "loose_units"])
             if batch.status not in ("active", "recalled"):  # a recalled lot stays quarantined, the returned units go back into it
                 batch.status = "active"
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=None, medicine_id=med.id, batch_id=batch.id, unit=unit,
