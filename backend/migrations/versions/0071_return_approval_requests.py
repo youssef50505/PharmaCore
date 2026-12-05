@@ -30,19 +30,25 @@ def upgrade() -> None:
     op.create_table(
         "return_approval_requests",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("branch_id", sa.Integer(), sa.ForeignKey("branches.id"), nullable=False, index=True),
+        sa.Column("branch_id", sa.Integer(), sa.ForeignKey("branches.id"), nullable=False),
         sa.Column("refund_method", sa.String(length=40), nullable=True),
         sa.Column("reason", sa.String(length=255), nullable=True),
         sa.Column("lines", sa.Text(), nullable=False),
         sa.Column("total", sa.Numeric(14, 2, asdecimal=False), nullable=False),
         sa.Column("requested_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
-        sa.Column("status", sa.String(length=20), nullable=True, index=True),
+        sa.Column("status", sa.String(length=20), nullable=True),
         sa.Column("decided_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
         sa.Column("decided_at", sa.DateTime(), nullable=True),
         sa.Column("decision_note", sa.String(length=255), nullable=True),
         sa.Column("sale_return_id", sa.Integer(), sa.ForeignKey("sale_returns.id", ondelete="SET NULL"), nullable=True),
-        sa.Column("created_at", sa.DateTime(), nullable=True, index=True),
+        sa.Column("created_at", sa.DateTime(), nullable=True),
     )
+    # the model declares these four; create_table's index=True would double the first three
+    for name, column in (("ix_return_approval_requests_id", "id"),
+                         ("ix_return_approval_requests_branch_id", "branch_id"),
+                         ("ix_return_approval_requests_status", "status"),
+                         ("ix_return_approval_requests_created_at", "created_at")):
+        op.create_index(name, "return_approval_requests", [column])
 
 
 def downgrade() -> None:
