@@ -26,16 +26,107 @@ from app.schemas import PurchaseOrderCreate, ReceivePORequest
 from app.core.security import log_audit
 from app.shared.services import (
     D,
+    build_pdf_report,
     get_settings_dict,
     ledger_row,
     money_float,
     money_round,
     next_sequence_number,
     payment_terms_days,
+    unit_qty,
 )
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
+
+
+_PO_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
+_ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def _po_number(value, lang: str) -> str:
+    """A count or an amount as it is printed: Arabic-Indic digits in an Arabic document, Latin in an English one."""
+    text = f"{D(value):.2f}" if isinstance(value, Decimal) else str(value)
+    return text.translate(_ARABIC_DIGITS) if lang == "ar" else text
+
+
+def _po_qty_cell(quantity, unit, lang: str) -> str:
+    unit = (unit or "box").strip().lower()
+    if lang == "ar":
+        return f"{_po_number(int(quantity), lang)} {_PO_UNIT_WORD_AR.get(unit, unit)}"
+    return unit_qty(quantity, unit)
+
+
+def po_document_rows(po, lang: str = "en"):
+    """The printed order's table rows (the PDF and the tests share them).
+
+    The order is handed to a supplier, so the quantity has to say what it counts: a bare "20" on the page cannot
+    tell 20 boxes from 20 strips, and the supplier packs against it.
+    """
+    rows = []
+    for it in po.items:
+        name = ""
+        if it.medicine is not None:
+            name = (it.medicine.name_ar or it.medicine.name_en) if lang == "ar" else it.medicine.name_en
+        rows.append([
+            name,
+            _po_qty_cell(it.quantity_ordered, it.unit, lang),
+            _po_number(it.unit_cost, lang),
+            _po_number(D(it.quantity_ordered) * D(it.unit_cost), lang),
+        ])
+    rows.append(["", "", "الإجمالي" if lang == "ar" else "Total", _po_number(D(po.total_amount), lang)])
+    return rows
+
+
+def po_document_headers(lang: str = "en"):
+    if lang == "ar":
+        return ["الدواء", "الكمية", "سعر الوحدة", "إجمالي البند"]
+    return ["Medicine", "Quantity", "Unit cost", "Line total"]
+
+
+def po_document_title(po, lang: str = "en") -> str:
+    return f"أمر شراء {po.po_number}" if lang == "ar" else f"Purchase order {po.po_number}"
+
+
+def po_document_subtitle(po, lang: str = "en") -> str:
+    supplier = ""
+    if po.supplier is not None:
+        supplier = (po.supplier.name_ar or po.supplier.name_en) if lang == "ar" else po.supplier.name_en
+    branch = ""
+    if getattr(po, "branch", None) is not None:
+        branch = (po.branch.name_ar or po.branch.name_en) if lang == "ar" else po.branch.name_en
+    date = po.order_date.isoformat() if po.order_date else ""
+    parts = [x for x in (supplier, branch, (_po_number(date, lang) if lang == "ar" else date)) if x]
+    return " · ".join(parts)
+
+
+def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user: User):
+    """The order as the supplier receives it: each line with its unit, and the total the order is stored with."""
+    po = (
+        db.query(PurchaseOrder)
+        .options(
+            joinedload(PurchaseOrder.supplier),
+            joinedload(PurchaseOrder.branch),
+            joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.medicine),
+        )
+        .filter(PurchaseOrder.id == po_id)
+        .first()
+    )
+    if not po:
+        raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
+    require_own_branch(current_user, po.branch_id)
+    pdf_bytes = build_pdf_report(
+        po_document_title(po, lang),
+        po_document_subtitle(po, lang),
+        po_document_headers(lang),
+        po_document_rows(po, lang),
+        lang=lang,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{po.po_number}.pdf"'},
+    )
 
 
 BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")

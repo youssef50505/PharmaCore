@@ -52,6 +52,17 @@ def payables_aging(
     return purchases_service.payables_aging(db=db, current_user=current_user)
 
 
+@router.get("/api/purchases/{po_id}/pdf")
+def purchase_order_pdf(
+    po_id: int,
+    lang: str = Query(default="en"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_purchase_access),
+):
+    """The order the supplier receives, in the language it is printed in."""
+    return purchases_service.download_purchase_order_pdf(po_id=po_id, lang=lang, db=db, current_user=current_user)
+
+
 @router.get("/api/purchases")
 def list_purchase_orders(
     response: Response,
