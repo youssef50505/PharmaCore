@@ -139,7 +139,8 @@ class UntaggedCashMultiDrawerTests(unittest.TestCase):
         # the tills hold exactly their opening cash: nobody sold anything and no drawer paid the expense
         for sid, counted in ((a, 100), (b, 200)):
             cl = self.c.post(f"/api/shifts/{sid}/close", headers=self.h["admin"],
-                             json={"counted_cash": counted, "difference_reason": "counted"})
+                             json={"counted_cash": counted, "difference_reason": "counted",
+                                   "close_reason": "the owner counted the till"})
             self.assertEqual(cl.status_code, 200, cl.text)
         rows = {r["id"]: r for r in self.closing()["shifts"]}
         for sid in (a, b):

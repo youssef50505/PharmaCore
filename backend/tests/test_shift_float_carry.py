@@ -64,7 +64,8 @@ class ShiftFloatCarryTests(unittest.TestCase):
         for row in rows if isinstance(rows, list) else []:
             if row.get("status") == "open":
                 self.c.post(f"/api/shifts/{row['id']}/close", headers=self.h["admin"],
-                            json={"counted_cash": row.get("expected_cash") or 0, "difference_reason": "", "notes": ""})
+                            json={"counted_cash": row.get("expected_cash") or 0, "difference_reason": "", "notes": "",
+                                  "close_reason": "cleanup between cases"})
 
     def _register(self, name):
         r = self.c.post("/api/registers", headers=self.h["admin"], json={"branch_id": 1, "name": name})

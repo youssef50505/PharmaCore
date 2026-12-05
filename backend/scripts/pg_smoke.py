@@ -66,7 +66,7 @@ st, r = call("POST", f"/api/shifts/{sid}/cash-out", {"description": "Electricity
 step("drawer cash-out", st == 200, r)
 st, r = call("POST", f"/api/sales/{sale['id']}/refund", None, adm)
 step("refund", st == 200, r)
-st, r = call("POST", f"/api/shifts/{sid}/close", {"counted_cash": 490}, sm)
+st, r = call("POST", f"/api/shifts/{sid}/close", {"counted_cash": 490, "close_reason": "smoke run"}, sm)
 step("close shift blind (counted equals expected after refund and cash-out)", st == 200, r)
 st, r = call("POST", "/api/finance/expenses", {"branch_id": 1, "category": "rent", "description": "rent", "amount": 100, "payment_method": "cash"}, adm)
 step("record expense", st == 200, r)
