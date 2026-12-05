@@ -68,6 +68,14 @@ class LowStockOneRuleTests(_Base):
         self.sell(br, med, "tablet", 1)   # 54 tablets left, still above the minimum
         self.assertEqual(self.alerts(med, tag), [])
 
+    def test_the_alert_names_its_units_in_the_right_number(self):
+        med, br, tag = self.med("LS3", 2, 0, min_stock=2)  # two boxes against a minimum of two
+        self.sell(br, med, "box", 1)                      # one box left: below the minimum
+        alerts = self.alerts(med, tag)
+        self.assertEqual(len(alerts), 1)
+        self.assertEqual(alerts[0].message_en, "Remaining stock is 1 box and 0 tablets (minimum: 2 boxes).")
+        self.assertEqual(alerts[0].message_ar, "الرصيد المتبقي 1 علبة و0 قرص (الحد الأدنى: 2 علبتين).")
+
     def test_stock_at_the_minimum_is_low_stock_everywhere(self):
         med, br, tag = self.med("LS2", 1, 0)  # exactly one box: at the minimum, not under it
         self.assertTrue(self.serialize_flag(tag))

@@ -37,6 +37,8 @@ from app.shared.services import (
     allocate_fefo_tablets,
     atomic_deduct_batch,
     build_sale_receipt_pdf,
+    count_ar,
+    count_en,
     deduct_tablets,
     get_settings_dict,
     is_low_stock,
@@ -672,11 +674,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             # opened box's loose tablets) against min_stock boxes worth. Counting whole boxes here used to raise
             # "Low Stock" for a shelf holding 1 box and 25 loose tablets of a 30 pack while every other screen
             # said the stock was fine.
+            pack = tablets_per_box(med)
             rem_tablets = int(
                 db.query(
-                    func.coalesce(
-                        func.sum(MedicineBatch.quantity * tablets_per_box(med) + MedicineBatch.loose_units), 0
-                    )
+                    func.coalesce(func.sum(MedicineBatch.quantity * pack + MedicineBatch.loose_units), 0)
                 )
                 .filter(
                     MedicineBatch.medicine_id == med.id,
@@ -706,12 +707,14 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             title_en=alert_title_en,
                             title_ar=f"نقص مخزون: {med.name_ar}",
                             message_en=(
-                                f"Remaining stock is {rem_tablets // tablets_per_box(med)} boxes and "
-                                f"{rem_tablets % tablets_per_box(med)} tablets (minimum: {med.min_stock} boxes)."
+                                f"Remaining stock is {count_en(rem_tablets // pack, 'box', 'boxes')} and "
+                                f"{count_en(rem_tablets % pack, 'tablet', 'tablets')} "
+                                f"(minimum: {count_en(med.min_stock, 'box', 'boxes')})."
                             ),
                             message_ar=(
-                                f"الرصيد المتبقي {rem_tablets // tablets_per_box(med)} عبوة و"
-                                f"{rem_tablets % tablets_per_box(med)} قرص (الحد الأدنى: {med.min_stock} عبوة)."
+                                f"الرصيد المتبقي {count_ar(rem_tablets // pack, 'علبة', 'علبتين', 'علب', 'علبة')} و"
+                                f"{count_ar(rem_tablets % pack, 'قرص', 'قرصين', 'أقراص', 'قرص')} "
+                                f"(الحد الأدنى: {count_ar(med.min_stock, 'علبة', 'علبتين', 'علب', 'علبة')})."
                             ),
                             category="low_stock",
                             severity="warning",

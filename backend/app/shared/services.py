@@ -249,6 +249,17 @@ def movement_cost(price_per_box, med) -> dict:
     means the number a purchase was posted at is still readable and the two can never disagree."""
     box = money_float(D(price_per_box or 0))
     return {"unit_cost": box, "unit_cost_per_tablet": tablet_cost(box, med), "cost_basis": "box"}
+def count_en(n: int, singular: str, plural: str) -> str:
+    """An English counted noun: 1 box, 2 boxes, 0 boxes."""
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def count_ar(n: int, one: str, two: str, few: str, many: str) -> str:
+    """An Arabic counted noun with its own forms: 1 علبة, 2 علبتين, 3-10 علب, 11+ علبة."""
+    word = one if n == 1 else two if n == 2 else few if 3 <= n <= 10 else many
+    return f"{n} {word}"
+
+
 def tablets_per_box_expr():
     """tablets_per_box() in SQL: the pack size of a box, 1 when it is unknown, never 0."""
     return case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
