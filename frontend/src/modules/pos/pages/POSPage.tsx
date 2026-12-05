@@ -14,7 +14,7 @@ import {
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { qrToDataURL } from '@/shared/lib/qrCode';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatEGP, formatNum } from '@/shared/i18n/i18n';
+import { formatDate, formatEGP, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { sameBarcode, unwrapInternalQr } from '@/shared/lib/barcodeCheck';
@@ -57,6 +57,9 @@ const loadDraft = (): any => {
 const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
 const DISCOUNT_CAP: Record<string, number> = { assistant: 10, pharmacist: 20, admin: 100 };
+
+/** A change the server found under a resumed cart, in both languages, with the figures it is about. */
+type HeldNotice = { code: string; message_ar: string; message_en: string; blocking?: boolean; old_coverage_pct?: number; new_coverage_pct?: number; old_customer_share?: number; customer_share?: number };
 
 export const POSPage: React.FC = () => {
   const {
@@ -137,9 +140,27 @@ export const POSPage: React.FC = () => {
   const [heldError, setHeldError] = useState('');
   // what moved under a resumed cart (insurance dropped, customer deactivated, credit over the limit): shown on the
   // cart and the till refuses to submit until the pharmacist acknowledges, so nothing is charged by accident
-  const [heldNotices, setHeldNotices] = useState<{ code: string; message_ar: string; message_en: string; blocking?: boolean }[]>([]);
+  const [heldNotices, setHeldNotices] = useState<HeldNotice[]>([]);
   // only a change that can charge the patient by accident stops the till; a named re-price is shown and left alone
   const heldBlocking = heldNotices.some((n) => n.blocking !== false);
+  // the notice sentence is built here, from the figures the server sends, so its numbers are in the same digits as
+  // the rest of the till: Arabic money and percent render in Arabic-Indic, and a notice that spelled 81.60 beside a
+  // cart line reading ٨١٫٦٠ would be a different number to the pharmacist reading it
+  const noticeText = (n: HeldNotice) => {
+    if (n.code === 'held_coverage_changed') {
+      return L(`التغطية اتغيرت من ${formatPct(n.old_coverage_pct ?? 0, 'ar')} لـ${formatPct(n.new_coverage_pct ?? 0, 'ar')}: `
+               + `نصيب العميل بقى ${formatEGP(n.customer_share ?? 0, 'ar')}`,
+               `The coverage changed from ${formatPct(n.old_coverage_pct ?? 0, 'en')} to ${formatPct(n.new_coverage_pct ?? 0, 'en')}: `
+               + `the customer's share is now ${formatEGP(n.customer_share ?? 0, 'en')}`);
+    }
+    if (n.code === 'held_share_changed') {
+      return L(`حصة التأمين من الفاتورة اتغيرت: نصيب العميل بقى ${formatEGP(n.customer_share ?? 0, 'ar')} `
+               + `بدل ${formatEGP(n.old_customer_share ?? 0, 'ar')}`,
+               `The insurer's share of this invoice changed: the customer now pays ${formatEGP(n.customer_share ?? 0, 'en')} `
+               + `instead of ${formatEGP(n.old_customer_share ?? 0, 'en')}`);
+    }
+    return pick(n.message_en, n.message_ar);  // the rest carry their sentence from the server
+  };
   const [showHeld, setShowHeld] = useState(false);
   // Keyboard-first held list: F7 opens the panel straight into the first row,
   // arrows move between rows, Enter resumes, Del removes, Esc closes back to the toggle.
@@ -918,7 +939,7 @@ export const POSPage: React.FC = () => {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: { code: string; message_ar: string; message_en: string; blocking?: boolean }[]; needs_ack?: boolean }>(
+    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: HeldNotice[]; needs_ack?: boolean }>(
       `/api/held-invoices/${row.id}/resume`,
       { method: 'POST' }
     )
@@ -934,9 +955,9 @@ export const POSPage: React.FC = () => {
         }));
         // the cart may have come back different from the one that was parked: the server names every change that
         // moves what the customer owes, and the till will not submit until the pharmacist acknowledges it
-        const notices = (Array.isArray(res?.notices) ? res.notices : []) as { code: string; message_ar: string; message_en: string; blocking?: boolean }[];
+        const notices = (Array.isArray(res?.notices) ? res.notices : []) as HeldNotice[];
         setHeldNotices(notices);
-        if (notices.length) notify(pick(notices[0].message_en, notices[0].message_ar), notices.some((n) => n.blocking !== false) ? 'error' : 'info');
+        if (notices.length) notify(noticeText(notices[0]), notices.some((n) => n.blocking !== false) ? 'error' : 'info');
         if (shortStock.length) {
           const list = shortStock
             .map((s) => `${pick(s.name_en || '', s.name_ar || '') || `#${s.medicine_id}`} ${N(Number(s.available_tablets) || 0)}/${N(Number(s.needed_tablets) || 0)}`)
@@ -1350,7 +1371,7 @@ export const POSPage: React.FC = () => {
               <div data-held-notice className={`mx-2 mb-2 rounded-xl border p-2.5 text-xs ${heldBlocking ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
                 <div className="font-bold mb-1">{L('الفاتورة المستكملة اتغيرت — راجع قبل البيع', 'This resumed cart changed — check before selling')}</div>
                 <ul className="space-y-1">
-                  {heldNotices.map((n) => <li key={n.code}>{pick(n.message_en, n.message_ar)}</li>)}
+                  {heldNotices.map((n) => <li key={n.code}>{noticeText(n)}</li>)}
                 </ul>
                 <button type="button" onClick={() => setHeldNotices([])}
                   className={`mt-2 px-3 py-1.5 rounded-lg text-white font-bold cursor-pointer ${heldBlocking ? 'bg-rose-600' : 'bg-amber-600'}`}>

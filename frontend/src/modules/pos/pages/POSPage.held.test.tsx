@@ -198,21 +198,38 @@ describe('POS held invoices', () => {
   it('TC-POS-HELD-14 a coverage change is named on the cart but does not block the sale', async () => {
     const server = await openHeldAndResume({
       available: 200, boxes: 1,
-      notices: [{ code: 'held_coverage_changed', blocking: false, message_en: "The coverage changed from 100 to 50: the customer's share is now 15.00 EGP.", message_ar: 'التغطية اتغيرت من 100 لـ50: نصيب العميل بقى 15.00 جنيه.' }],
+      notices: [{ code: 'held_coverage_changed', blocking: false, old_coverage_pct: 100, new_coverage_pct: 50, customer_share: 15, message_en: 'server sentence', message_ar: 'جملة السيرفر' }],
     });
     const bar = await waitFor(() => {
       const el = document.querySelector('[data-held-notice]');
       if (!el) throw new Error('the resumed cart carries no notice');
       return el as HTMLElement;
     });
-    expect(bar.textContent).toMatch(/coverage changed from 100 to 50/);
-    expect(bar.textContent).toMatch(/15\.00 EGP/);
+    expect(bar.textContent).toMatch(/coverage changed from 100% to 50%/);
+    expect(bar.textContent).toMatch(/15\.00/);
     // there is nothing to confirm: the sale is valid, so the bar offers no confirm button and F9 goes through
     expect(screen.queryByRole('button', { name: /Confirm: continue at this price/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Got it/ }));
     await waitFor(() => expect(document.querySelector('[data-held-notice]')).toBeNull());
     fireEvent.keyDown(window, { key: 'F9' });
     await waitFor(() => expect(server.sales).toHaveLength(1));
+  });
+
+  it('TC-POS-HELD-16 the coverage notice speaks the digits the rest of the Arabic till uses', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    await openHeldAndResume({
+      available: 200, boxes: 1, ar: true,
+      notices: [{ code: 'held_coverage_changed', blocking: false, old_coverage_pct: 80, new_coverage_pct: 40, customer_share: 81.6, message_en: 'server sentence', message_ar: 'جملة السيرفر' }],
+    });
+    const bar = await waitFor(() => {
+      const el = document.querySelector('[data-held-notice]');
+      if (!el) throw new Error('the resumed cart carries no notice');
+      return el as HTMLElement;
+    });
+    // the cart totals on this screen render Arabic-Indic digits: the notice must not spell the same money in Latin ones
+    expect(bar.textContent).toMatch(/[\u0660-\u0669]/);
+    expect(bar.textContent).not.toMatch(/81\.60/);
+    expect(bar.textContent).not.toMatch(/server sentence/);
   });
 
   it('TC-POS-HELD-04 a resumed cart keeps the delivery details, the points and the walk-in name it was parked with', async () => {
