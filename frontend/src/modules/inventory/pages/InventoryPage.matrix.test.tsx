@@ -31,7 +31,7 @@ const batch = (id: number, over: Record<string, any> = {}) => ({
 });
 
 const payload = (over: Record<string, any> = {}) => ({
-  valuation: { total_active_units: 24, total_batches: 2, retail_value: 216, cost_value: 120, potential_profit: 96 },
+  valuation: { total_active_units: 24, total_active_units_unit: 'box_equivalent', total_batches: 2, retail_value: 216, cost_value: 120, potential_profit: 96 },
   batches: [batch(1), batch(2)],
   batches_total: 2,
   reorder_suggestions: [],
@@ -87,7 +87,7 @@ describe('Inventory page — valuation strip', () => {
     expect(await screen.findByText('Cost Valuation')).toBeInTheDocument();
     expect(screen.getByText('Retail Valuation')).toBeInTheDocument();
     expect(screen.getByText('Potential Gross Profit')).toBeInTheDocument();
-    expect(screen.getByText('Total Active Units')).toBeInTheDocument();
+    expect(screen.getByText('Total stock (boxes equivalent)')).toBeInTheDocument();
     expect(screen.getByText('24')).toBeInTheDocument();
     expect(screen.getByText('2 active batches')).toBeInTheDocument();
   });

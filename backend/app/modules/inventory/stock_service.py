@@ -56,7 +56,10 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
     valuation = {
         # round before flooring: the per-row float division can sit one ulp under a whole box
         # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
+        # whole boxes plus the fraction of an opened box, so the number is a box equivalent - it says so itself,
+        # and the screen labels it from this field rather than from a constant
         "total_active_units": int(D(units or 0) + D(round(float(loose_share or 0), 6))),
+        "total_active_units_unit": "box_equivalent",
         "total_batches": int(batches or 0),
         "retail_value": money_float(D(retail or 0)),
     }
