@@ -49,11 +49,13 @@ def smallest_units(tpb_by_med: dict, medicine_id, box_qty, loose_qty) -> tuple[i
     return int(box_qty or 0) + int(loose_qty or 0), "box"
 
 
-def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
-    """What refunds take back, per medicine, on the refund day inside the scope window (sales, items and cost).
-    Same days as accounting.sale_effects: an invoice refunded in full on its first REFUND movement (or its sale
-    day), an invoice with returns per return."""
-    lo, hi = scope.start or datetime(1970, 1, 1), scope.end or datetime(2100, 1, 1)
+def _refund_window(scope: _Scope) -> tuple[datetime, datetime]:
+    """The scope's window, unbounded when either side is open."""
+    return scope.start or datetime(1970, 1, 1), scope.end or datetime(2100, 1, 1)
+
+
+def _refunded_invoice_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> list[dict]:
+    """Whole-invoice refunds whose refund day falls in the window: the invoice's own lines come back off, at cost."""
     out: list[dict] = []
     first_refund = (
         db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
@@ -73,6 +75,11 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
     for mid, en, ar, unit, qty, line, cost in q.all():
         out.append({"medicine_id": mid, "name_en": en, "name_ar": ar, "unit": unit or "box", "qty": int(qty or 0),
                     "revenue": D(line or 0), "cost": D(cost or 0) * D(qty or 0)})
+    return out
+
+
+def _returned_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> list[dict]:
+    """Returns in the window, each converted to the smallest sellable unit it takes back (see the unit rules below)."""
     rq = (
         db.query(SaleItem.id, SaleReturnItem.medicine_id, SaleReturnItem.unit, SaleReturnItem.quantity,
                  SaleReturnItem.amount, SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar,
@@ -92,6 +99,7 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
     lines: dict = {}
     for i in range(0, len(line_ids), 500):  # the sale lines that were returned against, for their own pack
         lines.update({l.id: l for l in db.query(SaleItem).filter(SaleItem.id.in_(line_ids[i:i + 500])).all()})
+    out: list[dict] = []
     for line_id, mid, unit, qty, amount, unit_cost, en, ar, line_unit in ret_rows:
         med = meds.get(mid)
         if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price per box
@@ -119,6 +127,16 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
         out.append({"medicine_id": mid, "name_en": en or (med.name_en if med else ""), "name_ar": ar or (med.name_ar if med else ""),
                     "unit": basis_unit, "qty": basis_qty, "revenue": D(amount or 0), "cost": cost})
     return out
+
+
+def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
+    """What refunds take back, per medicine, on the refund day inside the scope window (sales, items and cost).
+    Same days as accounting.sale_effects: an invoice refunded in full on its first REFUND movement (or its sale
+    day), an invoice with returns per return."""
+    lo, hi = _refund_window(scope)
+    return _refunded_invoice_items(db, scope, lo, hi) + _returned_items(db, scope, lo, hi)
+
+
 
 
 def _medicine_totals(db: Session, scope: _Scope) -> dict:
@@ -785,6 +803,56 @@ def _near_expiry_days(db: Session) -> int:
         return 60
 
 
+def _expiry_action_row(batch: MedicineBatch, medicine: Medicine, branch: Branch, today: date) -> dict:
+    """One batch as the pharmacist sees it: sellable units, what it would still bring in, and its bucket.
+    Cost and margin never appear here (they stay in expiry_by_branch, which keeps its own permissions)."""
+    tpb = max(1, medicine.strips_per_box or 1) * max(1, medicine.tablets_per_strip or 1)
+    loose = int(batch.loose_units or 0)
+    boxes = int(batch.quantity or 0)
+    # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
+    sell_price = D(medicine.selling_price or 0)
+    sale_value = D(boxes) * sell_price + (D(loose) / D(tpb)) * sell_price
+    days_left = (batch.expiry_date - today).days
+    bucket = "expired" if days_left <= 0 else ("within_30" if days_left <= 30 else "within_window")
+    return {
+        "batch_id": batch.id,
+        "medicine_id": medicine.id,
+        "name_en": medicine.name_en,
+        "name_ar": medicine.name_ar,
+        "branch_id": branch.id,
+        "branch_name_en": branch.name_en,
+        "branch_name_ar": branch.name_ar,
+        "batch_number": batch.batch_number,
+        "expiry_date": batch.expiry_date.isoformat(),
+        "days_left": days_left,
+        "quantity": boxes,
+        "loose_units": loose,
+        "tablets_per_box": tpb,
+        "sale_value": money_float(sale_value),
+        "supplier_name_en": batch.supplier.name_en if getattr(batch, "supplier", None) else None,
+        "supplier_name_ar": batch.supplier.name_ar if getattr(batch, "supplier", None) else None,
+        "purchase_order_id": batch.purchase_order_id,
+        "returnable": batch.purchase_order_id is not None,
+        "bucket": bucket,
+    }
+
+
+def _expiry_action_totals(rows: list[dict]) -> dict:
+    """Batch count and at-risk value, overall and per bucket."""
+    return {
+        "batches": len(rows),
+        "sale_value": money_float(sum((D(r["sale_value"]) for r in rows), Decimal("0"))),
+        "by_bucket": [
+            {
+                "bucket": key,
+                "batches": sum(1 for r in rows if r["bucket"] == key),
+                "sale_value": money_float(sum((D(r["sale_value"]) for r in rows if r["bucket"] == key), Decimal("0"))),
+            }
+            for key in ("expired", "within_30", "within_window")
+        ],
+    }
+
+
 def expiry_action_report(db: Session, current_user: User, branch_id: Optional[int] = None):
     """Every batch a pharmacist has to do something about, in a branch he is allowed to see.
 
@@ -812,48 +880,10 @@ def expiry_action_report(db: Session, current_user: User, branch_id: Optional[in
     for batch, medicine, branch in q.order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc()).all():
         if not in_own_branch(current_user, branch.id):
             continue  # a pharmacist sees his own branch only; the owner sees every branch
-        tpb = max(1, medicine.strips_per_box or 1) * max(1, medicine.tablets_per_strip or 1)
-        loose = int(batch.loose_units or 0)
-        boxes = int(batch.quantity or 0)
-        # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
-        sell_price = D(medicine.selling_price or 0)
-        sale_value = D(boxes) * sell_price + (D(loose) / D(tpb)) * sell_price
-        days_left = (batch.expiry_date - today).days
-        bucket = "expired" if days_left <= 0 else ("within_30" if days_left <= 30 else "within_window")
-        rows.append({
-            "batch_id": batch.id,
-            "medicine_id": medicine.id,
-            "name_en": medicine.name_en,
-            "name_ar": medicine.name_ar,
-            "branch_id": branch.id,
-            "branch_name_en": branch.name_en,
-            "branch_name_ar": branch.name_ar,
-            "batch_number": batch.batch_number,
-            "expiry_date": batch.expiry_date.isoformat(),
-            "days_left": days_left,
-            "quantity": boxes,
-            "loose_units": loose,
-            "tablets_per_box": tpb,
-            "sale_value": money_float(sale_value),
-            "supplier_name_en": batch.supplier.name_en if getattr(batch, "supplier", None) else None,
-            "supplier_name_ar": batch.supplier.name_ar if getattr(batch, "supplier", None) else None,
-            "purchase_order_id": batch.purchase_order_id,
-            "returnable": batch.purchase_order_id is not None,
-            "bucket": bucket,
-        })
-    totals = {
-        "batches": len(rows),
-        "sale_value": money_float(sum((D(r["sale_value"]) for r in rows), Decimal("0"))),
-        "by_bucket": [
-            {
-                "bucket": key,
-                "batches": sum(1 for r in rows if r["bucket"] == key),
-                "sale_value": money_float(sum((D(r["sale_value"]) for r in rows if r["bucket"] == key), Decimal("0"))),
-            }
-            for key in ("expired", "within_30", "within_window")
-        ],
-    }
-    return {"today": today.isoformat(), "near_expiry_days": near_days, "rows": rows, "totals": totals}
+        rows.append(_expiry_action_row(batch, medicine, branch, today))
+    return {"today": today.isoformat(), "near_expiry_days": near_days, "rows": rows, "totals": _expiry_action_totals(rows)}
+
+
 
 
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):
