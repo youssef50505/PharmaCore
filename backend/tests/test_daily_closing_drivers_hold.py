@@ -65,10 +65,6 @@ class DriversHoldCash(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
-    def ok(self, r):
-        self.assertEqual(r.status_code, 200, r.text)
-        return r.json()
-
     def closing(self, day=None):
         return self.ok(self.c.get("/api/finance/daily-closing", headers=self.h, params={"day": (day or clock.today()).isoformat()}))
 
