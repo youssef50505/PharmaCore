@@ -94,8 +94,17 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
         else:
             # a strip or tablet off a box line costs its share of the box, not the whole box
             cost = unit_cost_share(unit_cost, line_unit, med, unit) * D(qty or 0)
+        # A sale line is stored in boxes or, when it was sold by strip or tablet, in tablets (the till converts it).
+        # A return keeps the unit the customer handed back, so one strip comes back as quantity 1 in strips: counted
+        # as one loose unit it would take a single tablet off the units sold instead of the ten in the strip.
+        ret_unit = (unit or "box").lower()
+        if ret_unit == "box":
+            basis_qty, basis_unit = int(qty or 0), "box"
+        else:
+            per_unit = max(1, med.tablets_per_strip or 1) if (med is not None and ret_unit == "strip") else 1
+            basis_qty, basis_unit = int(qty or 0) * per_unit, "tablet"
         out.append({"medicine_id": mid, "name_en": en or (med.name_en if med else ""), "name_ar": ar or (med.name_ar if med else ""),
-                    "unit": unit or "box", "qty": int(qty or 0), "revenue": D(amount or 0), "cost": cost})
+                    "unit": basis_unit, "qty": basis_qty, "revenue": D(amount or 0), "cost": cost})
     return out
 
 
