@@ -334,7 +334,11 @@ def _payables_aging_sheet(req: ExportRequest) -> Sheet:
 
 
 def _sales_sheet(req: ExportRequest) -> Sheet:
-    query = req.db.query(Sale).options(joinedload(Sale.cashier)).filter(Sale.status == "completed").order_by(Sale.created_at.desc())
+    # #1200: the ledger counts a sale on the day it was made whether or not it was refunded later
+    # (accounting.sale_effects), so the export lists refunded invoices too. Status says so and
+    # Net of returns lands them at 0.00 on their own day.
+    query = req.db.query(Sale).options(joinedload(Sale.cashier)).filter(
+        Sale.status.in_(("completed", "refunded"))).order_by(Sale.created_at.desc())
     if req.branch_id:
         query = query.filter(Sale.branch_id == req.branch_id)
     period = ""
