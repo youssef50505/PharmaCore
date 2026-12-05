@@ -55,6 +55,27 @@ def require_open_shift(db: Session, branch_id: int, current_user: User):
         raise
 
 
+def _refund_drawer(db: Session, branch_id: int, *people):
+    """The drawer the money leaves: the approver's own open drawer when they have one (they are the one handing the
+    cash over), then the requester's, then the branch's only open drawer. With several drawers and neither of them
+    working in one, nothing can be paid out, and the owner is told the way out instead of the till's own wording."""
+    for person in people:
+        if person is None:
+            continue
+        try:
+            return open_shift_for(db, branch_id, person, lock=True)
+        except ApiError as exc:
+            if exc.code in ("shift_required", "shift_ambiguous"):
+                continue  # this person has no drawer of their own here; try the next one
+            raise
+    raise ApiError(
+        409, "shift_required",
+        "الكاش لازم يخرج من درج. افتح وردية على درج، أو اقفل الدرج الزيادة، وبعدين وافق على المرتجع تاني. "
+        "(Cash has to come out of a drawer: open a shift on a drawer, or close the extra drawers, then approve the "
+        "return again.)",
+    )
+
+
 def unremitted_delivery_cash(db: Session, sale_id: int, collected) -> Decimal:
     """Cash the driver collected on this invoice and has not handed over yet: it is in nobody's drawer."""
     from app.models import DeliveryRemittance
@@ -697,7 +718,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if replay["branch_id"] != branch_id:
                 raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
             return replay
-        refund_shift = require_open_shift(db, branch_id, current_user)
+        refund_shift = _refund_drawer(db, branch_id, approved_by, current_user)
         # Serialize return allowance checks per medicine across workers, not only threads
         # inside one process. The lock is held until the transaction commits or rolls back.
         medicine_ids = sorted({line.medicine_id for line in payload.items})
@@ -1023,9 +1044,12 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
         # the money trail states what left the drawer next to what the owner approved; they agree, or the approval
         # above refused, so a reader can check the two figures against each other
         paid = D(result.get("refund_amount") or 0)
+        paid_from = db.get(SaleReturn, result["id"])
+        drawer = f" from drawer #{paid_from.shift_id}" if paid_from is not None and paid_from.shift_id else ""
         log_audit(db, "RETURN_APPROVAL_APPROVED", "return_approval_request", str(req.id),
-                  f"Owner approved return RET-{result['id']:05d} requested by {requester.username}: "
-                  f"{money_float(paid):.2f} EGP paid (requested {money_float(approved_total):.2f} EGP)",
+                  f"Owner {current_user.username} approved return RET-{result['id']:05d} requested by "
+                  f"{requester.username}: {money_float(paid):.2f} EGP paid{drawer} "
+                  f"(requested {money_float(approved_total):.2f} EGP)",
                   user=current_user, severity="warning")
         db.commit()
     return {"id": req.id, "status": "approved", "sale_return": result}
