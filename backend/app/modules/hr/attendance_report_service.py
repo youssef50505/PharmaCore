@@ -220,6 +220,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                       if d.weekday() not in weekly_off and k != "permission"]
         permission_list = [{"date": d.isoformat(), "hours": h} for d, h in sorted(permission_hours_by_user.get(u.id, {}).items())]
         late_min = early_min = overtime_min = 0
+        absence_hours = 0.0  # scheduled hours the employee did not work: what the absence cost him
         hours = 0.0
         session_hours = manual_hours = 0.0
         for d, rows in days.items():
@@ -285,6 +286,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                                 overtime_min += overtime
                     elif e < now:  # the whole shift is over and he never checked in
                         absent_days.append(d.isoformat())
+                        absence_hours += (e - s).total_seconds() / 3600
                 d += timedelta(days=1)
         out.append({
             "user_id": u.id,
@@ -308,6 +310,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "early_days": early_days,
             "absent_count": len(absent_days),
             "absent_days": absent_days,
+            "absence_hours": round(absence_hours, 2),
             "overtime_count": len(overtime_days),
             "overtime_minutes": overtime_min,
             "overtime_days": overtime_days,
@@ -324,7 +327,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     if is_owner(current_user) and out:
         from app.modules.hr.advance_service import month_deductions  # owner only: advances are never shown to a shift manager
         from app.modules.hr.statutory import statutory_deductions
-        from app.shared.services import D, money_float
+        from app.shared.services import D, money_float, money_round
         ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
         insured_by_id = {u.id: u.insured_salary for u in users}  # per-employee insurance base (issue 241 phase 2)
         for e in out:
@@ -338,6 +341,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                 e["insurance_employee"] = money_float(st["insurance_employee"])
                 e["insurance_employer"] = money_float(st["insurance_employer"])  # shown for visibility, not deducted
                 e["income_tax"] = money_float(st["income_tax"])
+                # what the absence cost, priced at the same hourly rate. Not subtracted again: an absent day carries
+                # no hours, so the pay already leaves it out (subtracting here would charge it twice).
+                e["absence_pay"] = money_float(money_round(D(str(e.get("hourly_rate", 0))) * D(str(e.get("absence_hours", 0)))))
                 e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
                 e["net_pay"] = money_float(gross - D(str(d["deduction"])) - st["insurance_employee"] - st["income_tax"])
         from app.modules.hr.rota_service import compare_rows  # owner only: scheduled-vs-actual from the weekly rota

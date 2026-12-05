@@ -65,6 +65,13 @@ describe('HoursPage payroll advance columns', () => {
     expect(screen.getByText('4,700')).toBeInTheDocument();
   });
 
+  it('shows what the absence cost, under the absent day count', async () => {
+    render_([{ ...base, absent_count: 2, absent_days: ['2026-03-05', '2026-03-12'], absence_hours: 16, absence_pay: 320, total_pay: 5000 }], 'admin');
+    await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByText('320')).toBeInTheDocument();
+  });
+
   it('shows no advance columns when the report carries none (shift manager)', async () => {
     render_([{ ...base }], 'shift_manager');
     await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
