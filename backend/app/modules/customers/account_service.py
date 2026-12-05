@@ -12,7 +12,7 @@ from app.core.security import in_own_branch, log_audit
 from app.models import AuditLog, Branch, Customer, CustomerPayment, PartyOpeningBalance, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, build_pdf_report, money_float, money_round
 
 _CHUNK = 500
 PAYMENT_METHODS = ("cash", "card", "instapay", "wallet")
@@ -231,3 +231,81 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
             "opening_balance": money_float(opening), "lines": lines,
             "closing_balance": money_float(balance), "current_debt_balance": money_float(D(c.debt_balance)),
             "unreconciled": money_float(D(c.debt_balance) - total)}
+
+
+_ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+_STATEMENT_LABELS = {
+    "ar": {"title": "كشف حساب عميل", "headers": ["التاريخ", "البيان", "مدين", "دائن", "الرصيد"],
+           "opening": "رصيد سابق", "closing": "الرصيد المستحق", "customer": "العميل", "phone": "تليفون",
+           "unreconciled": "جزء من المديونية مش مشروح بحركة مسجلة"},
+    "en": {"title": "Customer statement", "headers": ["Date", "Description", "Debit", "Credit", "Balance"],
+           "opening": "Opening balance", "closing": "Balance due", "customer": "Customer", "phone": "Phone",
+           "unreconciled": "part of the debt no recorded movement explains"},
+}
+
+
+def _st_money(value, lang: str) -> str:
+    """Money as the customer reads it: ١٢٠٫٥٠ in Arabic (Arabic-Indic digits and decimal separator), 120.50 in English."""
+    text = f"{D(value):.2f}"
+    return text.replace(".", "٫").translate(_ARABIC_DIGITS) if lang == "ar" else text
+
+
+def _st_date(iso: str, lang: str) -> str:
+    """A statement date: ٠١/١٢/٢٠٢٦ for a person, 2026-12-01 for a machine. Latin inside a hyphenated date breaks
+    around neighbouring Arabic text in the PDF builder, so the Arabic form is day/month/year."""
+    try:
+        d = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return iso or ""
+    text = f"{d.day:02d}/{d.month:02d}/{d.year}"
+    return text.translate(_ARABIC_DIGITS) if lang == "ar" else text
+
+
+def statement_document_rows(data: dict, lang: str = "ar") -> list:
+    """The printed statement's table, shared by the PDF and its tests: opening row, one row per movement, closing row.
+
+    The closing row is the statement's own closing_balance, never a re-added column, so the paper cannot disagree
+    with the screen about what the customer owes."""
+    lab = _STATEMENT_LABELS.get(lang, _STATEMENT_LABELS["ar"])
+    zero = _st_money(0, lang)
+    rows = [["", lab["opening"], zero, zero, _st_money(data.get("opening_balance", 0), lang)]]
+    for line in data.get("lines", []):
+        desc = line.get("description_ar") if lang == "ar" else line.get("description")
+        desc = desc or line.get("description") or ""
+        if line.get("reference") and line["reference"] not in desc:
+            desc = f"{desc} {line['reference']}".strip()
+        rows.append([
+            _st_date(line.get("date", ""), lang),
+            desc,
+            _st_money(line.get("debit", 0), lang),
+            _st_money(line.get("credit", 0), lang),
+            _st_money(line.get("balance", 0), lang),
+        ])
+    rows.append(["", lab["closing"], "", "", _st_money(data.get("closing_balance", 0), lang)])
+    return rows
+
+
+def statement_document_subtitle(data: dict, lang: str = "ar") -> str:
+    lab = _STATEMENT_LABELS.get(lang, _STATEMENT_LABELS["ar"])
+    c = data.get("customer") or {}
+    name = (c.get("name_ar") or c.get("name_en") or "") if lang == "ar" else (c.get("name_en") or c.get("name_ar") or "")
+    parts = [f"{lab['customer']}: {name}"]
+    if c.get("phone"):
+        parts.append(f"{lab['phone']}: {c['phone']}")
+    if data.get("from") or data.get("to"):
+        parts.append(f"{_st_date(data.get('from') or '', lang)} - {_st_date(data.get('to') or '', lang)}")
+    unexplained = D(data.get("unreconciled") or 0)
+    if unexplained:
+        # the screen discloses the part of the debt no movement explains; the paper must say it too, or the
+        # customer's own arithmetic will not match the closing row
+        parts.append(f"{lab['unreconciled']}: {_st_money(unexplained, lang)}")
+    return " · ".join(parts)
+
+
+def statement_pdf(db: Session, customer_id: int, date_from: Optional[str], date_to: Optional[str], lang: str, user: User):
+    """The statement as the pharmacist hands it to the customer: same numbers as the screen, Arabic by default."""
+    data = statement(db, customer_id, date_from, date_to, user)
+    lang = "en" if str(lang).lower().startswith("en") else "ar"
+    lab = _STATEMENT_LABELS[lang]
+    return build_pdf_report(lab["title"], statement_document_subtitle(data, lang), lab["headers"],
+                            statement_document_rows(data, lang), lang=lang)

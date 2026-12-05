@@ -1,7 +1,7 @@
 """Customers and delivery drivers: HTTP routes only. The rules live in `app.modules.customers.customers_service`."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from app.shared.pagination import MAX_LIMIT
 from sqlalchemy.orm import Session
 
@@ -84,6 +84,21 @@ def customer_statement(
     current_user: User = Depends(get_current_user),
 ):
     return account_service.statement(db, customer_id, date_from, date_to, current_user)
+
+
+@router.get("/api/customers/{customer_id}/statement.pdf")
+def customer_statement_pdf(
+    customer_id: int,
+    date_from: Optional[str] = Query(default=None, alias="from"),
+    date_to: Optional[str] = Query(default=None, alias="to"),
+    lang: str = Query(default="ar"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """The statement the pharmacist hands the customer: the screen's numbers, printed in Arabic by default."""
+    pdf_bytes = account_service.statement_pdf(db, customer_id, date_from, date_to, lang, current_user)
+    return Response(content=pdf_bytes, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="customer-{customer_id}-statement.pdf"'})
 
 
 @router.get("/api/drivers")

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { parseMoney } from '@/shared/lib/countInput';
-import { Printer, X } from 'lucide-react';
+import { FileDown, Printer, X } from 'lucide-react';
 import { printPage } from '@/shared/lib/print';
-import { apiRequest } from '@/shared/api/api';
+import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -91,6 +91,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
               <div className="font-bold text-sm text-emerald-700">{pick('Statement ready to print', 'كشف الحساب جاهز للطباعة')}</div>
               <div className="flex gap-2">
                 <button type="button" onClick={() => printPage(lang)} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1"><Printer className="w-3.5 h-3.5" />{pick('Print', 'طباعة')}</button>
+                <button type="button" data-testid="download-statement-pdf" onClick={() => apiDownload(`/api/customers/${customer.id}/statement.pdf?lang=${lang}`, `customer-${customer.id}-statement.pdf`)} className="px-3 py-1.5 rounded-lg border border-teal-700 text-teal-800 text-xs font-bold cursor-pointer inline-flex items-center gap-1"><FileDown className="w-3.5 h-3.5" />{pick('Download PDF', 'تحميل PDF')}</button>
                 <button type="button" onClick={() => setPrinting(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{pick('Back', 'رجوع')}</button>
               </div>
             </div>
