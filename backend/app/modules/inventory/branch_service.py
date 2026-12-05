@@ -21,10 +21,20 @@ from app.shared.services import (
     ledger_row,
     money_float,
     next_sequence_number,
+    tablets_per_box,
 )
 
 DELETED_CODE_PREFIX = "~deleted~"
 _BRANCH_EDITABLE = ("name_en", "name_ar", "code", "address", "phone", "manager_name", "is_active")
+
+
+def _tablets_sql():
+    """SQL for how many tablets a batch holds: whole boxes at the medicine's pack plus the opened box's loose tablets.
+
+    The same rule as tablets_per_box() + loose_units everywhere else, stated once so the branch's totals, its expiring
+    total and its lowest list cannot drift apart from the valuation, the reorder rule and the low-stock alert."""
+    per_box = func.coalesce(Medicine.strips_per_box, 1) * func.coalesce(Medicine.tablets_per_strip, 1)
+    return per_box, MedicineBatch.quantity * per_box + func.coalesce(MedicineBatch.loose_units, 0)
 
 
 def branch_etag(b: Branch) -> str:
@@ -44,10 +54,12 @@ def list_branches(db: Session, current_user: User) -> list:
             .filter(Sale.branch_id == b.id, Sale.status == "completed")
             .first()
         )
-        stock_units = (
-            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        _per_box, tablets_sql = _tablets_sql()
+        stock = (
+            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(tablets_sql), 0))
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
             .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
-            .scalar()
+            .first()
         )
         out.append(
             {
@@ -63,7 +75,8 @@ def list_branches(db: Session, current_user: User) -> list:
                 "etag": branch_etag(b),
                 "total_sales": money_float(D(sales_sum[0] or 0)),
                 "total_transactions": int(sales_sum[1] or 0),
-                "active_stock_units": int(stock_units or 0),
+                "active_stock_units": int(stock[0] or 0),  # whole boxes
+                "active_stock_tablets": int(stock[1] or 0),  # boxes x pack + loose tablets: the stock measure everywhere else
             }
         )
     return out
@@ -96,20 +109,28 @@ def branch_overview(db: Session, branch_id: int) -> dict:
             Sale.branch_id == b.id, Sale.status == "completed", Sale.created_at >= lo).first()
         return {"total": money_float(D(r[0] or 0)), "invoices": int(r[1] or 0)}
 
+    # boxes, the loose tablets of opened boxes, and the two together: the same measure the valuation, the reorder rule
+    # and the low-stock alert use, so the branch page cannot show a shelf as empty while the alert says it has stock
+    _per_box, tablets_sql = _tablets_sql()
     stock_rows = (
-        db.query(Medicine, func.coalesce(func.sum(MedicineBatch.quantity), 0))
+        db.query(Medicine, func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(MedicineBatch.loose_units), 0),
+                 func.coalesce(func.sum(tablets_sql), 0))
         .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
         .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active", MedicineBatch.expiry_date > today)
         .group_by(Medicine.id)
         .all()
     )
-    stock_rows = sorted(((m, int(q)) for m, q in stock_rows), key=lambda r: r[1])
-    below_min = [r for r in stock_rows if r[1] < (r[0].min_stock or 0)]
-    expiring_units = (
-        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+    stock_rows = [(m, int(boxes), int(loose), int(tabs)) for m, boxes, loose, tabs in stock_rows]
+    stock_rows = sorted(stock_rows, key=lambda r: (r[3], r[0].id))  # lowest real stock first, not lowest boxes
+    # below the minimum in the same unit the minimum is set in: min_stock boxes worth of tablets
+    below_min = [r for r in stock_rows if r[3] <= (r[0].min_stock or 0) * tablets_per_box(r[0])]
+    expiring = (
+        db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(MedicineBatch.loose_units), 0),
+                 func.coalesce(func.sum(tablets_sql), 0))
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
                 MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= today + timedelta(days=60))
-        .scalar()
+        .first()
     )
     on_now = (
         db.query(WorkSession).options(joinedload(WorkSession.user))
@@ -122,11 +143,17 @@ def branch_overview(db: Session, branch_id: int) -> dict:
         "sales_30d": sales(since),
         "stock": {
             "medicines": len(stock_rows),
-            "units": sum(r[1] for r in stock_rows),
+            # each number says what it counts: whole boxes, the opened boxes' loose tablets, and the two together
+            "units": sum(r[1] for r in stock_rows), "unit": "box",
+            "loose_units": sum(r[2] for r in stock_rows), "loose_unit": "tablet",
+            "tablets": sum(r[3] for r in stock_rows), "tablet_unit": "tablet",
             "below_min": len(below_min),
-            "expiring_60d_units": int(expiring_units or 0),
-            "lowest": [{"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "units": q, "min_stock": m.min_stock or 0}
-                       for m, q in (below_min or stock_rows)[:8]],
+            "expiring_60d_units": int(expiring[0] or 0), "expiring_60d_loose_units": int(expiring[1] or 0),
+            "expiring_60d_tablets": int(expiring[2] or 0),
+            "lowest": [{"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar,
+                        "units": boxes, "loose_units": loose, "tablets": tabs,
+                        "min_stock": m.min_stock or 0, "min_stock_tablets": (m.min_stock or 0) * tablets_per_box(m)}
+                       for m, boxes, loose, tabs in (below_min or stock_rows)[:8]],
         },
         "staff": {
             "active": db.query(User).filter(User.branch_id == b.id, User.is_active == True).count(),
