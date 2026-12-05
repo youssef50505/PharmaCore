@@ -21,7 +21,7 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
     CASH_OUT_CATEGORIES, cash_outs, cash_out_threshold,
-    cash_out_requests_out, drawer_condition,
+    cash_out_requests_out, drawer_condition, holds_drawer,
 )
 from app.modules.pos.schemas import CashOutDecision, CashOutReject, ShiftCashOut
 
@@ -49,6 +49,15 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "open":
             raise ApiError(400, "shift_closed", "This shift is already closed.")
+        # Cash leaving the drawer is closing it seen from the other side: the same test `close_shift` uses, so the
+        # person the count would be refused for cannot empty the till first. A handover is the way in.
+        if not holds_drawer(db, shift, current_user):
+            log_audit(db, "SHIFT_CASH_OUT_REFUSED", "shift", str(shift.id),
+                      f"{current_user.username} tried to take cash out of a drawer they do not hold.",
+                      user=current_user, severity="warning")
+            db.commit()
+            raise ApiError(403, "shift_not_your_drawer",
+                           "Only the opener, a member of this shift, or the owner can take cash out of this drawer.")
         pg_serialize(db, f"cashout:{shift.id}")
         limit = cash_out_threshold(db)
         since = window_start()
@@ -59,19 +68,19 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                            Expense.recorded_by == current_user.id, Expense.payment_method == "cash", Expense.created_at >= since).first())
         if dup_exp:  # double-click or retry on THIS drawer: report the cash-out the first request recorded
             return {"id": dup_exp.id, "amount": dup_exp.amount, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
-        # The limit counts what this person already took out in this shift (paid or waiting), so a big payout
-        # cannot be split into small ones. Voided cash-outs and cancelled or rejected requests no longer count.
+        # The limit counts what already left this drawer (paid or waiting), whoever recorded it, so a big payout
+        # cannot be split into small ones and a handover does not reset the drawer's allowance. Voided cash-outs and
+        # cancelled or rejected requests no longer count.
         already = Decimal("0")
         # the limit is the owner's approval line for cash leaving the drawer: only the owner is above it. The
         # grantable "see expected cash" capability used to exempt its holder, which meant unlimited drawer cash
         if limit > 0 and not is_owner(current_user):
             already = sum((D(e.amount) for e in db.query(Expense).filter(
                 drawer_condition(Expense, shift, shift.opened_at, shift.closed_at or clock.now()),
-                Expense.recorded_by == current_user.id, Expense.payment_method == "cash",
+                Expense.payment_method == "cash",
                 Expense.category != "supplier_payment").all()), Decimal("0"))
             already += sum((D(r.amount) for r in db.query(CashOutRequest).filter(
-                CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id,
-                CashOutRequest.status == "pending").all()), Decimal("0"))
+                CashOutRequest.shift_id == shift.id, CashOutRequest.status == "pending").all()), Decimal("0"))
         if limit > 0 and not is_owner(current_user) and already + amount > limit:
             dup_req = (db.query(CashOutRequest)
                        .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",

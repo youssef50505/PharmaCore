@@ -103,6 +103,21 @@ def untagged_cash_counts(drawers: list, ts) -> bool:
     return len(open_then) == 1
 
 
+def holds_drawer(db: Session, shift: Shift, user: User) -> bool:
+    """Whether this person holds the drawer: the opener, a member of the shift (after a handover, the one responsible),
+    or the owner. Counting it, handing it over and taking cash out of it are the same act seen from different sides, so
+    they all use this one test: anyone else would move money on a till they never touched."""
+    if is_owner(user):
+        return True
+    member_ids = {m.user_id for m in shift.members}
+    responsible = next((m.user_id for m in shift.members if m.is_responsible), None)
+    handed_over = db.query(ShiftHandover.id).filter(ShiftHandover.shift_id == shift.id).first() is not None
+    # once the drawer has been handed over, only the person holding it may act on it, so the person who handed it over
+    # cannot count or draw on a till they no longer hold
+    return ((user.id == shift.opened_by or user.id in member_ids)
+            and (not handed_over or user.id == responsible))
+
+
 def is_split(sale: Sale) -> bool:
     """A sale paid across several tenders has one payment row per leg; a single-tender sale has at most one."""
     return len(sale.payments or []) > 1
