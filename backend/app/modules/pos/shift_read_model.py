@@ -718,4 +718,5 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True, 
         data["difference_reason"] = shift.difference_reason
         data["reopen_reason"] = shift.reopen_reason
         data["reopened_at"] = shift.reopened_at.isoformat() if shift.reopened_at else None
+        data["reopened_by"] = person_name(db.get(User, shift.reopened_by)) if shift.reopened_by else None
     return data

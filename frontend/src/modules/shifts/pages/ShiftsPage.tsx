@@ -555,7 +555,7 @@ export const ShiftsPage: React.FC = () => {
                     <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.counted_cash)}</td>
                     <td className={`px-4 py-2 whitespace-nowrap text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{Math.abs(h.difference || 0) < 0.005 ? (ar ? 'مضبوط' : 'Matches') : `${(h.difference || 0) < 0 ? (ar ? 'عجز' : 'Short') : (ar ? 'زيادة' : 'Over')} ${money(Math.abs(h.difference))}`}</td>
                     <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
-                    <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني: ' : 'reopened: '}${h.reopen_reason}` : ''}</td>
+                    <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني' : 'reopened'}${h.reopened_by ? (ar ? ' بواسطة ' : ' by ') + pick(h.reopened_by.en, h.reopened_by.ar) : ''}: ${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
                       <button disabled={busy} className="max-lg:min-h-[44px] text-[11px] font-bold text-teal-700 disabled:opacity-50 cursor-pointer me-2 min-w-10 min-h-10 inline-flex items-center justify-center" data-testid="print-a4" onClick={() => act(async () => { const r = await apiRequest<any>(`/api/shifts/${h.id}/summary`); setSlip(r); return r; }, ar ? 'ملخص القفل جاهز للطباعة' : 'Close summary ready to print')}>{ar ? 'ملخص A4' : 'A4 summary'}</button>
                       {h.can_reopen && (
