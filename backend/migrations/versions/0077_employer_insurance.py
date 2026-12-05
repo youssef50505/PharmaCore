@@ -1,7 +1,7 @@
 """The employer's own social insurance share is a monthly accrual, not a payment-time cost.
 
-Revision ID: 0074_employer_insurance
-Revises: 0073_payroll_books_columns
+Revision ID: 0077_employer_insurance
+Revises: 0076_payroll_books_columns
 Create Date: 2026-12-05
 
 Owner decision on #1317: the obligation is born with the pay, so it is booked when the month is run, not when the
@@ -15,13 +15,13 @@ NULL on every payment made before this revision: nothing is posted for those, so
 moves.
 
 Idempotent: a column that already exists is left alone.
-Rollback: `alembic downgrade 0073_payroll_books_columns` drops both columns and leaves every row as it is.
+Rollback: `alembic downgrade 0076_payroll_books_columns` drops both columns and leaves every row as it is.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0074_employer_insurance"
-down_revision = "0073_payroll_books_columns"
+revision = "0077_employer_insurance"
+down_revision = "0076_payroll_books_columns"
 branch_labels = None
 depends_on = None
 
