@@ -264,14 +264,8 @@ def _near_days(db: Session) -> int:
         return 60
 
 
-def dashboard_data(branch_id, period, db, current_user):
-    today = clock.today()
-    today_start = datetime.combine(today, datetime.min.time())
-
-    sales_q = db.query(Sale).filter(Sale.status == "completed")
-    if branch_id:
-        sales_q = sales_q.filter(Sale.branch_id == branch_id)
-
+def _today_kpis(db, branch_id, today_start) -> dict:
+    """Today's money net of refunds made today (accounting.sale_effects)."""
     # net of refunds made today (accounting.sale_effects)
     today_rows = sale_effects(db, today_start, today_start + timedelta(days=1), branch_id)
     today_t = totals(today_rows)
@@ -279,6 +273,15 @@ def dashboard_data(branch_id, period, db, current_user):
     total_profit_today = money_float(today_t["revenue"] - today_t["cogs"])
     transactions_today = max(0, today_t["invoices"] - sum(r["count"] for r in today_rows if r["sign"] < 0 and r.get("whole")))
 
+    return {
+        "total_sales_today": total_sales_today,
+        "total_profit_today": total_profit_today,
+        "transactions_today": transactions_today,
+    }
+
+
+def _stock_kpis(db, branch_id, today):
+    """Stock, low-stock, expiry and inventory-value figures, plus the two alert lists the dashboard shows."""
     # SQL aggregates over active medicines & sellable batches instead of loading all Medicine ORM rows.
     total_medicines = int(db.query(func.count(Medicine.id)).filter(Medicine.is_active == True).scalar() or 0)
 
@@ -358,11 +361,29 @@ def dashboard_data(branch_id, period, db, current_user):
     expired_batches_count, near_expiry_batches_count, inv_value = cnt_q.one()
     inventory_value_cost = money_float(D(str(inv_value)))
 
+    kpis = {
+        "total_medicines": total_medicines,
+        "total_stock_units": total_stock_units,
+        "inventory_value_cost": inventory_value_cost,
+        "low_stock_count": low_stock_count,
+        "expired_batches_count": int(expired_batches_count or 0),
+        "near_expiry_batches_count": int(near_expiry_batches_count or 0),
+    }
+    return kpis, low_stock_alerts, near_expiry_alerts
+
+
+def _pending_orders(db, branch_id) -> int:
+    """Purchase orders still waiting for stock."""
     po_q = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["pending", "partial", "ordered"]))
     if branch_id:
         po_q = po_q.filter(PurchaseOrder.branch_id == branch_id)
     pending_orders = po_q.count()
 
+    return po_q.count()
+
+
+def _chart_and_best_sellers(db, sales_q, branch_id, today, period):
+    """The period's sales chart and the medicines it shows, best first, at most seven."""
     chart_data = sales_chart(sales_q, today, period, db=db, branch_id=branch_id)
 
     # the medicines of the period the chart shows, the same figures as the reports page: net of refunds, and a
@@ -375,30 +396,43 @@ def dashboard_data(branch_id, period, db, current_user):
         for r in leaders if r["units_sold"] > 0
     ][:7]
 
-    recent_sales = (
+    return chart_data, best_sellers
+
+
+def _recent_sales(sales_q):
+    """The last eight sales, with cashier, customer and branch loaded for the rows."""
+    return (
         sales_q.options(joinedload(Sale.cashier), joinedload(Sale.customer), joinedload(Sale.branch))
         .order_by(Sale.created_at.desc())
         .limit(8)
         .all()
     )
 
-    unread_notifications = visible_notifications(db, current_user).filter(Notification.is_read == False).count()
-    recent_alerts = visible_notifications(db, current_user).order_by(Notification.created_at.desc()).limit(5).all()
 
+def _notification_block(db, current_user):
+    """The unread notification count and the five newest this user may see."""
+    unread = visible_notifications(db, current_user).filter(Notification.is_read == False).count()
+    recent = visible_notifications(db, current_user).order_by(Notification.created_at.desc()).limit(5).all()
+    return unread, recent
+
+def dashboard_data(branch_id, period, db, current_user):
+    today = clock.today()
+    today_start = datetime.combine(today, datetime.min.time())
+
+    sales_q = db.query(Sale).filter(Sale.status == "completed")
+    if branch_id:
+        sales_q = sales_q.filter(Sale.branch_id == branch_id)
+
+    today_kpis = _today_kpis(db, branch_id, today_start)
+    stock_kpis, low_stock_alerts, near_expiry_alerts = _stock_kpis(db, branch_id, today)
+    pending_orders = _pending_orders(db, branch_id)
+    chart_data, best_sellers = _chart_and_best_sellers(db, sales_q, branch_id, today, period)
+    recent_sales = _recent_sales(sales_q)
+    unread_notifications, recent_alerts = _notification_block(db, current_user)
+    kpis = {**today_kpis, **stock_kpis, "pending_orders": pending_orders,
+            "unread_notifications": unread_notifications}
     return {
-        "kpis": {
-            "total_sales_today": total_sales_today,
-            "total_profit_today": total_profit_today,
-            "transactions_today": transactions_today,
-            "total_medicines": total_medicines,
-            "total_stock_units": total_stock_units,
-            "inventory_value_cost": inventory_value_cost,
-            "low_stock_count": low_stock_count,
-            "expired_batches_count": int(expired_batches_count or 0),
-            "near_expiry_batches_count": int(near_expiry_batches_count or 0),
-            "pending_orders": pending_orders,
-            "unread_notifications": unread_notifications,
-        },
+        "kpis": kpis,
         "sales_chart": chart_data,
         "best_sellers": best_sellers,
         "low_stock_alerts": low_stock_alerts,
