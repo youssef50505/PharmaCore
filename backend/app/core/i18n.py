@@ -110,6 +110,7 @@ EXACT: dict[str, str] = {
     "You are not allowed to close the shift.": "مش مسموح ليك تقفل الشفت.",
     "You are not allowed to hand over the drawer.": "مش مسموح ليك تسلم الدرج.",
     "Only the person responsible for the drawer can hand it over.": "بس المسؤول عن الدرج يقدر يسلمه.",
+    "Only the person holding this drawer can count it closed.": "بس اللي ماسك الدرج ده يقدر يقفله ويعدّ الكاش.",
     "Choose another person to take the drawer.": "اختار شخص تاني يستلم الدرج.",
     "Unknown or deactivated staff member.": "موظف غير معروف أو موقوف.",
     "Unknown staff member.": "موظف غير معروف.",
