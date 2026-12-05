@@ -168,7 +168,8 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                 it = sale_items.get(ri.sale_item_id)
                 med = meds.get(ri.medicine_id or (it.medicine_id if it else None))
                 # a strip or tablet off a box line costs its share of the box, not the whole box
-                per_unit = unit_cost_share(it.unit_cost if it else 0, getattr(it, "unit", None), med, ri.unit)
+                per_unit = unit_cost_share(it.unit_cost if it else 0, getattr(it, "unit", None), med, ri.unit,
+                                           line=it)
                 cost += per_unit * D(ri.quantity)
             else:
                 med = meds.get(ri.medicine_id)
