@@ -920,6 +920,7 @@ export const MedicinesPage: React.FC = () => {
                     </div>
                     <span className={`font-bold ${mv.quantity_change >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
                       {lang === 'ar' ? (mv.quantity_change > 0 ? `+${formatNum(mv.quantity_change, lang)}` : formatNum(mv.quantity_change, lang)) : (mv.quantity_change > 0 ? `+${mv.quantity_change}` : mv.quantity_change)}
+                      <span className="ms-1 text-[10px] font-normal text-slate-500">{mv.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('units', 'وحدات')}</span>
                     </span>
                   </div>
                 ))}

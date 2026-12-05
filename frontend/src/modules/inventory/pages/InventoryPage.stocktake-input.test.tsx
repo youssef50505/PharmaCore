@@ -121,6 +121,6 @@ describe('classic stocktake entry', () => {
     const s = screen.getByTestId('count-summary');
     expect(s).toHaveTextContent('Counted: 2');
     expect(s).toHaveTextContent('With a difference: 2');
-    expect(s).toHaveTextContent('Net units: -1');
+    expect(s).toHaveTextContent('Net boxes: -1');
   });
 });

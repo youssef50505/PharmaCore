@@ -75,7 +75,7 @@ describe('TransfersPage', () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes('/transfers/ship'))).toBe(false));
     await screen.findByRole('option', { name: 'Panadol' });
     await userEvent.selectOptions(screen.getByLabelText('Medicine'), '3');
-    fireEvent.change(screen.getByLabelText('Quantity (units)'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('Quantity (boxes)'), { target: { value: '4' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Ship stock' }).closest('form')!);
     await waitFor(() => expect(calls.some((c) => c.url.includes('/transfers/ship'))).toBe(true));
     const body = JSON.parse(calls.find((c) => c.url.includes('/transfers/ship'))!.init.body);
@@ -87,7 +87,7 @@ describe('TransfersPage', () => {
     await screen.findByText('Nothing in transit.');
     await screen.findByRole('option', { name: 'Panadol' });
     await userEvent.selectOptions(screen.getByLabelText('Medicine'), '3');
-    fireEvent.change(screen.getByLabelText('Quantity (units)'), { target: { value: '٤' } });
+    fireEvent.change(screen.getByLabelText('Quantity (boxes)'), { target: { value: '٤' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Ship stock' }).closest('form')!);
     await waitFor(() => expect(calls.some((c) => c.url.includes('/transfers/ship'))).toBe(true));
     const body = JSON.parse(calls.find((c) => c.url.includes('/transfers/ship'))!.init.body);
@@ -99,7 +99,7 @@ describe('TransfersPage', () => {
     await screen.findByText('Nothing in transit.');
     await screen.findByRole('option', { name: 'Panadol' });
     await userEvent.selectOptions(screen.getByLabelText('Medicine'), '3');
-    fireEvent.change(screen.getByLabelText('Quantity (units)'), { target: { value: '2.5' } });
+    fireEvent.change(screen.getByLabelText('Quantity (boxes)'), { target: { value: '2.5' } });
     fireEvent.submit(screen.getByRole('button', { name: 'Ship stock' }).closest('form')!);
     await waitFor(() => expect(screen.getByText('Quantity must be a whole number above zero.')).toBeInTheDocument());
     expect(calls.some((c) => c.url.includes('/transfers/ship'))).toBe(false);
