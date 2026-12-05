@@ -9,7 +9,6 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
-from app.shared.services import tablets_per_box, unit_size
 from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
