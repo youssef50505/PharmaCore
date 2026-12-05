@@ -4,7 +4,8 @@ Every query and rule behind the clinical API routes lives here; the router keeps
 """
 from typing import Optional
 
-from fastapi import HTTPException
+from app.core.error_codes import STATUS_CODES
+from app.core.errors import ApiError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, selectinload
 
@@ -29,12 +30,19 @@ from app.core.permissions import can_see_cost, is_owner
 from app.core.security import log_audit
 
 
+def _http(status: int, detail: str):
+    """Refuse with the same envelope a bare HTTPException produced: same status, same detail, and the
+    status default code the error handler would have picked. Business rules live in service modules, and
+    those may not raise a bare HTTPException (test_error_envelope enforces it), so the raise goes through
+    ApiError without changing a byte of the response body."""
+    raise ApiError(status, STATUS_CODES[status], detail)
+
 def _resolve_branch_id(db: Session, current_user: User, requested_branch_id: Optional[int]) -> Optional[int]:
     if not is_owner(current_user):
         if not current_user.branch_id:
-            raise HTTPException(status_code=403, detail="User is not assigned to a branch.")
+            raise _http(403, "User is not assigned to a branch.")
         if requested_branch_id is not None and requested_branch_id != current_user.branch_id:
-            raise HTTPException(status_code=403, detail="You can only work in your own branch.")
+            raise _http(403, "You can only work in your own branch.")
         return current_user.branch_id
     if requested_branch_id is not None:
         return requested_branch_id
@@ -122,7 +130,7 @@ def medicine_alternatives(db: Session, medicine_id: int, branch_id: Optional[int
         .first()
     )
     if not source:
-        raise HTTPException(status_code=404, detail="Medicine not found.")
+        raise _http(404, "Medicine not found.")
 
     src_norm_ing = normalize_ingredient(source.active_ingredient)
     src_ing_set = set(split_ingredients(source.active_ingredient))
@@ -245,7 +253,7 @@ def lasa_matches(db: Session, medicine_id: int, current_user: User) -> dict:
     del current_user  # authenticated & role-checked via dependency
     source = db.query(Medicine).filter(Medicine.id == medicine_id).first()
     if not source:
-        raise HTTPException(status_code=404, detail="Medicine not found.")
+        raise _http(404, "Medicine not found.")
     partners = lasa_partner_ingredients(source.active_ingredient)
     if not partners:
         matches: list[Medicine] = []
