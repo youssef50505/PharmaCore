@@ -4,7 +4,7 @@ import { csvCell } from '@/shared/lib/csvCell';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { parseMoney } from '@/shared/lib/countInput';
 import { Plus, FileDown } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from '@/shared/ui/charts';
 import { apiDownload, apiRequest, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
