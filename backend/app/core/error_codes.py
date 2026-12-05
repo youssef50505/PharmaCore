@@ -87,7 +87,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "register_name_taken": "A cash drawer with that name already exists in this branch (409).",
     "shift_open_forbidden": "The role may not open a shift (403).",
     "shift_close_forbidden": "The user may not close the shift (403).",
-    "shift_not_your_drawer": "Only the person holding this drawer may count it closed (403).",
+    "shift_not_your_drawer": "Only the opener, a member of this shift, or the owner with a reason may close the drawer (403).",
     "close_reason_required": "The owner closing a drawer they did not hold must write why (409).",
     "shift_owner_only": "Only the owner may do this on a shift (403).",
     "shift_corrections_forbidden": "The user may not see shift corrections (403).",

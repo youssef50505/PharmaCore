@@ -145,6 +145,34 @@ class ShiftCloseAuthorizationTests(unittest.TestCase):
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertEqual(self._shift(shift_id).status, "closed")
 
+    def test_a_member_who_did_not_open_can_close_before_any_handover(self):
+        # the message used to say only the person holding the drawer could close it, which is narrower than the guard
+        shift_id = self._open("Auth Member Plain", member_ids=[self.uid["pharmacist"]])
+        self._sell()
+        closed = self._close(shift_id, 130, who="pharmacist")
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(self._shift(shift_id).status, "closed")
+
+    def test_the_refusal_names_everyone_who_may_close(self):
+        shift_id = self._open("Auth Message")
+        self._sell()
+        refused = self._close(shift_id, 130, who="pharmacist")
+        self.assertEqual(refused.status_code, 403, refused.text)
+        detail = refused.json()["detail"]
+        for who in ("opener", "member", "owner"):
+            self.assertIn(who, detail, f"the message has to name the {who}: {detail}")
+        self.assertIn("reason", detail, f"the message has to say the owner needs a reason: {detail}")
+
+    def test_the_refusal_and_its_arabic_name_the_same_people(self):
+        from app.core.i18n import translate_detail
+        shift_id = self._open("Auth Arabic")
+        self._sell()
+        refused = self._close(shift_id, 130, who="pharmacist")
+        ar = translate_detail(refused.json()["detail"])
+        self.assertNotEqual(ar, refused.json()["detail"], "the refusal has an Arabic detail")
+        for who in ("حد من الشفت", "المالك"):
+            self.assertIn(who, ar, f"the Arabic names {who}: {ar}")
+
     def test_after_handover_the_original_opener_is_refused_like_a_stranger(self):
         shift_id = self._open("Auth Outgoing", member_ids=[self.uid["pharmacist"]])
         self._sell()
