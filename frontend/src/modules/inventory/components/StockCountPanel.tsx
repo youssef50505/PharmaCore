@@ -6,12 +6,24 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { isOwnerRole } from '@/shared/lib/roles';
 
 interface Head { id: number; branch_id: number; status: 'open' | 'awaiting_approval' | 'applied' | 'cancelled'; note: string; created_at: string | null; applied_at: string | null; lines?: number; approval_reason?: string; variance_gross_value?: number | string | null; review_note?: string }
-interface Row { batch_id: number; medicine_name_en: string; medicine_name_ar: string; barcode: string; batch_number: string; expiry_date: string | null; counted_quantity: number; system_quantity: number; system_at_scan: number; variance: number; variance_value?: number }
-interface Detail extends Head { rows: Row[]; units_counted: number; lines_with_variance: number; variance_units: number; uncounted_batches: number; variance_value?: number }
+// boxes and the loose tablets of an opened box travel side by side, each with the unit the API says it is in
+interface Row { batch_id: number; medicine_name_en: string; medicine_name_ar: string; barcode: string; batch_number: string; expiry_date: string | null; counted_quantity: number; counted_loose_quantity?: number; system_quantity: number; system_loose_units?: number; system_at_scan: number; system_at_scan_loose?: number; variance: number; variance_loose?: number; variance_value?: number }
+interface Detail extends Head { rows: Row[]; units_counted: number; unit?: string; units_counted_loose?: number; loose_unit?: string; lines_with_variance: number; variance_units: number; variance_loose_units?: number; uncounted_batches: number; variance_value?: number }
 interface Candidate { batch_id: number; batch_number: string; expiry_date: string | null; system_quantity: number }
-interface Pending { barcode: string; medicine_name_en?: string; medicine_name_ar?: string; candidates: Candidate[]; quantity: number; mode: 'add' | 'set' }
+interface Pending { barcode: string; medicine_name_en?: string; medicine_name_ar?: string; candidates: Candidate[]; quantity: number; loose_quantity: number; mode: 'add' | 'set' }
 
 const hasDetector = () => typeof window !== 'undefined' && 'BarcodeDetector' in window;
+
+/** A quantity as the screen states it: boxes, then the tablets of an opened box under them, never added together. */
+const Amount: React.FC<{ boxes: number; tablets?: number; signed?: boolean; bold?: boolean }> = ({ boxes, tablets = 0, signed, bold }) => {
+  const { pick } = useApp();
+  return (
+    <>
+      <span className={bold ? 'font-bold' : undefined}><bdi dir="ltr">{signed && boxes > 0 ? `+${boxes}` : boxes}</bdi></span>
+      {tablets !== 0 && <span className="block text-slate-500 font-normal"><bdi dir="ltr">{signed && tablets > 0 ? `+${tablets}` : tablets}</bdi> {pick('tablets', 'أقراص')}</span>}
+    </>
+  );
+};
 
 /** Count shelves by scanning barcodes (scanner, typing, or the phone camera). Stock changes only when the count is applied. */
 export const StockCountPanel: React.FC = () => {
@@ -25,6 +37,7 @@ export const StockCountPanel: React.FC = () => {
   const [note, setNote] = useState('');
   const [barcode, setBarcode] = useState('');
   const [qty, setQty] = useState('1');
+  const [loose, setLoose] = useState('0');  // tablets of an opened box, counted beside the boxes
   const [qtyError, setQtyError] = useState('');
   const [mode, setMode] = useState<'add' | 'set'>('add');
   const [pending, setPending] = useState<Pending | null>(null);
@@ -47,22 +60,29 @@ export const StockCountPanel: React.FC = () => {
     } catch (e: any) { notify(e.message, 'error'); }
   });
 
-  const scan = (code: string, extra: { batch_number?: string; quantity?: number; mode?: 'add' | 'set' } = {}) => guard(async () => {
+  const scan = (code: string, extra: { batch_number?: string; quantity?: number; loose_quantity?: number; mode?: 'add' | 'set' } = {}) => guard(async () => {
     if (!detail || !code.trim()) return;
     const m = extra.mode ?? mode;
     let quantity = extra.quantity;
+    let looseQuantity = extra.loose_quantity;
     if (quantity === undefined) {
       const pq = parseCount(qty, 100000);
       if ('empty' in pq) { setQtyError(pick('Type the quantity.', 'اكتب الكمية.')); return; }
       if ('error' in pq) { setQtyError(countErrorText(pq.error, pick, 100000)); return; }
-      if (pq.value < 1 && m === 'add') { setQtyError(pick('Add at least 1 unit. To record none on the shelf, use "Set the count to this" with 0.', 'ضيف وحدة على الأقل. لو الرف فاضي استخدم "تحديد العدد بالقيمة دي" واكتب 0.')); return; }
       quantity = pq.value;
     }
+    if (looseQuantity === undefined) {
+      const pl = parseCount(loose.trim() === '' ? '0' : loose, 100000);
+      if ('empty' in pl) { setQtyError(pick('Type the loose tablets, or 0.', 'اكتب الأقراص السايبة، أو 0.')); return; }
+      if ('error' in pl) { setQtyError(countErrorText(pl.error, pick, 100000)); return; }
+      looseQuantity = pl.value;
+    }
+    if (quantity < 1 && looseQuantity < 1 && m === 'add') { setQtyError(pick('Add at least 1 box or tablet. To record none on the shelf, use "Set the count to this" with 0.', 'ضيف علبة أو قرص على الأقل. لو الرف فاضي استخدم "تحديد العدد بالقيمة دي" واكتب 0.')); return; }
     setQtyError('');
     try {
-      const r: any = await apiRequest(`/api/inventory/counts/${detail.id}/scan`, { method: 'POST', body: JSON.stringify({ barcode: code.trim(), quantity, mode: m, ...(extra.batch_number ? { batch_number: extra.batch_number } : {}) }) });
-      if (r.status === 'batch_required') { setPending({ barcode: code.trim(), medicine_name_en: r.medicine_name_en, medicine_name_ar: r.medicine_name_ar, candidates: r.candidates || [], quantity, mode: m }); return; }
-      setPending(null); setBarcode(''); setQty('1'); await open(detail.id); inputRef.current?.focus();
+      const r: any = await apiRequest(`/api/inventory/counts/${detail.id}/scan`, { method: 'POST', body: JSON.stringify({ barcode: code.trim(), quantity, loose_quantity: looseQuantity, mode: m, ...(extra.batch_number ? { batch_number: extra.batch_number } : {}) }) });
+      if (r.status === 'batch_required') { setPending({ barcode: code.trim(), medicine_name_en: r.medicine_name_en, medicine_name_ar: r.medicine_name_ar, candidates: r.candidates || [], quantity, loose_quantity: looseQuantity, mode: m }); return; }
+      setPending(null); setBarcode(''); setQty('1'); setLoose('0'); await open(detail.id); inputRef.current?.focus();
     } catch (e: any) { notify(e.message, 'error'); inputRef.current?.select(); }
   });
 
@@ -122,6 +142,9 @@ export const StockCountPanel: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cam, detail?.id]);
 
+  // the unit word comes from what the API says the number is, not from a constant
+  const unitWord = (u?: string) => (u === 'box' ? pick('boxes', 'علب') : u === 'tablet' ? pick('tablets', 'أقراص') : pick('units', 'وحدات'));
+
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs tabular-nums';
@@ -179,9 +202,13 @@ export const StockCountPanel: React.FC = () => {
         <form onSubmit={(e) => { e.preventDefault(); scan(barcode); }} className="flex flex-wrap items-end gap-2">
           <label className="text-xs text-slate-600 flex-1 min-w-[200px]">{pick('Barcode', 'الباركود')}
             <input ref={inputRef} autoFocus dir="ltr" value={barcode} onChange={(e) => setBarcode(digitsToAscii(e.target.value))} className={`${inp} block w-full font-mono`} /></label>
-          <label className="text-xs text-slate-600 w-24">{pick('Quantity', 'الكمية')}
+          <label className="text-xs text-slate-600 w-24">{pick('Boxes', 'علب')}
             <input type="text" inputMode="numeric" dir="ltr" autoComplete="off" value={qty} aria-invalid={qtyError ? true : undefined} aria-describedby={qtyError ? 'count-qty-err' : undefined}
               onFocus={(e) => e.target.select()} onChange={(e) => { setQty(digitsToAscii(e.target.value)); setQtyError(''); }}
+              className={`${inp} block w-full tabular-nums ${qtyError ? 'border-rose-400' : ''}`} /></label>
+          <label className="text-xs text-slate-600 w-28">{pick('Loose tablets', 'أقراص سايبة')}
+            <input type="text" inputMode="numeric" dir="ltr" autoComplete="off" value={loose} aria-label={pick('Loose tablets (opened box)', 'أقراص سايبة (علبة مفتوحة)')}
+              onFocus={(e) => e.target.select()} onChange={(e) => { setLoose(digitsToAscii(e.target.value)); setQtyError(''); }}
               className={`${inp} block w-full tabular-nums ${qtyError ? 'border-rose-400' : ''}`} /></label>
           <label className="text-xs text-slate-600">{pick('Mode', 'الطريقة')}
             <select value={mode} onChange={(e) => setMode(e.target.value as 'add' | 'set')} className={`${inp} block`}>
@@ -197,7 +224,7 @@ export const StockCountPanel: React.FC = () => {
             <div className="font-bold text-amber-900">{pick(pending.medicine_name_en || '', pending.medicine_name_ar || pending.medicine_name_en || '')}: {pick('which lot is this?', 'دي أنهي تشغيلة؟')}</div>
             <div className="flex flex-wrap gap-2">
               {pending.candidates.map((c) => (
-                <button key={c.batch_id} type="button" onClick={() => scan(pending.barcode, { batch_number: c.batch_number, quantity: pending.quantity, mode: pending.mode })} className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-bold cursor-pointer">
+                <button key={c.batch_id} type="button" onClick={() => scan(pending.barcode, { batch_number: c.batch_number, quantity: pending.quantity, loose_quantity: pending.loose_quantity, mode: pending.mode })} className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-bold cursor-pointer">
                   <span className="font-mono">{c.batch_number}</span> · {c.expiry_date || ''} · {pick('system', 'النظام')} {c.system_quantity}
                 </button>
               ))}
@@ -207,9 +234,9 @@ export const StockCountPanel: React.FC = () => {
         )}
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-        <div className="rounded-xl bg-white border border-slate-200 p-3">{pick('Units counted', 'وحدات معدودة')}<div className="font-extrabold text-sm tabular-nums">{detail.units_counted}</div></div>
+        <div className="rounded-xl bg-white border border-slate-200 p-3">{pick('Counted', 'المعدود')} ({unitWord(detail.unit)})<div className="font-extrabold text-sm tabular-nums"><Amount boxes={detail.units_counted} tablets={detail.units_counted_loose} /></div></div>
         <div className="rounded-xl bg-white border border-slate-200 p-3">{pick('Lines with a difference', 'سطور بها فرق')}<div className="font-extrabold text-sm tabular-nums">{detail.lines_with_variance}</div></div>
-        <div className="rounded-xl bg-white border border-slate-200 p-3">{pick('Difference in units', 'الفرق بالوحدات')}<div className="font-extrabold text-sm tabular-nums"><bdi dir="ltr">{detail.variance_units}</bdi></div>{detail.variance_value != null && <div className="text-slate-500 tabular-nums"><bdi dir="ltr">{money(detail.variance_value)}</bdi></div>}</div>
+        <div className="rounded-xl bg-white border border-slate-200 p-3">{pick('Difference', 'الفرق')} ({unitWord(detail.unit)})<div className="font-extrabold text-sm tabular-nums"><Amount boxes={detail.variance_units} tablets={detail.variance_loose_units} signed /></div>{detail.variance_value != null && <div className="text-slate-500 tabular-nums"><bdi dir="ltr">{money(detail.variance_value)}</bdi></div>}</div>
         <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">{pick('Not scanned', 'ما اتعدش')}<div className="font-extrabold text-sm tabular-nums text-amber-800">{detail.uncounted_batches}</div></div>
       </div>
       {detail.rows.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('Nothing counted yet. Scan the first box.', 'لسه ما اتعدش حاجة. اعمل سكان لأول علبة.')}</p> : (
@@ -217,7 +244,7 @@ export const StockCountPanel: React.FC = () => {
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Lot', 'التشغيلة')}</th><th className={th}>{pick('Expiry', 'الصلاحية')}</th>
-              <th className={th}>{pick('Counted', 'المعدود')}</th><th className={th}>{pick('System', 'النظام')}</th><th className={th}>{pick('Difference', 'الفرق')}</th><th className={th}></th>
+              <th className={th}>{pick('Counted', 'المعدود')}</th><th className={th}>{pick('System', 'النظام')}</th><th className={th}>{pick('Difference', 'الفرق')}</th><th className={th}>{pick('Opened box', 'علبة مفتوحة')}</th><th className={th}></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
               {detail.rows.map((r) => (
@@ -225,9 +252,10 @@ export const StockCountPanel: React.FC = () => {
                   <td className="px-3 py-2.5 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar || r.medicine_name_en)}</td>
                   <td className={`${td} font-mono`}>{r.batch_number}</td>
                   <td className={`${td} whitespace-nowrap`}>{r.expiry_date || ''}</td>
-                  <td className={`${td} font-bold`}>{r.counted_quantity}</td>
-                  <td className={td}>{r.system_at_scan}</td>
-                  <td className={`${td} font-bold ${r.variance === 0 ? 'text-slate-500' : r.variance < 0 ? 'text-rose-700' : 'text-emerald-700'}`}><bdi dir="ltr">{r.variance > 0 ? `+${r.variance}` : r.variance}</bdi></td>
+                  <td className={`${td} font-bold`}><Amount boxes={r.counted_quantity} tablets={r.counted_loose_quantity} /></td>
+                  <td className={td}><Amount boxes={r.system_at_scan} tablets={r.system_at_scan_loose} /></td>
+                  <td className={`${td} font-bold ${(r.variance === 0 && !r.variance_loose) ? 'text-slate-500' : (r.variance < 0 || (r.variance_loose || 0) < 0) ? 'text-rose-700' : 'text-emerald-700'}`}><Amount boxes={r.variance} tablets={r.variance_loose} signed /></td>
+                  <td className={td}>{(r.system_loose_units || 0) > 0 ? <span className="text-slate-600"><bdi dir="ltr">{r.system_loose_units}</bdi> {pick('tablets', 'أقراص')}</span> : <span className="text-slate-300">—</span>}</td>
                   <td className="px-3 py-2.5"><button type="button" onClick={() => removeLine(r)} className="px-2 py-1 rounded-lg text-xs font-bold text-rose-700 cursor-pointer">{pick('Remove', 'حذف')}</button></td>
                 </tr>
               ))}

@@ -247,7 +247,10 @@ class StockCountLine(Base):
     count_id = Column(Integer, ForeignKey("stock_counts.id", ondelete="CASCADE"), nullable=False, index=True)
     batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=False)
     counted_quantity = Column(Integer, nullable=False, default=0)
+    # an opened box holds no whole boxes but still holds tablets, so a line counts both
+    loose_quantity = Column(Integer, nullable=False, default=0, server_default="0")
     system_snapshot = Column(Integer, nullable=False, default=0)  # system quantity at the latest scan of this line
+    system_snapshot_loose = Column(Integer, nullable=False, default=0, server_default="0")
 
     count = relationship("StockCount", back_populates="lines")
     batch = relationship("MedicineBatch")
@@ -354,6 +357,10 @@ class StocktakeLine(Base):
     system_quantity = Column(Integer, nullable=False)
     counted_quantity = Column(Integer, nullable=False)
     variance = Column(Integer, nullable=False)
+    # the opened box's tablets, counted and compared on their own so a loose-tablet variance is not reported as zero
+    system_loose_units = Column(Integer, nullable=False, default=0, server_default="0")
+    counted_loose_units = Column(Integer, nullable=False, default=0, server_default="0")
+    variance_loose_units = Column(Integer, nullable=False, default=0, server_default="0")
     unit_cost = Column(Price, default=0.0)
     reason = Column(String(255), default="")
 

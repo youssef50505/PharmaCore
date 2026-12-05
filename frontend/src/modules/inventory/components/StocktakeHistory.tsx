@@ -61,9 +61,10 @@ export const StocktakeHistory: React.FC<{ refreshKey: number; branchId?: number 
                       {detail.lines.map((l: any) => (
                         <tr key={l.batch_id} className="border-t border-slate-200">
                           <td className="py-1">{pick(l.medicine_name_en, l.medicine_name_ar)} <span className="font-mono text-slate-400">{l.batch_number}</span></td>
-                          <td className="py-1 text-center">{formatNum(l.system_quantity, lang)}</td>
-                          <td className="py-1 text-center">{formatNum(l.counted_quantity, lang)}</td>
-                          <td className={`py-1 text-center font-bold ${l.variance < 0 ? 'text-rose-600' : l.variance > 0 ? 'text-emerald-700' : 'text-slate-400'}`}>{l.variance === 0 ? '-' : sign(l.variance)}</td>
+                          <td className="py-1 text-center">{formatNum(l.system_quantity, lang)}{(l.system_loose_units || 0) > 0 && <span className="block text-slate-400">{formatNum(l.system_loose_units, lang)} {pick('tablets', 'أقراص')}</span>}</td>
+                          <td className="py-1 text-center">{formatNum(l.counted_quantity, lang)}{(l.counted_loose_units || 0) > 0 && <span className="block text-slate-400">{formatNum(l.counted_loose_units, lang)} {pick('tablets', 'أقراص')}</span>}</td>
+                          <td className={`py-1 text-center font-bold ${(l.variance === 0 && !l.variance_loose_units) ? 'text-slate-400' : (l.variance < 0 || (l.variance_loose_units || 0) < 0) ? 'text-rose-600' : 'text-emerald-700'}`}>{(l.variance === 0 && !l.variance_loose_units) ? '-' : sign(l.variance)}
+                            {(l.variance_loose_units || 0) !== 0 && <span className="block text-slate-400 font-normal">{sign(l.variance_loose_units)} {pick('tablets', 'أقراص')}</span>}</td>
                         </tr>
                       ))}
                     </tbody>

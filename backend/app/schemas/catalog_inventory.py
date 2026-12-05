@@ -134,6 +134,9 @@ class StocktakeItemIn(_Base):
     batch_id: int
     physical_quantity: int = Field(ge=0, le=MAX_UNITS)
     expected_quantity: Optional[int] = Field(default=None, ge=0, le=MAX_UNITS)  # the system quantity the screen showed
+    # the opened box's tablets, when the screen counted them: None keeps the previous behaviour (loose units untouched)
+    physical_loose: Optional[int] = Field(default=None, ge=0, le=MAX_UNITS)
+    expected_loose: Optional[int] = Field(default=None, ge=0, le=MAX_UNITS)
     reason: str = Field(default="Physical stocktake count", max_length=255)
 
 
