@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, SupplierCreditNote, SupplierPayment, StockMovement
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, SupplierCreditNote, SupplierPayment, StockMovement, User
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
@@ -292,6 +292,31 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     return out
 
 
+def _advance_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
+    """An advance's money out of the drawer or the bank into the employee's advance balance (1300).
+
+    Only an advance created after migration 0076 posts its own movement (`ledger_booked`); an older one was handed over
+    without a ledger row and stays manual. Cancelling an advance takes it out of the books on its own date, so an
+    advance cancelled before anything was recovered from pay never happened and posts nothing; one whose installment
+    was already deducted keeps its movement and its credits, leaving the unrecovered part in 1300 for the owner to
+    write off."""
+    out: list[dict] = []
+    q = (db.query(EmployeeAdvance).join(User, User.id == EmployeeAdvance.user_id)
+         .options(joinedload(EmployeeAdvance.schedule))
+         .filter(EmployeeAdvance.ledger_booked.is_(True), EmployeeAdvance.advance_date >= first,
+                 EmployeeAdvance.advance_date <= last))
+    if branch_id:
+        q = q.filter(User.branch_id == branch_id)
+    for a in q.all():
+        if a.status == "cancelled" and not any(i.status == "paid" for i in a.schedule):
+            continue
+        amt = _dec(a.amount)
+        out.append(_entry(a.advance_date, "advances", f"Advance #{a.id}",
+                          [("1300", amt, ZERO), (money_account(a.payment_method), ZERO, amt)]))
+
+    return out
+
+
 def _shift_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """A closed shift's drawer shortage or overage against cash."""
     out: list[dict] = []
@@ -359,6 +384,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_customer_payment_entries(db, lo, hi, branch_id))
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
+    out.extend(_advance_entries(db, first, last, branch_id))
     out.extend(_shift_variance_entries(db, lo, hi, branch_id))
     out.extend(_handover_variance_entries(db, lo, hi, branch_id))
     entries = [e for e in out if e]

@@ -69,13 +69,13 @@ class PayrollWithheld(unittest.TestCase):
         for key in ("posted", "manual"):
             r = cls.c.post("/api/advances", headers=cls.h, json={"user_id": cls.ids[key], "amount": 600.0, "advance_date": "2026-03-10", "installments": 2})
             assert r.status_code == 200, r.text
-            if key == "posted":
-                db = SessionLocal()
-                try:
-                    db.get(EmployeeAdvance, r.json()["id"]).ledger_booked = True  # its own cash movement is posted
-                    db.commit()
-                finally:
-                    db.close()
+            db = SessionLocal()
+            try:
+                # an advance created now posts its own cash movement; the other one is an older advance that does not
+                db.get(EmployeeAdvance, r.json()["id"]).ledger_booked = (key == "posted")
+                db.commit()
+            finally:
+                db.close()
 
     @classmethod
     def tearDownClass(cls):

@@ -100,12 +100,6 @@ class PayrollBooksLedger(unittest.TestCase):
         r = cls.c.post("/api/advances", headers=cls.h,
                        json={"user_id": cls.user_id, "amount": 600.0, "advance_date": "2026-03-10", "installments": 2})
         assert r.status_code == 200, r.text
-        db = SessionLocal()
-        try:
-            db.get(EmployeeAdvance, r.json()["id"]).ledger_booked = True  # its own cash movement is posted (part 3)
-            db.commit()
-        finally:
-            db.close()
         assert cls.c.post("/api/payroll/lock", headers=cls.h, json={"month": MONTH, "note": ""}).status_code == 200
         r = cls.c.post("/api/payroll/run", headers=cls.h, json={"month": MONTH, "payment_method": "bank_transfer"})
         assert r.status_code == 200, r.text
@@ -158,8 +152,8 @@ class PayrollBooksLedger(unittest.TestCase):
         self.assertTrue(bs["balanced"])
         assets = {r["code"]: r["amount"] for r in bs["assets"]}
         liabilities = {r["code"]: r["amount"] for r in bs["liabilities"]}
-        # the advance's own cash movement is not posted yet (that is part 3), so the deduction is the only side here
-        self.assertEqual(assets["1300"], -float(ADVANCE))
+        # the advance itself is posted (600.00 out of the drawer) and the run took its 300.00 installment off it
+        self.assertEqual(assets["1300"], 600.00 - float(ADVANCE))
         self.assertEqual(liabilities["2200"], float(INSURANCE))
         self.assertEqual(liabilities["2210"], float(TAX))
 

@@ -28,7 +28,7 @@ export const AdvancesPage: React.FC = () => {
   const [advances, setAdvances] = useState<Advance[]>([]);
   const [balances, setBalances] = useState<Balance[]>([]);
   const [total, setTotal] = useState(0);
-  const [form, setForm] = useState({ user_id: '', amount: '', installments: '3', advance_date: localIsoDate(), note: '' });
+  const [form, setForm] = useState({ user_id: '', amount: '', installments: '3', advance_date: localIsoDate(), note: '', payment_method: 'cash' });
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
@@ -70,7 +70,7 @@ export const AdvancesPage: React.FC = () => {
   const create = () =>
     act(
       () => {
-        const body = JSON.stringify({ user_id: Number(form.user_id), amount: amountN, installments: installmentsN, advance_date: form.advance_date, note: form.note });
+        const body = JSON.stringify({ user_id: Number(form.user_id), amount: amountN, installments: installmentsN, advance_date: form.advance_date, note: form.note, payment_method: form.payment_method });
         return apiRequest('/api/advances', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(advanceKeys.current, body) }, body })
           .then(() => { delete advanceKeys.current[body]; setForm({ ...form, amount: '', note: '' }); });
       },
@@ -114,8 +114,14 @@ export const AdvancesPage: React.FC = () => {
         <label className="text-xs text-slate-500">{ar ? 'التاريخ' : 'Date'}
           <input aria-label={ar ? 'التاريخ' : 'Date'} type="date" value={form.advance_date} onChange={(e) => setForm({ ...form, advance_date: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
-        <label className="text-xs text-slate-500 sm:col-span-4">{ar ? 'ملاحظة' : 'Note'}
+        <label className="text-xs text-slate-500 sm:col-span-3">{ar ? 'ملاحظة' : 'Note'}
           <input maxLength={255} aria-label={ar ? 'ملاحظة' : 'Note'} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+        </label>
+        <label className="text-xs text-slate-500">{ar ? 'اتصرفت من' : 'Paid from'}
+          <select aria-label={ar ? 'اتصرفت من' : 'Paid from'} value={form.payment_method} onChange={(e) => setForm({ ...form, payment_method: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm">
+            <option value="cash">{ar ? 'الخزنة' : 'Cash drawer'}</option>
+            <option value="bank_transfer">{ar ? 'تحويل بنكي' : 'Bank transfer'}</option>
+          </select>
         </label>
         <button disabled={busy || !valid} onClick={create} className="px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">{ar ? 'تسجيل السلفة' : 'Record advance'}</button>
       </div>

@@ -353,6 +353,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(\S+) cannot be responsible for the drawer\.$"), "{0} مش ممكن يكون مسؤول عن الدرج."),
     (re.compile(r"^(\S+) is already in another open shift\.$"), "{0} موجود في شفت مفتوح تاني."),
     (re.compile(r"^(\S+) is already in an open shift\.$"), "{0} موجود في شفت مفتوح بالفعل."),
+    (re.compile(r"^The accounting month (\d{4}-\d{2}) of this advance is closed\. The owner can reopen it to record this advance\.$"), "الشهر المحاسبي {0} للسلفة دي مقفول. المالك يقدر يفتحه من جديد عشان تسجل السلفة."),
+    (re.compile(r"^The accounting month (\d{4}-\d{2}) of this advance is closed\. The owner can reopen it to cancel this advance\.$"), "الشهر المحاسبي {0} للسلفة دي مقفول. المالك يقدر يفتحه من جديد عشان يلغي السلفة."),
     (re.compile(r"^(\S+) is deactivated\.$"), "{0} موقوف."),
     (re.compile(r"^Leave range is too long \(max (\d+) days\)\.$"), "مدة الإجازة طويلة جدًا (الحد الأقصى {0} يوم)."),
     (re.compile(r"^Unknown leave kind\. Use one of: (.+)\.$"), "نوع الإجازة غير معروف. استخدم واحد من: {0}."),
