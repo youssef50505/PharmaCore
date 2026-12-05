@@ -64,6 +64,8 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "setup_service.py",
 
                    "notifications_service.py",
+
+                   "session_hours_service.py",
 ]
 
 
