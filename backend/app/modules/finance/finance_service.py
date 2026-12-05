@@ -330,6 +330,15 @@ def _assert_drawer_open(db: Session, exp: Expense, new_method: Optional[str] = N
         raise ApiError(409, "expense_shift_closed", "This cash expense belongs to a closed shift and cannot be changed.")
 
 
+def _assert_not_payroll_expense(db: Session, exp: Expense) -> None:
+    """A payroll expense is the ledger side of one payroll payment. Editing or deleting it would leave the employee
+    paid on the payroll sheet and unpaid in the books (and a re-run pays nobody, because the payment row stands)."""
+    from app.models import PayrollPayment  # imported here: the finance module does not otherwise need payroll rows
+    if db.query(PayrollPayment.id).filter(PayrollPayment.expense_id == exp.id).first():
+        raise ApiError(409, "payroll_expense_locked",
+                       "This expense is a payroll payment recorded by the payroll run. It cannot be edited or deleted here.")
+
+
 def _update_expense_locked(expense_id, payload, db, current_user, if_match, request=None):
     exp = db.query(Expense).filter(Expense.id == expense_id).with_for_update().first()
     if not exp or exp.category == "supplier_payment":
@@ -341,6 +350,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match, requ
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _assert_not_payroll_expense(db, exp)
     _assert_drawer_open(db, exp, payload.payment_method)
     assert_expense_day_open(db, exp.expense_date)  # the old date and the new one must both be in open months
     assert_expense_day_open(db, payload.expense_date)
@@ -375,6 +385,7 @@ def _delete_expense_locked(expense_id, db, current_user, if_match, request=None)
         raise ApiError(404, "expense_not_found", "Expense not found")
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
+    _assert_not_payroll_expense(db, exp)
     _assert_drawer_open(db, exp)
     assert_expense_day_open(db, exp.expense_date)
     log_audit(db, "EXPENSE_DELETED", "expense", str(exp.id), f"{exp.category} {exp.amount:.2f} {exp.expense_date} {exp.description}", user=current_user)
