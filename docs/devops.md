@@ -16,7 +16,7 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 | Image scan | `image-scan.yml` | Trivy on the api and web images. HIGH or CRITICAL with a fix available fails the run. Separate from CI so a new advisory does not turn main red. |
 | Nightly | `nightly.yml` | Long checks, and the ledger restore drill (see Backups). |
 | Weekly | `db-resilience.yml` | PostgreSQL migration and restore drill. |
-| Dependencies | `.github/dependabot.yml` | Weekly grouped update PRs for pip, npm (frontend, desktop), GitHub Actions and Docker base images. |
+| Dependencies | by hand | No update bot: dependency and base-image bumps are raised by hand, one small PR through the same 14 checks. Dependabot was removed on 5 Dec 2026 (config file and the repo's security-update setting are gone). |
 | Release | `auto-release.yml`, `desktop-release.yml` | A version-bump PR merges; when CI on that commit is green the tag is created and the installer is built, installed on a clean Windows runner (silent install, health check, first-run wizard, uninstall keeps data) and published. Steps in `docs/operations/desktop-release.md`. |
 | SBOM | `image-sbom.yml` | After a release, a CycloneDX list of what is inside each image is attached to the release. |
 | Container images | `ghcr-publish.yml` | After a release, the api and web images are built from the tag and pushed to GHCR as `ghcr.io/<owner>/<repo>/api` and `/web`, tagged with the release and `latest`. Pull with `docker pull`. |
