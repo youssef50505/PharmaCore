@@ -705,7 +705,24 @@ export const SuppliersPage: React.FC = () => {
           </div>
           {suppliers.length === 0 && (
             <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">
-              {lang === 'ar' ? 'لا يوجد موردون بعد' : 'No suppliers yet'}
+              {supQuery.trim() ? (
+                <div className="space-y-2" data-testid="suppliers-search-empty">
+                  <div>
+                    {lang === 'ar'
+                      ? `مفيش موردين مطابقين لـ «${supQuery.trim()}»`
+                      : `No suppliers match "${supQuery.trim()}"`}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSupQuery('')}
+                    className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-[11px] font-bold text-slate-600 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'امسح البحث' : 'Clear search'}
+                  </button>
+                </div>
+              ) : (
+                <>{lang === 'ar' ? 'لا يوجد موردون بعد' : 'No suppliers yet'}</>
+              )}
             </div>
           )}
           {suppliers.map((s) => (
