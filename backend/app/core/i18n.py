@@ -399,7 +399,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Batch '(.+)' already exists for this medicine at this branch\. Use the supplier's exact batch number or correct the existing batch\.$"), "التشغيلة '{0}' موجودة بالفعل لنفس الدواء في الفرع ده. استخدم رقم التشغيلة بالظبط زي ما هو عند المورد أو صحّح التشغيلة الموجودة."),
     (re.compile(r"^Settle the outstanding balance \(([\d.]+) EGP\) before deactivating this supplier\.$"), "سدّد الرصيد المستحق ({0} جنيه) قبل إيقاف المورد ده."),
     (re.compile(r"^Batch is (\w+); only active or recalled batches can be returned\.$"), "التشغيلة حالتها {st0}؛ مينفعش يترجع غير التشغيلات النشطة أو المسحوبة."),
-    (re.compile(r"^Only (\d+) units are in stock for this batch\.$"), "المتاح في المخزون من التشغيلة دي {0} وحدة بس."),
+    (re.compile(r"^Only (\d+) boxes? and (\d+) tablets? are in stock for this batch\.$"), "المتاح في المخزون من التشغيلة دي {0} عبوة و{1} قرص بس."),
     (re.compile(r"^Payment exceeds supplier balance due \(([\d.]+) EGP\)\.$"), "الدفعة أكبر من الرصيد المستحق للمورد ({0} جنيه)."),
     (re.compile(r"^Cannot pay against purchase order (\S+): nothing was received on it \(status '(\w+)'\)\.$"), "مينفعش تدفع على أمر الشراء {0}: لسه ما اتستلمش منه حاجة (الحالة '{st1}')."),
     (re.compile(r"^Payment exceeds what is still owed on (\S+) \(([\d.]+) EGP\)\. Pay on account without a PO for the rest\.$"), "الدفعة أكبر من المتبقي على {0} ({1} جنيه). ادفع الباقي على الحساب من غير أمر شراء."),

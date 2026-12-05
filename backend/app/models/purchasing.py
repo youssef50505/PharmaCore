@@ -147,6 +147,9 @@ class SupplierCreditNote(Base):
     purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=True)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=True)
     quantity = Column(Integer, default=0)
+    # what `quantity` counts: a whole box or a single tablet. A lot left as loose tablets can be returned too, and
+    # "25" alone would not say which it was. Every note written before this column existed counted boxes.
+    unit = Column(String(10), default="box", server_default="box", nullable=False)
     amount = Column(Money, nullable=False)
     applied_amount = Column(Money, default=0.0)
     reason = Column(String(255), default="")

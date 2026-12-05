@@ -1,6 +1,6 @@
 import re
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
@@ -84,6 +84,8 @@ class ReceivePORequest(_Base):
 class SupplierReturnIn(_Base):
     batch_id: int
     quantity: int = Field(gt=0, le=MAX_QUANTITY)
+    # boxes by default, so every existing caller keeps its meaning; tablets for a lot left as an opened box
+    unit: Literal["box", "tablet"] = "box"
     reason: str = Field(min_length=1, max_length=255)
 
     _trim = field_validator("reason", mode="after")(_strip_required)  # spaces only is as empty as no reason

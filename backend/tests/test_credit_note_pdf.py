@@ -155,5 +155,106 @@ class PrintedCreditNoteTests(unittest.TestCase):
         self.assertEqual(r.status_code, 404, r.text[:200])
 
 
+    def packed_medicine(self, strips=2, per_strip=10):
+        """A medicine whose box is strips x per_strip tablets, so one tablet's price is exact."""
+        PrintedCreditNoteTests._batches += 1
+        tag = f"CNU-{PrintedCreditNoteTests._batches}"
+        db = SessionLocal()
+        try:
+            med = Medicine(name_en=f"Packed {tag}", name_ar="علبة", barcode=tag, category="x",
+                           dosage_form="Tablet", purchase_price=100.0, selling_price=150.0, min_stock=1,
+                           strips_per_box=strips, tablets_per_strip=per_strip)
+            db.add(med)
+            db.commit()
+            db.refresh(med)
+            return med.id
+        finally:
+            db.close()
+
+    def return_of(self, quantity, unit, boxes=2, price=100.0):
+        """A batch of `boxes` boxes at `price` a box, and a return of `quantity` of `unit` out of it."""
+        from datetime import date, timedelta
+        med_id = self.packed_medicine()
+        PrintedCreditNoteTests._batches += 1
+        db = SessionLocal()
+        try:
+            batch = MedicineBatch(
+                medicine_id=med_id, supplier_id=self.sup["id"], branch_id=1,
+                batch_number=f"CNU-B{PrintedCreditNoteTests._batches}", quantity=boxes, purchase_price=price,
+                expiry_date=date.today() + timedelta(days=300), status="active",
+            )
+            db.add(batch)
+            db.commit()
+            batch_id = batch.id
+        finally:
+            db.close()
+        r = self.c.post(f"/api/suppliers/{self.sup['id']}/returns", headers=self.admin,
+                        json={"batch_id": batch_id, "quantity": quantity, "unit": unit,
+                              "reason": "damaged in transit"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            cn = db.query(SupplierCreditNote).order_by(SupplierCreditNote.id.desc()).first()
+            return {"id": cn.id, "amount": float(cn.amount), "quantity": cn.quantity, "unit": cn.unit}
+        finally:
+            db.close()
+
+    def printed(self, note_id, lang):
+        """The quantity cell the PDF is built from, captured on the real download route.
+
+        The note's own columns are not the document: this defect was a correct `unit` column under a document
+        that still printed boxes. The cells are read where the document hands them to the renderer, because the
+        PDF's subsetted font holds glyph ids rather than text.
+        """
+        import app.modules.purchasing.suppliers_service as service
+        seen = {}
+        real = service.build_pdf_report
+
+        def spy(title, subtitle, headers, rows, lang="en"):
+            seen["title"] = title
+            seen["headers"] = list(headers)
+            seen["rows"] = [list(row) for row in rows]
+            return real(title, subtitle, headers, rows, lang=lang)
+
+        service.build_pdf_report = spy
+        try:
+            r = self.c.get(f"/api/suppliers/{self.sup['id']}/credit-notes/{note_id}/pdf", headers=self.admin,
+                           params={"lang": lang})
+        finally:
+            service.build_pdf_report = real
+        self.assertEqual(r.status_code, 200, r.text[:400])
+        self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
+        self.assertGreater(len(r.content), 1000, "the download is not a rendered document")
+        self.assertTrue(seen, "the PDF was never built")
+        return seen["rows"][0]
+
+    def test_a_tablet_return_prints_tablets_not_boxes(self):
+        """25 tablets at 100.00 a box of 20 is 125.00, and the line must say tablets against it."""
+        note = self.return_of(25, "tablet")
+        self.assertEqual(note["amount"], 125.0)
+        row = self.printed(note["id"], "en")
+        self.assertEqual(row[2], "25 tablets", row)
+        self.assertEqual(row[3], "125.00", row)
+
+    def test_a_tablet_return_prints_tablets_in_arabic(self):
+        note = self.return_of(25, "tablet")
+        row = self.printed(note["id"], "ar")
+        self.assertEqual(row[2], "٢٥ قرص", row)
+        self.assertEqual(row[3], "١٢٥.٠٠", row)
+
+    def test_a_single_tablet_prints_one_tablet(self):
+        note = self.return_of(1, "tablet")
+        row = self.printed(note["id"], "en")
+        self.assertEqual(row[2], "1 tablet", row)
+
+    def test_a_box_return_still_prints_boxes(self):
+        note = self.return_of(3, "box", boxes=5)
+        row = self.printed(note["id"], "en")
+        self.assertEqual(row[2], "3 boxes", row)
+        self.assertEqual(row[3], "300.00", row)
+        row_ar = self.printed(note["id"], "ar")
+        self.assertEqual(row_ar[2], "٣ علبة", row_ar)
+
+
 if __name__ == "__main__":
     unittest.main()
