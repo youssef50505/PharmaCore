@@ -140,7 +140,7 @@ class ShiftCloseAuthorizationTests(unittest.TestCase):
         self._sell()
         refused = self._close(shift_id, 130, who="admin")
         self.assertEqual(refused.status_code, 409, refused.text)
-        self.assertEqual(refused.json().get("code"), "reason_required")
+        self.assertEqual(refused.json().get("code"), "close_reason_required")
         closed = self._close(shift_id, 130, who="admin", close_reason="the cashier left before counting")
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertEqual(self._shift(shift_id).status, "closed")

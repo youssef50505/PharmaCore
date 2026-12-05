@@ -131,6 +131,7 @@ EXACT: dict[str, str] = {
     "Only the person who asked or the owner can cancel it.": "بس صاحب الطلب أو المالك يقدروا يلغوه.",
     # 'reason_required' is a protocol prefix the frontend pattern-matches; keep it, translate the rest.
     "reason_required: the drawer does not match, write the reason.": "reason_required: الدرج مش مطابق، اكتب السبب.",
+    "close_reason_required: you are closing someone else's drawer, write the reason.": "close_reason_required: انت بتقفل درج حد تاني، اكتب السبب.",
     # advances
     "Advance not found.": "السلفة غير موجودة.",
     "Advance is not active.": "السلفة دي مش نشطة.",
