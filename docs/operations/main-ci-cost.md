@@ -85,15 +85,33 @@ so the remaining volume is the number of pushes times the size of the suite. Any
 queue pressure has to touch PR-push volume or CodeQL scope; shortening the `main` suite alone
 removes at most a third.
 
-## Recommendation
+## Decision
 
-Start with **B** as the immediate measure, because it needs only a job-level condition in
-`ci.yml` and cuts the merge cost by more than half without losing the integration checks that
-`main`-only CI exists for. Pursue **D** afterwards, together with a shorter suite, if the merge
-rate stays above about ten a day: it is the only option that gives a green reading on the exact
-merged commit, and once it is in place `main`-only CI can shrink to a smoke suite with nothing
-lost.
+Adopted on 2026-12-05: the full matrix stays on pull requests, and a push to `main` runs the smoke set
+only (`secret-scan`, `dependency-audit`, `postgres-smoke`, `e2e`, `compose-smoke`,
+`desktop-resilience`, 24.0 job-minutes). To keep the base-drift hole from staying open, `ci.yml` also
+runs the complete matrix on `main` every night at 02:00 Cairo (00:00 UTC), and a failure there is
+reported in the morning.
 
-Not recommended: `cancel-in-progress` on `main` pushes. `ci.yml` records the incident that keying
-`main` by ref caused, where a queued run was cancelled with zero jobs and a merged commit ended up
-with no checks at all.
+What that buys and costs, stated plainly: a merged commit no longer gets a full reading at merge
+time. A base-drift break is found the same night by the nightly run instead of within minutes, and
+the queue stops paying 55.8 job-minutes for every merge. The nightly run is one full suite a day,
+about 56 job-minutes, against the roughly 9,150 the merge path costs today.
+
+Not adopted: a merge queue, for now. It serialises merges, and the merge model is not worth changing
+in the middle of a multi-day run.
+
+## Next step: merge queue
+
+This repository is public, so GitHub's merge queue is free. A pull request enters the queue, the
+queue builds the merge commit on the current base, runs the full suite against it, and merges
+exactly the commit that was tested. That is the only arrangement where the sha that lands has a
+green reading, and it would let `main` drop to `postgres-smoke`, `e2e` and `secret-scan`
+(20.5 job-minutes) with nothing lost.
+
+The cost is throughput: a merge waits for a full suite, so the queue delivers about one merge per
+suite duration rather than 164 a day. Revisit when the merge rate is not the thing being fought.
+
+Not recommended at any point: `cancel-in-progress` on `main` pushes. `ci.yml` records the incident
+that keying `main` by ref caused, where a queued run was cancelled with zero jobs and a merged
+commit ended up with no checks at all.
