@@ -116,14 +116,8 @@ def _int(row: CleanRow, raw, fld: str, lo: int, hi: int) -> Optional[int]:
     return v
 
 
-def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
-    """kind='catalog'/'eda_catalog' needs a name; kind='price_list' needs a price and any way to find the medicine."""
-    if kind == "eda_catalog":
-        kind = "catalog"  # EDA registry rows are catalog rows; the registry has no stock columns.
-    row = CleanRow(line=raw.line, columns_present=frozenset(raw.values))
-    v = raw.values
-    d = row.data
-
+def _text_fields(row: CleanRow, v: dict, d: dict) -> None:
+    """The free-text columns, cleaned, length-checked, and a single Arabic name put where it belongs."""
     # ---- text fields
     for f in ("name_en", "name_ar", "brand_name", "active_ingredient", "category", "manufacturer", "strength",
               "package_size", "storage_requirements"):
@@ -146,6 +140,10 @@ def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
     elif ar and not en and _LATIN_LETTERS.search(ar) and not _ARABIC_LETTERS.search(ar):
         d["name_en"] = d.pop("name_ar")
 
+
+
+def _identifiers(row: CleanRow, v: dict, d: dict) -> None:
+    """GTIN, barcode and EGS code, with the check-digit rules and the GTIN/barcode agreement check."""
     # ---- identifiers
     gtin_raw = N.code_text(v.get("gtin"))
     barcode_raw = N.code_text(v.get("barcode"))
@@ -173,6 +171,10 @@ def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
             and N.to_gtin14(d["barcode"]) != d["gtin"]:
         _err(row, "gtin_barcode_mismatch", "barcode", "barcode and gtin are both valid codes but they are different products.")
 
+
+
+def _numbers(row: CleanRow, v: dict, d: dict) -> None:
+    """Prices, pack sizes, the prescription flag and the price-list effective date."""
     # ---- numbers
     if "official_price" in v:
         p = _money(row, v.get("official_price"), "official_price", allow_zero=False)
@@ -216,10 +218,10 @@ def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
             else:
                 d["effective_date"] = parsed
 
-    # ---- opening stock (catalog import): quantity needs an expiry date, there is no silent default
-    if kind == "catalog" and any(f in v for f in ("quantity", "expiry_date", "batch_number")):
-        _validate_lot(row, v)
 
+
+def _row_rules(row: CleanRow, kind: str, d: dict) -> None:
+    """What a whole row must have: a name for a catalog row, a price for a price list, an identifier to match on."""
     # ---- row level rules
     has_id = any(k in d for k in ("gtin", "barcode", "egs_code"))
     has_name = "name_en" in d or "name_ar" in d
@@ -236,6 +238,24 @@ def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
     if "selling_price" in d and "official_price" in d and d["selling_price"] > d["official_price"]:
         _warn(row, "selling_above_official", "selling_price",
               f"selling_price {d['selling_price']} is above the official price {d['official_price']}: it will be capped.")
+
+
+def validate_row(raw: RawRow, kind: str = "catalog") -> CleanRow:
+    """kind='catalog'/'eda_catalog' needs a name; kind='price_list' needs a price and any way to find the medicine."""
+    if kind == "eda_catalog":
+        kind = "catalog"  # EDA registry rows are catalog rows; the registry has no stock columns.
+    row = CleanRow(line=raw.line, columns_present=frozenset(raw.values))
+    v = raw.values
+    d = row.data
+
+    _text_fields(row, v, d)
+    _identifiers(row, v, d)
+    _numbers(row, v, d)
+    # ---- opening stock (catalog import): quantity needs an expiry date, there is no silent default
+    if kind == "catalog" and any(f in v for f in ("quantity", "expiry_date", "batch_number")):
+        _validate_lot(row, v)
+
+    _row_rules(row, kind, d)
     return row
 
 
