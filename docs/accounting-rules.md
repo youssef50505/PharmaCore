@@ -76,6 +76,9 @@ Tested in test_period_close.
 
 Payroll run (`/api/payroll/run`, migration 0027): pays a locked payroll month from the frozen snapshot (net pay = pay + bonus - advance installments).
 Each employee gets one `salaries` expense dated the month's last day, so the P&L stops estimating that payroll and the ledger books it to 6100.
+A payroll run books the whole gross pay, not only the net: Dr 6100 salaries for the gross, Cr the money account for the net, Cr 2200 insurance payable and 2210 income tax payable for what was withheld, Cr 1300 employee advances for the installment deducted from pay, so the expense is net + insurance + tax + advance and the sheet balances; the profit and loss reads the same gross in its salaries line, total expenses, category breakdown and branch rows, and ties to the ledger for the month (migration 0076, tested in test_payroll_books_ledger).
+A payment made before migration 0076 carries nothing withheld and books the net only, exactly as it did, so a closed month keeps the figure it had.
+A new advance posts its own money movement on its advance date (Dr 1300 employee advances, Cr 1000 cash or Cr 1010 bank, chosen on the advance form), the run's installment credits 1300 so it shows what the employee still owes, and an advance from before migration 0076 posts nothing and stays manual; a closed month refuses the advance and its cancellation with 409 `period_closed`, naming the month (tested in test_advance_ledger_booking).
 One payment per employee and month; repeating the run pays only who is unpaid.
 Refused (409) if the month is closed in the books.
 Insurance and income tax deductions are not in the run: they need owner-set rates (issue filed).
@@ -134,15 +137,9 @@ Tested in test_attendance_report, test_attendance_night_cap and test_auto_checko
 Statutory payroll deductions (issue 241): social insurance and income tax are deducted in the payroll sheet only from owner-entered settings (`payroll_insurance_employee_pct`, `payroll_insurance_employer_pct`, `payroll_insurance_floor`, `payroll_insurance_ceiling`, `payroll_tax_exempt_monthly`, `payroll_tax_brackets` as JSON monthly brackets, ascending, last open-ended); all default to 0/empty so nothing is deducted until the owner enters the current legal rates.
 Insurance is charged on the gross (pay + bonus) clamped into the floor..ceiling band; income tax is progressive on gross - exempt - employee insurance.
 The employer share is shown on the sheet for visibility and is not deducted from the employee; its ledger booking is a separate follow-up.
-Withheld amounts are tracked off-ledger, exactly like advance installments.
+Withheld amounts are booked by the run's gross entry (2200 insurance payable, 2210 income tax payable), not tracked off-ledger (see the payroll books below).
 An optional per-employee `insured_salary` (owner-only, on the staff record) replaces the gross as the insurance base when set - an explicit 0 opts the employee out of insurance; income tax always uses the real gross.
-The employer share total for a locked month is surfaced in the payroll run status (`insurance_employer_total`) so the owner knows what is owed to the state; no Expense is booked at run time because a run moves no cash - the owner records the actual state payment as a manual expense when it is paid.
-Net pay = pay + bonus - advance installments - employee insurance - income tax, in the report, the payslip and the payroll run alike; snapshots frozen before these fields exist pay exactly like before.
-Tested in test_statutory_deductions.
-Statutory payroll deductions (issue 241): social insurance and income tax are deducted in the payroll sheet only from owner-entered settings (`payroll_insurance_employee_pct`, `payroll_insurance_employer_pct`, `payroll_insurance_floor`, `payroll_insurance_ceiling`, `payroll_tax_exempt_monthly`, `payroll_tax_brackets` as JSON monthly brackets, ascending, last open-ended); all default to 0/empty so nothing is deducted until the owner enters the current legal rates.
-Insurance is charged on the gross (pay + bonus) clamped into the floor..ceiling band; income tax is progressive on gross - exempt - employee insurance.
-The employer share is shown on the sheet for visibility and is not deducted from the employee; its ledger booking is a separate follow-up.
-Withheld amounts are tracked off-ledger, exactly like advance installments.
+The employer share total for a locked month is surfaced in the payroll run status (`insurance_employer_total`) so the owner knows what is owed to the state.
 Net pay = pay + bonus - advance installments - employee insurance - income tax, in the report, the payslip and the payroll run alike; snapshots frozen before these fields exist pay exactly like before.
 Tested in test_statutory_deductions.
 
