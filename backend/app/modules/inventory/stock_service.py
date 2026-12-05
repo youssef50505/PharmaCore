@@ -633,6 +633,10 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
             raise ApiError(404, "batch_not_found", "Batch not found.")  # another branch's stock is not visible to staff
         qty = batch.quantity
         loose = batch.loose_units or 0
+        # the money below counts the loose tablets of an opened box at a fraction of the box price, so every line
+        # that names a count has to name them too, or the credit note and the disposal expense read as one price
+        # per box for a quantity that does not cover their own amount
+        loose_note = f" + {loose} loose tablets" if loose else ""
         if qty <= 0 and loose <= 0:
             raise ApiError(400, "batch_empty", "Batch already has zero stock.")
 
@@ -693,7 +697,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 Expense(
                     branch_id=batch.branch_id,
                     category="damage_loss",
-                    description=f"Expired batch disposal ({batch.batch_number}, {qty} units)",
+                    description=f"Expired batch disposal ({batch.batch_number}, {qty} units{loose_note})",
                     amount=money_float(loss_val),
                     payment_method="internal",
                     expense_date=clock.today(),
@@ -717,7 +721,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     quantity=qty,
                     amount=money_float(loss_val),
                     applied_amount=money_float(applied),
-                    reason=reason or f"Expired batch {action}",
+                    reason=(reason or f"Expired batch {action}") + loose_note,
                     created_by=current_user.id,
                 )
             )
