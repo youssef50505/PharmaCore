@@ -525,6 +525,20 @@ export const EmployeesPage: React.FC = () => {
                               }}
                               className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
                             />
+                            <input
+                              type="text" inputMode="decimal"
+                              aria-label={`${ar ? 'البدل' : 'Allowance'} ${u.username}`}
+                              defaultValue={u.allowance ?? ''}
+                              placeholder={ar ? 'البدل' : 'Allowance'}
+                              title={ar ? 'بدل شهري ثابت: جزء من الإجمالي ولا يُخصم' : 'Fixed monthly allowance: part of gross, never deducted'}
+                              onBlur={(e) => {
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+(\.\d+)?$/.test(raw)) { e.target.value = String(u.allowance ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? 0 : Number(raw);
+                                if (v !== (u.allowance ?? 0)) update(u, { allowance: v }, ar ? 'تم تحديث البدل' : 'Allowance updated');
+                              }}
+                              className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
+                            />
                           </div>
                         </td>
                       )}

@@ -72,6 +72,12 @@ describe('HoursPage payroll advance columns', () => {
     expect(screen.getByText('320')).toBeInTheDocument();
   });
 
+  it('shows the fixed allowance as its own line under the pay', async () => {
+    render_([{ ...base, total_pay: 6200, allowance_amount: 1200 }], 'admin');
+    await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
+    expect(screen.getByText('Allowance: 1,200')).toBeInTheDocument();
+  });
+
   it('shows no advance columns when the report carries none (shift manager)', async () => {
     render_([{ ...base }], 'shift_manager');
     await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
