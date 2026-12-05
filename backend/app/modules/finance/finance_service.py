@@ -67,11 +67,9 @@ def _cash_received(db: Session, effects: list, since: datetime, until: datetime,
     return total
 
 
-def finance_summary(db: Session, current_user: User, branch_id: Optional[int], days: int,
-                    date_from: Optional[date], date_to: Optional[date]) -> dict:
-    start, end = report_period(days, date_from, date_to)
-    since = datetime.combine(start, datetime.min.time())
-    until = datetime.combine(end + timedelta(days=1), datetime.min.time())
+def _period_expenses(db: Session, branch_id: Optional[int], start: date, end: date, since: datetime, until: datetime):
+    """The period's expenses (three columns, no ORM entity per row: a year of expenses can be tens of thousands),
+    its newest 100 with their branch for the page, and the supplier-payment query branch-scoped the same way."""
     exp_q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
     pay_q = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= since, SupplierPayment.paid_at < until)
     if branch_id:
@@ -83,44 +81,32 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
             or_(SupplierPayment.branch_id == branch_id,
                 (SupplierPayment.branch_id.is_(None)) & (PurchaseOrder.branch_id == branch_id))
         )
-
-    # Only the three columns the totals need (no ORM entity per row: a year of expenses can be tens of thousands);
-    # the page's newest 100 are loaded as entities with their branch in the same query.
     expenses = exp_q.with_entities(Expense.category, Expense.branch_id, Expense.amount).all()
     newest = exp_q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).limit(100).all()
-    effects = sale_effects(db, since, until, branch_id)  # revenue net of tax, refunds on the refund day (accounting.py)
-    t = acct_totals(effects)
+    return expenses, newest, pay_q
 
-    revenue = t["revenue"]
-    tax_collected = t["tax"]
-    cogs = t["cogs"]
-    gross_profit = revenue - cogs
-    operating_expenses = sum((D(e.amount) for e in expenses), Decimal("0"))
-    salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
-    supplier_payments_out = sum((D(p[0]) for p in pay_q.with_entities(SupplierPayment.amount).all()), Decimal("0"))
-    # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
-    cash_in = _cash_received(db, effects, since, until, branch_id)
-    cash_net = cash_in - operating_expenses - supplier_payments_out
 
+def _payroll_figures(db: Session, start: date, end: date, branch_id: Optional[int], salaries_recorded: Decimal):
+    """Monthly commitment, the period's pro-rata estimate and the part that no payroll run or expense covers yet.
+    Months a payroll run already paid are settled: drop the base-salary estimate of the paid employees for the days
+    they cover, and do not let the run's (hours based) expense cover the estimate of employees still unpaid."""
     users_q = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= end))  # noqa: E712  (not hired yet: no payroll in the period)
     if branch_id:
         users_q = users_q.filter(User.branch_id == branch_id)
     payroll_monthly = sum((D(u[0] or 0) for u in users_q.with_entities(User.salary).all()), Decimal("0"))
     period_days = (end - start).days + 1
     payroll_estimate = (payroll_monthly * Decimal(period_days) / Decimal("30")).quantize(Decimal("0.01"))
-    # months a payroll run already paid are settled: drop the base-salary estimate of the paid employees for the days
-    # they cover, and do not let the run's (hours based) expense cover the estimate of employees still unpaid
     paid_rows, run_salaries = paid_payroll(db, start, end, branch_id)
     for salary, mfirst, mlast in paid_rows:
         overlap = (min(end, mlast) - max(start, mfirst)).days + 1
         payroll_estimate -= (salary * Decimal(overlap) / Decimal("30")).quantize(Decimal("0.01"))
     payroll_estimate = max(payroll_estimate, Decimal("0"))
     payroll_unrecorded = max(payroll_estimate - max(salaries_recorded - run_salaries, Decimal("0")), Decimal("0"))
-    # Accrual view: goods cost is already in COGS when sold, so supplier payments are NOT subtracted again.
-    # Payroll: recorded salaries are in operating expenses; the part not yet recorded is deducted as a labelled estimate.
-    net_before_estimate = gross_profit - operating_expenses
-    net_profit = net_before_estimate - payroll_unrecorded
+    return payroll_monthly, payroll_estimate, payroll_unrecorded
 
+
+def _breakdowns(effects: list, expenses: list):
+    """Payment-method, expense-category and per-branch totals built from the period's rows."""
     payment_breakdown: dict[str, Decimal] = {}
     for r in effects:
         payment_breakdown[r["payment_method"]] = payment_breakdown.get(r["payment_method"], Decimal("0")) + r["sign"] * r["total"]
@@ -137,8 +123,13 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     for e in expenses:
         row = by_branch.setdefault(e.branch_id, {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
         row["expenses"] += D(e.amount)
+    return payment_breakdown, expense_breakdown, by_branch
+
+
+def _branches_out(db: Session, by_branch: dict) -> list[dict]:
+    """The per-branch rows, ordered by branch id."""
     branch_names = {b.id: b for b in db.query(Branch).filter(Branch.id.in_(list(by_branch.keys()) or [0])).all()}
-    branches_out = [
+    return [
         {
             "branch_id": bid,
             "name_en": branch_names[bid].name_en if bid in branch_names else "",
@@ -151,11 +142,41 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
         for bid, r in sorted(by_branch.items())
     ]
 
+
+def finance_summary(db: Session, current_user: User, branch_id: Optional[int], days: int,
+                    date_from: Optional[date], date_to: Optional[date]) -> dict:
+    start, end = report_period(days, date_from, date_to)
+    since = datetime.combine(start, datetime.min.time())
+    until = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    expenses, newest, pay_q = _period_expenses(db, branch_id, start, end, since, until)
+    effects = sale_effects(db, since, until, branch_id)  # revenue net of tax, refunds on the refund day (accounting.py)
+    t = acct_totals(effects)
+
+    revenue = t["revenue"]
+    tax_collected = t["tax"]
+    cogs = t["cogs"]
+    gross_profit = revenue - cogs
+    operating_expenses = sum((D(e.amount) for e in expenses), Decimal("0"))
+    salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
+    supplier_payments_out = sum((D(p[0]) for p in pay_q.with_entities(SupplierPayment.amount).all()), Decimal("0"))
+    # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
+    cash_in = _cash_received(db, effects, since, until, branch_id)
+    cash_net = cash_in - operating_expenses - supplier_payments_out
+
+    payroll_monthly, payroll_estimate, payroll_unrecorded = _payroll_figures(db, start, end, branch_id, salaries_recorded)
+    # Accrual view: goods cost is already in COGS when sold, so supplier payments are NOT subtracted again.
+    # Payroll: recorded salaries are in operating expenses; the part not yet recorded is deducted as a labelled estimate.
+    net_before_estimate = gross_profit - operating_expenses
+    net_profit = net_before_estimate - payroll_unrecorded
+
+    payment_breakdown, expense_breakdown, by_branch = _breakdowns(effects, expenses)
+    branches_out = _branches_out(db, by_branch)
+
     supplier_debts = D(db.query(func.coalesce(func.sum(Supplier.balance_due), 0.0)).scalar() or 0)
     customer_debts = D(db.query(func.coalesce(func.sum(Customer.debt_balance), 0.0)).scalar() or 0)
 
     return {
-        "period_days": period_days,
+        "period_days": (end - start).days + 1,
         "date_from": start.isoformat(),
         "date_to": end.isoformat(),
         "pnl": {
@@ -186,6 +207,8 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
         "expenses": [_expense_row(e) for e in newest],  # the page shows the newest 100
         "expenses_count": len(expenses),  # how many the period has in all (the full list: GET /api/finance/expenses)
     }
+
+
 
 
 def _expense_row(e: Expense) -> dict:
