@@ -127,7 +127,11 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         counted_line = next(r for r in sheet if r[0].startswith(f"Shift #{shift_id} "))
         self.assertIn("counted 220.00", counted_line[0], "the exported line shows what was counted")
         self.assertIn("open again", counted_line[0], "the exported line says the drawer is open again")
-        self.assertEqual(counted_line[1], "-10.00", "the exported line carries the variance")
+        # the day settles no variance for a drawer that is open again, so the exported line must not put that
+        # difference in the amount column - the shift lines have to add up to the sheet's own Variance line
+        self.assertEqual(counted_line[1], "", "an unsettled difference stays out of the settled amount column")
+        self.assertIn("counted but not settled", counted_line[2], "the note names the difference as not settled")
+        self.assertIn("-10.00", counted_line[2])
         open_line = next(r for r in sheet if r[0].startswith("Shift #999999 "))
         self.assertIn("still open", open_line[0], "a drawer with no count at all still reads as open")
         self.assertEqual(open_line[1], "")

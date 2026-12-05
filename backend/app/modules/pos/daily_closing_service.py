@@ -128,6 +128,9 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     shifts = shq.order_by(Shift.opened_at).all()
     rows, exp_sum, cnt_sum, var_sum, open_count = [], Decimal("0"), Decimal("0"), Decimal("0"), 0
     reopened_open = 0
+    # a drawer counted and then opened again: the count and the variance stay on the row, but the day settles nothing
+    # for it, so their totals are kept apart and the export prints them as counted-but-not-settled
+    reopened_exp, reopened_cnt, reopened_diff = Decimal("0"), Decimal("0"), Decimal("0")
     for sh in shifts:
         closed = sh.status == "closed"
         # a drawer that was counted and then opened again: the figures it was counted at stay on the row, but the
@@ -152,8 +155,11 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
                 # out of the day's settled totals, which stay open until the drawer is closed again
                 if sh.last_closed_expected_cash is not None:
                     row["expected_cash"] = money_float(D(sh.last_closed_expected_cash))
+                    reopened_exp += D(sh.last_closed_expected_cash)
                 row["counted_cash"] = money_float(D(sh.last_closed_counted_cash))
                 row["difference"] = money_float(D(sh.last_closed_difference or 0))
+                reopened_cnt += D(sh.last_closed_counted_cash)
+                reopened_diff += D(sh.last_closed_difference or 0)
         if closed and sh.counted_cash is not None:
             counted = D(sh.counted_cash)
             diff = money_round(counted - expected)
@@ -273,6 +279,10 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "closed_shifts": len(rows) - open_count, "open_shifts": open_count,
             # open again after being counted: the day cannot read settled while one of these is open
             "reopened_open_count": reopened_open,
+            # counted, then opened again: real money in a drawer the day does not settle until it is closed again
+            "reopened_expected_cash": money_float(reopened_exp),
+            "reopened_counted_cash": money_float(reopened_cnt),
+            "reopened_difference": money_float(reopened_diff),
             "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
             "corrections": {
                 "count": len(corr_rows),
@@ -325,7 +335,14 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
             if who:
                 line += f" / {t('closed by', 'قفل بواسطة')} {who}"
             if sh.get("reopened"):
+                # counted, then opened again: the day settles no variance for this drawer, so its difference stays out
+                # of the amount column (where it would not add up to the Variance line) and is stated in the note
                 line += f" / {t('open again', 'مفتوح تاني')}"
+                note = sh["reason"]
+                if sh["difference"] is not None:
+                    note = "; ".join(x for x in (note, f"{t('counted but not settled', 'معدود بس مش محسوب')} {m(sh['difference'])}") if x)
+                rows.append([line, "", note])
+                continue
             rows.append([line, m(sh["difference"]), sh["reason"]])
         else:
             rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('still open', 'لسه مفتوح')}", "", ""])
@@ -334,6 +351,8 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Expected drawer cash (closed shifts)", "المتوقع في الدرج (الشيفتات المقفولة)"), m(r["expected_cash"]), ""],
         [t("Counted drawer cash", "المعدود في الدرج"), m(r["counted_cash"]), ""],
         [t("Variance", "الفرق"), m(r["variance"]), ""],
+        [t("Counted but not settled (drawer open again)", "معدود بس مش محسوب (درج مفتوح تاني)"),
+         m(r.get("reopened_difference", 0)), str(r.get("reopened_open_count", 0))],
         [t("Drawer corrections recorded", "تصحيحات مسجلة على الشيفتات"), m(r["corrections"]["net_adjustment"]), str(r["corrections"]["count"])],
         [t("Still unexplained", "لسه مش مفسر"), m(r["unexplained_variance"]), ""],
         [t("Cash sales outside any shift", "مبيعات كاش خارج أي شيفت"), m(r["cash_sales_outside_shifts"]), ""],
