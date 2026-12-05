@@ -11,6 +11,7 @@ from app.models import User
 from app.core.security import require_roles
 from app.modules.finance import einvoice_service as svc
 from app.modules.finance.einvoice_service import ETA_STATUS_BUCKETS  # noqa: F401  (kept importable from the router)
+from app.modules.finance.einvoice_service import _resolve_branch  # noqa: F401  (kept importable from the router)
 
 router = APIRouter()
 
