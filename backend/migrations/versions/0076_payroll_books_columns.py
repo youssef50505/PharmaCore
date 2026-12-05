@@ -1,7 +1,7 @@
 """Payroll payments and advances carry what the books need to post the whole pay, not only the net.
 
 Revision ID: 0076_payroll_books_columns
-Revises: 0075_transfer_by_unit (the head on main: 0073 movement cost basis, 0074 credit-note unit and 0075 transfer by unit belong to the stock lane and land first; re-pointed to the real head on main right before merging)
+Revises: 0073_movement_cost_basis (the head on main when this was merged: the stock lane's movement cost basis)
 Create Date: 2026-12-05
 
 A payroll run books one salaries expense for the net. The insurance and income tax withheld are not booked and the
@@ -15,13 +15,13 @@ employee_advances: payment_method (cash or bank_transfer, the way the money left
 advance whose own cash movement is posted). Existing advances get ledger_booked = false: they stay manual.
 
 Idempotent: a column that already exists is left alone.
-Rollback: `alembic downgrade 0072_count_line_loose_units` drops the columns and leaves every row as it is.
+Rollback: `alembic downgrade 0073_movement_cost_basis` drops the columns and leaves every row as it is.
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0076_payroll_books_columns"
-down_revision = "0072_count_line_loose_units"
+down_revision = "0073_movement_cost_basis"
 branch_labels = None
 depends_on = None
 
