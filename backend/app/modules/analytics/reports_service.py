@@ -563,15 +563,19 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
     first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
                     .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
     day = func.coalesce(first_refund.c.at, Sale.created_at)
-    rq = (db.query(Sale.customer_id, Sale.total_amount, Sale.tax_amount)
+    rq = (db.query(Sale.customer_id, Sale.total_amount, Sale.tax_amount, Sale.created_at)
           .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
           .filter(Sale.status == "refunded", day >= lo, day < hi)
           .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
-    for cid, total, tax in rq.all():
+    for cid, total, tax, sold_at in rq.all():
         b = book(cid)
-        b["refunded_invoices"] += 1
+        # The revenue follows the refund day (that is when the money went back), but the invoice COUNT counts
+        # invoices sold in the window: subtracting one sold before it is how a customer read -1 invoices and the
+        # period total dropped below the invoices actually sold (issue #1195).
+        if lo <= sold_at < hi:
+            b["refunded_invoices"] += 1
         b["revenue"] -= net(total, tax)
 
     # a return on an invoice: what went back out, minus the returned share of the tax
