@@ -255,7 +255,7 @@ def _quarantining_recall(db: Session, medicine_id: int, batch_number: str):
     return recall
 
 
-def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
+def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int, loose: int = 0) -> MedicineBatch:
     """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
     closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
     row of the same lot - quarantined when an open recall covers the lot or the lot's latest closed recall
@@ -294,10 +294,13 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == target.id).first()
         if item is None:
-            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id, quantity=qty))
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id,
+                                   quantity=qty, loose_units=loose))
         else:
-            # SQL-side add: a concurrent return into the same quarantine row must not be overwritten with a stale absolute number
-            db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
+            # SQL-side add: a concurrent return into the same quarantine row must not be overwritten with a stale absolute
+            # number. Tablets are kept apart from whole units, so a strip never lands in a box count.
+            db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(
+                quantity=BatchRecallItem.quantity + qty, loose_units=BatchRecallItem.loose_units + loose))
     return target
 
 
@@ -320,7 +323,7 @@ def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[i
         return None
     partial = unit != line_unit
     target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(
-        db, rb, tablets if partial else qty)
+        db, rb, 0 if partial else qty, loose=tablets if partial else 0)
     if partial or line_unit == "tablet":
         restore_tablets(target, tablets, max(1, tablets_per_box(rm)) if rm else 1, db=db)
     else:

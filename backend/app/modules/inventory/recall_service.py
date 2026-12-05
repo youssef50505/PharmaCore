@@ -30,26 +30,37 @@ def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
 
 
 def _units_now(db: Session, recalls: list) -> dict:
-    """Units still in quarantine per open recall: what sits on its batches now (counts, adjustments and disposals change
-    it after the recall opens). `units_quarantined` stays the quantity at the time of the recall."""
+    """Units still in quarantine per open recall as (whole units, loose tablets): what sits on its batches now (counts,
+    adjustments and disposals change it after the recall opens). `units_quarantined` stays the quantity at the time of
+    the recall. Loose tablets are counted apart, so a returned strip is never added to a box count."""
     open_ids = [r.id for r in recalls if r.status == "open"]
     live = {}
     if open_ids:
-        live = dict(db.query(BatchRecallItem.recall_id, func.coalesce(func.sum(MedicineBatch.quantity), 0))
-                    .join(MedicineBatch, MedicineBatch.id == BatchRecallItem.batch_id)
-                    .filter(BatchRecallItem.recall_id.in_(open_ids), MedicineBatch.status == "recalled")
-                    .group_by(BatchRecallItem.recall_id).all())
-    return {r.id: int(live.get(r.id, 0)) for r in recalls if r.status == "open"}
+        live = {
+            rid: (int(boxes or 0), int(loose or 0))
+            for rid, boxes, loose in db.query(
+                BatchRecallItem.recall_id,
+                func.coalesce(func.sum(MedicineBatch.quantity), 0),
+                func.coalesce(func.sum(MedicineBatch.loose_units), 0),
+            )
+            .join(MedicineBatch, MedicineBatch.id == BatchRecallItem.batch_id)
+            .filter(BatchRecallItem.recall_id.in_(open_ids), MedicineBatch.status == "recalled")
+            .group_by(BatchRecallItem.recall_id).all()
+        }
+    return {r.id: live.get(r.id, (0, 0)) for r in recalls if r.status == "open"}
 
 
-def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None) -> dict:
-    """`units` is passed by the list, which sums in SQL; otherwise the loaded items are summed."""
+def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None,
+          loose: int | None = None, loose_now: int = 0) -> dict:
+    """`units`/`loose` are passed by the list, which sums in SQL; otherwise the loaded items are summed."""
     return {
         "id": r.id, "medicine_id": r.medicine_id,
         "medicine_name_en": r.medicine.name_en if r.medicine else "", "medicine_name_ar": r.medicine.name_ar if r.medicine else "",
         "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
         "units_quarantined": units if units is not None else sum(i.quantity for i in r.items),
+        "loose_quarantined": loose if loose is not None else sum(i.loose_units or 0 for i in r.items),
         "units_held_now": held_now,  # open recalls only: what is still in quarantine today
+        "loose_held_now": loose_now,  # open recalls only: the loose tablets of it
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "closed_at": r.closed_at.isoformat() if r.closed_at else None,
     }
@@ -77,26 +88,31 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
             db.rollback()
             raise ApiError(400, "recall_already_open", "This lot already has an open recall.")
         for b in batches:
-            db.add(BatchRecallItem(recall_id=recall.id, batch_id=b.id, branch_id=b.branch_id, quantity=b.quantity))
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=b.id, branch_id=b.branch_id,
+                                   quantity=b.quantity, loose_units=b.loose_units or 0))
             b.status = "recalled"
         log_audit(db, "BATCH_RECALL_OPENED", "recall", str(recall.id),
                   f"{med.name_en} lot {number}: {len(batches)} batches, {_units_text(sum(b.quantity for b in batches), sum(b.loose_units or 0 for b in batches))} quarantined", user=current_user)
         db.commit()
         db.refresh(recall)
-        return _head(recall, held_now=_units_now(db, [recall]).get(recall.id))
+        boxes_now, loose_now = _units_now(db, [recall]).get(recall.id, (0, 0))
+        return _head(recall, held_now=boxes_now, loose_now=loose_now)
 
 
 def list_recalls(db: Session, status: str, limit: int, offset: int) -> tuple:
     """One page of recalls plus the full count, so the page can offer real pages instead of a silent cap."""
-    units = db.query(BatchRecallItem.recall_id.label("rid"), func.coalesce(func.sum(BatchRecallItem.quantity), 0).label("u")) \
-        .group_by(BatchRecallItem.recall_id).subquery()
-    q = db.query(BatchRecall, units.c.u).outerjoin(units, units.c.rid == BatchRecall.id).options(joinedload(BatchRecall.medicine))
+    units = db.query(
+        BatchRecallItem.recall_id.label("rid"),
+        func.coalesce(func.sum(BatchRecallItem.quantity), 0).label("u"),
+        func.coalesce(func.sum(BatchRecallItem.loose_units), 0).label("lu"),
+    ).group_by(BatchRecallItem.recall_id).subquery()
+    q = db.query(BatchRecall, units.c.u, units.c.lu).outerjoin(units, units.c.rid == BatchRecall.id).options(joinedload(BatchRecall.medicine))
     if status in ("open", "closed"):
         q = q.filter(BatchRecall.status == status)
     total = q.count()
     rows = q.order_by(BatchRecall.created_at.desc(), BatchRecall.id.desc()).offset(offset).limit(limit).all()
-    now = _units_now(db, [r for r, _u in rows])
-    return [_head(r, int(u or 0), now.get(r.id)) for r, u in rows], total
+    now = _units_now(db, [r for r, _u, _l in rows])
+    return [_head(r, int(u or 0), now.get(r.id, (0, 0))[0], int(lu or 0), now.get(r.id, (0, 0))[1]) for r, u, lu in rows], total
 
 
 def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
@@ -104,12 +120,14 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     if not r:
         raise ApiError(404, "recall_not_found", "Recall not found.")
     branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in r.items} or {0})).all()}
-    out = _head(r, held_now=_units_now(db, [r]).get(r.id))
+    boxes_now, loose_now = _units_now(db, [r]).get(r.id, (0, 0))
+    out = _head(r, held_now=boxes_now, loose_now=loose_now)
     out["batches"] = [
         {"batch_id": i.batch_id, "branch_id": i.branch_id,
          "branch_name_en": branches[i.branch_id].name_en if i.branch_id in branches else "",
          "branch_name_ar": branches[i.branch_id].name_ar if i.branch_id in branches else "",
          "quantity_at_recall": i.quantity, "quantity_now": i.batch.quantity if i.batch else 0,
+         "loose_at_recall": i.loose_units or 0, "loose_now": (i.batch.loose_units or 0) if i.batch else 0,
          "batch_status": i.batch.status if i.batch else ""}
         for i in r.items if in_own_branch(current_user, i.branch_id)
     ]
@@ -207,7 +225,8 @@ def close_recall(db: Session, current_user: User, recall_id: int, action: str) -
             log_audit(db, "BATCH_RECALL_CLOSED", "recall", str(r.id),
                       f"{action}, branch {scope}: {_units_text(released, released_loose)} released; other branches still quarantined", user=current_user)
         db.commit()
-        out = _head(r, held_now=_units_now(db, [r]).get(r.id))
+        boxes_now, loose_now = _units_now(db, [r]).get(r.id, (0, 0))
+        out = _head(r, held_now=boxes_now, loose_now=loose_now)
         out["units_released"] = released
         out["units_released_loose"] = released_loose
         out["closed"] = r.status == "closed"
