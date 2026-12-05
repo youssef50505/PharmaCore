@@ -24,15 +24,19 @@ const CHUNK_MAX_KB = 130;
 // the 465 wall during the sprint. Entry (110) and chunk (130) caps unchanged.
 // Total raised 480 -> 500 KB on 2026-12-05 (structure review, owner's lanes blocked): main sat at 479.7 KB, so
 // every UI PR failed this gate. The target goes back to 400 KB when the chart library replacement lands
-// (recharts + its state chunk are 117 KB gzip, 24% of this total). The first-load cap below keeps the number
+// (recharts + its state chunk are 123 KB gzip, 26% of this total). The first-load cap below keeps the number
 // a pharmacist on a slow connection pays from drifting while this total is temporarily looser.
-const TOTAL_MAX_KB = 500;
+// Total cut 500 -> 400 KB on 2026-12-05 with that replacement (owner decision): recharts and its d3 +
+// redux/immer state were 123 KB for four chart shapes, now ~2 KB of our own SVG. The build measured 358.7 KB
+// when this landed, so 400 keeps ~41 KB of headroom and the loosening expires here instead of becoming normal.
+const TOTAL_MAX_KB = 400;
 // What each cap protects (gzipped JS, each chunk compressed on its own):
 //   ENTRY_MAX_KB      the index chunk: parsed on every login.
 //   CHUNK_MAX_KB      the heaviest single chunk: one slow request on a lazy page.
 //   FIRST_LOAD_MAX_KB index + vendor + shared + icons: everything a cold start downloads before any lazy page.
 //   TOTAL_MAX_KB      the sum of all chunks: the size of the whole app, including pages nobody opens first.
-// Measured 2026-12-05: first load 140.8 KB. The cap leaves room for growth but fails if a PR doubles the entry cost.
+// Measured 2026-12-05 after the chart replacement: first load 136.4 KB (was 140.8). The cap leaves room for
+// growth but fails if a PR doubles the entry cost.
 const FIRST_LOAD_MAX_KB = 160;
 const FIRST_LOAD_PREFIXES = ['index-', 'vendor-', 'shared-', 'icons-', 'rolldown-runtime-'];
 

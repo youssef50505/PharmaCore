@@ -23,14 +23,14 @@ for (const vp of VIEWPORTS) {
         await page.locator('input[type="password"]').first().fill('admin123');
         await page.keyboard.press('Enter');
         await expect(page.getByTestId('owner-kpi')).toBeVisible({ timeout: 30_000 });
-        await expect(page.locator('.recharts-area-curve').first()).toBeVisible({ timeout: 15_000 });
+        await expect(page.locator('.chart-series path').first()).toBeVisible({ timeout: 15_000 });
         const o = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, dark: document.documentElement.classList.contains('dark') }));
         expect(o.sw).toBeLessThanOrEqual(o.cw);
         expect(o.dark).toBe(theme === 'dark');
         expect(errors).toEqual([]);
         if (lang === 'ar') {
           // TC-DASH-AR-01: chart axis is drawn in Arabic digits and month names, never 'Nov 18'
-          const texts = await page.locator('.recharts-wrapper svg text').allTextContents();
+          const texts = await page.locator('.chart-wrap svg text').allTextContents();
           expect(texts.length).toBeGreaterThan(0);
           for (const t of texts) expect(t).not.toMatch(/[A-Za-z]{3}/);
         }

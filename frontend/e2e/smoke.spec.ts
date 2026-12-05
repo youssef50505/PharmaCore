@@ -87,6 +87,6 @@ test('charts render in Arabic (RTL) mode', async ({ page }) => {
   await page.waitForTimeout(2500);
 
   // the dashboard area chart must actually draw its series, not only the grid
-  await expect(page.locator('.recharts-area-curve').first()).toBeVisible({ timeout: 15_000 });
-  expect(await page.locator('.recharts-area-curve').count()).toBeGreaterThan(0);
+  await expect(page.locator('.chart-series path').first()).toBeVisible({ timeout: 15_000 });
+  expect(await page.locator('.chart-series path').count()).toBeGreaterThan(0);
 });

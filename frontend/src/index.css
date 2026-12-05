@@ -192,8 +192,19 @@ html:not(.dark) main .bg-white.rounded-2xl {
 .a4-slip { page: a4; }
 @page a4 { size: A4; margin: 12mm; }
 
-/* Recharts renders nothing inside RTL documents unless its wrapper is LTR */
-.recharts-wrapper { direction: ltr; }
+/* The charts are plain SVG: keep the drawing LTR inside RTL documents so Arabic labels are not mirrored */
+.chart-wrap { direction: ltr; }
+.chart-text { fill: #64748b; }
+.chart-tip {
+  position: absolute; pointer-events: none; z-index: 5; min-width: 96px;
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 6px 8px;
+  box-shadow: 0 6px 16px rgb(15 23 42 / 0.08); font-size: 11px; color: #334155;
+}
+.chart-tip-label { font-weight: 700; margin-bottom: 2px; }
+.chart-tip-row { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.chart-tip-dot { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+.chart-tip-name { color: #64748b; }
+.chart-tip-value { margin-inline-start: auto; font-weight: 700; }
 
 /* Contrast (WCAG AA 4.5:1): the light-grey and light-teal text utilities fall short on white and slate-50
    cards in Light mode. Darken them inside the page area only; the dark sidebar keeps its own palette. */
@@ -429,11 +440,14 @@ html.dark .hover\:bg-slate-50\/70:hover {
 html.dark .hover\:bg-slate-200:hover {
   background-color: #223642;
 }
-html.dark .recharts-cartesian-grid line {
+html.dark .chart-grid line {
   stroke: #223642;
 }
-html.dark .recharts-text {
+html.dark .chart-text {
   fill: #9bb5c2;
+}
+html.dark .chart-tip {
+  background: #1a2a33; border-color: #223642; color: #cbd5e1;
 }
 
 /* Optional clinical accent palettes (default = Clinical Teal when data-accent is unset).

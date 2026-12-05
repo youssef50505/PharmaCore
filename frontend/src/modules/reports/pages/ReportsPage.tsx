@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FileDown, FileSpreadsheet } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line } from 'recharts';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, LineChart, Line } from '@/shared/ui/charts';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatDayMonth, formatNum, formatPct } from '@/shared/i18n/i18n';
