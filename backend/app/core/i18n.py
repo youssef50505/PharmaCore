@@ -82,6 +82,7 @@ EXACT: dict[str, str] = {
         "تصدير كتير في وقت قصير. استنى شوية وجرب تاني.",
     "This shift is already closed.": "الشفت ده مقفول بالفعل.",
     "This cash expense belongs to a closed shift and cannot be changed.": "المصروف النقدي ده تابع لشفت مقفول ومينفعش يتغير.",
+    "This expense is a payroll payment recorded by the payroll run. It cannot be edited or deleted here.": "المصروف ده مرتب اتسجل من تشغيل الرواتب. مينفعش يتعدل أو يتمسح من هنا.",
     "This shift is closed.": "الشفت ده مقفول.",
     "This shift is not closed.": "الشفت ده لسه مفتوح.",
     "The shift is still open.": "الشفت لسه مفتوح.",
