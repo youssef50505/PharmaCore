@@ -3,6 +3,7 @@
 Each test file still builds its own isolated database, because the database file is chosen
 at import time. Only the repeated login boilerplate lives here.
 """
+from datetime import datetime
 from typing import Dict, Mapping
 
 
@@ -38,3 +39,14 @@ def run_closing_migration(engine) -> None:
     with engine.begin() as conn:
         with Operations.context(MigrationContext.configure(conn, opts={"render_as_batch": engine.dialect.name == "sqlite"})):
             module.upgrade()
+
+
+def app_now() -> datetime:
+    """The clock the database uses: naive wall-clock time in the pharmacy's timezone.
+
+    Bound any assertion about a seeded or app-created timestamp with this, never with datetime.now(): CI runs in
+    UTC, the app writes Cairo wall time, and the host clock then makes correct rows look like they came from the
+    future (see docs/TESTING.md)."""
+    from app.core import clock
+
+    return clock.now()
