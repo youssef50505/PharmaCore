@@ -90,8 +90,10 @@ removes at most a third.
 Adopted on 2026-12-05: the full matrix stays on pull requests, and a push to `main` runs the smoke set
 only (`secret-scan`, `dependency-audit`, `postgres-smoke`, `e2e`, `compose-smoke`,
 `desktop-resilience`, 24.0 job-minutes). To keep the base-drift hole from staying open, `ci.yml` also
-runs the complete matrix on `main` every night at 02:00 Cairo (00:00 UTC), and a failure there is
-reported in the morning.
+runs the complete matrix on `main` every night at 02:00 Cairo (00:00 UTC). A failing nightly opens an
+issue labelled `ci-nightly` naming the failed jobs, the commit and the run, and the first nightly that
+passes closes it, so a drift break leaves something durable to point at rather than a red run in a list.
+It also appears in the morning report.
 
 What that buys and costs, stated plainly: a merged commit no longer gets a full reading at merge
 time. A base-drift break is found the same night by the nightly run instead of within minutes, and
