@@ -107,7 +107,13 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
         if ret_unit == "box":
             basis_qty, basis_unit = int(qty or 0), "box"
         else:
-            per_unit = max(1, med.tablets_per_strip or 1) if (med is not None and ret_unit == "strip") else 1
+            if ret_unit == "strip":
+                # the strip's own tablets come off the units sold: from the pack the line was sold under when it
+                # records one, and from the medicine only for a line written before migration 0066
+                line_tps = int(getattr(lines.get(line_id), "tablets_per_strip", 0) or 0)
+                per_unit = line_tps if line_tps > 0 else max(1, med.tablets_per_strip or 1) if med is not None else 1
+            else:
+                per_unit = 1
             basis_qty, basis_unit = int(qty or 0) * per_unit, "tablet"
         out.append({"medicine_id": mid, "name_en": en or (med.name_en if med else ""), "name_ar": ar or (med.name_ar if med else ""),
                     "unit": basis_unit, "qty": basis_qty, "revenue": D(amount or 0), "cost": cost})

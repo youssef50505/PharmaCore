@@ -191,3 +191,20 @@ class ReturnPackAndCostAgree(unittest.TestCase):
                                msg=f"an old line falls back to the medicine's pack: a third of 5.00, got {ledger}")
         self.assertAlmostEqual(report, ledger, places=2,
                                msg=f"the report's refund cost {report} must equal the ledger's {ledger}")
+    def test_a_strip_returned_after_a_pack_correction_takes_its_own_ten_tablets_off_the_units_sold(self):
+        """The units sold drop by the strip the customer handed back, not by today's strip.
+
+        A box of three strips of ten (30 tablets) is later corrected to two strips of eight (16 tablets). The
+        strip that comes back is the one that was sold: ten tablets, so the report's units sold must drop by ten."""
+        med_id = self._med("AGREE-UNITS")
+        sale = self._sell_one_box(med_id)
+        line_id = sale["items"][0]["id"]
+        self._edit(med_id, strips_per_box=2, tablets_per_strip=8)
+        sold_before = self._units_sold(med_id)
+
+        r = self._return(sale["id"], line_id, 1, "strip")
+        self.assertEqual(r.status_code, 200, r.text)
+
+        self.assertAlmostEqual(float(r.json()["refund_amount"]), 3.33, places=2)
+        drop = sold_before - self._units_sold(med_id)
+        self.assertEqual(drop, 10, msg=f"the strip sold held ten tablets, so units sold drop by 10, not {drop}")
