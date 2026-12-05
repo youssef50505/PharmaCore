@@ -208,32 +208,35 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
         SaleItem.unit,
         func.sum(SaleItem.quantity),
         func.sum(SaleItem.line_total),
+        Medicine.strips_per_box,      # the pack, read in the same statement: a return is converted with it below
+        Medicine.tablets_per_strip,
     ]
     if show_cost:
         cols.append(func.coalesce(func.sum(SaleItem.quantity * func.coalesce(SaleItem.unit_cost, 0)), 0))
     iq = (
         db.query(*cols)
         .join(Sale, Sale.id == SaleItem.sale_id)
+        .join(Medicine, Medicine.id == SaleItem.medicine_id)
         .filter(Sale.status == "completed", Sale.created_at >= since)
     )
     if branch_id:
         iq = iq.filter(Sale.branch_id == branch_id)
     sold: dict[int, dict] = {}
-    for row in iq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
+    pack: dict[int, int] = {}
+    for row in iq.group_by(SaleItem.medicine_id, SaleItem.unit, Medicine.strips_per_box, Medicine.tablets_per_strip).all():
         mid, unit, qty, total = row[0], row[1], row[2], row[3]
+        pack[mid] = max(1, int(row[4] or 1) * int(row[5] or 1))
         r = sold.setdefault(mid, {"boxes": 0, "loose": 0, "revenue": Decimal("0"), "cost": Decimal("0")})
         r["boxes" if (unit or "box") == "box" else "loose"] += int(qty or 0)
         r["revenue"] += D(total or 0)
         if show_cost:
-            r["cost"] += D(row[4] or 0)
+            r["cost"] += D(row[6] or 0)
 
     # a partial return on a still-completed invoice comes off what was sold (a fully returned invoice is already
     # out: its status is "refunded"). Same window as the sale rows, so a return never outruns its own sale.
     # a return is stored in the unit the customer handed back, which can be smaller than the line's unit: five
     # tablets back against a six-box line is a part of one box, not five boxes. Convert with the line's own pack
     # (recorded on the sale line) before subtracting, for the count and for the cost alike.
-    pack = ({m.id: max(1, int(m.strips_per_box or 1) * int(m.tablets_per_strip or 1))
-             for m in db.query(Medicine).filter(Medicine.id.in_(list(sold.keys()) or [0])).all()} if sold else {})
     rq = (
         db.query(SaleItem.medicine_id, SaleItem.unit, SaleReturnItem.unit, SaleReturnItem.quantity,
                  SaleReturnItem.amount, SaleItem.tablets_per_box, SaleItem.tablets_per_strip, SaleItem.unit_cost)
