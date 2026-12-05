@@ -527,7 +527,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 done_disc = Decimal("0")
                 for i, (batch, take_tabs) in enumerate(allocs):
                     try:
-                        deduct_tablets(batch, take_tabs, tpb)
+                        deduct_tablets(batch, take_tabs, tpb, db=db)
                     except ValueError as exc:
                         db.rollback()
                         raise ApiError(409, "stock_conflict", str(exc))
