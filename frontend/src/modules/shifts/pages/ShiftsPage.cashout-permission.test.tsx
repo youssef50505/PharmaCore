@@ -10,7 +10,8 @@ describe('ShiftsPage cash-out panel permission', () => {
   const open = async (manageDrawer: boolean) => {
     const shift = {
       id: 3, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر',
-      can_close: true, members: [], handovers: [], cash_outs: [], cash_out_threshold: 200, figures: { sales_total: 0, invoices: 0, by_method: [] },
+      can_close: true, handovers: [], cash_outs: [], cash_out_threshold: 200, figures: { sales_total: 0, invoices: 0, by_method: [] },
+      members: [{ id: 7, name: { en: 'T', ar: 'ت' }, role: 'assistant', is_responsible: true }],  // this user holds the drawer
     };
     const user = { id: 7, username: 'a', full_name_en: 'T', full_name_ar: 'ت', role: 'assistant', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, manage_drawer: manageDrawer } };
     vi.stubGlobal('fetch', vi.fn((url: string) => {

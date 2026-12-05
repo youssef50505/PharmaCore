@@ -21,6 +21,17 @@ const methodLabel: Record<string, { en: string; ar: string }> = {
 
 const isResponsible = (shift: any, id: number) => !!(shift?.members || []).find((m: any) => m.id === id && m.is_responsible);
 
+/** Whether this person holds the drawer: the owner, or a member of the shift (after a handover, the one responsible).
+ *  The server refuses a count, a cash-out or a handover from anyone else, so the page must not offer them. */
+const holdsDrawer = (shift: any, user: any) => {
+  if (!shift || !user) return false;
+  if (['admin', 'owner'].includes(String(user.role || ''))) return true;
+  const me = (shift.members || []).find((m: any) => m.id === user.id);
+  if (!me) return false;
+  const handedOver = (shift.handovers || []).length > 0;
+  return handedOver ? !!me.is_responsible : true;
+};
+
 /** Cash that came into the drawer but is not a sale: driver collections, a customer paying off debt, company cash.
  *  The person's net counts all of it, so the column shows it and every row adds up to the drawer. */
 const otherCashIn = (p: any) =>
@@ -340,7 +351,7 @@ export const ShiftsPage: React.FC = () => {
             </>
           )}
 
-          {shift.can_close && (isOwner || isResponsible(shift, user!.id)) && (
+          {shift.can_close && holdsDrawer(shift, user) && (isOwner || isResponsible(shift, user!.id)) && (
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="handover-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><Repeat className="w-4 h-4 text-teal-700" />{ar ? 'تسليم الدرج لزميل' : 'Hand the drawer to a colleague'}</div>
               <p className="text-xs text-slate-500">{isOwner ? (ar ? 'المتوقع ظاهر لك كمالك.' : 'You see the expected amount as the owner.') : (ar ? 'عدّ الكاش اللي في الدرج واكتبه من غير ما تعرف المتوقع. الشيفت يفضل مفتوح.' : 'Count the cash in the drawer without seeing the expected amount. The shift stays open.')}</p>
@@ -388,6 +399,12 @@ export const ShiftsPage: React.FC = () => {
             <div className="border-t border-slate-100 pt-4 space-y-3" data-testid="cashout-panel">
               <div className="font-bold text-sm flex items-center gap-1.5"><ReceiptText className="w-4 h-4 text-amber-600" />{ar ? 'مصروف من الدرج (فاتورة كهرباء، إنترنت...)' : 'Paid from the drawer (electricity, internet...)'}</div>
               <p className="text-xs text-slate-500">{ar ? 'سجّل أي فلوس خرجت من الدرج هنا. بتتخصم من المتوقع فمش هيظهر عجز، وبتتكتب في إيصال القفل والمدير بيشوفها.' : 'Record cash paid out of the drawer here. It lowers the expected cash so no shortage shows, appears on the closing slip, and the owner sees it.'}</p>
+              {!holdsDrawer(shift, user) ? (
+                <p className="text-xs text-slate-500" data-testid="drawer-not-yours">
+                  {ar ? 'الدرج مش بتاعك، فمش من حقك تسجل مصروف منه. اللي ماسك الدرج أو المالك يسجله.' : 'This is not your drawer, so you cannot record cash out of it. The person holding it or the owner records it.'}
+                </p>
+              ) : (
+                <>
               <div className="flex gap-2 flex-wrap items-end">
                 <select aria-label={ar ? 'نوع المصروف' : 'Cash-out category'} value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white text-xs">
                   {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
@@ -405,6 +422,8 @@ export const ShiftsPage: React.FC = () => {
               </div>
               {shift.cash_out_threshold > 0 && !isOwner && (
                 <p className="text-[11px] text-slate-500" data-testid="cashout-threshold-hint">{ar ? `أي مبلغ فوق ${money(shift.cash_out_threshold)} لازم المالك يوافق عليه، واكتب رقم الإيصال أو ملاحظة.` : `Anything above ${money(shift.cash_out_threshold)} needs the owner's approval. Add the receipt number or a note.`}</p>
+              )}
+                </>
               )}
               {(shift.cash_out_requests || []).length > 0 && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2" data-testid="cashout-requests">
@@ -446,7 +465,11 @@ export const ShiftsPage: React.FC = () => {
             </div>
           )}
 
-          {shift.can_close ? (
+          {shift.can_close && !holdsDrawer(shift, user) ? (
+            <p className="border-t border-slate-100 pt-4 text-xs text-slate-500" data-testid="close-not-yours">
+              {ar ? 'الدرج مش بتاعك، فمش من حقك تقفله. اللي ماسكه أو المالك يقفله.' : 'This is not your drawer, so you cannot close it. The person holding it or the owner closes it.'}
+            </p>
+          ) : shift.can_close ? (
             <div className="border-t border-slate-100 pt-4 space-y-3">
               <div className="font-bold text-sm flex items-center gap-1.5"><Lock className="w-4 h-4 text-rose-600" />{ar ? 'قفل الشفت' : 'Close the shift'}</div>
               {!isOwner && <p className="text-xs text-slate-500">{ar ? 'عدّ الكاش اللي في الدرج واكتبه. الفرق بيوصل للمدير.' : 'Count the cash in the drawer and type it. The owner sees the difference.'}</p>}

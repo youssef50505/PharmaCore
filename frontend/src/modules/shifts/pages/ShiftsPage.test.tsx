@@ -65,7 +65,8 @@ describe('ShiftsPage handover', () => {
 describe('ShiftsPage close summary', () => {
   it('shows which sessions ended when the shift is closed', async () => {
     const shift = { id: 3, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر', can_close: true,
-      members: [], handovers: [], figures: { sales_total: 0, invoices: 0, by_method: [] } };
+      members: [{ id: 7, name: { en: 'T', ar: 'ت' }, role: 'shift_manager', is_responsible: true }], handovers: [],
+      figures: { sales_total: 0, invoices: 0, by_method: [] } };
     const user = { id: 7, username: 'sm', full_name_en: 'T', full_name_ar: 'ت', role: 'shift_manager', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true } };
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
@@ -146,7 +147,8 @@ describe('ShiftsPage cash-out approval', () => {
   const mk = (role: string, owner: boolean) => {
     const shift: any = {
       id: 8, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر',
-      can_close: true, members: [], handovers: [], cash_outs: [], cash_out_threshold: 200,
+      can_close: true, handovers: [], cash_outs: [], cash_out_threshold: 200,
+      members: [{ id: 5, name: { en: 'T', ar: 'ت' }, role, is_responsible: true }],
       cash_out_requests: [{ id: 3, at: new Date().toISOString(), category: 'maintenance', description: 'AC repair', amount: 500, reference_no: 'R-1', by: { en: 'Sara', ar: 'سارة' }, by_id: 5, status: 'pending' }],
       figures: { sales_total: 0, invoices: 0, by_method: [] },
     };
@@ -174,6 +176,49 @@ describe('ShiftsPage cash-out approval', () => {
     expect(screen.queryByRole('button', { name: /Approve|موافقة/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Cancel request|إلغاء الطلب/ })).toBeTruthy();
     expect(screen.getByTestId('cashout-threshold-hint').textContent).toMatch(/200/);
+  });
+});
+
+describe('ShiftsPage drawer actions belong to the drawer holder', () => {
+  const mk = (shiftExtra: any) => {
+    const shift: any = {
+      id: 11, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' },
+      branch_name_en: 'Main', branch_name_ar: 'ر', can_close: true, handovers: [], cash_outs: [], cash_out_threshold: 200,
+      cash_out_requests: [], figures: { sales_total: 0, invoices: 0, by_method: [] }, ...shiftExtra,
+    };
+    const user = { id: 5, username: 'ph', full_name_en: 'T', full_name_ar: 'ت', role: 'pharmacist', branch_id: 1,
+      branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, manage_drawer: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+  };
+
+  it('offers no cash-out and no close on a drawer someone else holds, and says whose it is', async () => {
+    mk({ members: [{ id: 9, name: { en: 'Other', ar: 'تاني' }, role: 'cashier', is_responsible: true }] });
+    await waitFor(() => expect(screen.getByTestId('drawer-not-yours')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /Record|تسجيل/ })).toBeNull();
+    expect(screen.getByTestId('close-not-yours')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Close shift|قفل الشفت/ })).toBeNull();
+  });
+
+  it('still offers both to the person holding the drawer', async () => {
+    mk({ members: [{ id: 5, name: { en: 'T', ar: 'ت' }, role: 'pharmacist', is_responsible: true }] });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Record|تسجيل/ })).toBeTruthy());
+    expect(screen.getByRole('button', { name: /Close shift|قفل الشفت/ })).toBeTruthy();
+    expect(screen.queryByTestId('drawer-not-yours')).toBeNull();
+  });
+
+  it('hides the cash-out form from a member who handed the drawer over', async () => {
+    mk({ members: [{ id: 5, name: { en: 'T', ar: 'ت' }, role: 'pharmacist', is_responsible: false },
+                   { id: 9, name: { en: 'Other', ar: 'تاني' }, role: 'cashier', is_responsible: true }],
+         handovers: [{ id: 1, from: { en: 'T', ar: 'ت' }, to: { en: 'Other', ar: 'تاني' }, at: new Date().toISOString() }] });
+    await waitFor(() => expect(screen.getByTestId('drawer-not-yours')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /Record|تسجيل/ })).toBeNull();
   });
 });
 
