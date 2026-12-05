@@ -528,39 +528,35 @@ def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date]
         "rows": rows,
         "totals": totals,
     }
-def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
-                             db: Session, current_user: User):
-    """Every customer who bought in the period: invoices, revenue net of tax and of the refunds made in the period,
-    and the debt they still owe. Sales with no customer are one row, so the totals always tie to the ledger.
+def _net_of_tax(total, tax) -> Decimal:
+    """Revenue without the tax the shop only collects."""
+    return D(total or 0) - D(tax or 0)
 
-    Same days as accounting.sale_effects: a refunded invoice keeps its sale day and the refund lands on its own
-    day; an invoice settled through returns is booked per return. tests/test_sales_by_customer_report.py pins the
-    totals to the ledger and to the analytics summary for the same window.
-    """
-    check_branch(db, branch_id)
-    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
-    lo = datetime.combine(d_start, datetime.min.time())
-    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+
+def _customer_book(books: dict, customer_id) -> dict:
+    """The per-customer running totals, created on first sight of that customer."""
+    return books.setdefault(customer_id, {"customer_id": customer_id, "invoices": 0, "refunded_invoices": 0,
+                                          "revenue": Decimal("0"), "last_purchase": None})
+
+
+def _customer_sale_books(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+    """Invoices sold in the window, per customer: count, revenue net of tax and the last purchase."""
     books: dict = {}
-
-    def book(customer_id):
-        return books.setdefault(customer_id, {"customer_id": customer_id, "invoices": 0, "refunded_invoices": 0,
-                                              "revenue": Decimal("0"), "last_purchase": None})
-
-    net = lambda total, tax: D(total or 0) - D(tax or 0)  # noqa: E731  revenue without the tax the shop only collects
-
     q = (db.query(Sale.customer_id, func.count(Sale.id), func.sum(Sale.total_amount), func.sum(Sale.tax_amount),
                   func.max(Sale.created_at))
          .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
     for cid, n, total, tax, last in q.group_by(Sale.customer_id).all():
-        b = book(cid)
+        b = _customer_book(books, cid)
         b["invoices"] += int(n or 0)
-        b["revenue"] += net(total, tax)
+        b["revenue"] += _net_of_tax(total, tax)
         b["last_purchase"] = last
+    return books
 
-    # invoices refunded in full in the window: the whole invoice comes back off that customer's revenue
+
+def _subtract_whole_invoice_refunds(db: Session, books: dict, lo: datetime, hi: datetime, branch_id: Optional[int]) -> None:
+    """Invoices refunded in full in the window: the whole invoice comes back off that customer's revenue."""
     first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
                     .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
     day = func.coalesce(first_refund.c.at, Sale.created_at)
@@ -571,15 +567,17 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
     for cid, total, tax, sold_at in rq.all():
-        b = book(cid)
+        b = _customer_book(books, cid)
         # The revenue follows the refund day (that is when the money went back), but the invoice COUNT counts
         # invoices sold in the window: subtracting one sold before it is how a customer read -1 invoices and the
         # period total dropped below the invoices actually sold (issue #1195).
         if lo <= sold_at < hi:
             b["refunded_invoices"] += 1
-        b["revenue"] -= net(total, tax)
+        b["revenue"] -= _net_of_tax(total, tax)
 
-    # a return on an invoice: what went back out, minus the returned share of the tax
+
+def _subtract_return_refunds(db: Session, books: dict, lo: datetime, hi: datetime, branch_id: Optional[int]) -> None:
+    """A return on an invoice: what went back out, minus the returned share of the tax."""
     sq = (db.query(Sale.customer_id, SaleReturn.refund_amount, Sale.total_amount, Sale.tax_amount)
           .join(Sale, Sale.id == SaleReturn.sale_id)
           .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
@@ -587,8 +585,11 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
         sq = sq.filter(SaleReturn.branch_id == branch_id)
     for cid, amount, total, tax in sq.all():
         returned_tax = D(tax or 0) * D(amount or 0) / D(total) if D(total or 0) > 0 else Decimal("0")
-        book(cid)["revenue"] -= D(amount or 0) - returned_tax
+        _customer_book(books, cid)["revenue"] -= D(amount or 0) - returned_tax
 
+
+def _customer_rows(db: Session, books: dict) -> list[dict]:
+    """One row per customer with a sale or a refund, walk-ins as their own row, highest revenue first."""
     ids = [c for c in books if c is not None]
     customers = {}
     for i in range(0, len(ids), 500):
@@ -607,12 +608,38 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
             "last_purchase": b["last_purchase"].isoformat() if b["last_purchase"] else None,
         })
     rows.sort(key=lambda r: (-D(r["revenue"]), r["customer_id"] or 0))
-    totals = {"customers": len([r for r in rows if r["customer_id"] is not None]),
-              "invoices": sum(r["invoices"] for r in rows),  # same rule as the ledger: a fully refunded invoice is not counted
-              "refunded_invoices": sum(b["refunded_invoices"] for b in books.values()),
-              "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0")))}
+    return rows
+
+
+def _customer_totals(rows: list[dict], books: dict) -> dict:
+    """Column totals over the customer rows."""
+    return {"customers": len([r for r in rows if r["customer_id"] is not None]),
+            "invoices": sum(r["invoices"] for r in rows),  # same rule as the ledger: a fully refunded invoice is not counted
+            "refunded_invoices": sum(b["refunded_invoices"] for b in books.values()),
+            "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0")))}
+
+
+def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+                             db: Session, current_user: User):
+    """Every customer who bought in the period: invoices, revenue net of tax and of the refunds made in the period,
+    and the debt they still owe. Sales with no customer are one row, so the totals always tie to the ledger.
+
+    Same days as accounting.sale_effects: a refunded invoice keeps its sale day and the refund lands on its own
+    day; an invoice settled through returns is booked per return. tests/test_sales_by_customer_report.py pins the
+    totals to the ledger and to the analytics summary for the same window.
+    """
+    check_branch(db, branch_id)
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo = datetime.combine(d_start, datetime.min.time())
+    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    books = _customer_sale_books(db, lo, hi, branch_id)
+    _subtract_whole_invoice_refunds(db, books, lo, hi, branch_id)
+    _subtract_return_refunds(db, books, lo, hi, branch_id)
+    rows = _customer_rows(db, books)
     return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
-            "rows": rows, "totals": totals}
+            "rows": rows, "totals": _customer_totals(rows, books)}
+
+
 
 
 def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
