@@ -8,7 +8,7 @@ import { ControlledRegisterPage } from '@/modules/catalog/pages/ControlledRegist
 import { json } from '@/test/helpers';
 
 const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['controlled'] } };
-const base = { medicine_id: 7, medicine_name_en: 'Tramadol 50', medicine_name_ar: 'ترامادول', controlled_class: 'narcotic', branch_id: 1, batch_id: 1, reference_type: 'SALE', reference_id: 5, reason: null };
+const base = { medicine_id: 7, medicine_name_en: 'Tramadol 50', medicine_name_ar: 'ترامادول', controlled_class: 'narcotic', branch_id: 1, batch_id: 1, reference_type: 'SALE', reference_id: 5, reason: null, unit: 'tablet' };
 const ENTRIES = [
   { ...base, movement_id: 1, at: '2026-11-20T10:00:00', kind: 'receipt', quantity_change: 10, balance_after: 10, reference_type: 'PURCHASE', prescription_no: null, patient_name: null, patient_national_id: null, prescriber_name: null, prescriber_license: null, missing_prescription: false },
   { ...base, movement_id: 2, at: '2026-11-21T11:00:00', kind: 'sale', quantity_change: -1, balance_after: 9, prescription_no: 'RX-77', patient_name: 'منى', patient_national_id: '29001011234567', prescriber_name: 'د عادل', prescriber_license: '123', missing_prescription: false },
@@ -38,7 +38,8 @@ describe('ControlledRegisterPage (Arabic)', () => {
     const { container } = setup(() => json(200, { total: 3, entries: ENTRIES }));
     expect(await screen.findByText('سجل المواد المخدرة والخاضعة للرقابة')).toBeInTheDocument();
     expect(container.firstElementChild).toHaveAttribute('dir', 'rtl');
-    for (const h of ['التاريخ', 'الدواء', 'الجدول', 'الحركة', 'الكمية', 'الرصيد', 'الروشتة', 'المريض', 'الطبيب']) {
+    // the two number columns now say which unit they count: the API reports tablet movements, so the header names tablets
+    for (const h of ['التاريخ', 'الدواء', 'الجدول', 'الحركة', 'الكمية (أقراص)', 'الرصيد (أقراص)', 'الروشتة', 'المريض', 'الطبيب']) {
       expect(screen.getByText(h)).toBeInTheDocument();
     }
     expect(screen.getByText('استلام')).toBeInTheDocument();
