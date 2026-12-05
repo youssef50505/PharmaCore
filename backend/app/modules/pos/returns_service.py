@@ -88,6 +88,28 @@ def _unit_tablets(med, unit: str) -> int:
         return max(1, tablets_per_box(med))
 
 
+def _sold_units(med) -> str:
+    """The units this medicine is actually sold in, for a refusal the cashier can act on."""
+    units = ["box"]
+    if (med.strips_per_box or 1) > 1:
+        units.append("strip")
+    if tablets_per_box(med) > 1:
+        units.append("tablet")
+    return " or ".join(units)
+
+
+def _requested_unit_tablets(med, unit: str, name: str) -> int:
+    """Tablets in one unit the customer is handing back. A unit this medicine is not sold in is refused: reading
+    one strip of a box-only medicine as a whole box would refund the whole pack and take a box back into stock."""
+    if med is None:
+        return 1
+    try:
+        return unit_size(med, unit)
+    except ValueError:
+        raise ApiError(400, "return_unit_invalid",
+                       f"{name}: this medicine is not sold by {unit}. Hand it back in {_sold_units(med)}.")
+
+
 def returned_so_far(db: Session, sale_item_id: int) -> tuple:
     """What has already come back off this invoice line, counted in the line's own unit.
 
@@ -203,7 +225,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
             unit = unit or line_unit
             if unit not in ("box", "strip", "tablet"):
                 raise ApiError(400, "return_unit_invalid", f"{it.medicine_name_en}: a return is in boxes, strips or tablets.")
-            tabs = qty * size_of(it, unit)
+            tabs = qty * _requested_unit_tablets(med_of(it), unit, it.medicine_name_en)
             left_tabs = line_tabs - done_tabs
             if tabs > left_tabs:
                 raise ApiError(400, "return_quantity_exceeds",
