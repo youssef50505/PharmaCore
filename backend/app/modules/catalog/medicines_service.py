@@ -281,7 +281,8 @@ def _csv_stock_lot(row: dict, idx: int):
     return qty, expiry, batch
 
 
-def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
+def _read_import_csv(data: bytes) -> list[dict]:
+    """The file as rows of stripped cells, refusing anything that is not a UTF-8 CSV with the two required columns."""
     try:
         raw = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -291,7 +292,11 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
     header = {(h or "").strip() for h in (reader.fieldnames or [])}
     if not {"barcode", "name_en"} <= header:
         raise ApiError(400, "csv_columns_missing", "CSV must have the columns barcode and name_en in its first row.")
-    rows = [{(k or "").strip(): v for k, v in r.items()} for r in reader]
+    return [{(k or "").strip(): v for k, v in r.items()} for r in reader]
+
+
+def _known_medicines(db: Session, rows: list[dict]) -> dict[str, Medicine]:
+    """Every medicine the file mentions, keyed by each GTIN form it is stored under."""
     # Normalize digits up front so a CSV typed on an Arabic keyboard matches stored ASCII barcodes.
     wanted = {normalize_digits(r.get("barcode") or "").strip() for r in rows} - {""}
     known: dict[str, Medicine] = {}
@@ -302,99 +307,63 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
             for f in _barcode_forms(med.barcode):
                 known[f] = med
 
-    seen_rows: dict[str, int] = {}
-    created = 0
-    updated = 0
-    reactivated = 0
-    lots: list = []          # (medicine, quantity, expiry, batch_number): written after the medicines have ids
-    stock_skipped = 0
-    for idx, row in enumerate(rows, start=2):
-        barcode = normalize_digits(row.get("barcode") or "").strip()
-        name_en = (row.get("name_en") or "").strip()
-        if not barcode or not name_en:
-            continue
-        gtin_key = _barcode_forms(barcode)[0]  # the same GTIN in any padded form shares one key
-        if gtin_key in seen_rows:
-            raise ApiError(
-                400, "csv_duplicate_barcode",
-                f"Duplicate barcode {barcode} in CSV rows {seen_rows[gtin_key]} and {idx}.",
-            )
-        seen_rows[gtin_key] = idx
-        name_en = _unsanitize_csv_cell(name_en)
-        existing = known.get(barcode)
-        try:
-            # a price column that is missing or blank keeps the current price of an existing medicine
-            p_raw = (row.get("purchase_price") or "").strip()
-            s_raw = (row.get("selling_price") or "").strip()
-            p_price = float(p_raw) if p_raw else float(existing.purchase_price if existing else 0)
-            s_price = float(s_raw) if s_raw else float(existing.selling_price if existing else 0)
-            m_stock = int(row.get("min_stock") or 15)
-        except ValueError as exc:
-            raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
-        if not (math.isfinite(p_price) and math.isfinite(s_price)):
-            raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
-        if not re.fullmatch(r"[\x21-\x7e]+", barcode):
-            # same rule as the create/update schema: a scanner types visible ASCII only
-            raise ApiError(400, "csv_numeric_invalid", f"Barcode in CSV row {idx} has spaces or non-ASCII characters.")
-        if m_stock > MAX_UNITS or len(barcode) > 80 or len(name_en) > 160:
-            raise ApiError(400, "csv_numeric_invalid", f"Value out of range in CSV row {idx} (stock above {MAX_UNITS}, barcode over 80 or name over 160 characters).")
-        if p_price < 0 or s_price < 0 or m_stock < 0:
-            raise ApiError(400, "csv_negative_values", f"Negative price or stock not allowed in CSV row {idx}.")
-        if p_price > MAX_MONEY or s_price > MAX_MONEY:
-            raise ApiError(400, "csv_price_too_large", f"Price is too large in CSV row {idx}.")
-        p_price = money_float(D(p_price))  # piasters only, like every other price write
-        s_price = money_float(D(s_price))
-        lot = _csv_stock_lot(row, idx)
+    return known
 
-        if existing:
-            existing.name_en = name_en
-            existing.name_ar = strip_invisible(_unsanitize_csv_cell((row.get("name_ar") or existing.name_ar).strip()))
-            existing.active_ingredient = _unsanitize_csv_cell((row.get("active_ingredient") or existing.active_ingredient).strip())
-            changes = [
-                f"{field}: {getattr(existing, field)} -> {new}"
-                for field, new in (("purchase_price", p_price), ("selling_price", s_price))
-                if D(getattr(existing, field)) != D(new)
-            ]
-            if changes:
-                log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(existing.id),
-                          f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
-            existing.purchase_price = p_price
-            existing.selling_price = s_price
-            if not existing.is_active:
-                existing.is_active = True  # a row in the import file means the medicine is sold again
-                reactivated += 1
-            updated += 1
-            if lot and add_stock_to_existing:
-                from app.modules.inventory.recall_service import is_recalled
-                if lot[2] and is_recalled(db, existing.id, lot[2]):  # same rule as receiving a purchase
-                    raise ApiError(400, "batch_recalled", f"Row {idx}: lot {lot[2]} is under an open recall and cannot be added. Nothing was imported.")
-                lots.append((existing, *lot, idx))
-            elif lot:
-                stock_skipped += 1
-        else:
-            new_med = (
-                Medicine(
-                    barcode=barcode,
-                    name_en=name_en,
-                    name_ar=strip_invisible(_unsanitize_csv_cell((row.get("name_ar") or name_en).strip())),
-                    brand_name=strip_invisible((row.get("brand_name") or "").strip()),
-                    active_ingredient=(row.get("active_ingredient") or "").strip(),
-                    category=(row.get("category") or "General").strip(),
-                    manufacturer=(row.get("manufacturer") or "").strip(),
-                    dosage_form=(row.get("dosage_form") or "Tablet").strip(),
-                    strength=(row.get("strength") or "").strip(),
-                    package_size=(row.get("package_size") or "").strip(),
-                    purchase_price=p_price,
-                    selling_price=s_price,
-                    min_stock=m_stock,
-                    requires_prescription=str(row.get("requires_prescription", "")).lower() in ("true", "1", "yes"),
-                    storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
-                )
-            )
-            db.add(new_med)
-            if lot:
-                lots.append((new_med, *lot, idx))
-            created += 1
+
+def _row_values(row: dict, idx: int, barcode: str, name_en: str, existing):
+    """One row's prices, minimum stock and opening-stock lot, checked the way the create form checks them."""
+    try:
+        # a price column that is missing or blank keeps the current price of an existing medicine
+        p_raw = (row.get("purchase_price") or "").strip()
+        s_raw = (row.get("selling_price") or "").strip()
+        p_price = float(p_raw) if p_raw else float(existing.purchase_price if existing else 0)
+        s_price = float(s_raw) if s_raw else float(existing.selling_price if existing else 0)
+        m_stock = int(row.get("min_stock") or 15)
+    except ValueError as exc:
+        raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
+    if not (math.isfinite(p_price) and math.isfinite(s_price)):
+        raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+    if not re.fullmatch(r"[\x21-\x7e]+", barcode):
+        # same rule as the create/update schema: a scanner types visible ASCII only
+        raise ApiError(400, "csv_numeric_invalid", f"Barcode in CSV row {idx} has spaces or non-ASCII characters.")
+    if m_stock > MAX_UNITS or len(barcode) > 80 or len(name_en) > 160:
+        raise ApiError(400, "csv_numeric_invalid", f"Value out of range in CSV row {idx} (stock above {MAX_UNITS}, barcode over 80 or name over 160 characters).")
+    if p_price < 0 or s_price < 0 or m_stock < 0:
+        raise ApiError(400, "csv_negative_values", f"Negative price or stock not allowed in CSV row {idx}.")
+    if p_price > MAX_MONEY or s_price > MAX_MONEY:
+        raise ApiError(400, "csv_price_too_large", f"Price is too large in CSV row {idx}.")
+    p_price = money_float(D(p_price))  # piasters only, like every other price write
+    s_price = money_float(D(s_price))
+    lot = _csv_stock_lot(row, idx)
+
+    return p_price, s_price, m_stock, lot
+
+
+def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, selling_price: float, min_stock: int) -> Medicine:
+    """A medicine from one file row, with the same defaults the create form uses."""
+    return Medicine(
+        barcode=barcode,
+        name_en=name_en,
+        name_ar=strip_invisible(_unsanitize_csv_cell((row.get("name_ar") or name_en).strip())),
+        brand_name=strip_invisible((row.get("brand_name") or "").strip()),
+        active_ingredient=(row.get("active_ingredient") or "").strip(),
+        category=(row.get("category") or "General").strip(),
+        manufacturer=(row.get("manufacturer") or "").strip(),
+        dosage_form=(row.get("dosage_form") or "Tablet").strip(),
+        strength=(row.get("strength") or "").strip(),
+        package_size=(row.get("package_size") or "").strip(),
+        purchase_price=purchase_price,
+        selling_price=selling_price,
+        min_stock=min_stock,
+        requires_prescription=str(row.get("requires_prescription", "")).lower() in ("true", "1", "yes"),
+        storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
+    )
+
+
+def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
+    """Add the file's opening stock as batches and stock movements, and answer how many units went in."""
+    if not lots:
+        return 0
     stock_units = 0
     if lots:
         db.flush()  # the new medicines get their ids
@@ -425,6 +394,66 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
                   user=current_user, severity="warning")
+    return stock_units
+
+
+def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
+    rows = _read_import_csv(data)
+    known = _known_medicines(db, rows)
+    seen_rows: dict[str, int] = {}
+    created = 0
+    updated = 0
+    reactivated = 0
+    lots: list = []          # (medicine, quantity, expiry, batch_number): written after the medicines have ids
+    stock_skipped = 0
+    for idx, row in enumerate(rows, start=2):
+        barcode = normalize_digits(row.get("barcode") or "").strip()
+        name_en = (row.get("name_en") or "").strip()
+        if not barcode or not name_en:
+            continue
+        gtin_key = _barcode_forms(barcode)[0]  # the same GTIN in any padded form shares one key
+        if gtin_key in seen_rows:
+            raise ApiError(
+                400, "csv_duplicate_barcode",
+                f"Duplicate barcode {barcode} in CSV rows {seen_rows[gtin_key]} and {idx}.",
+            )
+        seen_rows[gtin_key] = idx
+        name_en = _unsanitize_csv_cell(name_en)
+        existing = known.get(barcode)
+        p_price, s_price, m_stock, lot = _row_values(row, idx, barcode, name_en, existing)
+
+        if existing:
+            existing.name_en = name_en
+            existing.name_ar = strip_invisible(_unsanitize_csv_cell((row.get("name_ar") or existing.name_ar).strip()))
+            existing.active_ingredient = _unsanitize_csv_cell((row.get("active_ingredient") or existing.active_ingredient).strip())
+            changes = [
+                f"{field}: {getattr(existing, field)} -> {new}"
+                for field, new in (("purchase_price", p_price), ("selling_price", s_price))
+                if D(getattr(existing, field)) != D(new)
+            ]
+            if changes:
+                log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(existing.id),
+                          f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
+            existing.purchase_price = p_price
+            existing.selling_price = s_price
+            if not existing.is_active:
+                existing.is_active = True  # a row in the import file means the medicine is sold again
+                reactivated += 1
+            updated += 1
+            if lot and add_stock_to_existing:
+                from app.modules.inventory.recall_service import is_recalled
+                if lot[2] and is_recalled(db, existing.id, lot[2]):  # same rule as receiving a purchase
+                    raise ApiError(400, "batch_recalled", f"Row {idx}: lot {lot[2]} is under an open recall and cannot be added. Nothing was imported.")
+                lots.append((existing, *lot, idx))
+            elif lot:
+                stock_skipped += 1
+        else:
+            new_med = _new_medicine(row, barcode, name_en, p_price, s_price, m_stock)
+            db.add(new_med)
+            if lot:
+                lots.append((new_med, *lot, idx))
+            created += 1
+    stock_units = _write_opening_stock(db, lots, current_user)
     log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
     result = {"created": created, "updated": updated, "reactivated": reactivated}
