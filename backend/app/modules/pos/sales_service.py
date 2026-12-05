@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
@@ -37,8 +37,11 @@ from app.shared.services import (
     allocate_fefo_tablets,
     atomic_deduct_batch,
     build_sale_receipt_pdf,
+    count_ar,
+    count_en,
     deduct_tablets,
     get_settings_dict,
+    is_low_stock,
     money_float,
     money_round,
     next_sequence_number,
@@ -49,6 +52,7 @@ from app.shared.services import (
     movement_cost,
 )
 from app.core.errors import ApiError, clean_idempotency_key
+from app.modules.platform.alerts import rule_enabled
 from app.modules.eptts import service as eptts_service
 from app.modules.pos import insurance_service, returns_service
 
@@ -667,18 +671,28 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     )
                 )
 
-            # Deduplicated low-stock check
-            rem = (
-                db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+            # Deduplicated low-stock check, through the shared rule: sellable tablets (boxes x pack plus the
+            # opened box's loose tablets) against min_stock boxes worth. Counting whole boxes here used to raise
+            # "Low Stock" for a shelf holding 1 box and 25 loose tablets of a 30 pack while every other screen
+            # said the stock was fine.
+            pack = tablets_per_box(med)
+            rem_tablets = int(
+                db.query(
+                    func.coalesce(func.sum(MedicineBatch.quantity * pack + MedicineBatch.loose_units), 0)
+                )
                 .filter(
                     MedicineBatch.medicine_id == med.id,
                     MedicineBatch.branch_id == payload.branch_id,
                     MedicineBatch.status == "active",
                     MedicineBatch.expiry_date > clock.today(),
+                    or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
                 )
                 .scalar()
+                or 0
             )
-            if rem <= med.min_stock:
+            # the owner's alert_low_stock switch governs this bell too: the alert scan honours it, and a rule the
+            # owner turned off must not keep ringing from the till
+            if is_low_stock(med, rem_tablets) and rule_enabled(settings, "low_stock"):
                 alert_title_en = f"Low Stock: {med.name_en}"
                 existing_unread = (
                     db.query(Notification)
@@ -695,8 +709,16 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         Notification(
                             title_en=alert_title_en,
                             title_ar=f"نقص مخزون: {med.name_ar}",
-                            message_en=f"Remaining stock is {rem} units (minimum: {med.min_stock}).",
-                            message_ar=f"الرصيد المتبقي {rem} عبوة (الحد الأدنى: {med.min_stock}).",
+                            message_en=(
+                                f"Remaining stock is {count_en(rem_tablets // pack, 'box', 'boxes')} and "
+                                f"{count_en(rem_tablets % pack, 'tablet', 'tablets')} "
+                                f"(minimum: {count_en(med.min_stock, 'box', 'boxes')})."
+                            ),
+                            message_ar=(
+                                f"الرصيد المتبقي {count_ar(rem_tablets // pack, 'علبة', 'علبتين', 'علب', 'علبة')} و"
+                                f"{count_ar(rem_tablets % pack, 'قرص', 'قرصين', 'أقراص', 'قرص')} "
+                                f"(الحد الأدنى: {count_ar(med.min_stock, 'علبة', 'علبتين', 'علب', 'علبة')})."
+                            ),
                             category="low_stock",
                             severity="warning",
                             branch_id=payload.branch_id,
