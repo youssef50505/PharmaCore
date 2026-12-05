@@ -779,7 +779,7 @@ export const POSPage: React.FC = () => {
     shiftMissing: currentShift !== undefined && !currentShift?.shift,
     customerAddressMissing: !!customerId && !addr.trim(),
     deliveryIncomplete: orderType === 'delivery' && (!driverId || !addr.trim()),
-    heldNoticePending: heldNotices.length > 0,
+    heldNoticePending: heldBlocking,  // a named re-price is shown, not gated; only a change that can charge by accident stops the till
   });
 
   // F9 while the sale is blocked used to die silently. Say why and put focus where the
