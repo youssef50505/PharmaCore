@@ -1,7 +1,7 @@
 """Stock ledger report: for each medicine, opening quantity, what came in and went out in the period by kind, and the
 closing quantity, all from the stock movement history. When the period ends today it also shows the quantity on the
 shelves now and the difference, so a movement that was never recorded (old data, direct database edits) is visible
-instead of hidden. Units only, no cost figures."""
+instead of hidden. Tablets (the smallest sellable unit) only, no cost figures."""
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
@@ -62,7 +62,13 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
 
     on_hand: dict = {}
     if date_to >= today:
-        bq = db.query(MedicineBatch.medicine_id, func.coalesce(func.sum(MedicineBatch.quantity), 0)).filter(MedicineBatch.quantity > 0)
+        # the ledger counts tablets, so the shelf is whole boxes x tablets per box + loose tablets
+        per_strip = case((Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+        per_box = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * per_strip
+        bq = (db.query(MedicineBatch.medicine_id,
+                       func.coalesce(func.sum(MedicineBatch.quantity * per_box + func.coalesce(MedicineBatch.loose_units, 0)), 0))
+              .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+              .filter((MedicineBatch.quantity > 0) | (MedicineBatch.loose_units > 0)))
         if branch_id:
             bq = bq.filter(MedicineBatch.branch_id == branch_id)
         if medicine_id:

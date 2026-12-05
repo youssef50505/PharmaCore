@@ -125,7 +125,7 @@ class ExpirationsPageFlowTests(unittest.TestCase):
             b = db.get(MedicineBatch, bid)
             self.assertEqual((b.quantity, b.status), (0, "disposed"))
             mv = db.query(StockMovement).filter_by(batch_id=bid, movement_type="disposal").one()
-            self.assertEqual(mv.quantity_change, -6)
+            self.assertEqual((mv.quantity_change, mv.units_per_box), (-6 * 20, 20))  # the ledger counts tablets: 6 boxes of 20
             self.assertEqual(db.query(Expense).count(), before_exp + 1)
             e = db.query(Expense).order_by(Expense.id.desc()).first()
             self.assertEqual((e.category, float(e.amount)), ("damage_loss", 42.0))

@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.core.security import hash_password
 from app.core import clock
+from app.shared.services import ledger_row
 
 
 def _demo_enabled() -> bool:
@@ -538,7 +539,7 @@ def seed_database(db: Session):
                     batch_id=batch.id,
                     branch_id=branch_for_sale.id,
                     movement_type="sale",
-                    quantity_change=-qty,
+                    **ledger_row(m, -qty),
                     unit_cost=m.purchase_price,
                     reference_type="SALE",
                     reference_id=sale.id,
@@ -654,7 +655,7 @@ def seed_database(db: Session):
                     batch_id=b.id,
                     branch_id=b_main.id,
                     movement_type="purchase",
-                    quantity_change=b.initial_quantity,
+                    **ledger_row(med, b.initial_quantity),
                     unit_cost=med.purchase_price,
                     reference_type="PO",
                     reason="Initial opening stock",

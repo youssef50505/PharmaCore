@@ -134,7 +134,8 @@ def _entry_dict(mv, bal, med, d, mask_id: bool) -> dict:
         "branch_id": mv.branch_id,
         "batch_id": mv.batch_id,
         "kind": MOVEMENT_LABELS.get(mv.movement_type, mv.movement_type),
-        "quantity_change": mv.quantity_change,
+        "quantity_change": mv.quantity_change,  # tablets, the smallest sellable unit
+        "units_per_box": mv.units_per_box,
         "balance_after": bal,
         "reference_type": mv.reference_type,
         "reference_id": mv.reference_id,
