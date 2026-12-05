@@ -436,10 +436,10 @@ export const SuppliersPage: React.FC = () => {
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
           <div className="text-xs font-semibold text-slate-500">
-            {lang === 'ar' ? 'الموردون النشطون' : 'Active Suppliers'}
+            {lang === 'ar' ? 'الموردون' : 'Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(suppliers.filter((s) => s.is_active !== false).length, lang)}
+            {formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
@@ -459,7 +459,7 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(suppliers.length, lang)})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
           </button>
           <button
             onClick={() => setTab('prices')}
