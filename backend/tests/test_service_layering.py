@@ -26,6 +26,8 @@ THIN_ROUTERS = [
     "auth/api/quick_switch.py",
 
     "auth/api/auth_api.py",
+
+    "auth/api/setup.py",
 ]
 # Service -> router imports that still exist. The list may only shrink; it is empty now.
 KNOWN_SERVICE_TO_ROUTER: set[tuple[str, str]] = set()
