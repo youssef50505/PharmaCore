@@ -54,6 +54,12 @@ FORMS = ["أقراص", "كبسولات", "شراب", "أمبولات", "مرهم
 DRUGS = ["بنادول", "أوجمنتين", "كونكور", "لوسك", "فولتارين", "أموكسيل", "زنتاك", "كلاريتين", "فنتولين",
          "أسبوسيد", "كتافلام", "موتيليوم", "زانتاك", "سيريتايد", "لانتوس", "نوفاسك", "كابرتون", "ألبيزين"]
 STRENGTHS = ["٥ مجم", "١٠ مجم", "٢٥٠ مجم", "٥٠٠ مجم", "١ جم", "٢٠ مجم", "٤٠ مجم", "١٠٠ مجم"]
+# The same lists in English, in the same order, so a demo row reads like a medicine in either language instead of
+# "Medicine 1" in one column and a real name in the other.
+DRUGS_EN = ["Panadol", "Augmentin", "Concor", "Losec", "Voltaren", "Amoxil", "Zantac", "Claritine", "Ventolin",
+            "Aspocid", "Cataflam", "Motilium", "Xanax", "Seretide", "Lantus", "Novasc", "Capoten", "Albizin"]
+STRENGTHS_EN = ["5 mg", "10 mg", "250 mg", "500 mg", "1 g", "20 mg", "40 mg", "100 mg"]
+FORMS_EN = ["Tablets", "Capsules", "Syrup", "Ampoules", "Ointment", "Drops", "Suppositories", "Vials"]
 SUPPLIERS = ["شركة النيل للأدوية", "ابن سينا فارما", "مصطفى محمود للتوزيع", "فارما أوفرسيز", "المتحدة للأدوية",
              "الأهرام للمستحضرات", "دلتا فارما", "الشرق للتوريدات الطبية", "سيف للأدوية", "أوباري فارما"]
 
@@ -152,10 +158,13 @@ def main():
         # --- medicines and their lots -------------------------------------------------------
         med_rows, batch_rows = [], []
         for i in range(args.medicines):
-            name = f"{DRUGS[i % len(DRUGS)]} {STRENGTHS[i % len(STRENGTHS)]} {i // len(DRUGS) + 1}"
+            j = i % len(DRUGS)
+            batch_no = i // len(DRUGS) + 1
+            name_ar = f"{DRUGS[j]} {STRENGTHS[j % len(STRENGTHS)]} {FORMS[i % len(FORMS)]} {batch_no}"
+            name_en = f"{DRUGS_EN[j]} {STRENGTHS_EN[j % len(STRENGTHS_EN)]} {FORMS_EN[i % len(FORMS_EN)]} {batch_no}"
             buy = round(random.uniform(5, 300), 2)
             sell = round(buy * random.uniform(1.2, 1.7), 2)
-            med_rows.append(dict(name_en=f"Medicine {i + 1}", name_ar=name, barcode=f"62{200000 + i}", purchase_price=buy,
+            med_rows.append(dict(name_en=name_en, name_ar=name_ar, barcode=f"62{200000 + i}", purchase_price=buy,
                                  selling_price=sell, min_stock=5, strips_per_box=1, tablets_per_strip=1, is_active=True))
         db.execute(insert(Medicine), med_rows)
         db.commit()
@@ -242,10 +251,11 @@ def main():
         for bid, mid in batches:
             batch_of.setdefault(mid, bid)
         item_rows = []
+        med_names = {mid: (en, ar) for mid, en, ar in db.query(Medicine.id, Medicine.name_en, Medicine.name_ar).all()}
         for sale_id, lines in zip(sale_ids, item_plan):
             for mid, qty, sell, buy in lines:
-                item_rows.append(dict(sale_id=sale_id, medicine_id=mid, batch_id=batch_of.get(mid), medicine_name_en="Medicine",
-                                      medicine_name_ar="", batch_number="", quantity=qty, unit="box", unit_price=sell,
+                item_rows.append(dict(sale_id=sale_id, medicine_id=mid, batch_id=batch_of.get(mid), medicine_name_en=med_names.get(mid, ("", ""))[0],
+                                      medicine_name_ar=med_names.get(mid, ("", ""))[1], batch_number="", quantity=qty, unit="box", unit_price=sell,
                                       unit_cost=buy, discount_amount=0.0, line_total=round(sell * qty, 2)))
         db.execute(insert(SaleItem), item_rows)
         db.commit()
