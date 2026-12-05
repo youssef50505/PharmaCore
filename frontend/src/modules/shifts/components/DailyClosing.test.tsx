@@ -49,6 +49,11 @@ describe('DailyClosing', () => {
     expect(await screen.findByText(/كاش شركات دخل الدرج/)).toBeInTheDocument();
   });
 
+  it('names the cash still with the delivery drivers', async () => {
+    setup('admin', { ...CLOSING, reconciliation: { ...CLOSING.reconciliation, cash_with_drivers: 45 } });
+    expect(await screen.findByText(/كاش لسه مع المناديب/)).toBeInTheDocument();
+  });
+
   it('shows the corrections that explain the drawer and what is still unexplained', async () => {
     setup('admin', { ...CLOSING, reconciliation: { ...CLOSING.reconciliation, balanced: true,
       corrections: { count: 1, net_adjustment: -5, shifts: [{ shift_id: 7, count: 1, net_adjustment: -5 }] }, unexplained_variance: 0 } });

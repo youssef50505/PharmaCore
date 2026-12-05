@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, SupplierPayment, User
@@ -232,6 +232,18 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     if branch_id:
         rmq = rmq.filter(DeliveryRemittance.branch_id == branch_id)
     remit_cash = sum((D(r.amount) for r in rmq.all()), Decimal("0"))
+    # cash still with the drivers when the day ended: a pay-at-the-door order delivered by then, what the driver brought
+    # back minus what he had handed into a drawer by then. It is not drawer cash, so it is not in net_cash_recorded.
+    doorq = db.query(Sale).filter(Sale.cash_at_door == True, Sale.delivery_status == "delivered",  # noqa: E712
+                                  Sale.delivered_at < hi)
+    if branch_id:
+        doorq = doorq.filter(Sale.branch_id == branch_id)
+    door_sales = doorq.all()
+    handed = {}
+    if door_sales:
+        handed = {sid: D(total or 0) for sid, total in db.query(DeliveryRemittance.sale_id, func.sum(DeliveryRemittance.amount)).filter(
+            DeliveryRemittance.sale_id.in_([s.id for s in door_sales]), DeliveryRemittance.created_at < hi).group_by(DeliveryRemittance.sale_id).all()}
+    cash_with_drivers = sum((max(Decimal("0"), D(s.delivery_collected or 0) - handed.get(s.id, Decimal("0"))) for s in door_sales), Decimal("0"))
     # cash a company paid for its claims into a drawer today: the shift's expected cash counts it, so the day's
     # recorded drawer cash has to count it too. Cash that went to the safe (no drawer) is not drawer cash.
     csq = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi,
@@ -271,6 +283,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "unexplained_variance": money_float(unexplained),
             "net_cash_recorded": money_float(net_cash_recorded),
             "cash_delivery_remittances": money_float(remit_cash),
+            "cash_with_drivers": money_float(cash_with_drivers),
             "cash_debt_collections": money_float(debt_cash),
             "claim_settlements_cash": money_float(settle_cash),
             "cash_sales_outside_shifts": money_float(cash_sales_out),
@@ -333,6 +346,7 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     rows += [
         [t("Cash debt collected", "تحصيل ديون كاش"), m(r.get("cash_debt_collections", 0)), str(d.get("debt_collections", {}).get("count", 0))],
         [t("Cash delivery remittances", "تحصيلات التوصيل كاش"), m(r.get("cash_delivery_remittances", 0)), ""],
+        [t("Cash still with delivery drivers", "كاش لسه مع المناديب"), m(r.get("cash_with_drivers", 0)), ""],
         [t("Cash recorded for the day", "الكاش المسجل لليوم"), m(r.get("net_cash_recorded", 0)), ""],
     ]
     return rows
