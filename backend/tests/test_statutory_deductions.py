@@ -134,8 +134,8 @@ class StatutoryTests(unittest.TestCase):
         rows = list(load_workbook(io.BytesIO(data)).active.iter_rows(values_only=True))
         head = rows[0]
         self.assertEqual(head[11:15], ("Advance deduction", "Insurance", "Income tax", "Net pay"))
-        self.assertEqual(rows[1][10:14], (200.0, 385.0, 41.5, 2873.5))
-        self.assertEqual(rows[-1][13], 2873.5)  # total row net
+        self.assertEqual(rows[1][11:15], (200.0, 385.0, 41.5, 2873.5))
+        self.assertEqual(rows[-1][14], 2873.5)  # total row net
 
     def test_insured_salary_math(self):
         s = {"ins_employee_pct": D("11"), "ins_employer_pct": D("12"), "ins_floor": D("0"), "ins_ceiling": D("0"),
