@@ -604,7 +604,7 @@ export const SuppliersPage: React.FC = () => {
                   <div key={it.id} className="p-2.5 rounded-xl bg-slate-50 text-xs flex justify-between">
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} × {money(it.unit_cost)}</div>
+                      <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} {it.unit === 'strip' ? (lang === 'ar' ? 'شريط' : 'strips') : (lang === 'ar' ? 'علبة' : 'boxes')} × {money(it.unit_cost)}</div>
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
@@ -871,7 +871,7 @@ export const SuppliersPage: React.FC = () => {
                       inputMode="numeric"
                       value={item.quantity_ordered}
                       onChange={(e) => updatePoItem(idx, { quantity_ordered: e.target.value })}
-                      placeholder={lang === 'ar' ? 'الكمية' : 'Qty'}
+                      placeholder={lang === 'ar' ? 'الكمية (علبة)' : 'Qty (boxes)'}
                       className="col-span-3 px-2.5 py-2 rounded-xl border border-slate-200 text-xs"
                     />
                     <input aria-label={lang === 'ar' ? 'التكلفة' : 'Unit cost'}
