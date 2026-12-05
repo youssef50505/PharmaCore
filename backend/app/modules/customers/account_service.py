@@ -118,52 +118,65 @@ def _date(value: Optional[str], field: str) -> Optional[date]:
 _PAYMENT_METHOD_AR = {"cash": "نقدي", "card": "فيزا", "instapay": "إنستاباي", "wallet": "محفظة", "credit": "آجل"}
 
 
-def _movements(db: Session, customer_id: int) -> list:
-    """Every change to the customer's debt, rebuilt from what happened: the first-day opening, credit sales, returns,
-    refunds and payments."""
-    moves = []
-    # the debt the shop recorded on its first day is real debt it entered on purpose: the statement shows it as a line,
-    # the way the supplier statement shows the supplier's opening, instead of leaving it in `unreconciled`
+def _opening_move(db: Session, customer_id: int) -> list:
+    """The debt the shop recorded on its first day.
+
+    It is real debt it entered on purpose: the statement shows it as a line, the way the supplier statement shows the
+    supplier's opening, instead of leaving it in `unreconciled`."""
     opening = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=customer_id).first()
-    if opening is not None and D(opening.amount) > 0:
-        moves.append((datetime.combine(opening.as_of, time.min), -1, "opening", "OPENING",
-                      "Opening balance", "رصيد افتتاحي", D(opening.amount), Decimal("0")))
+    if opening is None or D(opening.amount) <= 0:
+        return []
+    return [(datetime.combine(opening.as_of, time.min), -1, "opening", "OPENING",
+             "Opening balance", "رصيد افتتاحي", D(opening.amount), Decimal("0"))]
+
+
+def _credit_sale_moves(db: Session, customer_id: int) -> list:
+    """Credit sales that left debt, the returns against them, and the refunds that cancelled it."""
+    moves = []
     sales = db.query(Sale).filter(Sale.customer_id == customer_id, Sale.payment_method == "credit").order_by(Sale.id).all()
     by_id = {s.id: s for s in sales}
     for s in sales:
         unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
         if unpaid > 0:
             moves.append((s.created_at, 0, "sale", s.invoice_number, "Credit sale", "بيع آجل", unpaid, Decimal("0")))
-    if by_id:
-        returns = []
-        ids = list(by_id)
-        for i in range(0, len(ids), _CHUNK):  # chunked: a long-standing credit customer must not exceed the database's bind-variable limit
-            returns += db.query(SaleReturn).filter(SaleReturn.sale_id.in_(ids[i:i + _CHUNK])).all()
-        returns.sort(key=lambda r: r.id)
-        returned_sale_ids = {r.sale_id for r in returns}
-        done: dict = {}
-        for r in returns:
-            s = by_id[r.sale_id]
-            part = D(r.debt_part) if r.debt_part is not None else credit_debt_part(s, D(r.refund_amount), done.get(r.sale_id, Decimal("0")))
-            done[r.sale_id] = done.get(r.sale_id, Decimal("0")) + D(r.refund_amount)
-            if part > 0:
-                moves.append((r.created_at, 1, "return", s.invoice_number, "Return on credit sale", "مرتجع على بيع آجل", Decimal("0"), part))
-        refunded = [s for s in sales if s.status == "refunded" and s.id not in returned_sale_ids]
-        if refunded:
-            when = {}
-            rids = [str(s.id) for s in refunded]
-            for i in range(0, len(rids), _CHUNK):
-                for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
-                    when[a.entity_id] = a.created_at
-            for s in refunded:
-                unpaid = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
-                    max(Decimal("0"), D(s.total_amount) - D(s.amount_paid)))
-                if unpaid > 0 and str(s.id) in when:
-                    moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", "رد قيمة بيع آجل", Decimal("0"), unpaid))
-    # a driver who collected less than the bill at the door puts the difference on the customer's debt: the statement
-    # has to show that debit, or the debt it created looks like an unexplained manual edit. A later return/refund
-    # cancels the still-unpaid part of it (the paid part went back as cash): show that credit too.
+    if not by_id:
+        return moves
+    returns = []
+    ids = list(by_id)
+    for i in range(0, len(ids), _CHUNK):  # chunked: a long-standing credit customer must not exceed the database's bind-variable limit
+        returns += db.query(SaleReturn).filter(SaleReturn.sale_id.in_(ids[i:i + _CHUNK])).all()
+    returns.sort(key=lambda r: r.id)
+    returned_sale_ids = {r.sale_id for r in returns}
+    done: dict = {}
+    for r in returns:
+        s = by_id[r.sale_id]
+        part = D(r.debt_part) if r.debt_part is not None else credit_debt_part(s, D(r.refund_amount), done.get(r.sale_id, Decimal("0")))
+        done[r.sale_id] = done.get(r.sale_id, Decimal("0")) + D(r.refund_amount)
+        if part > 0:
+            moves.append((r.created_at, 1, "return", s.invoice_number, "Return on credit sale", "مرتجع على بيع آجل", Decimal("0"), part))
+    refunded = [s for s in sales if s.status == "refunded" and s.id not in returned_sale_ids]
+    if refunded:
+        when = {}
+        rids = [str(s.id) for s in refunded]
+        for i in range(0, len(rids), _CHUNK):
+            for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
+                when[a.entity_id] = a.created_at
+        for s in refunded:
+            unpaid = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
+                max(Decimal("0"), D(s.total_amount) - D(s.amount_paid)))
+            if unpaid > 0 and str(s.id) in when:
+                moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", "رد قيمة بيع آجل", Decimal("0"), unpaid))
+    return moves
+
+
+def _door_collection_moves(db: Session, customer_id: int) -> list:
+    """Pay-at-the-door sales the driver collected short, and the returns or refunds that cancelled that debt.
+
+    A driver who collected less than the bill at the door puts the difference on the customer's debt: the statement
+    has to show that debit, or the debt it created looks like an unexplained manual edit. A later return/refund
+    cancels the still-unpaid part of it (the paid part went back as cash): show that credit too."""
     from app.modules.pos.delivery_service import expected_cash  # local import: pos imports customers' models through sales
+    moves = []
     door = db.query(Sale).filter(Sale.customer_id == customer_id, Sale.cash_at_door == True).order_by(Sale.id).all()  # noqa: E712
     door_by_id = {s.id: s for s in door}
     for s in door:
@@ -171,33 +184,50 @@ def _movements(db: Session, customer_id: int) -> list:
         if s.delivery_status == "delivered" and short > 0:
             moves.append((s.delivered_at or s.created_at, 0, "delivery_shortfall", s.invoice_number,
                           "Short collection at the door", "تحصيل ناقص عند الباب", short, Decimal("0")))
-    if door_by_id:
-        ids = list(door_by_id)
-        door_returns = []
-        for i in range(0, len(ids), _CHUNK):
-            door_returns += db.query(SaleReturn).filter(
-                SaleReturn.sale_id.in_(ids[i:i + _CHUNK]), SaleReturn.debt_part.isnot(None)).all()
-        for r in door_returns:
-            if D(r.debt_part) > 0:
-                moves.append((r.created_at, 1, "return", door_by_id[r.sale_id].invoice_number,
-                              "Return cancels door-collection debt", "مرتجع يلغي مديونية التحصيل عند الباب", Decimal("0"), D(r.debt_part)))
-        door_returned = {r.sale_id for r in door_returns}
-        door_refunded = [s for s in door
-                         if s.status == "refunded" and s.id not in door_returned and s.delivery_status == "delivered"]
-        if door_refunded:
-            when = {}
-            rids = [str(s.id) for s in door_refunded]
-            for i in range(0, len(rids), _CHUNK):
-                for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
-                    when[a.entity_id] = a.created_at
-            for s in door_refunded:
-                cancelled = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
-                    max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0)))
-                if cancelled > 0 and str(s.id) in when:
-                    moves.append((when[str(s.id)], 1, "refund", s.invoice_number,
-                                  "Refund cancels door-collection debt", "رد قيمة يلغي مديونية التحصيل عند الباب", Decimal("0"), cancelled))
-    for p in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id).all():
-        moves.append((p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})", f"دفعة ({_PAYMENT_METHOD_AR.get(p.method, p.method)})", Decimal("0"), D(p.amount)))
+    if not door_by_id:
+        return moves
+    ids = list(door_by_id)
+    door_returns = []
+    for i in range(0, len(ids), _CHUNK):
+        door_returns += db.query(SaleReturn).filter(
+            SaleReturn.sale_id.in_(ids[i:i + _CHUNK]), SaleReturn.debt_part.isnot(None)).all()
+    for r in door_returns:
+        if D(r.debt_part) > 0:
+            moves.append((r.created_at, 1, "return", door_by_id[r.sale_id].invoice_number,
+                          "Return cancels door-collection debt", "مرتجع يلغي مديونية التحصيل عند الباب", Decimal("0"), D(r.debt_part)))
+    door_returned = {r.sale_id for r in door_returns}
+    door_refunded = [s for s in door
+                     if s.status == "refunded" and s.id not in door_returned and s.delivery_status == "delivered"]
+    if door_refunded:
+        when = {}
+        rids = [str(s.id) for s in door_refunded]
+        for i in range(0, len(rids), _CHUNK):
+            for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
+                when[a.entity_id] = a.created_at
+        for s in door_refunded:
+            cancelled = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
+                max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0)))
+            if cancelled > 0 and str(s.id) in when:
+                moves.append((when[str(s.id)], 1, "refund", s.invoice_number,
+                              "Refund cancels door-collection debt", "رد قيمة يلغي مديونية التحصيل عند الباب", Decimal("0"), cancelled))
+    return moves
+
+
+def _payment_moves(db: Session, customer_id: int) -> list:
+    """What the customer paid against the debt."""
+    return [(p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})",
+             f"دفعة ({_PAYMENT_METHOD_AR.get(p.method, p.method)})", Decimal("0"), D(p.amount))
+            for p in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id).all()]
+
+
+def _movements(db: Session, customer_id: int) -> list:
+    """Every change to the customer's debt, rebuilt from what happened: the first-day opening, credit sales, returns,
+    refunds and payments."""
+    moves = []
+    moves += _opening_move(db, customer_id)
+    moves += _credit_sale_moves(db, customer_id)
+    moves += _door_collection_moves(db, customer_id)
+    moves += _payment_moves(db, customer_id)
     moves.sort(key=lambda m: (m[0], m[1]))
     return moves
 
