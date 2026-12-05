@@ -53,6 +53,8 @@ class PurchaseOrderItemIn(_Base):
     medicine_id: int
     quantity_ordered: int = Field(gt=0, le=MAX_QUANTITY)
     unit_cost: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # the unit the quantity is ordered in; a purchase order is a box order (receiving books a batch in boxes)
+    unit: str = Field(default="box", max_length=10)
 
 
 class PurchaseOrderCreate(_Base):

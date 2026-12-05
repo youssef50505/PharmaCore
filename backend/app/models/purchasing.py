@@ -82,6 +82,9 @@ class PurchaseOrderItem(Base):
     purchase_order_id = Column(Integer, ForeignKey("purchase_orders.id"), nullable=False)
     medicine_id = Column(Integer, ForeignKey("medicines.id"), nullable=False)
     quantity_ordered = Column(Integer, nullable=False)
+    # what quantity_ordered counts: a purchase order is placed and received in boxes, and a supplier credit note has
+    # always carried boxes, so the line records it explicitly instead of leaving the number to be read as strips
+    unit = Column(String(10), default="box")
     quantity_received = Column(Integer, default=0)
     unit_cost = Column(Price, nullable=False)
     batch_number = Column(String(80), default="")
