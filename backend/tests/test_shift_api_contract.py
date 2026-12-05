@@ -357,8 +357,9 @@ class ShiftApiContractTests(unittest.TestCase):
         self.assert_envelope(r, 400, "shift_closed")
 
     def test_cash_out_request_flow_codes(self):
-        # pharmacist is above the owner threshold (default 200): the payment waits for approval
-        shift_id = self.open_shift()
+        # pharmacist is above the owner threshold (default 200): the payment waits for approval.
+        # The pharmacist opens the drawer, because cash only leaves the drawer the caller holds (D102).
+        shift_id = self.open_shift("pharmacist")
         r = self.call("pharmacist", "POST", f"/api/shifts/{shift_id}/cash-out",
                       {"description": "big maintenance bill", "amount": 500})
         self.assertEqual(r.status_code, 200, r.text)
@@ -396,7 +397,10 @@ class ShiftApiContractTests(unittest.TestCase):
         r = self.call("pharmacist", "DELETE", f"/api/cash-out-requests/{req3}")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(r.json()["ok"])
-        self.close_ok(shift_id)
+        # the owner closes the pharmacist's drawer deliberately, with a written reason (as the drawer rule requires)
+        r = self.call("admin", "POST", f"/api/shifts/{shift_id}/close",
+                      {"counted_cash": self.expected_cash(shift_id), "close_reason": "counted by the owner for the contract test"})
+        self.assertEqual(r.status_code, 200, r.text)
 
     # -- corrections -----------------------------------------------------------
 

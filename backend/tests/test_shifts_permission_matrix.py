@@ -90,15 +90,23 @@ class ShiftPermissionMatrixTests(unittest.TestCase):
                 self.assertEqual("cash_outs" in body["shift"], role != "delivery", role)
 
     def test_drawer_payments_need_the_manage_drawer_permission(self):
-        """TC-SH-052: a cash-out is refused to the selling roles and to delivery with a stable code."""
+        """TC-SH-052: a cash-out is refused to the selling roles and to delivery with a stable code.
+
+        This used to expect 200 for every drawer-capable role on a drawer the shift manager opened, which pinned the
+        hole D102 describes: the person the count is refused for could empty the till first. A drawer-capable role that
+        does not hold this drawer is now refused with `shift_not_your_drawer`; the opener and the owner are not."""
         self.reset()
-        sid = self.open_shift()
+        sid = self.open_shift()  # opened by shift_manager, with the cashier as a member
         for role in ROLES:
             with self.subTest(role=role):
                 r = self.call(role, "POST", f"/api/shifts/{sid}/cash-out",
                               {"category": "supplies", "description": f"bags {role}", "amount": 5})
-                if role in MANAGES_DRAWER:
+                if role in ("shift_manager", OWNER):
                     self.assertEqual(r.status_code, 200, r.text)
+                elif role in MANAGES_DRAWER:
+                    self.assertEqual(r.status_code, 403, r.text)
+                    self.assertEqual(r.json()["code"], "shift_not_your_drawer",
+                                     "a drawer-capable role that does not hold this drawer is refused by the drawer rule")
                 else:
                     self.assertEqual(r.status_code, 403, r.text)
                     self.assertEqual(r.json()["code"], "drawer_forbidden")

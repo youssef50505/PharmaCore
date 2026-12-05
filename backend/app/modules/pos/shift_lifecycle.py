@@ -28,7 +28,8 @@ from app.modules.finance.period_close import assert_expense_day_open
 from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
-    CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name, close_slip, shift_out,
+    CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name,
+    close_slip, shift_out,
 )
 from app.modules.pos.schemas import ShiftCorrectionIn
 from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
@@ -298,6 +299,8 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
         member_ids = {m.user_id for m in shift.members}
         owner_outside = (is_owner(current_user) and current_user.id != shift.opened_by
                          and current_user.id not in member_ids)
+        # once the drawer has been handed over, only the person holding it (or the owner) may close it, so the
+        # person who handed it over cannot count a till they no longer hold
         if not user_holds_drawer(db, shift, current_user):
             log_audit(db, "SHIFT_CLOSE_REFUSED", "shift", str(shift.id),
                       f"{current_user.username} tried to close a drawer they do not hold.",
