@@ -398,12 +398,24 @@ def _sales_by_medicine_sheet(req: ExportRequest) -> Sheet:
         if show_profit:
             line.append(_money(r["profit"]))
         body.append(line)
+    # Units are counted per medicine in its own smallest unit, so a total across a mixed period would add boxes to
+    # tablets. The TOTAL row says nothing there and the breakdown follows underneath, one row per unit.
+    by_unit: dict = {}
+    for r in rows:
+        by_unit[r["unit"]] = by_unit.get(r["unit"], 0) + r["units_sold"]
+    mixed = len(by_unit) > 1
     total_units = sum(r["units_sold"] for r in rows)
     total_revenue = sum((D(r["revenue"]) for r in rows), Decimal("0"))
-    total = [req.total_label(), "", str(total_units), _money(total_revenue)]
+    total = [req.total_label(), "", "-" if mixed else str(total_units), _money(total_revenue)]
     if show_profit:
         total.append(_money(sum((D(r["profit"]) for r in rows), Decimal("0"))))
     body.append(total)
+    if mixed:
+        for unit, qty in sorted(by_unit.items()):
+            line = ["", req.value(unit), str(qty), ""]
+            if show_profit:
+                line.append("")
+            body.append(line)
     sheet = Sheet(headers, body, money_cols=[3] + ([4] if show_profit else []), text_cols=[0, 1], period=req.range_title(start, end))
     return sheet
 

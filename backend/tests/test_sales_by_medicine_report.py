@@ -30,6 +30,12 @@ from app.modules.finance.accounting import sale_effects, totals as acct_totals  
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+
+def units_by_unit(totals):
+    """The per-unit totals as {unit: qty}, the way the report carries them."""
+    return {u["unit"]: u["units_sold"] for u in totals["units_by_unit"]}
+
+
 def _at(day, hour=10):
     return datetime.combine(day, datetime.min.time()) + timedelta(hours=hour)
 
@@ -141,7 +147,11 @@ class SalesByMedicineReportTests(unittest.TestCase):
         self.assertEqual(Decimal(str(d["totals"]["profit"])), led["revenue"] - led["cogs"])
         self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("750.00"))
         self.assertEqual(Decimal(str(d["totals"]["profit"])), Decimal("360.00"))
-        self.assertEqual(d["totals"]["units_sold"], 48)
+        # 3 boxes of Amoxil and 45 tablets of Panadol are not 48 of anything: the total is per unit, and the
+        # single figure is withheld while the units are mixed
+        self.assertIsNone(d["totals"]["units_sold"], d["totals"])
+        self.assertEqual(d["totals"]["units_by_unit"],
+                         [{"unit": "box", "units_sold": 3}, {"unit": "tablet", "units_sold": 45}])
         self.assertEqual(d["totals"]["medicines"], 2)
         self.assertEqual(d["totals"]["revenue"], round(sum(r["revenue"] for r in d["rows"]), 2))
 
@@ -160,7 +170,11 @@ class SalesByMedicineReportTests(unittest.TestCase):
         for label, parts in (("days", days), ("weeks", weeks)):
             self.assertEqual(round(sum(p["revenue"] for p in parts), 2), whole["revenue"], label)
             self.assertEqual(round(sum(p["profit"] for p in parts), 2), whole["profit"], label)
-            self.assertEqual(sum(p["units_sold"] for p in parts), whole["units_sold"], label)
+            summed: dict = {}
+            for p in parts:
+                for unit, qty in units_by_unit(p).items():
+                    summed[unit] = summed.get(unit, 0) + qty
+            self.assertEqual(summed, units_by_unit(whole), label)
         self.assertEqual(round(sum(d["revenue"] for d in days), 2), 750.00)
 
     def test_per_medicine_totals_are_slice_invariant_too(self):
@@ -193,9 +207,39 @@ class SalesByMedicineReportTests(unittest.TestCase):
 
     def test_export_total_row_equals_the_api_total(self):
         grid = self.export()
-        total = next(r for r in grid if r and str(r[0]).startswith(("TOTAL", "Total")))
+        index = next(i for i, r in enumerate(grid) if r and str(r[0]).startswith(("TOTAL", "Total")))
+        total = grid[index]
         self.assertEqual(Decimal(str(total[3])), Decimal(str(self.report()["totals"]["revenue"])))
-        self.assertEqual(int(total[2]), self.report()["totals"]["units_sold"])
+        # mixed units: the total says nothing in that column and the breakdown follows underneath, one row per unit
+        self.assertEqual(total[2], "-", total)
+        breakdown = {str(r[1]).lower(): int(r[2]) for r in grid[index + 1:index + 3] if r and r[2] not in (None, "")}
+        self.assertEqual(breakdown, {"box": 3, "tablet": 45}, grid[index:index + 3])
+
+    def test_a_single_unit_period_keeps_a_plain_total(self):
+        """One medicine in the period, counted in boxes: the total is a number and the export has no breakdown."""
+        day = self.end - timedelta(days=30)
+        with SessionLocal() as db:
+            u = db.query(User).filter(User.username == "admin").first()
+            med = db.query(Medicine).filter(Medicine.barcode == "Amox").one()  # the box-only medicine
+            s = Sale(invoice_number="MS-ONE-UNIT", branch_id=self.branch_id, cashier_id=u.id, subtotal=200.0,
+                     total_amount=200.0, tax_amount=0.0, total_cost=120.0, status="completed", payment_method="cash",
+                     created_at=_at(day))
+            db.add(s)
+            db.flush()
+            db.add(SaleItem(sale_id=s.id, medicine_id=med.id, medicine_name_en=med.name_en,
+                            medicine_name_ar=med.name_ar, quantity=2, unit="box", unit_price=100.0,
+                            unit_cost=60.0, line_total=200.0))
+            db.commit()
+        totals = self.report(day, day)["totals"]
+        self.assertEqual(totals["units_sold"], 2, totals)
+        self.assertEqual(totals["units_by_unit"], [{"unit": "box", "units_sold": 2}])
+        r = self.client.get(f"/api/reports/export?report_type=sales_by_medicine&fmt=xlsx&lang=en"
+                            f"&date_from={day}&date_to={day}", headers={"Authorization": f"Bearer {self.tok['admin']}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        grid = [[c.value for c in row] for row in load_workbook(io.BytesIO(r.content)).active.iter_rows()]
+        index = next(i for i, row in enumerate(grid) if row and str(row[0]).startswith(("TOTAL", "Total")))
+        self.assertEqual(int(grid[index][2]), 2)
+        self.assertEqual(len(grid), index + 1, "a single-unit period needs no breakdown row after the total")
 
     def test_export_has_arabic_headers_and_no_emoji(self):
         grid = self.export(lang="ar")

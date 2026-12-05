@@ -485,9 +485,16 @@ def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date]
                    datetime.combine(d_end + timedelta(days=1), datetime.min.time()))
     rows = medicine_rows(db, scope)
     rows.sort(key=lambda r: (-D(r["revenue"]), r["medicine_id"]))
+    # Each row counts in its own smallest unit: a medicine that does not split counts in boxes, one that does in
+    # tablets. Adding the two is a number of nothing (3 boxes + 45 tablets is not 48), so the period total is only
+    # given when every medicine in it is counted the same way, and the per-unit breakdown always is.
+    by_unit: dict = {}
+    for r in rows:
+        by_unit[r["unit"]] = by_unit.get(r["unit"], 0) + r["units_sold"]
     totals = {
         "medicines": len(rows),
-        "units_sold": sum(r["units_sold"] for r in rows),
+        "units_sold": (next(iter(by_unit.values())) if len(by_unit) == 1 else (0 if not by_unit else None)),
+        "units_by_unit": [{"unit": unit, "units_sold": qty} for unit, qty in sorted(by_unit.items())],
         "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0"))),
         "profit": money_float(sum((D(r["profit"]) for r in rows), Decimal("0"))),
     }
