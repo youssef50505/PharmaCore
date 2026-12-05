@@ -8,6 +8,7 @@ enforcement at the till belong to the POS. This module only records and reports.
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from fastapi import Request, Response
 from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -15,13 +16,64 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.core.permissions import role_of
 from app.core.security import in_own_branch, log_audit
-from app.models import ControlledDispensing, Medicine, Sale, SaleItem, StockMovement, User
+from app.models import Branch, ControlledDispensing, Medicine, Sale, SaleItem, StockMovement, User
+from app.shared.services import sanitize_csv_cell
 
 MOVEMENT_LABELS = {
     "purchase": "receipt", "return_supplier": "supplier_return", "sale": "sale", "refund": "customer_return",
     "stocktake": "count", "adjustment_in": "adjustment", "adjustment_out": "adjustment", "disposal": "disposal", "damage": "damage",
     "transfer_in": "transfer_in", "transfer_out": "transfer_out",
 }
+
+
+KIND_AR = {"receipt": "استلام", "supplier_return": "مرتجع مورد", "sale": "بيع", "customer_return": "مرتجع عميل",
+           "count": "جرد", "adjustment": "تسوية", "disposal": "إتلاف", "damage": "تالف", "transfer_in": "تحويل وارد", "transfer_out": "تحويل صادر"}
+CLASS_AR = {"narcotic": "مخدر", "psychotropic": "مؤثر عقلي"}
+
+
+def export_register_rows(medicine_id: Optional[int], branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+                        missing_only: bool, lang: str, request: Request, db: Session, current_user: User) -> Response:
+    ar = lang == "ar"
+    entries = register_export_rows(db, current_user, medicine_id, branch_id, date_from, date_to, missing_only)
+    branch_names = {b.id: (b.name_ar or b.name_en) if lang == "ar" else b.name_en for b in db.query(Branch).all()}  # an inspector reads a name, not an id
+    log_audit(db, "CONTROLLED_REGISTER_EXPORTED", "controlled_register", "",
+              f"{current_user.username} exported the controlled register: {len(entries)} rows", user=current_user, request=request)
+    db.commit()
+    headers = (["التاريخ", "الدواء", "الجدول", "الحركة", "الكمية (أقراص)", "الرصيد بعد الحركة (أقراص)", "رقم الروشتة", "اسم المريض",
+                "الرقم القومي للمريض", "اسم الطبيب", "رخصة الطبيب", "الفرع", "السبب", "بدون بيانات روشتة"]
+               if ar else
+               ["Date", "Medicine", "Class", "Movement", "Qty (tablets)", "Balance after (tablets)", "Prescription no", "Patient name",
+                "Patient national ID", "Prescriber name", "Prescriber license", "Branch", "Reason", "Missing prescription"])
+    rows = [
+        [
+            (e["at"] or "").replace("T", " "),
+            e["medicine_name_ar"] if ar else e["medicine_name_en"],
+            (CLASS_AR.get(e["controlled_class"], e["controlled_class"]) if ar else e["controlled_class"]),
+            (KIND_AR.get(e["kind"], e["kind"]) if ar else e["kind"]),
+            e["quantity_change"],
+            e["balance_after"],
+            e["prescription_no"] or "",
+            e["patient_name"] or "",
+            e["patient_national_id"] or "",
+            e["prescriber_name"] or "",
+            e["prescriber_license"] or "",
+            branch_names.get(e["branch_id"], e["branch_id"]) if e["branch_id"] is not None else "",
+            e["reason"] or "",
+            ("نعم" if ar else "Yes") if e["missing_prescription"] else ("لا" if ar else "No"),
+        ]
+        for e in entries
+    ]
+    if not rows:
+        rows = [["لا توجد حركات في الفترة دي" if ar else "No movements in this period"] + [""] * (len(headers) - 1)]
+    lines = [",".join('"' + str(sanitize_csv_cell(h)).replace('"', '""') + '"' for h in headers)]
+    for r in rows:
+        lines.append(",".join('"' + str(sanitize_csv_cell(c)).replace('"', '""') + '"' for c in r))
+    data = ("\ufeff" + "\n".join(lines)).encode("utf-8")
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": "attachment; filename=pharmacore_controlled_register.csv"},
+    )
 
 
 def record_dispensing(payload, db: Session, current_user: User) -> dict:
