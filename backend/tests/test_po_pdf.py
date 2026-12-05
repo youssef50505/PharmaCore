@@ -1,0 +1,114 @@
+"""The printed purchase order has to say what each quantity counts.
+
+A purchase order is placed in boxes and handed to a supplier. The order carried a bare "20" on every line, so the
+supplier (and the pharmacist reading it back) could not tell 20 boxes from 20 strips. The printed document now names
+the unit on the line, in the language it is printed in, with Arabic-Indic digits in Arabic, and it prints the total
+the order is stored with.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_po_pdf_"))
+os.environ["PHARMACORE_DEMO_DATA"] = "1"
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'po.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Medicine, PurchaseOrder, Shift, ShiftMember  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.purchasing.purchases_service import po_document_rows  # noqa: E402
+
+
+def login(c, u, p):
+    r = c.post("/api/auth/login", json={"username": u, "password": p})
+    assert r.status_code == 200, (u, r.text)
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+class PrintedPurchaseOrderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            med = (db.query(Medicine)
+                   .filter(Medicine.requires_prescription == False,  # noqa: E712
+                           Medicine.controlled_class == "")
+                   .first())
+            cls.med_id = med.id
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.admin = login(cls.c, "admin", "admin123")
+        cls.sup = cls.c.post("/api/suppliers", headers=cls.admin,
+                             json={"name_en": "Printed Order Supplier", "name_ar": "مورد أمر الشراء",
+                                   "phone": "01100003333"}).json()
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def order(self, qty=5, cost=12.5):
+        r = self.c.post("/api/purchases", headers=self.admin,
+                        json={"supplier_id": self.sup["id"], "branch_id": 1,
+                              "items": [{"medicine_id": self.med_id, "quantity_ordered": qty,
+                                         "unit_cost": cost}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            po = db.get(PurchaseOrder, r.json()["id"])
+            _ = [it.medicine for it in po.items]  # load the medicine names the rows print
+            _ = po.supplier
+            return po
+        finally:
+            db.close()
+
+    def qty_cells(self, rows):
+        return [row[1] for row in rows]
+
+    def test_the_printed_line_says_boxes(self):
+        po = self.order(qty=5)
+        self.assertIn("5 boxes", self.qty_cells(po_document_rows(po, "en")), po_document_rows(po, "en"))
+
+    def test_one_box_is_printed_as_one_box(self):
+        po = self.order(qty=1)
+        self.assertIn("1 box", self.qty_cells(po_document_rows(po, "en")))
+
+    def test_the_arabic_order_prints_the_unit_and_arabic_indic_digits(self):
+        po = self.order(qty=5)
+        rows = po_document_rows(po, "ar")
+        self.assertIn("٥ علبة", self.qty_cells(rows), rows)
+        self.assertNotIn("5 boxes", self.qty_cells(rows))
+
+    def test_the_printed_total_is_the_stored_total(self):
+        po = self.order(qty=5, cost=12.5)  # 62.50
+        rows = po_document_rows(po, "en")
+        self.assertIn("62.50", [row[-1] for row in rows], rows)
+        self.assertEqual(rows[-1][-1], "62.50")
+
+    def test_the_order_downloads_as_a_pdf(self):
+        po = self.order(qty=5)
+        r = self.c.get(f"/api/purchases/{po.id}/pdf", headers=self.admin, params={"lang": "ar"})
+        self.assertEqual(r.status_code, 200, r.text[:400])
+        self.assertEqual(r.headers["content-type"], "application/pdf")
+        self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
+        self.assertIn("attachment", r.headers["content-disposition"])
+
+    def test_an_unknown_order_is_not_found(self):
+        r = self.c.get("/api/purchases/999999/pdf", headers=self.admin)
+        self.assertEqual(r.status_code, 404, r.text[:200])
+
+
+if __name__ == "__main__":
+    unittest.main()
