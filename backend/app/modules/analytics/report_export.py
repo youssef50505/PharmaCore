@@ -17,7 +17,7 @@ from app.core import clock
 from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
-from app.modules.finance.accounting import sale_effects, totals as acct_totals
+from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
 from app.shared.services import D, money_float
 
 SALES_EXPORT_CAP = 5000
@@ -54,7 +54,8 @@ def day_bounds(start: date, end: date) -> tuple[datetime, datetime]:
 _AR_HEADERS = {
     "Type": "النوع", "Severity": "الأهمية", "Title": "العنوان", "Message": "الرسالة", "Read": "مقروء",
     "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
-    "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
+    "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Profit before returns (EGP)": "الربح قبل المرتجعات (ج.م)",
+    "Profit in period (EGP)": "الربح في الفترة (ج.م)", "Invoice net of returns (EGP)": "صافي الفاتورة بعد المرتجعات (ج.م)", "Status": "الحالة",
     "Net of returns (EGP)": "صافي بعد المرتجعات (ج.م)",
     "Customer": "العميل", "Phone": "التليفون", "Invoices": "الفواتير", "Debt (EGP)": "المديونية (ج.م)", "Last Purchase": "آخر شراء",
     "Unit": "الوحدة", "Units Sold": "الوحدات المباعة", "Revenue (EGP)": "الإيراد (ج.م)",
@@ -343,17 +344,30 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
     if req.branch_id:
         query = query.filter(Sale.branch_id == req.branch_id)
     period = ""
+    lo = hi = None
     if req.date_from or req.date_to:
         start, end = report_period(30, req.date_from, req.date_to) if (req.date_from and req.date_to) else _open_range(req.date_from, req.date_to)
         lo, hi = day_bounds(start, end)
         query = query.filter(Sale.created_at >= lo, Sale.created_at < hi)
         period = req.range_title(start, end)
-    headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit (EGP)", "Net of returns (EGP)", "Status"]
+    headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit before returns (EGP)",
+               "Profit in period (EGP)", "Invoice net of returns (EGP)", "Status"]
     shown = query.limit(SALES_EXPORT_CAP).all()
-    # per-invoice net: the invoice total minus every return recorded against it, whenever the return happened
-    # (invoice-centric, so the column reconciles with the P&L's net revenue; the gross Total column is unchanged)
-    ret_of = dict(req.db.query(SaleReturn.sale_id, func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
-                  .filter(SaleReturn.sale_id.in_([s.id for s in shown])).group_by(SaleReturn.sale_id).all()) if shown else {}
+    # #1202: the profit columns. "Profit in period" is the ledger's own basis: the invoice's profit less the
+    # returns RECORDED IN THIS WINDOW, so the total equals the P&L for the same days even when a return lands
+    # on a later day than its sale. "Invoice net of returns" stays invoice-centric: the invoice minus every
+    # return recorded against it, whenever that happened. "Profit before returns" is the figure it was written at.
+    ret_prof = returned_profit_by_sale(req.db, [s.id for s in shown])
+    win = return_profit_effects(req.db, lo, hi, req.branch_id)
+
+    def in_window_effect(sale_id) -> Decimal:
+        r = win.get(sale_id)
+        return (r["amount"] - r["tax"] - r["cost"]) if r else Decimal("0")
+
+    def profit(sale: Sale, net: bool) -> Decimal:
+        gross = D(sale.total_amount) - D(sale.tax_amount) - D(sale.total_cost)
+        return gross - in_window_effect(sale.id) if net else gross
+
     rows = [
         [
             s.invoice_number,
@@ -361,28 +375,46 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
             req.name(s.cashier, "full_name_en", "full_name_ar"),
             req.value(s.payment_method),
             f"{s.total_amount:.2f}",
-            _money(D(s.total_amount) - D(s.tax_amount) - D(s.total_cost)),
-            _money(D(s.total_amount) - D(str(ret_of.get(s.id, 0)))),
+            _money(profit(s, False)),
+            _money(profit(s, True)),
+            _money(D(s.total_amount) - D(str(ret_prof.get(s.id, {}).get("amount", 0)))),
             req.value(s.status),
         ]
         for s in shown
     ]
     # totals cover every matching sale, not only the rows listed, so they equal the on-screen figures
-    ret_sq = (req.db.query(SaleReturn.sale_id.label("sid"), func.coalesce(func.sum(SaleReturn.refund_amount), 0.0).label("amt"))
-              .group_by(SaleReturn.sale_id).subquery())
-    count, amount, tax, cost, returned = query.order_by(None).outerjoin(ret_sq, ret_sq.c.sid == Sale.id).with_entities(
+    count, amount, tax, cost = query.order_by(None).with_entities(
         func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0),
-        func.coalesce(func.sum(Sale.tax_amount), 0.0), func.coalesce(func.sum(Sale.total_cost), 0.0),
-        func.coalesce(func.sum(ret_sq.c.amt), 0.0)).one()
-    if count:
-        rows.append([req.total_label(), f"{count} " + req.pick("invoices", "فاتورة"), "", "",
-                     _money(amount), _money(D(amount) - D(tax) - D(cost)), _money(D(amount) - D(str(returned))), ""])
+        func.coalesce(func.sum(Sale.tax_amount), 0.0), func.coalesce(func.sum(Sale.total_cost), 0.0)).one()
+    if count or win:
+        if count > len(shown):  # the returns of the invoices the sheet could not list still belong in the totals
+            ret_prof = returned_profit_by_sale(req.db, [i for (i,) in query.order_by(None).with_entities(Sale.id).all()])
+        returned = _sum(r["amount"] for r in ret_prof.values())
+        gross_profit = D(amount) - D(tax) - D(cost)
+        effect = _sum((v["amount"] - v["tax"] - v["cost"]) for v in win.values())
+        # a return booked in this window whose invoice was sold before it: the ledger takes its profit back here,
+        # so the sheet needs the same line or its total would claim a tie it does not have (a day that only holds
+        # returns of earlier invoices is not an empty day in the books)
+        listed_ids = {s.id for s in shown}
+        earlier_effect = _sum((v["amount"] - v["tax"] - v["cost"]) for sid, v in win.items() if sid not in listed_ids)
+        # it sits above the total, as one of the things the total is made of, and says so: read after the
+        # total it looked like a second subtraction of a figure the total already contained
+        if earlier_effect:
+            rows.append([req.pick("Returns on invoices outside this period (included in the total)",
+                                  "مرتجعات فواتير خارج الفترة (محسوبة في الإجمالي)"),
+                         "", "", "", "", "", _money(-earlier_effect), "", ""])
+        rows.append([req.total_label(), f"{count} " + req.pick("invoices", "فاتورة") if count else "", "", "",
+                     _money(amount), _money(gross_profit), _money(gross_profit - effect),
+                     _money(D(amount) - returned), ""])
         if count > SALES_EXPORT_CAP:
-            rows.append([req.limited_note(count, "invoices", "فاتورة")] + [""] * 7)
-    sheet = Sheet(headers, rows, money_cols=[4, 5, 6], text_cols=[0, 1], period=period)
+            rows.append([req.limited_note(count, "invoices", "فاتورة")] + [""] * 8)
+    sheet = Sheet(headers, rows, money_cols=[4, 5, 6, 7], text_cols=[0, 1], period=period)
     if not can_see_profit(req.user):
-        # without the Profit column the old index 5 would hit Status
-        sheet = Sheet(headers[:5] + headers[6:], [r[:5] + r[6:] for r in rows], money_cols=[4, 5], text_cols=[0, 1], period=period)
+        # a pharmacist sells without seeing what the shop makes: both profit columns leave, nothing else moves
+        keep = [i for i, h in enumerate(headers) if not h.startswith("Profit")]
+        money = [n for n, i in enumerate(keep) if headers[i] in ("Total (EGP)", "Invoice net of returns (EGP)")]
+        sheet = Sheet([headers[i] for i in keep], [[r[i] for i in keep] for r in rows],
+                      money_cols=money, text_cols=[0, 1], period=period)
     return sheet
 
 
