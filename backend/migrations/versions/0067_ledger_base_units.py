@@ -15,14 +15,14 @@ code used at the time:
   "27 loose tablets") and in boxes otherwise. A whole-sale refund of a tablet sale carries no marker; on such a row
   the number is left as it is (it was already tablets), which is what the sale it mirrors was.
 
-`scripts/ledger_base_units_dry_run.py` reports, before anything is written, every batch whose ledger does not
+`backend/scripts/ledger_base_units_dry_run.py` reports, before anything is written, every batch whose ledger does not
 reconcile after this rule, so an install can be checked first. Downgrade divides the converted rows back.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0066_ledger_base_units"
-down_revision = "0065_controlled_since"
+revision = "0067_ledger_base_units"
+down_revision = "0066_user_allowance"
 branch_labels = None
 depends_on = None
 
@@ -54,7 +54,7 @@ def upgrade() -> None:
         WHERE units_per_box > 1
           AND (movement_type IN :box_types
                OR (movement_type IN :unit_types AND LOWER(COALESCE(reason, '')) NOT LIKE '%tablet%'))
-    """.replace(":box_types", str(tuple(BOX_TYPES))).replace(":unit_types", str(tuple(UNIT_TYPES))))
+    """.replace(":box_types", str(tuple(BOX_TYPES))).replace(":unit_types", str(tuple(UNIT_TYPES)))))
 
 
 def downgrade() -> None:
@@ -69,5 +69,5 @@ def downgrade() -> None:
         WHERE units_per_box > 1
           AND (movement_type IN :box_types
                OR (movement_type IN :unit_types AND LOWER(COALESCE(reason, '')) NOT LIKE '%tablet%'))
-    """.replace(":box_types", str(tuple(BOX_TYPES))).replace(":unit_types", str(tuple(UNIT_TYPES))))
+    """.replace(":box_types", str(tuple(BOX_TYPES))).replace(":unit_types", str(tuple(UNIT_TYPES)))))
     op.drop_column("stock_movements", "units_per_box")
