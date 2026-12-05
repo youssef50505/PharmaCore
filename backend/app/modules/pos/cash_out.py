@@ -183,7 +183,7 @@ def reject_cash_out(db: Session, current_user: User, request_id: int, payload: C
 def cancel_cash_out_request(db: Session, current_user: User, request_id: int):
     with WRITE_LOCK:
         req = load_cash_out_request(db, request_id)
-        if req.requested_by != current_user.id and not can_see_expected_cash(current_user):
+        if req.requested_by != current_user.id and not is_owner(current_user):
             raise ApiError(403, "cash_out_cancel_forbidden", "Only the person who asked or the owner can cancel it.")
         if req.status != "pending":
             raise ApiError(400, "cash_out_request_decided", "This request was already decided.")
