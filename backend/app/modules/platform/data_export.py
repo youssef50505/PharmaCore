@@ -111,3 +111,15 @@ def build_export_zip() -> tuple[Path, dict]:
     finally:
         conn.close()
     return path, manifest
+
+
+def export_full_zip(db, user, request) -> tuple[Path, str]:
+    """Build the owner's full export, leave an audit line, and answer with the zip path and its download name."""
+    from app.core.security import log_audit
+
+    path, manifest = build_export_zip()
+    rows = sum(t["rows"] for t in manifest["tables"].values())
+    log_audit(db, "DATA_EXPORTED", "system", "", f"Full data export: {len(manifest['tables'])} tables, {rows} rows",
+              user=user, severity="warning", request=request)
+    db.commit()
+    return path, f"pharmacore_export_{clock.now().strftime('%Y%m%d_%H%M%S')}.zip"
