@@ -56,9 +56,36 @@ def _day_bounds(day: date) -> tuple[datetime, datetime]:
     return lo, lo + timedelta(days=1)
 
 
-def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
-    lo, hi = _day_bounds(day)
+def _drawers_at(covering_shifts: list, ts: Optional[datetime], bid: int) -> list:
+    return [sh for sh in covering_shifts
+            if sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max)]
 
+
+def _in_shift(covering_shifts: list, ts: Optional[datetime], bid: int) -> bool:
+    return bool(_drawers_at(covering_shifts, ts, bid))
+
+
+def _outside_drawers(covering_shifts: list, ts: Optional[datetime], bid: Optional[int], shift_id: Optional[int]) -> bool:
+    """Cash out that no drawer counted: written outside every shift, or untagged while several drawers were open
+    (see shift_read_model.untagged_cash_counts - such a row belongs to no drawer)."""
+    if not _in_shift(covering_shifts, ts, bid):
+        return True
+    return shift_id is None and len(_drawers_at(covering_shifts, ts, bid)) != 1
+
+
+def _supplier_outside(covering_shifts: list, payment) -> bool:
+    """A cash supplier payment no drawer can own. It may be recorded without a drawer at all (a supplier is
+    paid after the tills closed, or from office cash), so the day's recorded cash falls with nothing to count
+    it - the same hole a cash expense had. A row from before the branch column existed (branch NULL) is
+    charged to every drawer whose segment covers the moment, so it reaches a drawer whenever one was open."""
+    if payment.branch_id is None:
+        ts = payment.paid_at
+        return not any(ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
+    return _outside_drawers(covering_shifts, payment.paid_at, payment.branch_id, payment.shift_id)
+
+
+def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+    """The day's sales by tender rail, and the money handed back on it."""
     sq = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi, Sale.status.in_(("completed", "refunded")))
     if branch_id:
         sq = sq.filter(Sale.branch_id == branch_id)
@@ -107,7 +134,15 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
+    return {
+        "sales": sales, "by_method": by_method, "gross": gross, "refunded": refunded, "returns_rows": returns_rows,
+        "refunds_total": refunds_total, "refunds_cash": refunds_cash, "refunds_by_method": refunds_by_method,
+        "cash_sales": cash_sales,
+    }
 
+
+def _expenses_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+    """The day's expenses and the supplier payments it made."""
     eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
     if branch_id:
         eq = eq.filter(Expense.branch_id == branch_id)
@@ -120,7 +155,14 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     sup = spq.all()
     supplier_total = sum((D(p.amount) for p in sup), Decimal("0"))
     supplier_cash = sum((D(p.amount) for p in sup if p.payment_method == "cash"), Decimal("0"))
+    return {
+        "expenses": expenses, "expenses_total": expenses_total, "expenses_cash": expenses_cash,
+        "supplier_payments": sup, "supplier_total": supplier_total, "supplier_cash": supplier_cash,
+    }
 
+
+def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+    """The day's drawer rows, what the counted drawers add up to, and the corrections recorded on them."""
     shq = (
         db.query(Shift)
         .options(joinedload(Shift.branch), joinedload(Shift.opener), joinedload(Shift.closer))
@@ -197,40 +239,30 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         slot["count"] += 1
         slot["net_adjustment"] += amt
     unexplained = money_round(var_sum - corr_net)
+    return {
+        "shifts": shifts, "rows": rows, "expected_total": exp_sum, "counted_total": cnt_sum, "variance_total": var_sum,
+        "open_count": open_count, "reopened_open": reopened_open, "reopened_expected": reopened_exp,
+        "reopened_counted": reopened_cnt, "reopened_difference": reopened_diff, "covering_shifts": covering_shifts,
+        "corrections": corr_rows, "corrections_by_shift": corr_by_shift, "corrections_net": corr_net,
+        "unexplained": unexplained,
+    }
 
-    # cash that the system recorded on this day but outside every shift window never reached a drawer count
-    def drawers_at(ts: Optional[datetime], bid: int) -> list:
-        return [sh for sh in covering_shifts
-                if sh.branch_id == bid and ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max)]
 
-    def in_shift(ts: Optional[datetime], bid: int) -> bool:
-        return bool(drawers_at(ts, bid))
-
-    def outside_drawers(ts: Optional[datetime], bid: Optional[int], shift_id: Optional[int]) -> bool:
-        """Cash out that no drawer counted: written outside every shift, or untagged while several drawers were open
-        (see shift_read_model.untagged_cash_counts - such a row belongs to no drawer)."""
-        if not in_shift(ts, bid):
-            return True
-        return shift_id is None and len(drawers_at(ts, bid)) != 1
-
+def _cash_outside_shifts(covering_shifts: list, sales: list, expenses: list, supplier_payments: list) -> dict:
+    """Cash the system recorded on this day that no drawer counted: it never reached a drawer count."""
     cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
                           for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not s.cash_at_door
-                          and not in_shift(s.created_at, s.branch_id)), Decimal("0"))
+                          and not _in_shift(covering_shifts, s.created_at, s.branch_id)), Decimal("0"))
     cash_exp_out = sum((D(e.amount) for e in expenses
-                        if e.payment_method == "cash" and outside_drawers(e.created_at, e.branch_id, e.shift_id)),
+                        if e.payment_method == "cash" and _outside_drawers(covering_shifts, e.created_at, e.branch_id, e.shift_id)),
                        Decimal("0"))
+    supplier_cash_out = sum((D(p.amount) for p in supplier_payments
+                             if p.payment_method == "cash" and _supplier_outside(covering_shifts, p)), Decimal("0"))
+    return {"cash_sales_out": cash_sales_out, "cash_exp_out": cash_exp_out, "supplier_cash_out": supplier_cash_out}
 
-    def supplier_outside(p) -> bool:
-        """A cash supplier payment no drawer can own. It may be recorded without a drawer at all (a supplier is
-        paid after the tills closed, or from office cash), so the day's recorded cash falls with nothing to count
-        it - the same hole a cash expense had. A row from before the branch column existed (branch NULL) is
-        charged to every drawer whose segment covers the moment, so it reaches a drawer whenever one was open."""
-        if p.branch_id is None:
-            ts = p.paid_at
-            return not any(ts is not None and sh.opened_at <= ts <= (sh.closed_at or datetime.max) for sh in covering_shifts)
-        return outside_drawers(p.paid_at, p.branch_id, p.shift_id)
-    supplier_cash_out = sum((D(p.amount) for p in sup if p.payment_method == "cash" and supplier_outside(p)), Decimal("0"))
 
+def _collections_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+    """Debt collections, driver remittances, cash still with the drivers, and company claim settlements."""
     dcq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
     if branch_id:
         dcq = dcq.filter(CustomerPayment.branch_id == branch_id)
@@ -262,50 +294,74 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     settle_rows = csq.all()
     settle_total = sum((D(s.amount) for s in settle_rows), Decimal("0"))
     settle_cash = sum((D(s.amount) for s in settle_rows if s.shift_id is not None), Decimal("0"))
-    net_cash_recorded = cash_sales + debt_cash + remit_cash + settle_cash - refunds_cash - expenses_cash - supplier_cash
+    return {
+        "debt_rows": debt_rows, "debt_total": debt_total, "debt_cash": debt_cash, "remit_cash": remit_cash,
+        "cash_with_drivers": cash_with_drivers, "settle_rows": settle_rows, "settle_total": settle_total,
+        "settle_cash": settle_cash,
+    }
+
+
+def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
+    lo, hi = _day_bounds(day)
+    money_in = _sales_side(db, lo, hi, branch_id)
+    money_out = _expenses_side(db, lo, hi, branch_id)
+    drawers = _drawer_side(db, lo, hi, branch_id)
+    outside = _cash_outside_shifts(drawers["covering_shifts"], money_in["sales"], money_out["expenses"],
+                                   money_out["supplier_payments"])
+    collected = _collections_side(db, lo, hi, branch_id)
+
+    net_cash_recorded = (money_in["cash_sales"] + collected["debt_cash"] + collected["remit_cash"] + collected["settle_cash"]
+                         - money_in["refunds_cash"] - money_out["expenses_cash"] - money_out["supplier_cash"])
     return {
         "day": day.isoformat(),
         "branch_id": branch_id,
         "sales": {
-            "invoices": len(sales), "gross": money_float(gross),
-            "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
+            "invoices": len(money_in["sales"]), "gross": money_float(money_in["gross"]),
+            "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(money_in["by_method"].items())],
         },
-        "returns": {"count": len(refunded) + len(returns_rows), "total": money_float(refunds_total), "cash": money_float(refunds_cash),
-                    "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(refunds_by_method.items())]},
-        "expenses": {"count": len(expenses), "total": money_float(expenses_total), "cash": money_float(expenses_cash),
-                     "supplier_payments_total": money_float(supplier_total), "supplier_payments_cash": money_float(supplier_cash)},
-        "debt_collections": {"count": len(debt_rows), "total": money_float(debt_total), "cash": money_float(debt_cash)},
-        "claim_settlements": {"count": len(settle_rows), "total": money_float(settle_total), "cash_into_drawer": money_float(settle_cash)},
-        "net_sales": money_float(gross - refunds_total),
-        "shifts": rows,
+        "returns": {"count": len(money_in["refunded"]) + len(money_in["returns_rows"]), "total": money_float(money_in["refunds_total"]),
+                    "cash": money_float(money_in["refunds_cash"]),
+                    "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(money_in["refunds_by_method"].items())]},
+        "expenses": {"count": len(money_out["expenses"]), "total": money_float(money_out["expenses_total"]),
+                     "cash": money_float(money_out["expenses_cash"]),
+                     "supplier_payments_total": money_float(money_out["supplier_total"]),
+                     "supplier_payments_cash": money_float(money_out["supplier_cash"])},
+        "debt_collections": {"count": len(collected["debt_rows"]), "total": money_float(collected["debt_total"]),
+                             "cash": money_float(collected["debt_cash"])},
+        "claim_settlements": {"count": len(collected["settle_rows"]), "total": money_float(collected["settle_total"]),
+                              "cash_into_drawer": money_float(collected["settle_cash"])},
+        "net_sales": money_float(money_in["gross"] - money_in["refunds_total"]),
+        "shifts": drawers["rows"],
         "reconciliation": {
-            "closed_shifts": len(rows) - open_count, "open_shifts": open_count,
+            "closed_shifts": len(drawers["rows"]) - drawers["open_count"], "open_shifts": drawers["open_count"],
             # open again after being counted: the day cannot read settled while one of these is open
-            "reopened_open_count": reopened_open,
+            "reopened_open_count": drawers["reopened_open"],
             # counted, then opened again: real money in a drawer the day does not settle until it is closed again
-            "reopened_expected_cash": money_float(reopened_exp),
-            "reopened_counted_cash": money_float(reopened_cnt),
-            "reopened_difference": money_float(reopened_diff),
-            "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
+            "reopened_expected_cash": money_float(drawers["reopened_expected"]),
+            "reopened_counted_cash": money_float(drawers["reopened_counted"]),
+            "reopened_difference": money_float(drawers["reopened_difference"]),
+            "expected_cash": money_float(drawers["expected_total"]), "counted_cash": money_float(drawers["counted_total"]),
+            "variance": money_float(drawers["variance_total"]),
             "corrections": {
-                "count": len(corr_rows),
-                "net_adjustment": money_float(corr_net),
+                "count": len(drawers["corrections"]),
+                "net_adjustment": money_float(drawers["corrections_net"]),
                 "shifts": [{"shift_id": k, "count": v["count"], "net_adjustment": money_float(v["net_adjustment"])}
-                           for k, v in sorted(corr_by_shift.items())],
+                           for k, v in sorted(drawers["corrections_by_shift"].items())],
             },
-            "unexplained_variance": money_float(unexplained),
+            "unexplained_variance": money_float(drawers["unexplained"]),
             "net_cash_recorded": money_float(net_cash_recorded),
-            "cash_delivery_remittances": money_float(remit_cash),
-            "cash_with_drivers": money_float(cash_with_drivers),
-            "cash_debt_collections": money_float(debt_cash),
-            "claim_settlements_cash": money_float(settle_cash),
-            "cash_sales_outside_shifts": money_float(cash_sales_out),
-            "cash_expenses_outside_shifts": money_float(cash_exp_out),
-            "cash_supplier_payments_outside_shifts": money_float(supplier_cash_out),
+            "cash_delivery_remittances": money_float(collected["remit_cash"]),
+            "cash_with_drivers": money_float(collected["cash_with_drivers"]),
+            "cash_debt_collections": money_float(collected["debt_cash"]),
+            "claim_settlements_cash": money_float(collected["settle_cash"]),
+            "cash_sales_outside_shifts": money_float(outside["cash_sales_out"]),
+            "cash_expenses_outside_shifts": money_float(outside["cash_exp_out"]),
+            "cash_supplier_payments_outside_shifts": money_float(outside["supplier_cash_out"]),
             # a day balances when every drawer was counted, nothing was recorded outside a shift, and the variance
             # the shifts left behind is fully explained by the corrections recorded on them
-            "balanced": (open_count == 0 and reopened_open == 0 and abs(unexplained) < Decimal("0.005") and cash_sales_out == 0
-                         and cash_exp_out == 0 and supplier_cash_out == 0 and bool(rows)),
+            "balanced": (drawers["open_count"] == 0 and drawers["reopened_open"] == 0
+                         and abs(drawers["unexplained"]) < Decimal("0.005") and outside["cash_sales_out"] == 0
+                         and outside["cash_exp_out"] == 0 and outside["supplier_cash_out"] == 0 and bool(drawers["rows"])),
         },
     }
 
