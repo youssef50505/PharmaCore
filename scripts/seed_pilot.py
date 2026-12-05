@@ -264,7 +264,7 @@ def main():
                 ret_rows.append(dict(sale_id=sid, branch_id=branch_id, user_id=random.choice(staff_ids),
                                      refund_method="credit" if method == "credit" else random.choice(("cash", "card")),
                                      refund_amount=refund, company_part=0.0, debt_part=0.0, reason="مرتجع",
-                                     created_at=when + timedelta(days=random.randint(0, 20))))
+                                     created_at=min(when + timedelta(days=random.randint(0, 20)), now)))
                 if method == "credit":
                     debt[cid] = max(0.0, debt.get(cid, 0.0) - refund)
         for _ in range(args.customers // 2):
@@ -284,7 +284,7 @@ def main():
         # --- purchase orders ----------------------------------------------------------------
         po_rows, po_items = [], []
         for i in range(args.purchase_orders):
-            when = window_start + timedelta(days=random.randint(0, 30 * args.months))
+            when = min(window_start + timedelta(days=random.randint(0, 30 * args.months)), now)
             picks = random.sample(meds, k=random.randint(3, 10))
             total = round(sum(buy * random.randint(10, 200) for _m, buy, _s in picks), 2)
             status = random.choice(("received", "received", "partial", "pending", "pending"))
@@ -293,7 +293,7 @@ def main():
                                 approved_at=when, total_amount=total, paid_amount=total if status == "received" else 0.0,
                                 tax_amount=0.0, order_date=when.date(),
                                 expected_date=(when + timedelta(days=7)).date(),
-                                received_date=(when + timedelta(days=6)).date() if status == "received" else None,
+                                received_date=min(when + timedelta(days=6), now).date() if status == "received" else None,
                                 notes="", created_by=owner_id, created_at=when))
         db.execute(insert(PurchaseOrder), po_rows)
         db.commit()
