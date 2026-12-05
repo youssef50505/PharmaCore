@@ -64,7 +64,7 @@ class User(Base):
     insured_salary = Column(Money, nullable=True)
     # Payroll (owner-only): this employee's employer-share insurance percentage. NULL = use the
     # payroll_insurance_employer_pct setting (the default the owner enters once); an explicit 0 = the employer share
-    # is not accrued for this employee and the month's sheet says so (migration 0074).
+    # is not accrued for this employee and the month's sheet says so (migration 0077).
     insurance_employer_pct = Column(Numeric(5, 2), nullable=True)
     # Fixed monthly allowance (بدل): part of the gross, never deducted, its own line on the payroll sheet.
     # Additive: existing employees start at 0, so no recorded payroll and no net changes.

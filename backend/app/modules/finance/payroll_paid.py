@@ -59,7 +59,7 @@ def withheld_total(parts: dict[int, dict]) -> Decimal:
 def employer_insurance_parts(db: Session, start: date, end: date, branch_id: Optional[int] = None) -> dict[int, dict]:
     """Payroll expense id -> the employer's own insurance share that pay accrues, plus its branch.
 
-    Only a payment made after migration 0074 carries it. An older payment has NULL there and is absent from this map,
+    Only a payment made after migration 0077 carries it. An older payment has NULL there and is absent from this map,
     so nothing is accrued for it and a recorded month keeps the figure it had."""
     q = (db.query(PayrollPayment.expense_id, PayrollPayment.employer_insurance, Expense.branch_id)
          .join(Expense, Expense.id == PayrollPayment.expense_id)

@@ -229,6 +229,6 @@ class PayrollPayment(Base):
     insurance_withheld = Column(Money, nullable=True)
     tax_withheld = Column(Money, nullable=True)
     advance_booked = Column(Money, nullable=True)       # installments of advances whose own cash movement is posted
-    # The employer's own insurance share this pay accrues (migration 0074). NULL on every payment made before it: those
+    # The employer's own insurance share this pay accrues (migration 0077). NULL on every payment made before it: those
     # accrue nothing, exactly as before, so a closed month keeps its figure.
     employer_insurance = Column(Money, nullable=True)

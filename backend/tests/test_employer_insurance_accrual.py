@@ -152,7 +152,7 @@ class EmployerShare(unittest.TestCase):
 
 
 class LegacyPaymentAccruesNothing(unittest.TestCase):
-    """A payment made before migration 0074 carries NULL there: it accrues nothing, so a recorded month keeps its figure."""
+    """A payment made before migration 0077 carries NULL there: it accrues nothing, so a recorded month keeps its figure."""
 
     @classmethod
     def setUpClass(cls):

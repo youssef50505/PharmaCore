@@ -298,7 +298,7 @@ def _employer_insurance_entries(db: Session, first: date, last: date, branch_id:
     """The employer's own insurance share for a period's pays: a cost of that month with no cash movement.
 
     It is accrued when the payroll is run, because the obligation is born with the pay, and stays on 2220 until the
-    pharmacy pays the insurance authority (a separate entry that closes it). Only a payment made after migration 0074
+    pharmacy pays the insurance authority (a separate entry that closes it). Only a payment made after migration 0077
     carries it, so an older month accrues nothing and keeps the figure it had."""
     out: list[dict] = []
     parts = employer_insurance_parts(db, first, last, branch_id)
