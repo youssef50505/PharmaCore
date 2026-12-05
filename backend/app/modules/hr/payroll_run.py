@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
-from app.models import Expense, PayrollPayment, User
+from app.models import EmployeeAdvance, Expense, PayrollPayment, User
 from app.modules.finance.finance_service import EXPENSE_PAYMENT_METHODS
 from app.modules.finance.period_close import assert_expense_day_open, month_bounds
 from app.modules.hr.attendance_report_service import locked_snapshot
@@ -24,6 +24,19 @@ def _net(e: dict) -> float:
     # statutory fields are absent in snapshots frozen before they existed: .get(..., 0) keeps those months unchanged
     return money_float(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0))) - D(str(e.get("advance_deduction", 0)))
                                    - D(str(e.get("insurance_employee", 0))) - D(str(e.get("income_tax", 0)))))
+
+
+def withheld(db: Session, e: dict) -> dict:
+    """What came off this employee's pay, from the frozen sheet: the gross (pay + bonus), the employee's insurance and
+    income tax, and the part of the advance installments that belong to advances whose own cash movement is posted.
+    Installments of older advances (not posted) stay out: those are still entered by hand."""
+    ids = [ln["advance_id"] for ln in e.get("advance_lines", []) if ln.get("advance_id")]
+    posted = {i for (i,) in db.query(EmployeeAdvance.id).filter(EmployeeAdvance.id.in_(ids or [0]), EmployeeAdvance.ledger_booked == True).all()} if ids else set()  # noqa: E712
+    booked = sum((D(str(ln["amount"])) for ln in e.get("advance_lines", []) if ln.get("advance_id") in posted), D(0))
+    return {"gross_amount": money_float(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0))))),
+            "insurance_withheld": money_float(money_round(D(str(e.get("insurance_employee", 0))))),
+            "tax_withheld": money_float(money_round(D(str(e.get("income_tax", 0))))),
+            "advance_booked": money_float(money_round(booked))}
 
 
 def _rows(db: Session, month: str) -> list[dict]:
@@ -83,7 +96,8 @@ def run_payroll(db: Session, user: User, month: str, payment_method: str, branch
                           recorded_by=user.id)
             db.add(exp)
             db.flush()
-            db.add(PayrollPayment(month=month, user_id=e["user_id"], amount=net, payment_method=payment_method, expense_id=exp.id, paid_by=user.id))
+            db.add(PayrollPayment(month=month, user_id=e["user_id"], amount=net, payment_method=payment_method, expense_id=exp.id, paid_by=user.id,
+                                 **withheld(db, e)))
             paid_now += 1
             total += D(str(net))
         log_audit(db, "PAYROLL_RUN", "payroll_month", month, f"Paid {paid_now} employees, {money_float(total):.2f} EGP by {payment_method}", user=user)

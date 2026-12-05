@@ -161,6 +161,8 @@ class EmployeeAdvance(Base):
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=local_now)
     cancel_reason = Column(String(255), default="")
+    payment_method = Column(String(40), default="cash")   # how the money left: cash (the drawer) or a bank transfer
+    ledger_booked = Column(Boolean, nullable=False, default=False, server_default=text("0"))  # true: its own cash movement is posted
 
     user = relationship("User", foreign_keys=[user_id])
     schedule = relationship("AdvanceInstallment", back_populates="advance", order_by="AdvanceInstallment.period, AdvanceInstallment.id")
@@ -219,3 +221,9 @@ class PayrollPayment(Base):
     expense_id = Column(Integer, ForeignKey("expenses.id"), nullable=True)
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     paid_at = Column(DateTime, default=local_now)
+    # What was withheld from this pay, for payments made after migration 0073. NULL (every older payment) means the books
+    # carry the net only, exactly as before; the withheld amounts are never filled in afterwards.
+    gross_amount = Column(Money, nullable=True)         # pay + bonus
+    insurance_withheld = Column(Money, nullable=True)
+    tax_withheld = Column(Money, nullable=True)
+    advance_booked = Column(Money, nullable=True)       # installments of advances whose own cash movement is posted
