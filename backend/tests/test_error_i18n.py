@@ -31,6 +31,9 @@ SKIP_STRINGS = {
     "attendance_managed_by_sessions",
     "session_row_use_sessions_correct",
     "muted must be a list of: ",
+    # protocol tokens the client keys off; the same text comes back in Arabic (test_auth_error_i18n pins them)
+    "no_session",
+    "session_closed",
 }
 COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # admin.py was split into these; together they are the old admin.py surface
@@ -48,7 +51,11 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # controlled-drug register and dispensing
                    "controlled_service.py",
                    # suppliers and purchase orders
-                   "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py"]
+                   "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py",
+                   "settings_service.py",
+                   "sessions_service.py",
+                   "quick_switch_service.py",
+]
 
 
 def _has_arabic(s: str) -> bool:
