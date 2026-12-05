@@ -935,7 +935,11 @@ export const POSPage: React.FC = () => {
               'error'));
         }
       })
-      .catch((err: any) => notify(err?.message || L('تعذر استكمال الفاتورة', 'Could not resume the invoice'), 'error'));
+      .catch((err: any) => {
+        notify(err?.message || L('تعذر استكمال الفاتورة', 'Could not resume the invoice'), 'error');
+        // another till took it, or it expired: re-read the list, or the cashier keeps tapping a cart that is gone
+        loadHeld();
+      });
   };
 
   const discardCart = (row: HeldInvoiceRow, reason: string) => {
@@ -944,7 +948,10 @@ export const POSPage: React.FC = () => {
         notify(L('تم حذف الفاتورة المعلّقة', 'Held invoice discarded'), 'info');
         loadHeld();
       })
-      .catch((err: any) => notify(err?.message || L('تعذر حذف الفاتورة المعلّقة', 'Could not discard the held invoice'), 'error'));
+      .catch((err: any) => {
+        notify(err?.message || L('تعذر حذف الفاتورة المعلّقة', 'Could not discard the held invoice'), 'error');
+        loadHeld();
+      });
   };
 
   // ---- Keyboard shortcuts ----

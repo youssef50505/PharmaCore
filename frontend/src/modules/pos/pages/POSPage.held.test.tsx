@@ -24,7 +24,7 @@ const heldRow = (boxes: number) => ({
 });
 
 /** The server the till talks to: one held cart, resumable once, optionally failing to list. */
-function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number }) {
+function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; resumeStatus?: number }) {
   const server: { rows: any[]; held: any[]; medicineReads: number } = {
     rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0,
   };
@@ -39,6 +39,11 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
     if (url.includes('/api/held-invoices')) {
+      if (url.includes('/resume') && method === 'POST' && opts.resumeStatus) {
+        // the cart is already gone: another till resumed it between this till's list read and this tap
+        server.rows = [];
+        return Promise.resolve(json(opts.resumeStatus, { detail: 'This held invoice was already decided by another till.', code: 'held_invoice_decided' }));
+      }
       if (url.includes('/resume') && method === 'POST') {
         const row = server.rows[0];
         server.rows = server.rows.filter((r) => r.id !== row.id);
@@ -128,6 +133,17 @@ describe('POS held invoices', () => {
       expect(tr.textContent).toContain('32.00');
       expect(tr.textContent).not.toContain('30.00');
     });
+  });
+
+  it('TC-POS-HELD-06 a cart another till already took leaves the list instead of staying tappable', async () => {
+    // another till resumes it first: this till's Resume gets the 409 and the cart is no longer waiting
+    const server = stubServer({ available: 200, boxes: 1, resumeStatus: 409 });
+    const user = userEvent.setup();
+    render(<AppProvider><POSPage /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /Held \(1\)/ }));
+    await user.click(await screen.findByRole('button', { name: 'Resume' }));
+    expect(await screen.findByText(/No held invoices/)).toBeInTheDocument();
+    expect(server.rows).toHaveLength(0);
   });
 
   it('TC-POS-HELD-03 a failed held-list read says so instead of showing an empty list', async () => {
