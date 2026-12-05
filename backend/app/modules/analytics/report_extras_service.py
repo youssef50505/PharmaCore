@@ -229,11 +229,14 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
 
     # a partial return on a still-completed invoice comes off what was sold (a fully returned invoice is already
     # out: its status is "refunded"). Same window as the sale rows, so a return never outruns its own sale.
-    rcols = [SaleItem.medicine_id, SaleItem.unit, func.sum(SaleReturnItem.quantity), func.sum(SaleReturnItem.amount)]
-    if show_cost:
-        rcols.append(func.coalesce(func.sum(SaleReturnItem.quantity * func.coalesce(SaleItem.unit_cost, 0)), 0))
+    # a return is stored in the unit the customer handed back, which can be smaller than the line's unit: five
+    # tablets back against a six-box line is a part of one box, not five boxes. Convert with the line's own pack
+    # (recorded on the sale line) before subtracting, for the count and for the cost alike.
+    pack = ({m.id: max(1, int(m.strips_per_box or 1) * int(m.tablets_per_strip or 1))
+             for m in db.query(Medicine).filter(Medicine.id.in_(list(sold.keys()) or [0])).all()} if sold else {})
     rq = (
-        db.query(*rcols)
+        db.query(SaleItem.medicine_id, SaleItem.unit, SaleReturnItem.unit, SaleReturnItem.quantity,
+                 SaleReturnItem.amount, SaleItem.tablets_per_box, SaleItem.tablets_per_strip, SaleItem.unit_cost)
         .select_from(SaleReturnItem)
         .join(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
         .join(Sale, Sale.id == SaleItem.sale_id)
@@ -241,14 +244,25 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
     )
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
-    for row in rq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
-        r = sold.get(row[0])
+    for mid, line_unit, ret_unit, qty, amount, line_tpb, line_tps, line_cost in rq.all():
+        r = sold.get(mid)
         if r is None:
             continue
-        r["boxes" if (row[1] or "box") == "box" else "loose"] -= int(row[2] or 0)
-        r["revenue"] -= D(row[3] or 0)
+        tpb_line = int(line_tpb or 0) or pack.get(mid, 1)  # 0 on a line written before the pack was recorded
+        ru = ret_unit or line_unit or "box"
+        tablets = int(qty or 0) * (tpb_line if ru == "box" else int(line_tps or 1) if ru == "strip" else 1)
+        r["revenue"] -= D(amount or 0)
         if show_cost:
-            r["cost"] -= D(row[4] or 0)
+            r["cost"] -= (D(line_cost or 0) * D(tablets) / D(tpb_line)) if (line_unit or "box") == "box" \
+                else (D(line_cost or 0) * D(tablets))
+        if (line_unit or "box") == "box":
+            whole, rest = divmod(tablets, tpb_line)
+            r["boxes"] -= whole
+            if rest:  # a part of a box came back: the box it was opened from is a box of loose tablets now
+                r["boxes"] -= 1
+                r["loose"] += tpb_line - rest
+        else:
+            r["loose"] -= tablets
 
     # stock is whole boxes PLUS loose tablets (the serialize_medicine rule): a medicine holding only the
     # loose tablets of opened boxes is still slow-moving stock, and its value includes the loose share
