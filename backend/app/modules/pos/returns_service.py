@@ -23,6 +23,7 @@ from app.models import (
     Sale,
     SaleItem,
     Shift,
+    ReturnApprovalRequest,
     SaleReturn,
     SaleReturnItem,
     StockMovement,
@@ -671,9 +672,14 @@ def _allowance_words(med, tablets: int) -> tuple[str, str]:
     return f"{tablets} علبة", f"{tablets} boxes"
 
 
-def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None) -> dict:
+def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None,
+                          approved_by: Optional[User] = None) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
-    Stock goes back into a batch, the money goes back by the chosen method."""
+    Stock goes back into a batch, the money goes back by the chosen method.
+
+    Above the owner's approval limit a non-owner's return is not executed: it is recorded as a pending
+    `ReturnApprovalRequest` for the owner. `approved_by` is set only by the approval path, which runs the very
+    return the pharmacist asked for and names the owner in the audit."""
     method = (payload.refund_method or "cash").lower()
     if method not in REFUND_METHODS:
         raise ApiError(400, "refund_method_invalid", "Refund method must be cash, card, instapay or wallet.")
@@ -800,15 +806,23 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
 
         total = sum((money_round(p * q) for _, _, _, q, p, _, _ in plan), Decimal("0"))
         approval_threshold = cash_out_threshold(db)
-        # the owner, not whoever holds the grantable "see expected cash" capability: this is money leaving the drawer
-        # above the limit the owner set for approving it
-        if approval_threshold > 0 and total > approval_threshold and not is_owner(current_user):
-            raise ApiError(
-                403,
-                "return_owner_approval_required",
-                f"المرتجعات اللي فوق {approval_threshold:.2f} جنيه لازم المالك يعملها. "
-                f"(Returns above {approval_threshold:.2f} EGP must be completed by the owner.)",
+        # Above the owner's limit a non-owner's return waits for the owner: the till gets a pending request back
+        # instead of a refusal, and nothing moves until the owner approves it. The approval path passes approved_by.
+        if (approved_by is None and approval_threshold > 0 and total > approval_threshold
+                and not is_owner(current_user)):
+            request = ReturnApprovalRequest(
+                branch_id=branch_id, refund_method=method, reason=(payload.reason or "")[:255],
+                lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
+                total=money_float(total), requested_by=current_user.id, status="pending", created_at=clock.now(),
             )
+            db.add(request)
+            db.flush()
+            log_audit(db, "RETURN_APPROVAL_REQUESTED", "return_approval_request", str(request.id),
+                      f"Return invoice {money_float(total):.2f} EGP by {method} is above {approval_threshold:.2f}; "
+                      f"waiting for the owner.", user=current_user, severity="warning")
+            db.commit()
+            return {"pending": True, "request_id": request.id, "total": money_float(total),
+                    "threshold": money_float(approval_threshold)}
         ret = SaleReturn(
             sale_id=None, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
             refund_amount=money_float(total), reason=(payload.reason or "")[:255], idempotency_key=key,
@@ -873,6 +887,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             db, "SALE_RETURN", "return", str(ret.id),
             f"Return invoice RET-{ret.id:05d}: {money_float(total):.2f} EGP back by {method}", user=current_user, severity="warning",
         )
+        if approved_by is not None:
+            log_audit(db, "RETURN_APPROVED_BY_OWNER", "return", str(ret.id),
+                      f"Owner {approved_by.username} approved return RET-{ret.id:05d} for "
+                      f"{current_user.username}: {money_float(total):.2f} EGP above the limit.",
+                      user=approved_by, severity="warning")
         db.commit()
         db.refresh(ret)
         return _serialize_return(ret)
@@ -903,3 +922,90 @@ def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit:
         q = q.filter(SaleReturn.branch_id == current_user.branch_id)
     rows = q.order_by(SaleReturn.created_at.desc()).limit(limit).all()
     return [_serialize_return(r) for r in rows]
+
+
+def _return_request_out(req: ReturnApprovalRequest, db: Session) -> dict:
+    requester = db.get(User, req.requested_by)
+    decider = db.get(User, req.decided_by) if req.decided_by else None
+    return {
+        "id": req.id,
+        "branch_id": req.branch_id,
+        "status": req.status,
+        "refund_method": req.refund_method,
+        "reason": req.reason or "",
+        "total": money_float(D(req.total)),
+        "lines": json.loads(req.lines or "[]"),
+        "requested_by": {"id": req.requested_by,
+                         "en": requester.full_name_en if requester else "", "ar": requester.full_name_ar if requester else ""},
+        "decided_by": ({"id": req.decided_by, "en": decider.full_name_en, "ar": decider.full_name_ar}
+                       if decider else None),
+        "decision_note": req.decision_note or "",
+        "decided_at": req.decided_at.isoformat() if req.decided_at else None,
+        "sale_return_id": req.sale_return_id,
+        "created_at": req.created_at.isoformat() if req.created_at else None,
+    }
+
+
+def list_return_approval_requests(db: Session, current_user: User, status: Optional[str] = None, limit: int = 60) -> list:
+    """The owner sees every return waiting for a decision; anyone else sees the ones they asked for."""
+    q = db.query(ReturnApprovalRequest)
+    if not is_owner(current_user):
+        q = q.filter(ReturnApprovalRequest.requested_by == current_user.id)
+    elif current_user.branch_id:
+        q = q.filter(ReturnApprovalRequest.branch_id == current_user.branch_id)
+    if status:
+        q = q.filter(ReturnApprovalRequest.status == status)
+    rows = q.order_by(ReturnApprovalRequest.created_at.desc()).limit(limit).all()
+    return [_return_request_out(r, db) for r in rows]
+
+
+def approve_return_approval_request(db: Session, current_user: User, request_id: int, note: str = "") -> dict:
+    """The owner approves a return above the limit: the return the pharmacist asked for is executed, in their name,
+    and the audit names the owner who approved it."""
+    if not is_owner(current_user):
+        raise ApiError(403, "return_request_decide_forbidden", "Only the owner decides on a return above the limit.")
+    with WRITE_LOCK:
+        req = (db.query(ReturnApprovalRequest).filter(ReturnApprovalRequest.id == request_id)
+               .with_for_update().first())
+        if not req:
+            raise ApiError(404, "return_request_not_found", "Return request not found.")
+        if req.status != "pending":
+            raise ApiError(400, "return_request_decided", "This return request was already decided.")
+        requester = db.get(User, req.requested_by)
+        if requester is None:
+            raise ApiError(409, "return_request_requester_missing", "The person who asked for this return no longer exists.")
+        payload = ReturnInvoiceCreate(
+            branch_id=req.branch_id, refund_method=req.refund_method or "cash", reason=req.reason or "",
+            items=json.loads(req.lines or "[]"), idempotency_key=f"returnreq-{req.id}",
+        )
+        result = create_return_invoice(db, requester, payload, idem_key=f"returnreq-{req.id}", approved_by=current_user)
+        req.status, req.decided_by, req.decided_at = "approved", current_user.id, clock.now()
+        req.decision_note = (note or "").strip()[:255]
+        req.sale_return_id = result["id"]
+        log_audit(db, "RETURN_APPROVAL_APPROVED", "return_approval_request", str(req.id),
+                  f"Owner approved return RET-{result['id']:05d} requested by {requester.username}: "
+                  f"{money_float(D(req.total)):.2f} EGP", user=current_user, severity="warning")
+        db.commit()
+    return {"id": req.id, "status": "approved", "sale_return": result}
+
+
+def reject_return_approval_request(db: Session, current_user: User, request_id: int, note: str) -> dict:
+    """The owner refuses a return above the limit. Nothing moves: no stock, no cash, no day figure."""
+    if not is_owner(current_user):
+        raise ApiError(403, "return_request_decide_forbidden", "Only the owner decides on a return above the limit.")
+    if not (note or "").strip():
+        raise ApiError(400, "return_request_note_required", "Say why the return is refused.")
+    with WRITE_LOCK:
+        req = (db.query(ReturnApprovalRequest).filter(ReturnApprovalRequest.id == request_id)
+               .with_for_update().first())
+        if not req:
+            raise ApiError(404, "return_request_not_found", "Return request not found.")
+        if req.status != "pending":
+            raise ApiError(400, "return_request_decided", "This return request was already decided.")
+        req.status, req.decided_by, req.decided_at = "rejected", current_user.id, clock.now()
+        req.decision_note = note.strip()[:255]
+        log_audit(db, "RETURN_APPROVAL_REJECTED", "return_approval_request", str(req.id),
+                  f"Owner refused the return of {money_float(D(req.total)):.2f} EGP: {req.decision_note}",
+                  user=current_user, severity="warning")
+        db.commit()
+    return {"id": req.id, "status": "rejected", "decision_note": req.decision_note}

@@ -100,6 +100,15 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
         body: JSON.stringify({ branch_id: branchId, items, refund_method: method, reason }),
       });
       idemKeyRef.current = newIdempotencyKey();
+      if (res?.pending) {
+        // above the owner's approval limit: the return waits for the owner, so nothing was refunded yet
+        notify(L(`المرتجع فوق حد الموافقة (${money(res.total)}). اتبعت للمالك للموافقة، ومفيش كاش خرج لسه.`,
+                 `Return of ${money(res.total)} is above the owner's limit. It was sent to the owner for approval and no cash has gone back yet.`), 'success');
+        setLines([]);
+        setReason('');
+        onDone && onDone(res);
+        return;
+      }
       notify(L(`تم المرتجع ${res.return_number} - رجّع ${money(res.refund_amount)}`, `Return ${res.return_number} saved - refund ${money(res.refund_amount)}`), 'success');
       setLines([]);
       setReason('');

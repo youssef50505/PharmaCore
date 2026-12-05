@@ -217,8 +217,9 @@ class ReturnTests(unittest.TestCase):
             "items": [{"medicine_id": med_id, "quantity": 5, "batch_id": batch_id}],
             "refund_method": "cash",
         })
-        self.assertEqual(large.status_code, 403, large.text)
-        self.assertEqual(large.json()["code"], "return_owner_approval_required")
+        # above the owner's limit the return waits for the owner instead of executing (the approval request, #1257)
+        self.assertEqual(large.status_code, 200, large.text)
+        self.assertTrue(large.json().get("pending"), large.text)
 
         self.assertEqual(self.call("delivery", "POST", "/api/returns", body).status_code, 403)
         r = self.call("assistant", "POST", "/api/returns", body)
