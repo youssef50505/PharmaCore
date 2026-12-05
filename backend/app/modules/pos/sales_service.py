@@ -385,7 +385,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         # Enforce cashier 10% cap across BOTH item-level AND invoice-level discounts combined!
         if "cashier" in effective_roles(current_user) and gross_subtotal > Decimal("0"):
             if (combined_manual_discount / gross_subtotal) > Decimal("0.10"):
-                raise ApiError(403, "discount_cap_cashier", "Cashiers cannot apply combined discounts exceeding 10% without pharmacist/admin approval.")
+                raise ApiError(403, "discount_cap_cashier", "Cashiers cannot apply combined discounts above 10%: a pharmacist or the owner has to ring this sale.")
 
         # Pharmacists are capped at 20%; only admins may go higher. Nobody can discount more than the invoice is worth.
         # every name the pharmacist role answers to, including the retired ones the startup merge may have left

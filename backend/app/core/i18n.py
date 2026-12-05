@@ -215,6 +215,7 @@ EXACT: dict[str, str] = {
     "Give a reason for reopening the month.": "اكتب سبب فتح الشهر من جديد.",
     "This month is not closed.": "الشهر ده مش مقفول.",
     "This month is already closed.": "الشهر ده مقفول بالفعل.",
+    "Cashiers cannot apply combined discounts above 10%: a pharmacist or the owner has to ring this sale.": "الكاشير مش مسموح له يعمل خصم أعلى من 10% على الفاتورة: لازم الدكتور الصيدلي أو المالك يسجلها.",
     "Only the owner can do this.": "ده للمالك بس.",
     "Only the owner can charge a tax rate different from the shop setting.": "بس المالك يقدر يحسب ضريبة غير نسبة المحل.",
     "only an invalid receipt can be re-issued": "الإيصال المرفوض بس هو اللي يتعاد إصداره.",
