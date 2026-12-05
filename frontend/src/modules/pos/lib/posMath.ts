@@ -100,6 +100,8 @@ export interface BlockInput {
   shiftMissing: boolean;
   customerAddressMissing: boolean;
   deliveryIncomplete: boolean;
+  /** a resumed cart whose cover or customer changed and has not been acknowledged yet */
+  heldNoticePending?: boolean;
 }
 
 /** What stops the Complete Sale button (F9). A credit sale may be paid in part, the rest becomes the customer's debt. */
@@ -109,6 +111,9 @@ export function saleBlocked(i: BlockInput): boolean {
     || (i.underpaid && !i.atDoor && !i.creditOn)
     || (i.creditOn && !i.hasCustomer)
     || i.shiftMissing || i.customerAddressMissing || i.deliveryIncomplete
+    // every way into a sale reads this, not only the F9 shortcut: the button and Enter in the amount field go
+    // straight to handleCompleteSale, and a pending notice has to stop them too
+    || !!i.heldNoticePending
   );
 }
 

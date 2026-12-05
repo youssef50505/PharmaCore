@@ -92,9 +92,13 @@ export const POSPage: React.FC = () => {
   const [cart, setCart] = useState<CartLine[]>(Array.isArray(DRAFT0.cart) ? DRAFT0.cart : []);
   const [customerId, setCustomerId] = useState<number | ''>(DRAFT0.customerId || '');
   const [policyId, setPolicyId] = useState<number | ''>('');
-  const eligiblePolicies = useEligiblePolicies(customerId);
+  const { policies: eligiblePolicies, ready: policiesReady } = useEligiblePolicies(customerId);
   const policy = eligiblePolicies.find((x) => x.id === policyId);
-  useEffect(() => { if (policyId && !eligiblePolicies.some((x) => x.id === policyId)) setPolicyId(''); }, [eligiblePolicies, policyId]);
+  // drop a policy that is not on the customer's list - but only once that list has loaded. Clearing it on the empty
+  // first render would take the insurer off a cart resumed with one, quote the full price and bill the patient for it.
+  useEffect(() => {
+    if (policiesReady && policyId && !eligiblePolicies.some((x) => x.id === policyId)) setPolicyId('');
+  }, [policiesReady, eligiblePolicies, policyId]);
   const [invoiceDiscount, setInvoiceDiscount] = useState<number>(Number(DRAFT0.invoiceDiscount) || 0);
   const [notes, setNotes] = useState<string>(DRAFT0.notes || '');
   const [custQuery, setCustQuery] = useState('');
@@ -752,6 +756,7 @@ export const POSPage: React.FC = () => {
     shiftMissing: currentShift !== undefined && !currentShift?.shift,
     customerAddressMissing: !!customerId && !addr.trim(),
     deliveryIncomplete: orderType === 'delivery' && (!driverId || !addr.trim()),
+    heldNoticePending: heldNotices.length > 0,
   });
 
   // F9 while the sale is blocked used to die silently. Say why and put focus where the
@@ -796,7 +801,9 @@ export const POSPage: React.FC = () => {
         body: JSON.stringify({
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
-          ...(policy ? { insurance_policy_id: policy.id } : {}),
+          // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
+          // policy list was still loading, and the server refuses a policy that is not this customer's
+          ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
           items: cart.flatMap(splitLineDiscount),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
