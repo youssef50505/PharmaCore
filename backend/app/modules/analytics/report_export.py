@@ -80,7 +80,7 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "sales_by_customer": "تقرير المبيعات لكل عميل", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "sales_by_customer": "تقرير المبيعات لكل عميل", "expiry_action": "تقرير الصلاحية لكل دفعة", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
 _AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
@@ -530,6 +530,39 @@ def _expired_sheet(req: ExportRequest) -> Sheet:
     return Sheet(headers, rows, money_cols=[6], text_cols=[2, 3])
 
 
+def _expiry_action_sheet(req: ExportRequest) -> Sheet:
+    """The actionable expiry list: which batch, how much of it is still sellable, what it would still bring in,
+    and whether it can go back to the supplier. Cost never appears here - a pharmacist reads this sheet."""
+    from app.modules.analytics.reports_service import expiry_action_report
+    report = expiry_action_report(req.db, req.user, branch_id=req.branch_id)
+    bucket_en = {"expired": "Expired", "within_30": "Expires within 30 days", "within_window": "Expires in the alert window"}
+    bucket_ar = {"expired": "منتهي", "within_30": "ينتهي خلال ٣٠ يوم", "within_window": "داخل فترة التنبيه"}
+    headers = ["Medicine", "Batch", "Expiry Date", "Days Left", "Boxes", "Loose Tablets", "Sale Value (EGP)",
+               "Supplier", "Purchase Order", "Action"]
+    if req.ar:
+        headers = ["الصنف", "الدفعة", "تاريخ الانتهاء", "الأيام المتبقية", "علب", "أقراص فضفاضة",
+                   "قيمة البيع (ج.م)", "المورد", "أمر الشراء", "الحالة"]
+    rows = []
+    for r in report["rows"]:
+        name = (r["name_ar"] or r["name_en"]) if req.ar else (r["name_en"] or r["name_ar"])
+        supplier = r["supplier_name_ar"] if req.ar else r["supplier_name_en"]
+        rows.append([
+            name,
+            r["batch_number"],
+            r["expiry_date"],
+            str(r["days_left"]),
+            str(r["quantity"]),
+            str(r["loose_units"]),
+            f'{r["sale_value"]:.2f}',
+            supplier or "",
+            str(r["purchase_order_id"] or ""),
+            (bucket_ar if req.ar else bucket_en)[r["bucket"]],
+        ])
+    rows.append(["الإجمالي" if req.ar else "TOTAL", "", "", "", "", "",
+                 f'{report["totals"]["sale_value"]:.2f}', "", "", ""])
+    return Sheet(headers, rows, money_cols=[6], text_cols=[1, 2])
+
+
 def _financial_sheet(req: ExportRequest) -> Sheet:
     query = req.db.query(Expense).options(joinedload(Expense.branch)).filter(Expense.category != "supplier_payment")
     if req.branch_id:
@@ -613,6 +646,7 @@ SHEET_BUILDERS: dict[str, Callable[[ExportRequest], Sheet]] = {
     "payables_aging": _payables_aging_sheet,
     "sales": _sales_sheet,
     "sales_by_medicine": _sales_by_medicine_sheet,
+    "expiry_action": _expiry_action_sheet,
     "sales_by_customer": _sales_by_customer_sheet,
     "inventory": _inventory_sheet,
     "low_stock": _low_stock_sheet,

@@ -16,6 +16,7 @@ const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
   { id: 'sales_by_medicine', en: 'Sales by Medicine (period)', ar: 'المبيعات لكل صنف (للفترة)' },
   { id: 'sales_by_customer', en: 'Sales by Customer (period)', ar: 'المبيعات لكل عميل (للفترة)' },
+  { id: 'expiry_action', en: 'Expiry Action List', ar: 'قائمة الصلاحية لكل دفعة' },
   { id: 'inventory', en: 'Inventory Valuation', ar: 'تقييم المخزون' },
   { id: 'low_stock', en: 'Low-Stock Medicines', ar: 'تقرير النواقص' },
   { id: 'expired', en: 'Expired & Near-Expiry', ar: 'المنتهي وقريب الصلاحية' },
@@ -95,6 +96,18 @@ export const ReportsPage: React.FC = () => {
       .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
     return () => ctl.abort();
   }, [selectedBranchId, anFrom, anTo, tick]);
+
+  const [expiryData, setExpiryData] = useState<any>(null);
+  useEffect(() => {
+    if (!anFrom || !anTo || anFrom > anTo) return;
+    const qs = new URLSearchParams();
+    if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    const ctl = new AbortController();
+    apiRequest(`/api/reports/expiry-action?${qs.toString()}`, { signal: ctl.signal })
+      .then(setExpiryData)
+      .catch((e: any) => { if (e?.name !== 'AbortError') setExpiryData(null); });
+    return () => ctl.abort();
+  }, [selectedBranchId, anFrom, anTo]);
 
   const [medData, setMedData] = useState<any>(null);
   useEffect(() => {
@@ -368,6 +381,73 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               </tfoot>
             )}
+          </table>
+        </div>
+      </div>
+
+      {/* Which batch to act on: the shelf list, with what it would still sell for (never cost) */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="p-5 pb-3 flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'الصلاحية: الدفعات اللي محتاجة تصرف' : 'Expiry: batches to act on'}</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {lang === 'ar'
+                ? 'كل دفعة منتهية أو قريبة الانتهاء في فرعك، بالكمية القابلة للبيع وقيمتها بسعر البيع، والمورد وهل ترجع له'
+                : 'Every expired or soon-to-expire batch in your branch, in sellable units and at shelf price, with the supplier and whether it can go back'}
+            </p>
+          </div>
+          {expiryData?.totals && (
+            <div className="text-xs text-slate-600">
+              <bdi className="font-bold text-slate-900">{formatNum(expiryData.totals.batches, lang)}</bdi>{' '}
+              {lang === 'ar' ? 'دفعة' : 'batches'} · <bdi className="font-bold text-rose-700">{money(expiryData.totals.sale_value)}</bdi>
+            </div>
+          )}
+        </div>
+        <div className="overflow-auto max-h-96">
+          <table className="w-full text-xs" data-testid="expiry-action-table">
+            <thead className="bg-slate-50 text-slate-500">
+              <tr>
+                <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الصنف' : 'Medicine'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الأيام' : 'Days'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الكمية' : 'Qty'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'قيمة البيع' : 'Sale value'}</th>
+                <th scope="col" className="px-4 py-3 text-start hidden sm:table-cell">{lang === 'ar' ? 'المورد' : 'Supplier'}</th>
+                <th scope="col" className="px-4 py-3 text-start hidden sm:table-cell">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(expiryData?.rows || []).map((b: any) => (
+                <tr key={b.batch_id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-2.5">
+                    <div className="font-semibold text-slate-800">{pick(b.name_en, b.name_ar)}</div>
+                    <div className="text-[11px] text-slate-500" dir="ltr">{b.batch_number} · {b.expiry_date}</div>
+                  </td>
+                  <td className={`px-4 py-2.5 text-end font-bold whitespace-nowrap ${b.days_left <= 0 ? 'text-rose-700' : b.days_left <= 30 ? 'text-amber-700' : 'text-slate-600'}`}>
+                    <bdi>{formatNum(b.days_left, lang)}</bdi>
+                  </td>
+                  <td className="px-4 py-2.5 text-end text-slate-700 whitespace-nowrap">
+                    <bdi>{formatNum(b.quantity, lang)}</bdi> {lang === 'ar' ? 'علبة' : 'box'}
+                    {b.loose_units > 0 && <span className="text-slate-500"> + <bdi>{formatNum(b.loose_units, lang)}</bdi> {lang === 'ar' ? 'قرص' : 'tab'}</span>}
+                  </td>
+                  <td className="px-4 py-2.5 text-end font-bold text-teal-700 whitespace-nowrap">{money(b.sale_value)}</td>
+                  <td className="px-4 py-2.5 text-slate-700 hidden sm:table-cell">
+                    {b.supplier_name_en || b.supplier_name_ar ? pick(b.supplier_name_en, b.supplier_name_ar) : '-'}
+                  </td>
+                  <td className="px-4 py-2.5 hidden sm:table-cell">
+                    <span className={`px-2 py-0.5 rounded-lg font-bold ${b.bucket === 'expired' ? 'bg-rose-50 text-rose-700' : b.bucket === 'within_30' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>
+                      {b.bucket === 'expired'
+                        ? (lang === 'ar' ? 'شيلها من الرف' : 'Pull it')
+                        : b.returnable
+                          ? (lang === 'ar' ? 'رجّعها للمورد' : 'Return to supplier')
+                          : (lang === 'ar' ? 'خصم أو صرف' : 'Discount or push')}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {(!expiryData?.rows || expiryData.rows.length === 0) && (
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش دفعات منتهية أو قريبة الانتهاء' : 'No expired or near-expiry batches.'}</td></tr>
+              )}
+            </tbody>
           </table>
         </div>
       </div>

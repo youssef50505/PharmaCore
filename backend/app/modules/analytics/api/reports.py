@@ -116,9 +116,20 @@ def expiry_by_branch(
     return reports_service.expiry_by_branch(db=db, current_user=current_user)
 
 
+@router.get("/api/reports/expiry-action")
+def expiry_action(
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page_roles("reports", ["admin", "pharmacist", "inventory_manager"])),
+):
+    """Every batch a pharmacist has to do something about, with what it would still sell for. Never cost:
+    that stays in expiry-by-branch, which keeps its own permissions. A pharmacist sees his own branch."""
+    return reports_service.expiry_action_report(db=db, current_user=current_user, branch_id=branch_id)
+
+
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|sales_by_medicine|sales_by_customer|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
+    report_type: str = Query(pattern="^(sales|sales_by_medicine|sales_by_customer|expiry_action|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
