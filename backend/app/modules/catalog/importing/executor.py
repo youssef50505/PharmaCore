@@ -11,7 +11,7 @@ from app.core.errors import ApiError
 from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
 from app.modules.catalog.importing.planner import Plan
 from app.modules.inventory.recall_service import is_recalled
-from app.shared.services import ledger_row, money_float
+from app.shared.services import ledger_row, money_float, movement_cost
 
 _MONEY = ("purchase_price", "selling_price", "official_price")
 
@@ -87,7 +87,7 @@ def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: Cat
             db.flush()
         db.add(StockMovement(
             medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-            unit_cost=med.purchase_price or 0.0, reference_type="catalog_import", reference_id=run.id,
+            **movement_cost(med.purchase_price or 0.0, med), reference_type="catalog_import", reference_id=run.id,
             reason="Opening stock from catalog import", user_id=user_id))
         units += qty
     return units

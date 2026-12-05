@@ -34,6 +34,7 @@ from app.shared.services import (
     next_sequence_number,
     payment_terms_days,
     unit_qty,
+    movement_cost,
 )
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
@@ -680,7 +681,7 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
                         branch_id=b.branch_id,
                         movement_type="return_supplier",
                         **ledger_row(b.medicine, -qty),
-                        unit_cost=b.purchase_price,
+                        **movement_cost(b.purchase_price, b.medicine),
                         reference_type="PO_CANCEL",
                         reference_id=po.id,
                         reason=f"Reversed due to cancellation of {po.po_number}",

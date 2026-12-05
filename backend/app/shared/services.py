@@ -229,6 +229,21 @@ def tablets_per_box(med) -> int:
     return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
 
 
+def tablet_cost(price, med) -> float:
+    """What one tablet costs when a box costs `price`: the box price divided by the pack."""
+    pack = tablets_per_box(med) if med is not None else 1
+    return float(round(D(price or 0) / D(pack), 4))
+
+
+def movement_cost(price_per_box, med) -> dict:
+    """The cost fields of a stock movement: the box price it was posted at, its tablet cost, and which basis that is.
+
+    quantity_change is in tablets, so a report multiplies it by unit_cost_per_tablet; keeping the box price beside it
+    means the number a purchase was posted at is still readable and the two can never disagree."""
+    box = money_float(D(price_per_box or 0))
+    return {"unit_cost": box, "unit_cost_per_tablet": tablet_cost(box, med), "cost_basis": "box"}
+
+
 def ledger_row(med, boxes: int) -> dict:
     """quantity_change and units_per_box for a stock movement that counted whole boxes: the ledger counts tablets."""
     upb = tablets_per_box(med) if med is not None else 1

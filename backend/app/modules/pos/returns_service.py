@@ -32,7 +32,7 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box, unit_size
+from app.shared.services import D, money_float, money_round, movement_cost, restore_tablets, tablets_per_box, unit_size
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
@@ -386,6 +386,18 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int, lo
     return target
 
 
+def _refund_box_cost(db, it, batch_id):
+    """The box cost a refunded line goes back into the books at: the batch it returns to, else the medicine's price.
+
+    SaleItem.unit_cost is not filled at sale time, so reading it left refund movements at zero cost while the stock they
+    put back had a price; the batch the stock lands in is where that price lives."""
+    batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first() if batch_id else None
+    if batch is not None and batch.purchase_price is not None:
+        return batch.purchase_price
+    med = _med_of(it)
+    return med.purchase_price if med is not None else 0
+
+
 def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[int]:
     """Return the quantity to the batch the item was sold from.
 
@@ -529,7 +541,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     movement_type="refund",
                     quantity_change=moved,
                     units_per_box=_line_pack(it)[0] or tablets_per_box(_med_of(it)),
-                    unit_cost=it.unit_cost,
+                    **movement_cost(_refund_box_cost(db, it, receiving_batch_id), _med_of(it)),
                     reference_type="RETURN",
                     reference_id=ret.id,
                     reason=f"Return on {sale.invoice_number}",
@@ -900,7 +912,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 StockMovement(
                     medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
                     quantity_change=qty * unit_size(med, unit), units_per_box=tablets_per_box(med),
-                    unit_cost=med.purchase_price or 0.0, reference_type="RETURN",
+                    **movement_cost(med.purchase_price or 0.0, med), reference_type="RETURN",
                     reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
                 )
             )
