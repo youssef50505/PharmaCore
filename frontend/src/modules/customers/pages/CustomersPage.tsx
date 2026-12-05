@@ -5,6 +5,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { unitQty } from '@/shared/i18n/units';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { CustomerAccountModal } from '@/modules/customers/components/CustomerAccountModal';
@@ -311,7 +312,7 @@ export const CustomersPage: React.FC = () => {
                   <div className="mt-2 space-y-1">
                     {p.items.map((it: any, i: number) => (
                       <div key={i} className="flex justify-between text-slate-600">
-                        <span>{pick(it.name_en, it.name_ar)} × {formatNum(it.quantity, lang)}</span>
+                        <span>{pick(it.name_en, it.name_ar)} · {unitQty(it.quantity, it.unit, lang, (n) => formatNum(n, lang))}</span>
                         <span>{money(it.line_total)}</span>
                       </div>
                     ))}
