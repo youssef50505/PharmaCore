@@ -140,15 +140,26 @@ def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int
         "cash_sales": cash_sales,
     }
 
-
-def _expenses_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+def _expenses_side(db: Session, day: date, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
     """The day's expenses and the supplier payments it made."""
-    eq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
+    # The sheet's expense figures read the date the owner put on the expense, the same window the ledger and the profit
+    # and loss read, so the day sheet and the P&L name the same day for the same expense. The cash, though, left the
+    # drawer on the day the row was written, so the drawer figures and the day's recorded cash keep the written day and
+    # the sheet states the difference (below) instead of dropping it.
+    eq = db.query(Expense).filter(Expense.expense_date == day, Expense.category != "supplier_payment")
     if branch_id:
         eq = eq.filter(Expense.branch_id == branch_id)
     expenses = eq.all()
     expenses_total = sum((D(e.amount) for e in expenses), Decimal("0"))
     expenses_cash = sum((D(e.amount) for e in expenses if e.payment_method == "cash"), Decimal("0"))
+    recq = db.query(Expense).filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment")
+    if branch_id:
+        recq = recq.filter(Expense.branch_id == branch_id)
+    expenses_written = recq.all()
+    written_elsewhere = [e for e in expenses_written if e.expense_date != day]
+    written_elsewhere_total = sum((D(e.amount) for e in written_elsewhere), Decimal("0"))
+    written_elsewhere_cash = sum((D(e.amount) for e in written_elsewhere if e.payment_method == "cash"), Decimal("0"))
+    expenses_written_cash = sum((D(e.amount) for e in expenses_written if e.payment_method == "cash"), Decimal("0"))
     spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
     if branch_id:
         spq = spq.filter(or_(SupplierPayment.branch_id == branch_id, SupplierPayment.branch_id.is_(None)))
@@ -157,6 +168,10 @@ def _expenses_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[
     supplier_cash = sum((D(p.amount) for p in sup if p.payment_method == "cash"), Decimal("0"))
     return {
         "expenses": expenses, "expenses_total": expenses_total, "expenses_cash": expenses_cash,
+        # written on this day, whatever date the owner put on them: the cash side reads this set
+        "expenses_written": expenses_written, "expenses_written_cash": expenses_written_cash,
+        "written_elsewhere": written_elsewhere, "written_elsewhere_total": written_elsewhere_total,
+        "written_elsewhere_cash": written_elsewhere_cash,
         "supplier_payments": sup, "supplier_total": supplier_total, "supplier_cash": supplier_cash,
     }
 
@@ -248,13 +263,14 @@ def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
     }
 
 
-def _cash_outside_shifts(covering_shifts: list, sales: list, expenses: list, supplier_payments: list,
+def _cash_outside_shifts(covering_shifts: list, sales: list, expenses_written: list, supplier_payments: list,
                          statutory_cash: Optional[list] = None) -> dict:
     """Cash the system recorded on this day that no drawer counted: it never reached a drawer count."""
     cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
                           for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not s.cash_at_door
                           and not _in_shift(covering_shifts, s.created_at, s.branch_id)), Decimal("0"))
-    cash_exp_out = sum((D(e.amount) for e in expenses
+    # the cash that left a drawer today is the cash on the expenses written today, whatever date they carry
+    cash_exp_out = sum((D(e.amount) for e in expenses_written
                         if e.payment_method == "cash" and _outside_drawers(covering_shifts, e.created_at, e.branch_id, e.shift_id)),
                        Decimal("0"))
     supplier_cash_out = sum((D(p.amount) for p in supplier_payments
@@ -321,17 +337,18 @@ def _collections_side(db: Session, lo: datetime, hi: datetime, branch_id: Option
 def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     lo, hi = _day_bounds(day)
     money_in = _sales_side(db, lo, hi, branch_id)
-    money_out = _expenses_side(db, lo, hi, branch_id)
+    money_out = _expenses_side(db, day, lo, hi, branch_id)
     drawers = _drawer_side(db, lo, hi, branch_id)
     statutory = _statutory_side(db, lo, hi, branch_id)
-    outside = _cash_outside_shifts(drawers["covering_shifts"], money_in["sales"], money_out["expenses"],
+    outside = _cash_outside_shifts(drawers["covering_shifts"], money_in["sales"], money_out["expenses_written"],
                                    money_out["supplier_payments"], statutory["cash_rows"])
     collected = _collections_side(db, lo, hi, branch_id)
 
-    # a cash remittance to the authority left the drawer today, so the day's recorded cash falls by it as a cash
-    # expense does; a bank remittance never touched a drawer and is not here
+    # the cash side reads the day the money moved, so a backdated expense still counts against today's drawer; and a
+    # cash remittance to the authority left the drawer today, so the day's recorded cash falls by it as a cash expense
+    # does, while a bank remittance never touched a drawer and is not here
     net_cash_recorded = (money_in["cash_sales"] + collected["debt_cash"] + collected["remit_cash"] + collected["settle_cash"]
-                         - money_in["refunds_cash"] - money_out["expenses_cash"] - money_out["supplier_cash"]
+                         - money_in["refunds_cash"] - money_out["expenses_written_cash"] - money_out["supplier_cash"]
                          - statutory["cash_total"])
     return {
         "day": day.isoformat(),
@@ -345,6 +362,13 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
                     "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(money_in["refunds_by_method"].items())]},
         "expenses": {"count": len(money_out["expenses"]), "total": money_float(money_out["expenses_total"]),
                      "cash": money_float(money_out["expenses_cash"]),
+                     # the books' basis: the date on the expense, the same one the ledger and the profit and loss read
+                     "basis": "expense_date",
+                     # written on this day but dated another one: its cash left this day's drawer, so it is stated here
+                     # rather than silently counted on the day it does not belong to
+                     "written_here_dated_elsewhere": {"count": len(money_out["written_elsewhere"]),
+                                                      "total": money_float(money_out["written_elsewhere_total"]),
+                                                      "cash": money_float(money_out["written_elsewhere_cash"])},
                      "supplier_payments_total": money_float(money_out["supplier_total"]),
                      "supplier_payments_cash": money_float(money_out["supplier_cash"])},
         "debt_collections": {"count": len(collected["debt_rows"]), "total": money_float(collected["debt_total"]),
@@ -409,6 +433,13 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     rows += [
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
+    ]
+    elsewhere = d["expenses"].get("written_here_dated_elsewhere") or {}
+    if elsewhere.get("count"):
+        # the sheet must not drop an expense whose cash left today but whose date is another day: it is named here
+        rows.append([t("  of which written today, dated another day", "  منها اتسجل النهاردة بتاريخ يوم تاني"),
+                     m(elsewhere["total"]), str(elsewhere["count"])])
+    rows += [
         [t("Supplier payments", "دفعات الموردين"), m(d["expenses"]["supplier_payments_total"]), ""],
         # cash out to the insurance and tax authority: a cash-out of the day like an expense, so the sheet names it
         [t("Cash paid to the insurance and tax authority", "كاش مدفوع للتأمينات والضرائب"),
