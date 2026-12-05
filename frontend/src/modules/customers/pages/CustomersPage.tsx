@@ -5,6 +5,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { AR_INVOICES, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { unitQty } from '@/shared/i18n/units';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
@@ -203,7 +204,9 @@ export const CustomersPage: React.FC = () => {
             <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                 <div className="text-slate-400 whitespace-nowrap">
-                  {formatNum(c.total_orders, lang)} {lang === 'ar' ? 'فاتورة' : 'orders'} • <bdi dir="ltr">{money(c.total_spent)}</bdi>
+                  {lang === 'ar'
+                    ? arCountPhrase(c.total_orders, AR_INVOICES, (n) => formatNum(n, lang))
+                    : `${formatNum(c.total_orders, lang)} ${c.total_orders === 1 ? 'order' : 'orders'}`} • <bdi dir="ltr">{money(c.total_spent)}</bdi>
                 </div>
                 {c.debt_balance > 0 && (
                   <div className="text-rose-600 font-bold whitespace-nowrap">
