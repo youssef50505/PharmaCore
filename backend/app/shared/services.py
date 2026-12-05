@@ -551,13 +551,22 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     return buf.getvalue()
 
 
+_UNIT_WORDS = {"box": ("box", "boxes"), "strip": ("strip", "strips"), "tablet": ("tablet", "tablets")}
+
+
+def unit_qty(quantity, unit) -> str:
+    """The count with its unit spelled out: "5" alone cannot say 5 boxes of 20 or 5 strips of 10."""
+    one, many = _UNIT_WORDS.get((unit or "box").strip().lower(), (unit or "box", unit or "box"))
+    return f"{quantity} {one if quantity == 1 else many}"
+
+
 def _sale_receipt_rows(sale) -> List[List[str]]:
     """The receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             it.medicine_name_en,
             it.batch_number or "-",
-            str(it.quantity),
+            unit_qty(it.quantity, getattr(it, "unit", None)),
             f"{it.unit_price:.2f}",
             f"{it.line_total:.2f}",
         ]
