@@ -1,6 +1,6 @@
 """A reopened drawer keeps the figures it was counted at.
 
-Revision ID: 0067_reopened_figures
+Revision ID: 0069_reopened_figures
 Revises: 0066_sale_item_pack_snapshot
 Create Date: 2026-12-05
 
@@ -12,13 +12,16 @@ count and the variance are now copied to their own columns on reopen and left th
 Existing rows get NULL: a shift reopened before this revision has no preserved figures, and the day shows it exactly
 as it did before (a drawer open again, no settled count).
 
+Number: 0067 and 0068 are taken in flight (area 4's user_allowance and ledger base units), so this chains onto
+0066_sale_item_pack_snapshot as 0069 and the other two chain behind it.
+
 Idempotent: a column that already exists is left alone.
 Rollback: `alembic downgrade 0066_sale_item_pack_snapshot` drops the three columns.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0067_reopened_figures"
+revision = "0069_reopened_figures"
 down_revision = "0066_sale_item_pack_snapshot"
 branch_labels = None
 depends_on = None
