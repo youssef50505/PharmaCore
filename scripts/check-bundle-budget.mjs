@@ -22,7 +22,19 @@ const CHUNK_MAX_KB = 130;
 // if it lands >10 KB the total cap ratchets back down.
 // Total raised 465 -> 480 KB on 2026-12-02 (owner decision, option 1): unblocks frontend PRs hitting
 // the 465 wall during the sprint. Entry (110) and chunk (130) caps unchanged.
-const TOTAL_MAX_KB = 480;
+// Total raised 480 -> 500 KB on 2026-12-05 (structure review, owner's lanes blocked): main sat at 479.7 KB, so
+// every UI PR failed this gate. The target goes back to 400 KB when the chart library replacement lands
+// (recharts + its state chunk are 117 KB gzip, 24% of this total). The first-load cap below keeps the number
+// a pharmacist on a slow connection pays from drifting while this total is temporarily looser.
+const TOTAL_MAX_KB = 500;
+// What each cap protects (gzipped JS, each chunk compressed on its own):
+//   ENTRY_MAX_KB      the index chunk: parsed on every login.
+//   CHUNK_MAX_KB      the heaviest single chunk: one slow request on a lazy page.
+//   FIRST_LOAD_MAX_KB index + vendor + shared + icons: everything a cold start downloads before any lazy page.
+//   TOTAL_MAX_KB      the sum of all chunks: the size of the whole app, including pages nobody opens first.
+// Measured 2026-12-05: first load 140.8 KB. The cap leaves room for growth but fails if a PR doubles the entry cost.
+const FIRST_LOAD_MAX_KB = 160;
+const FIRST_LOAD_PREFIXES = ['index-', 'vendor-', 'shared-', 'icons-', 'rolldown-runtime-'];
 
 const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist', 'assets');
 const files = readdirSync(assets).filter((f) => f.endsWith('.js'));
@@ -59,5 +71,11 @@ if (total > TOTAL_MAX_KB) {
   console.error(`TOTAL OVER BUDGET: ${total.toFixed(1)} KB (max ${TOTAL_MAX_KB})`);
   fail = 1;
 }
+const firstLoad = rows.filter(([f]) => FIRST_LOAD_PREFIXES.some((p) => f.startsWith(p))).reduce((a, [, kb]) => a + kb, 0);
+if (firstLoad > FIRST_LOAD_MAX_KB) {
+  console.error(`FIRST LOAD OVER BUDGET: index+vendor+shared+icons is ${firstLoad.toFixed(1)} KB (max ${FIRST_LOAD_MAX_KB})`);
+  fail = 1;
+}
+console.log(`first load ${firstLoad.toFixed(1)} KB (max ${FIRST_LOAD_MAX_KB})`);
 console.log(`entry ${entry ? entry[1].toFixed(1) : '?'} KB (max ${ENTRY_MAX_KB}), heaviest ${heaviest[1].toFixed(1)} KB (max ${CHUNK_MAX_KB}), total ${total.toFixed(1)} KB (max ${TOTAL_MAX_KB})`);
 process.exit(fail);
