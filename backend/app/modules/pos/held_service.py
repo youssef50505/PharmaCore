@@ -57,6 +57,56 @@ def _ttl_hours(db: Session) -> int:
         return DEFAULT_TTL_HOURS
 
 
+def _pct(value) -> str:
+    """A percentage the way the till writes it: 100, 50, 62.5 - no trailing zeros to read past."""
+    return f"{D(value).normalize():f}"
+
+
+def _insurance_snapshot(cart: dict, policy_id) -> Optional[dict]:
+    """What the cover was when the cart was parked: the percentage and the customer's share.
+
+    Without it a resume cannot tell that the cover moved while the cart waited, and a customer who was quoted one
+    price comes back to another one in silence.
+    """
+    ins = cart.get("insurance")
+    if not ins or not policy_id:
+        return None
+    return {"policy_id": policy_id, "coverage_pct": ins["coverage_pct"],
+            "customer_share": cart["customer_share"], "total": cart["total"]}
+
+
+def _cover_notice(snapshot: Optional[dict], cart: dict) -> Optional[dict]:
+    """The cover moved under a parked cart: name the old and the new figures.
+
+    A notice, not a gate. The sale is valid - the cover is whatever the insurer says today - but a cart that comes
+    back at a different price for the customer must never change quietly.
+    """
+    ins = cart.get("insurance")
+    if not snapshot or not ins:
+        return None  # no cover when it was parked, or none now: the dead-policy notice already speaks for that cart
+    old_pct, new_pct = D(snapshot.get("coverage_pct") or 0), D(ins["coverage_pct"])
+    share = D(cart["customer_share"])
+    if old_pct != new_pct:
+        return {"code": "held_coverage_changed", "blocking": False,
+                "old_coverage_pct": money_float(old_pct), "new_coverage_pct": money_float(new_pct),
+                "customer_share": money_float(share),
+                "message_ar": f"التغطية اتغيرت من {_pct(old_pct)} لـ{_pct(new_pct)}: نصيب العميل بقى {money_float(share):.2f} جنيه.",
+                "message_en": f"The coverage changed from {_pct(old_pct)} to {_pct(new_pct)}: the customer's share is "
+                              f"now {money_float(share):.2f} EGP."}
+    old_total, old_share = D(snapshot.get("total") or 0), D(snapshot.get("customer_share") or 0)
+    if old_total <= 0:
+        return None
+    # same percentage, a different slice of the bill: a claim cap (or the company's default) moved while it waited
+    if abs(share - money_round(D(cart["total"]) * old_share / old_total)) <= Decimal("0.01"):
+        return None
+    return {"code": "held_share_changed", "blocking": False,
+            "old_customer_share": money_float(old_share), "customer_share": money_float(share),
+            "message_ar": f"حصة التأمين من الفاتورة اتغيرت: نصيب العميل بقى {money_float(share):.2f} جنيه "
+                          f"بدل {money_float(old_share):.2f} جنيه.",
+            "message_en": f"The insurer's share of this invoice changed: the customer now pays "
+                          f"{money_float(share):.2f} EGP instead of {money_float(old_share):.2f} EGP."}
+
+
 def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "default_price") -> dict:
     """Price the cart from today's catalogue without allocating, locking or reserving anything.
 
@@ -247,6 +297,10 @@ def hold(db: Session, payload, user: User) -> dict:
                 raise ApiError(404, "customer_not_found", "Customer not found.")
             customer_name = (customer.name_en or customer.name_ar or "")[:140]
         now = clock.now()
+        stored_payload = payload.model_dump(mode="json")
+        snapshot = _insurance_snapshot(cart, payload.insurance_policy_id)
+        if snapshot:
+            stored_payload["insurance_snapshot"] = snapshot  # so a resume can tell that the cover moved
         row = HeldInvoice(
             branch_id=payload.branch_id,
             shift_id=drawer.id if drawer else None,
@@ -254,7 +308,7 @@ def hold(db: Session, payload, user: User) -> dict:
             customer_id=payload.customer_id,
             customer_name=customer_name,
             note=(payload.notes or "").strip()[:255],
-            payload=json.dumps(payload.model_dump(mode="json"), ensure_ascii=False),
+            payload=json.dumps(stored_payload, ensure_ascii=False),
             item_count=sum(int(i.quantity) for i in payload.items),
             estimated_total=money_float(cart["total"]),
             status="held",
@@ -313,7 +367,8 @@ def _resume_notices(db: Session, payload) -> list[dict]:
             name_ar = (company.name_ar if company is not None else "") or ""
             payload.insurance_policy_id = None  # full price, and the sale must not carry a policy that is not active
             notices.append({
-                "code": "held_insurance_inactive", "company_name_en": name_en, "company_name_ar": name_ar,
+                "code": "held_insurance_inactive", "blocking": True,
+                "company_name_en": name_en, "company_name_ar": name_ar,
                 "message_ar": f"التأمين مش سارٍ ({name_ar or name_en}): الفاتورة هتتحسب بالسعر الكامل. اختار بوليصة تانية أو أكّد السعر الكامل.",
                 "message_en": f"The insurance is not active ({name_en}): this invoice is charged at full price. "
                               f"Pick another policy or confirm the full price.",
@@ -322,7 +377,8 @@ def _resume_notices(db: Session, payload) -> list[dict]:
     customer = db.get(Customer, customer_id) if customer_id else None
     if customer is not None and not customer.is_active:
         notices.append({
-            "code": "held_customer_inactive", "customer_name_en": customer.name_en or "", "customer_name_ar": customer.name_ar or "",
+            "code": "held_customer_inactive", "blocking": True,
+            "customer_name_en": customer.name_en or "", "customer_name_ar": customer.name_ar or "",
             "message_ar": f"العميل {customer.name_ar or customer.name_en} موقوف. أكّد إنك عايز تكمّل عليه أو اختار عميل تاني.",
             "message_en": f"The customer {customer.name_en} is deactivated. Confirm that you want to sell to them, "
                           f"or pick another customer.",
@@ -340,12 +396,16 @@ def resume(db: Session, held_id: int, user: User) -> dict:
         raise ApiError(409, "held_invoice_decided",
                        f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
     stored = json.loads(row.payload or "{}")
+    snapshot = stored.pop("insurance_snapshot", None)  # what the cover was at the park, never part of the sale
     settings = get_settings_dict(db)
     from app.schemas import SaleCreate  # local: the schema package imports models at module load
 
     payload = SaleCreate(**stored)
     notices = _resume_notices(db, payload)  # a dead policy is dropped here, before the cart is priced
     cart = _price_cart(db, row.branch_id, payload, settings.get("pricing_policy", "default_price"))
+    cover = _cover_notice(snapshot, cart)  # the cover moved: named on the till, the sale itself still stands
+    if cover:
+        notices.append(cover)
     gone = [line for line in cart["lines"] if line.get("missing")]
     if gone:
         # name the line and say what to do with the cart: the held invoice can never resume while that medicine is
@@ -379,7 +439,7 @@ def resume(db: Session, held_id: int, user: User) -> dict:
         unpaid = D(cart["customer_share"]) - D(payload.amount_paid or 0)
         if unpaid > 0 and D(customer.debt_balance) + unpaid > D(customer.credit_limit):
             notices.append({
-                "code": "held_credit_limit_exceeded",
+                "code": "held_credit_limit_exceeded", "blocking": True,
                 "message_ar": f"البيع الآجل ده هيعدّي حد الائتمان بتاع العميل (الحد {money_float(D(customer.credit_limit)):.2f} جنيه؛ "
                               f"الدين الحالي {money_float(D(customer.debt_balance)):.2f} جنيه). اختار طريقة دفع تانية أو أكّد.",
                 "message_en": f"This credit sale exceeds the customer's credit limit ({money_float(D(customer.credit_limit)):.2f} EGP; "
@@ -408,7 +468,8 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     return {"held_invoice": held_out(db, row, cart), "sale_payload": payload.model_dump(mode="json"),
             "estimate": cart, "price_changes": price_changes, "stock": cart["stock"],
             # anything that moved under the cart: the till shows each one and will not submit until it is acknowledged
-            "notices": notices, "needs_ack": bool(notices)}
+            # only a change that can cost the patient money by accident gates the till; a named re-price does not
+            "notices": notices, "needs_ack": any(n.get("blocking", True) for n in notices)}
 
 
 def discard(db: Session, held_id: int, reason: str, user: User) -> dict:
