@@ -1,0 +1,316 @@
+"""Profit and loss, VAT and product movement reports: the queries and figures behind the routes.
+
+Both profit and loss and the movement report are read only: they never write and never touch the medicines data.
+Money is Decimal; floats appear only in the output. Profit and loss follows the same accrual view as the finance
+page: revenue of completed sales, minus the cost of goods sold when they were sold, minus operating expenses of
+the month (supplier payments are not deducted twice)."""
+import calendar
+import re
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from typing import Optional
+
+from fastapi import HTTPException
+from fastapi.responses import Response
+from sqlalchemy import case, func, or_
+from sqlalchemy.orm import Session
+
+from app.modules.analytics.report_export import pct_of
+from app.core.monthcheck import check_year_month
+from app.modules.finance.payroll_paid import paid_payroll
+from app.modules.finance.accounting import pct_change, sale_effects, totals
+from app.core.errors import ApiError
+from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, User
+from app.core.permissions import can_see_profit, effective_roles
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float
+from app.core import clock
+from app.modules.analytics.reports_service import check_branch
+from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
+
+EXPENSE_AR = AR_EXPENSE_CATEGORY
+
+
+def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
+    if month:
+        if not re.fullmatch(r"\d{4}-\d{2}", month):
+            raise ApiError(400, "month_invalid", "month must look like 2026-11")
+        y, m = int(month[:4]), int(month[5:])
+        try:
+            check_year_month(y, m)
+        except HTTPException:
+            raise ApiError(400, "month_invalid", "month must look like 2026-11")
+    else:
+        t = clock.today()
+        y, m = t.year, t.month
+    return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1]), f"{y:04d}-{m:02d}"
+
+
+def _owner(user: User) -> None:
+    if not can_see_profit(user):
+        raise ApiError(403, "report_owner_only", "This report is for the owner only.")
+
+
+def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int]) -> dict:
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    # aggregate in SQL instead of loading every sale row of the month
+    t = totals(sale_effects(db, lo, hi, branch_id))
+    eq = db.query(Expense.category, func.coalesce(func.sum(Expense.amount), 0.0)).filter(
+        Expense.expense_date >= first, Expense.expense_date <= last, Expense.category != "supplier_payment"
+    )
+    if branch_id:
+        eq = eq.filter(Expense.branch_id == branch_id)
+    invoices, revenue, cogs, tax = t["invoices"], t["revenue"], t["cogs"], t["tax"]
+    refunded_count, refunded_total = t["refunded_count"], t["refund_total"] - t["refund_tax"]
+    by_cat: dict[str, Decimal] = {cat: D(str(amt)) for cat, amt in eq.group_by(Expense.category).all()}
+    opex = sum(by_cat.values(), Decimal("0"))
+    gross = revenue - cogs
+    users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)
+    if branch_id:
+        users = users.filter(User.branch_id == branch_id)
+    payroll_monthly = sum((D(u.salary or 0) for u in users.all()), Decimal("0"))
+    # employees a payroll run already paid for this month are settled (see finance/payroll_paid.py)
+    paid_rows, run_salaries = paid_payroll(db, first, last, branch_id)
+    payroll_estimate = max(payroll_monthly - sum((sal for sal, _f, _l in paid_rows), Decimal("0")), Decimal("0"))
+    payroll_unrecorded = max(payroll_estimate - max(by_cat.get("salaries", Decimal("0")) - run_salaries, Decimal("0")), Decimal("0"))
+    return {
+        "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
+        "net_before_estimate": gross - opex,
+        "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
+        "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
+        "refunded_count": refunded_count, "refunded_total": refunded_total,
+    }
+
+
+def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
+    _owner(current_user)
+    check_branch(db, branch_id)
+    first, last, label = _month_bounds(month)
+    cur = _pnl_numbers(db, first, last, branch_id)
+    pfirst = (first - timedelta(days=1)).replace(day=1)
+    prev = _pnl_numbers(db, pfirst, first - timedelta(days=1), branch_id)
+
+    payroll_monthly, payroll_unrecorded = cur["payroll_monthly"], cur["payroll_unrecorded"]
+
+    def margin(profit: Decimal, revenue: Decimal) -> float:
+        return float(pct_of(profit, revenue))
+
+    return {
+        "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
+        "invoices": cur["invoices"],
+        "revenue": money_float(cur["revenue"]), "cogs": money_float(cur["cogs"]),
+        "gross_profit": money_float(cur["gross"]), "gross_margin_pct": margin(cur["gross"], cur["revenue"]),
+        "expenses": [{"category": k, "amount": money_float(v)} for k, v in sorted(cur["opex_by_category"].items(), key=lambda kv: kv[1], reverse=True)],
+        "total_expenses": money_float(cur["opex"]), "net_profit": money_float(cur["net"]),
+        "net_margin_pct": margin(cur["net"], cur["revenue"]),
+        "info": {
+            "refunded_count": cur["refunded_count"], "refunded_total": money_float(cur["refunded_total"]),
+            "tax_collected": money_float(cur["tax"]), "refunds_total": money_float(cur["refunded_total"]),
+            "payroll_monthly_estimate": money_float(payroll_monthly), "payroll_not_recorded": money_float(payroll_unrecorded),
+            "payroll_estimated": payroll_unrecorded > 0, "payroll_estimate_deducted": money_float(payroll_unrecorded),
+            "net_profit_before_estimated_payroll": money_float(cur["net_before_estimate"]),
+        },
+        "previous": {
+            "month": f"{pfirst.year:04d}-{pfirst.month:02d}", "revenue": money_float(prev["revenue"]),
+            "gross_profit": money_float(prev["gross"]), "net_profit": money_float(prev["net"]),
+            "revenue_change_pct": pct_change(cur["revenue"], prev["revenue"]),
+            "gross_profit_change_pct": pct_change(cur["gross"], prev["gross"]),
+            "net_profit_change_pct": pct_change(cur["net"], prev["net"]),
+        },
+    }
+
+
+def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
+    """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
+    (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
+    purchase orders received in the month (issue 242): `input_vat_recorded` says whether any was entered, `input_vat`
+    is the total (booked like the ledger - capped at each order's received value) and `net_vat_payable` nets it against
+    the output. `net_tax_due` stays the output-only figure it always was, so existing consumers are unchanged."""
+    _owner(current_user)
+    check_branch(db, branch_id)
+    first, last, label = _month_bounds(month)
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    rows = sale_effects(db, lo, hi, branch_id, by_day=True)
+    t = totals(rows)
+    by_day: dict = {}
+    for r in rows:
+        by_day.setdefault(r["day"], []).append(r)
+    days = []
+    for d in sorted(by_day):
+        dt = totals(by_day[d])
+        days.append({"date": d.isoformat(), "taxable_sales": money_float(dt["sales_total"] - dt["sales_tax"]),
+                     "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
+                     "net_tax": money_float(dt["tax"])})
+    # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
+    input_vat = Decimal("0")
+    pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
+    if branch_id:
+        pq = pq.filter(PurchaseOrder.branch_id == branch_id)
+    for po in pq.all():
+        day = po.received_date or po.order_date
+        if day and first <= day <= last and po.tax_amount:
+            input_vat += D(po.tax_amount)
+    days_total = money_float(input_vat)
+    return {
+        "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
+        "taxable_sales": money_float(t["sales_total"] - t["sales_tax"]),
+        "refunded_sales": money_float(t["refund_total"] - t["refund_tax"]),
+        "net_taxable_sales": money_float(t["revenue"]),
+        "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
+        "net_tax_due": money_float(t["tax"]), "input_vat_recorded": input_vat > 0, "input_vat": days_total,
+        "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
+    }
+
+
+def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[int], fmt: str, lang: str, current_user: User) -> Response:
+    d = profit_loss(db, month, branch_id, current_user)
+    ar = lang == "ar"
+    t = (lambda en, a: a if ar else en)
+    m = lambda x: f"{x:.2f}"  # noqa: E731
+    rows = [
+        [t("Revenue (net of tax, after refunds)", "الإيرادات (بدون الضريبة، بعد المرتجعات)"), m(d["revenue"])],
+        [t("Cost of goods sold", "تكلفة البضاعة المباعة"), m(d["cogs"])],
+        [t("Gross profit", "إجمالي الربح"), m(d["gross_profit"])],
+        [t("Gross margin %", "هامش الربح الإجمالي %"), f"{d['gross_margin_pct']:.1f}"],
+    ]
+    rows += [[f"  {EXPENSE_AR.get(e['category'], e['category']) if ar else e['category']}", m(e["amount"])] for e in d["expenses"]]
+    rows += [
+        [t("Total operating expenses", "إجمالي المصروفات التشغيلية"), m(d["total_expenses"])],
+        [t("Estimated payroll (not recorded as an expense yet), deducted", "مرتبات تقديرية (لم تسجل كمصروف) محسومة"), m(d["info"]["payroll_estimate_deducted"])],
+        [t("Net profit", "صافي الربح"), m(d["net_profit"])],
+        [t("Net margin %", "هامش صافي الربح %"), f"{d['net_margin_pct']:.1f}"],
+        [t("Tax collected (owed to the tax authority, not revenue)", "الضريبة المحصلة (مستحقة للدولة وليست إيرادا)"), m(d["info"]["tax_collected"])],
+        [t("Info: refunds made this month (already taken out of revenue)", "معلومة: مرتجعات هذا الشهر (محسومة من الإيرادات)"), m(d["info"]["refunds_total"])],
+    ]
+    headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)")]
+    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
+    title = f"فارما كور: الأرباح والخسائر {d['month']}" if ar else f"PharmaCore Profit and Loss {d['month']}"
+    subtitle = f"تاريخ الإصدار: {stamp}" if ar else f"Generated on {stamp}"
+    if fmt == "pdf":
+        return Response(content=build_pdf_report(title, subtitle, headers, rows, lang=lang), media_type="application/pdf",
+                        headers={"Content-Disposition": f"attachment; filename=pharmacore_profit_loss_{d['month']}.pdf"})
+    return Response(content=build_excel_report("الأرباح والخسائر" if ar else "profit_loss", headers, rows, lang=lang, money_cols=[1], text_cols=[0]),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename=pharmacore_profit_loss_{d['month']}.xlsx"})
+
+
+def product_movement(db: Session, days: int, branch_id: Optional[int], limit: int, current_user: User) -> dict:
+    """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
+    if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
+        raise ApiError(403, "report_forbidden", "Permission denied.")
+    check_branch(db, branch_id)
+    show_cost = can_see_profit(current_user)
+    since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
+
+    cols = [
+        SaleItem.medicine_id,
+        SaleItem.unit,
+        func.sum(SaleItem.quantity),
+        func.sum(SaleItem.line_total),
+    ]
+    if show_cost:
+        cols.append(func.coalesce(func.sum(SaleItem.quantity * func.coalesce(SaleItem.unit_cost, 0)), 0))
+    iq = (
+        db.query(*cols)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since)
+    )
+    if branch_id:
+        iq = iq.filter(Sale.branch_id == branch_id)
+    sold: dict[int, dict] = {}
+    for row in iq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
+        mid, unit, qty, total = row[0], row[1], row[2], row[3]
+        r = sold.setdefault(mid, {"boxes": 0, "loose": 0, "revenue": Decimal("0"), "cost": Decimal("0")})
+        r["boxes" if (unit or "box") == "box" else "loose"] += int(qty or 0)
+        r["revenue"] += D(total or 0)
+        if show_cost:
+            r["cost"] += D(row[4] or 0)
+
+    # a partial return on a still-completed invoice comes off what was sold (a fully returned invoice is already
+    # out: its status is "refunded"). Same window as the sale rows, so a return never outruns its own sale.
+    rcols = [SaleItem.medicine_id, SaleItem.unit, func.sum(SaleReturnItem.quantity), func.sum(SaleReturnItem.amount)]
+    if show_cost:
+        rcols.append(func.coalesce(func.sum(SaleReturnItem.quantity * func.coalesce(SaleItem.unit_cost, 0)), 0))
+    rq = (
+        db.query(*rcols)
+        .select_from(SaleReturnItem)
+        .join(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed", Sale.created_at >= since)
+    )
+    if branch_id:
+        rq = rq.filter(Sale.branch_id == branch_id)
+    for row in rq.group_by(SaleItem.medicine_id, SaleItem.unit).all():
+        r = sold.get(row[0])
+        if r is None:
+            continue
+        r["boxes" if (row[1] or "box") == "box" else "loose"] -= int(row[2] or 0)
+        r["revenue"] -= D(row[3] or 0)
+        if show_cost:
+            r["cost"] -= D(row[4] or 0)
+
+    # stock is whole boxes PLUS loose tablets (the serialize_medicine rule): a medicine holding only the
+    # loose tablets of opened boxes is still slow-moving stock, and its value includes the loose share
+    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
+    bq = db.query(MedicineBatch.medicine_id,
+                  func.coalesce(func.sum(MedicineBatch.quantity), 0),
+                  func.coalesce(func.sum(loose_boxes), 0.0),
+                  func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0)).join(
+        Medicine, Medicine.id == MedicineBatch.medicine_id).filter(
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0), MedicineBatch.status == "active", MedicineBatch.expiry_date > clock.today())
+    if branch_id:
+        bq = bq.filter(MedicineBatch.branch_id == branch_id)
+    # round the float share before flooring: 7 + 3 loose of 10 can sum one ulp under a whole box
+    stock = {mid: (int(D(q or 0) + D(round(float(ls or 0), 6))), D(v or 0))
+             for mid, q, ls, v in bq.group_by(MedicineBatch.medicine_id).all()}
+
+    # Active filter without a giant IN list: SQLite refuses more than 32,766 bound values, and a 100k
+    # catalogue used to crash this report. Inactive medicines are few, so read those ids instead.
+    inactive = {r[0] for r in db.query(Medicine.id).filter(Medicine.is_active == False).all()}  # noqa: E712
+
+    ranked = sorted(((mid, r) for mid, r in sold.items() if mid not in inactive and (r["boxes"] > 0 or r["loose"] > 0)),
+                    key=lambda kv: (kv[1]["revenue"], kv[1]["boxes"]), reverse=True)[:limit]
+    slow_all = sorted(((mid, qty, value) for mid, (qty, value) in stock.items() if mid not in sold and mid not in inactive),
+                      key=lambda x: x[2] if show_cost else Decimal(x[1]), reverse=True)
+    slow_pick = slow_all[:limit * 2]
+
+    # Only the rows that are shown are loaded (at most 3 x limit medicines).
+    wanted = [mid for mid, _ in ranked] + [mid for mid, _, _ in slow_pick]
+    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(wanted)).all()} if wanted else {}
+
+    def name(m: Medicine) -> dict:
+        return {"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "barcode": m.barcode, "category": m.category}
+
+    top = []
+    for mid, r in ranked:
+        if mid not in meds:
+            continue
+        row = {**name(meds[mid]), "boxes_sold": r["boxes"], "loose_units_sold": r["loose"], "revenue": money_float(r["revenue"])}
+        if show_cost:
+            row["profit"] = money_float(r["revenue"] - r["cost"])
+        top.append(row)
+
+    last_sale = {}
+    if slow_pick:
+        last_sale = dict(
+            db.query(SaleItem.medicine_id, func.max(Sale.created_at)).join(Sale, Sale.id == SaleItem.sale_id)
+            .filter(Sale.status == "completed", SaleItem.medicine_id.in_([mid for mid, _, _ in slow_pick]),
+                    *([Sale.branch_id == branch_id] if branch_id else [])).group_by(SaleItem.medicine_id).all()
+        )
+    slow = []
+    for mid, qty, value in slow_pick:
+        if mid not in meds:
+            continue
+        ls = last_sale.get(mid)
+        row = {**name(meds[mid]), "stock_boxes": qty, "last_sale": ls.date().isoformat() if ls else None,
+               "days_since_last_sale": (clock.today() - ls.date()).days if ls else None}
+        if show_cost:
+            row["stock_cost_value"] = money_float(value)
+        slow.append(row)
+    out = {"days": days, "branch_id": branch_id, "top": top, "slow": slow, "slow_total": len(slow_all)}
+    if show_cost:
+        out["slow_stock_cost_value"] = money_float(sum((v for _, _, v in slow_all), Decimal("0")))
+    return out
