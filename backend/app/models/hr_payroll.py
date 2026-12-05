@@ -162,7 +162,9 @@ class EmployeeAdvance(Base):
     created_at = Column(DateTime, default=local_now)
     cancel_reason = Column(String(255), default="")
     payment_method = Column(String(40), default="cash")   # how the money left: cash (the drawer) or a bank transfer
-    ledger_booked = Column(Boolean, nullable=False, default=False, server_default=text("0"))  # true: its own cash movement is posted
+    # server_default is SQL, not Python: "false" is a boolean on PostgreSQL too ("0" is an integer there and the
+    # CREATE TABLE is refused), and SQLite reads it as false as well
+    ledger_booked = Column(Boolean, nullable=False, default=False, server_default=text("false"))  # true: its own cash movement is posted
 
     user = relationship("User", foreign_keys=[user_id])
     schedule = relationship("AdvanceInstallment", back_populates="advance", order_by="AdvanceInstallment.period, AdvanceInstallment.id")
