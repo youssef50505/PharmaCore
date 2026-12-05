@@ -491,9 +491,10 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
         shift.closed_by = None
         # the drawer is counted again, so the live figures go; the ones it was closed on stay on the row for the
         # day the owner reviews (otherwise the day reads as a drawer that was never counted)
-        shift.last_closed_expected_cash = shift.expected_cash
-        shift.last_closed_counted_cash = shift.counted_cash
-        shift.last_closed_difference = shift.difference
+        if shift.counted_cash is not None:  # never overwrite a preserved count with the empty state of a reopen
+            shift.last_closed_expected_cash = shift.expected_cash
+            shift.last_closed_counted_cash = shift.counted_cash
+            shift.last_closed_difference = shift.difference
         shift.expected_cash = shift.counted_cash = shift.difference = None
         shift.reopened_by = current_user.id
         shift.reopened_at = clock.now()

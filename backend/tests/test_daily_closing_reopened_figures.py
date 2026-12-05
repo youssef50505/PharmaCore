@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch  # noqa: E402
+from app.models import AuditLog, Medicine, MedicineBatch, Shift  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -135,6 +135,63 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         self.assertFalse(row.get("reopened"))
         self.assertEqual(row["counted_cash"], 100.0)
         self.assertEqual(row["difference"], 0.0, "the day shows the new close, not the one before the reopen")
+
+    def test_the_preserved_figures_match_the_audit_line(self):
+        """What the row shows has to be what the audit line says the cashier counted, not a re-derivation."""
+        reg = self.c.post("/api/registers", headers=self.h["admin"], json={"branch_id": 1, "name": "Reopen Figs 3"})
+        self.assertEqual(reg.status_code, 200, reg.text)
+        opened = self.c.post("/api/shifts/open", headers=self.h["pharmacist"],
+                             json={"branch_id": 1, "opening_cash": 50, "register_id": reg.json()["id"]})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        shift_id = opened.json()["id"]
+        closed = self.c.post(f"/api/shifts/{shift_id}/close", headers=self.h["pharmacist"],
+                             json={"counted_cash": 40, "difference_reason": "ten short", "notes": ""})
+        self.assertEqual(closed.status_code, 200, closed.text)
+        self.assertEqual(self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
+                                     json={"reason": "recount the drawer"}).status_code, 200)
+
+        db = SessionLocal()
+        try:
+            audit = (db.query(AuditLog).filter(AuditLog.action == "SHIFT_REOPENED", AuditLog.entity_id == str(shift_id))
+                     .order_by(AuditLog.id.desc()).first())
+        finally:
+            db.close()
+        self.assertIsNotNone(audit, "the reopen writes an audit line")
+        self.assertIn("counted 40", audit.details)
+        self.assertIn("difference -10", audit.details)
+        row = self._row(self._day(), shift_id)
+        self.assertEqual(row["counted_cash"], 40.0, "the row shows the count the audit line names")
+        self.assertEqual(row["difference"], -10.0, "the row shows the variance the audit line names")
+
+    def test_a_second_reopen_does_not_overwrite_the_original_count_with_an_empty_one(self):
+        """A reopen leaves the live figures empty; a later reopen must keep the count, not copy the empty state."""
+        reg = self.c.post("/api/registers", headers=self.h["admin"], json={"branch_id": 1, "name": "Reopen Figs 4"})
+        self.assertEqual(reg.status_code, 200, reg.text)
+        opened = self.c.post("/api/shifts/open", headers=self.h["admin"],
+                             json={"branch_id": 1, "opening_cash": 50, "register_id": reg.json()["id"]})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        shift_id = opened.json()["id"]
+        self.assertEqual(self.c.post(f"/api/shifts/{shift_id}/close", headers=self.h["admin"],
+                                     json={"counted_cash": 40, "difference_reason": "ten short", "notes": ""}).status_code, 200)
+        self.assertEqual(self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
+                                     json={"reason": "recount the drawer"}).status_code, 200)
+        self.assertEqual(self._row(self._day(), shift_id)["counted_cash"], 40.0)
+
+        # a shift that is closed again but carries no count of its own (a legacy or repaired row) must not blank the
+        # preserved count the day already shows
+        db = SessionLocal()
+        try:
+            sh = db.query(Shift).filter(Shift.id == shift_id).first()
+            sh.status = "closed"
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
+                                     json={"reason": "recount the drawer again"}).status_code, 200)
+        row = self._row(self._day(), shift_id)
+        self.assertTrue(row.get("reopened"))
+        self.assertEqual(row["counted_cash"], 40.0, "the original count survives the second reopen")
+        self.assertEqual(row["difference"], -10.0)
 
 
 if __name__ == "__main__":
