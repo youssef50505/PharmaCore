@@ -184,7 +184,9 @@ class SafeUpgradeTests(unittest.TestCase):
             c.execute(text("UPDATE medicine_batches SET loose_units=0 WHERE id=1"))
         again, out2 = messages()
         self.assertEqual(su.run(out=out2), 0, again)
-        self.assertEqual(su.migration_state()["current"], "0064_recall_loose_units")
+        # the newest migration in the tree, not a name typed here: this assertion broke on every PR the moment
+        # migration 0065 landed, because a hardcoded head goes stale as soon as anyone adds a migration
+        self.assertEqual(su.migration_state()["current"], su.migration_state()["head"])
 
     def test_untracked_existing_database_is_stamped_then_upgraded(self):
         self.legacy_db(stamp=None)
