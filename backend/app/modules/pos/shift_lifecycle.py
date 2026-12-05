@@ -67,6 +67,49 @@ def resolve_register(db: Session, branch_id: int, register_id):
     return reg
 
 
+def last_closed_shift(db: Session, register_id: int):
+    """The last count of this drawer, so the next opener starts from what is really in the till."""
+    return (
+        db.query(Shift)
+        .options(joinedload(Shift.closer))
+        .filter(Shift.register_id == register_id, Shift.status == "closed", Shift.counted_cash.isnot(None))
+        .order_by(Shift.closed_at.desc(), Shift.id.desc())
+        .first()
+    )
+
+
+def last_closed_out(db: Session, register_id: int):
+    """What the last person counted in this drawer, who counted it and when. None before the first close."""
+    shift = last_closed_shift(db, register_id)
+    if shift is None:
+        return None
+    return {
+        "shift_id": shift.id,
+        "counted_cash": money_float(D(shift.counted_cash)),
+        "closed_at": shift.closed_at.isoformat() if shift.closed_at else None,
+        "closed_by": person_name(shift.closer),
+    }
+
+
+def float_notice(opening_cash, previous: Optional[dict]):
+    """A non-blocking notice when the drawer is opened at a different figure than it was last counted at: the
+    float may have been taken to the safe, so the shift still opens, but the two figures are named."""
+    if previous is None:
+        return None
+    gap = money_float(money_round(D(opening_cash) - D(previous["counted_cash"])))
+    if abs(gap) < 0.01:
+        return None
+    return {
+        "opening_cash": money_float(D(opening_cash)),
+        "last_counted_cash": previous["counted_cash"],
+        "difference": gap,
+        "last_closed_at": previous["closed_at"],
+        "last_closed_by": previous["closed_by"],
+        "last_closed_shift_id": previous["shift_id"],
+        "blocking": False,
+    }
+
+
 def open_shift_for(db: Session, branch_id: int, current_user: User, lock: bool = False):
     """The open drawer a sale, return or payment belongs to.
 
@@ -167,7 +210,9 @@ def current_shift(db: Session, current_user: User, branch_id: Optional[int]):
     shift = mine[0] if len(mine) == 1 else (rows[0] if len(rows) == 1 else None)
     return {"branch_id": bid, "shift": shift_out(db, shift, current_user) if shift else None,
             "can_open": can_close_shift(current_user),
-            "registers": [{"id": r.id, "name": r.name, "is_active": bool(r.is_active)} for r in branch_registers(db, bid)],
+            # what each drawer was last counted at: the opener confirms a figure instead of remembering one
+            "registers": [{"id": r.id, "name": r.name, "is_active": bool(r.is_active),
+                           "last_closed": last_closed_out(db, r.id)} for r in branch_registers(db, bid)],
             "open_shifts": [{"id": s.id, "register_id": s.register_id,
                              "register_name": s.register.name if s.register else "",
                              "opened_by": person_name(s.opener),
@@ -212,7 +257,11 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
                   f"Drawer {register.name}, opening cash {shift.opening_cash:.2f}, staff {len(shift.members)}", user=current_user)
         db.commit()
     db.refresh(shift)
-    return shift_out(db, shift, current_user)
+    out = shift_out(db, shift, current_user)
+    notice = float_notice(payload.opening_cash, last_closed_out(db, register.id))
+    if notice:
+        out["float_notice"] = notice
+    return out
 
 
 def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftClose):

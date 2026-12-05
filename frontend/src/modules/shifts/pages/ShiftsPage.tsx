@@ -49,6 +49,9 @@ export const ShiftsPage: React.FC = () => {
   const [staff, setStaff] = useState<any[]>([]);
   const [members, setMembers] = useState<number[]>([]);
   const [summary, setSummary] = useState('');
+  // the drawer is opened at what it was last counted at unless the cashier changes it, and a change is named
+  const [floatNotice, setFloatNotice] = useState<any>(null);
+  const openingTouched = useRef(false);
   const [handTo, setHandTo] = useState('');
   const [handCounted, setHandCounted] = useState('');
   const [handReason, setHandReason] = useState('');
@@ -80,6 +83,13 @@ export const ShiftsPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [selectedBranchId, tick]);
+  // the opener confirms the drawer's last count instead of remembering it: prefill once, never over typing
+  useEffect(() => {
+    if (!cur || cur.shift || openingTouched.current) return;
+    const regs = (cur.registers || []).filter((r: any) => r.is_active !== false);
+    const target = regs.length === 1 ? regs[0] : regs.find((r: any) => String(r.id) === regId);
+    if (target?.last_closed) setOpening(String(target.last_closed.counted_cash));
+  }, [cur, regId]);
   useEffect(() => {
     // only roles that may list staff ask for the list (the others would get 403)
     if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
@@ -110,6 +120,7 @@ export const ShiftsPage: React.FC = () => {
       setHandReason('');
       setHandNeedReason(false);
       await load();
+      return res;
     } catch (e: any) {
       if (String(e.message).startsWith('reason_required')) {
         setNeedReason(!onHand.current);
@@ -123,6 +134,9 @@ export const ShiftsPage: React.FC = () => {
   };
 
   const shift = cur?.shift;
+  const regList = (cur?.registers || []).filter((r: any) => r.is_active !== false);
+  const chosenReg = regList.length === 1 ? regList[0] : regList.find((r: any) => String(r.id) === regId);
+  const lastCount = chosenReg?.last_closed || null;
   const fig = shift?.figures;
   const expected: number | undefined = fig?.expected_cash;
   const diffPreview = isOwner && expected !== undefined && counted !== '' ? cash(counted) - expected : null;
@@ -144,6 +158,18 @@ export const ShiftsPage: React.FC = () => {
 
       {summary && <div data-testid="close-summary" className="rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm font-semibold p-4">{summary}</div>}
 
+      {floatNotice && (
+        <div data-testid="float-notice" className="rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 p-4">
+          <div className="font-bold text-sm">{ar ? 'الدرج اتفتح بمبلغ مختلف عن آخر عدّ' : 'The drawer was opened at a different amount than it was counted at'}</div>
+          <p className="text-xs mt-1">
+            {ar
+              ? `آخر عدّ للدرج كان ${money(floatNotice.last_counted_cash)}${floatNotice.last_closed_by ? ` (${pick(floatNotice.last_closed_by.en, floatNotice.last_closed_by.ar)})` : ''}، وانت فتحته بـ${money(floatNotice.opening_cash)}. لو الفكة اتحطت في الخزنة، ده طبيعي.`
+              : `It was counted at ${money(floatNotice.last_counted_cash)}${floatNotice.last_closed_by ? ` (${pick(floatNotice.last_closed_by.en, floatNotice.last_closed_by.ar)})` : ''} when the last shift closed, and you opened it at ${money(floatNotice.opening_cash)}. If the float went to the safe, that is expected.`}
+          </p>
+          <button onClick={() => setFloatNotice(null)} className="mt-2 text-xs font-bold underline">{ar ? 'تمام' : 'Got it'}</button>
+        </div>
+      )}
+
       {!shift && (
         <div className={`${card} p-5 space-y-3`}>
           <div className="font-bold text-sm">{ar ? 'مفيش شفت مفتوح' : 'No shift is open'}</div>
@@ -152,7 +178,12 @@ export const ShiftsPage: React.FC = () => {
               {(cur?.registers?.length || 0) > 0 && (
                 <label className="text-xs text-slate-500">
                   {ar ? 'الدرج (الكاشير)' : 'Drawer (cashier)'}
-                  <select aria-label={ar ? 'الدرج' : 'Drawer'} value={regId} onChange={(e) => setRegId(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48 bg-white">
+                  <select aria-label={ar ? 'الدرج' : 'Drawer'} value={regId} onChange={(e) => {
+                    setRegId(e.target.value);
+                    openingTouched.current = false;
+                    const r = (cur?.registers || []).find((x: any) => String(x.id) === e.target.value);
+                    setOpening(r?.last_closed ? String(r.last_closed.counted_cash) : '0');
+                  }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48 bg-white">
                     {(cur.registers.length > 1 || !regId) && <option value="">{ar ? 'اختار الدرج...' : 'Choose a drawer...'}</option>}
                     {cur.registers.filter((r: any) => r.is_active).map((r: any) => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
                   </select>
@@ -160,9 +191,19 @@ export const ShiftsPage: React.FC = () => {
               )}
               <label className="text-xs text-slate-500">
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
-                <input max={100000000} inputMode="decimal" type="text" value={opening} onChange={(e) => { if (cashOk(e.target.value)) setOpening(e.target.value); }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                <input max={100000000} inputMode="decimal" type="text" value={opening} onChange={(e) => { if (cashOk(e.target.value)) { openingTouched.current = true; setOpening(e.target.value); } }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                {lastCount && (
+                  <span data-testid="last-count" className="block mt-1 text-[11px] text-slate-500">
+                    {ar ? 'آخر عدّ للدرج' : 'Last drawer count'} {money(lastCount.counted_cash)}
+                    {lastCount.closed_by ? ` · ${pick(lastCount.closed_by.en, lastCount.closed_by.ar)}` : ''}
+                    {lastCount.closed_at ? ` · ${fmtDT(lastCount.closed_at)}` : ''}
+                  </span>
+                )}
               </label>
-              <button disabled={busy || ((cur?.registers?.length || 0) > 1 && !regId)} onClick={() => act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: cash(opening), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened')} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
+              <button disabled={busy || ((cur?.registers?.length || 0) > 1 && !regId)} onClick={async () => {
+                const res = await act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: cash(opening), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened');
+                setFloatNotice(res?.float_notice || null);
+              }} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
               </button>
               {staff.length > 0 && (
