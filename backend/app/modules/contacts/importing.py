@@ -235,29 +235,16 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
             name_en = name_ar
         if not name_ar:
             name_ar = name_en
-        name_limit = 140 if kind == "customers" else 150
-        checked = {"name_en": name_en, "name_ar": name_ar, "contact_person": v.get("contact_person", ""), "email": v.get("email", ""),
-                   "address": v.get("address", ""), "tax_id": v.get("tax_id", ""), "payment_terms": v.get("payment_terms", "")}
-        long_field = next((f for f, text in checked.items() if len(text) > (name_limit if f.startswith("name_") else MAX_LEN.get(f, 255))), None)
-        if long_field:
-            lim = name_limit if long_field.startswith("name_") else MAX_LEN[long_field]
-            outcomes.append(RowOutcome(row.line, "error", f"{long_field} is longer than {lim} characters.",
-                                       f"{long_field} أطول من {lim} حرفًا."))
+        outcome = _too_long(kind, v, name_en, name_ar, row.line)
+        if outcome is not None:
+            outcomes.append(outcome)
             continue
-        phone = clean_phone(v.get("phone", ""))
-        phone, zero_restored = restore_mobile_zero(phone) if kind == "customers" else (phone, False)
+        outcome, phone, zero_restored = _phone_for_row(kind, v, row.line)
+        if outcome is not None:
+            outcomes.append(outcome)
+            continue
         # compare the number itself: a stored "0100 123 4567" or "+201012345678" is the same line as 01001234567
         phone_id = phone_key(phone)
-        if kind == "customers" and not phone:
-            outcomes.append(RowOutcome(row.line, "error", "A customer needs a phone number.", "العميل يحتاج رقم هاتف."))
-            continue
-        if kind == "customers" and not re.fullmatch(r"\+?\d{4,40}", phone):  # the same shape the customer form accepts
-            outcomes.append(RowOutcome(row.line, "error", "The phone number must be digits only (at least 4, a leading + is fine).",
-                                       "رقم الهاتف لازم يكون أرقام بس (4 على الأقل، ويجوز + في الأول)."))
-            continue
-        if phone and len(phone) > MAX_LEN["phone"]:
-            outcomes.append(RowOutcome(row.line, "error", "The phone number is too long.", "رقم الهاتف طويل جدًا."))
-            continue
         name_key = " ".join(name_en.lower().split())
         name_key_ar = " ".join(name_ar.lower().split())
         if kind == "customers" and (phone_id in existing_phones or phone_id in seen_phones):
@@ -267,23 +254,11 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
         if kind == "suppliers" and (name_key in existing_names or name_key_ar in existing_names
                                     or name_key in seen_names or name_key_ar in seen_names):
             outcomes.append(RowOutcome(row.line, "existing", "A supplier with this name already exists; left untouched.",
-                                       "يوجد مورد بهذا الاسم بالفعل؛ تُرك كما هو.", name_en))
+                                       f"يوجد مورد بهذا الاسم بالفعل؛ تُرك كما هو.", name_en))
             continue
         seen_phones.add(phone_id)
         seen_names.update((name_key, name_key_ar))
-        rec = {"name_en": name_en, "name_ar": name_ar, "phone": phone}
-        for f in ("email", "address", "notes"):
-            if v.get(f):
-                rec[f] = v[f]
-        if kind == "customers":
-            for f in ("allergies", "chronic_conditions"):
-                if v.get(f):
-                    rec[f] = v[f]
-        else:
-            for f in ("contact_person", "tax_id", "payment_terms"):
-                if v.get(f):
-                    rec[f] = v[f]
-        to_create.append(rec)
+        to_create.append(_record_for_row(kind, v, name_en, name_ar, phone))
         if zero_restored:
             outcomes.append(RowOutcome(
                 row.line, "create",
@@ -292,3 +267,47 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
         else:
             outcomes.append(RowOutcome(row.line, "create", "", "", name_en))
     return outcomes, to_create
+
+
+def _too_long(kind: str, v: dict, name_en: str, name_ar: str, line: int):
+    """The error for the first field the file spells past its column, or None when every field fits."""
+    name_limit = 140 if kind == "customers" else 150
+    checked = {"name_en": name_en, "name_ar": name_ar, "contact_person": v.get("contact_person", ""), "email": v.get("email", ""),
+               "address": v.get("address", ""), "tax_id": v.get("tax_id", ""), "payment_terms": v.get("payment_terms", "")}
+    long_field = next((f for f, text in checked.items() if len(text) > (name_limit if f.startswith("name_") else MAX_LEN.get(f, 255))), None)
+    if not long_field:
+        return None
+    lim = name_limit if long_field.startswith("name_") else MAX_LEN[long_field]
+    return RowOutcome(line, "error", f"{long_field} is longer than {lim} characters.",
+                      f"{long_field} أطول من {lim} حرفًا.")
+
+
+def _phone_for_row(kind: str, v: dict, line: int):
+    """The phone the row would be saved with, or the error that stops it. Returns (outcome, phone, zero_restored)."""
+    phone = clean_phone(v.get("phone", ""))
+    phone, zero_restored = restore_mobile_zero(phone) if kind == "customers" else (phone, False)
+    if kind == "customers" and not phone:
+        return RowOutcome(line, "error", "A customer needs a phone number.", "العميل يحتاج رقم هاتف."), "", False
+    if kind == "customers" and not re.fullmatch(r"\+?\d{4,40}", phone):  # the same shape the customer form accepts
+        return RowOutcome(line, "error", "The phone number must be digits only (at least 4, a leading + is fine).",
+                          "رقم الهاتف لازم يكون أرقام بس (4 على الأقل، ويجوز + في الأول)."), "", False
+    if phone and len(phone) > MAX_LEN["phone"]:
+        return RowOutcome(line, "error", "The phone number is too long.", "رقم الهاتف طويل جدًا."), "", False
+    return None, phone, zero_restored
+
+
+def _record_for_row(kind: str, v: dict, name_en: str, name_ar: str, phone: str) -> dict:
+    """The record this row would create: the shared fields, then the ones only this kind keeps."""
+    rec = {"name_en": name_en, "name_ar": name_ar, "phone": phone}
+    for f in ("email", "address", "notes"):
+        if v.get(f):
+            rec[f] = v[f]
+    if kind == "customers":
+        for f in ("allergies", "chronic_conditions"):
+            if v.get(f):
+                rec[f] = v[f]
+    else:
+        for f in ("contact_person", "tax_id", "payment_terms"):
+            if v.get(f):
+                rec[f] = v[f]
+    return rec
