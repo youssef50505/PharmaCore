@@ -147,6 +147,13 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         }
         if reopened:
             reopened_open += 1
+            if sh.last_closed_counted_cash is not None:
+                # it was counted before it was opened again: show that count and variance on the row, but keep them
+                # out of the day's settled totals, which stay open until the drawer is closed again
+                if sh.last_closed_expected_cash is not None:
+                    row["expected_cash"] = money_float(D(sh.last_closed_expected_cash))
+                row["counted_cash"] = money_float(D(sh.last_closed_counted_cash))
+                row["difference"] = money_float(D(sh.last_closed_difference or 0))
         if closed and sh.counted_cash is not None:
             counted = D(sh.counted_cash)
             diff = money_round(counted - expected)
