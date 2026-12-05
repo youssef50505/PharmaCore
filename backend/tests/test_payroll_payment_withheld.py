@@ -1,4 +1,4 @@
-"""A payroll run records what was withheld from each pay (migration 0073), hand-computed: gross 5080.00, insurance 558.80,
+"""A payroll run records what was withheld from each pay (migration 0076), hand-computed: gross 5080.00, insurance 558.80,
 income tax 352.12, advance installment 300.00, net 3869.08. The advance part counts only for advances whose own cash
 movement is posted. Isolated temporary SQLite database."""
 import json

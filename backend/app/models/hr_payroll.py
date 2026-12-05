@@ -223,7 +223,7 @@ class PayrollPayment(Base):
     expense_id = Column(Integer, ForeignKey("expenses.id"), nullable=True)
     paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     paid_at = Column(DateTime, default=local_now)
-    # What was withheld from this pay, for payments made after migration 0073. NULL (every older payment) means the books
+    # What was withheld from this pay, for payments made after migration 0076. NULL (every older payment) means the books
     # carry the net only, exactly as before; the withheld amounts are never filled in afterwards.
     gross_amount = Column(Money, nullable=True)         # pay + bonus
     insurance_withheld = Column(Money, nullable=True)
