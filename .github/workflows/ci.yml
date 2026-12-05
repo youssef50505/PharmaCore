@@ -4,9 +4,17 @@ on:
   push:
     branches: [main]
 
-# One run per branch: a new push to a PR cancels the run it supersedes.
+# What runs where:
+#   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes.
+#   push to main  the same every job below, keyed by the commit, so a merged commit always gets its own complete
+#                 run. Keying by ref alone let a second merge land while the first run was still queued and GitHub
+#                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is green"
+#                 could be true only because nothing had run.
+# Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
+# commits): codeql.yml's analyze jobs (CodeQL scans the PR diff and a weekly schedule) and image-scan.yml. A job
+# added below without an event condition runs on both, and test_deploy_files.py enforces that.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
