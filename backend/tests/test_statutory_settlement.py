@@ -141,7 +141,11 @@ class StatutorySettlement(_Payroll):
         rows = rows_of(tb)
         self.assertEqual(rows["2200"]["balance"], -float(INSURANCE))  # credit side: owed
         self.assertEqual(rows["2210"]["balance"], -float(TAX))
-        self.assertEqual(self.dues()["total_outstanding"], float(DUES))
+        due = self.dues()
+        self.assertEqual(due["total_outstanding"], float(DUES))
+        # the owner sees what each account still owes, not one lumped figure: 550.00 insurance and 300.00 tax apart
+        self.assertEqual([(r["code"], r["outstanding"]) for r in due["payables"]],
+                         [("2200", float(INSURANCE)), ("2210", float(TAX)), ("2220", 0.0)])
 
     def test_02_more_than_is_owed_is_refused_and_the_balance_stays(self):
         r = self.settle(900.0)
