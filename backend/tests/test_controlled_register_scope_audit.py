@@ -20,7 +20,7 @@ class ControlledScopeAuditTests(_Base):
         db = SessionLocal()
         try:
             nobody = User(username="nobranch-ctl", role="pharmacist", branch_id=None)
-            self.assertEqual(controlled_service.register(db, nobody, None, None, None, None, 50, 0), {"total": 0, "entries": []})
+            self.assertEqual(controlled_service.register(db, nobody, None, None, None, None, 50, 0), {"total": 0, "entries": [], "unknown_unit_rows": 0, "unknown_unit_row_ids": []})
         finally:
             db.close()
 

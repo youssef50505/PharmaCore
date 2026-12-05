@@ -33,7 +33,7 @@ class StockLedgerReportTests(_Base):
             db.add(b)
             db.flush()
             for kind, q, when in (("purchase", 20, last_month), ("sale", -3, last_month), ("sale", -4, this_month), ("disposal", -1, this_month)):
-                db.add(StockMovement(medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type=kind, quantity_change=q, created_at=when))
+                db.add(StockMovement(units_per_box=1, medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type=kind, quantity_change=q, created_at=when))
             db.commit()
             return m.id
         finally:
@@ -82,7 +82,7 @@ class StockLedgerReportTests(_Base):
                 db.flush()
                 batch_id = b.id
             for kind, q in moves:
-                db.add(StockMovement(medicine_id=m.id, batch_id=batch_id, branch_id=bid, movement_type=kind, quantity_change=q, created_at=in_month))
+                db.add(StockMovement(units_per_box=1, medicine_id=m.id, batch_id=batch_id, branch_id=bid, movement_type=kind, quantity_change=q, created_at=in_month))
             db.commit()
             return m.id
         finally:
@@ -118,7 +118,7 @@ class StockLedgerReportTests(_Base):
             db.flush()
             when = datetime.combine(clock.today().replace(day=1), datetime.min.time()) + timedelta(hours=9)
             for kind, q in (("purchase", 7), ("sale", -1)):
-                db.add(StockMovement(medicine_id=mid, batch_id=b.id, branch_id=maadi, movement_type=kind, quantity_change=q, created_at=when))
+                db.add(StockMovement(units_per_box=1, medicine_id=mid, batch_id=b.id, branch_id=maadi, movement_type=kind, quantity_change=q, created_at=when))
             db.commit()
         finally:
             db.close()
@@ -138,7 +138,7 @@ class StockLedgerReportTests(_Base):
                               quantity=4, initial_quantity=4, purchase_price=2, selling_price=5, status="active")
             db.add(b)
             db.flush()
-            db.add(StockMovement(medicine_id=mid, batch_id=b.id, branch_id=maadi, movement_type="purchase", quantity_change=4,
+            db.add(StockMovement(units_per_box=1, medicine_id=mid, batch_id=b.id, branch_id=maadi, movement_type="purchase", quantity_change=4,
                                  created_at=datetime.combine(clock.today().replace(day=1), datetime.min.time()) + timedelta(hours=9)))
             db.commit()
         finally:
@@ -236,7 +236,7 @@ class StockLedgerReportTests(_Base):
             db.add(b)
             db.flush()
             for kind, q, when in moves:
-                db.add(StockMovement(medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type=kind, quantity_change=q, created_at=when))
+                db.add(StockMovement(units_per_box=1, medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type=kind, quantity_change=q, created_at=when))
             db.commit()
             return m.id
         finally:
@@ -297,7 +297,7 @@ class StockLedgerReportTests(_Base):
                              purchase_price=2, selling_price=5, min_stock=1)
                 db.add(m)
                 db.flush()
-                db.add(StockMovement(medicine_id=m.id, branch_id=self.branch_id, movement_type="purchase", quantity_change=2, created_at=when))
+                db.add(StockMovement(units_per_box=1, medicine_id=m.id, branch_id=self.branch_id, movement_type="purchase", quantity_change=2, created_at=when))
             db.commit()
         finally:
             db.close()

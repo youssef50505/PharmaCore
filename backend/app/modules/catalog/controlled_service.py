@@ -77,7 +77,9 @@ def _register_query(db: Session, current_user: User, medicine_id: Optional[int],
     meds = {m.id: m for m in meds.all()}
     if not meds:
         return {}, None, None
-    q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds))
+    # A row the base-unit migration could not classify (units_per_box NULL) has an unknown unit: it stays out of the
+    # tablet numbers and out of the running balance rather than being labelled tablets or converted with today's pack.
+    q = db.query(StockMovement).filter(StockMovement.medicine_id.in_(meds), StockMovement.units_per_box.isnot(None))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     if not in_own_branch(current_user, None):
@@ -120,6 +122,27 @@ def _register_query(db: Session, current_user: User, medicine_id: Optional[int],
         ).exists()
         base = base.filter(StockMovement.reference_type == "SALE", StockMovement.quantity_change < 0, ~disp_exists)
     return meds, base, inner
+
+
+def _unknown_unit_rows(db: Session, current_user: User, meds: dict, medicine_id: Optional[int],
+                       branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date]):
+    """The rows the register cannot place, in the same scope as its entries: (count, up to 100 ids)."""
+    q = db.query(StockMovement.id).filter(StockMovement.medicine_id.in_(meds), StockMovement.units_per_box.is_(None))
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    if not in_own_branch(current_user, None):
+        q = q.filter(StockMovement.branch_id == current_user.branch_id)
+    if date_from:
+        q = q.filter(StockMovement.created_at >= datetime.combine(date_from, time.min))
+    if date_to and date_to < date.max:
+        q = q.filter(StockMovement.created_at < datetime.combine(date_to + timedelta(days=1), time.min))
+    since = {mid: m.controlled_since for mid, m in meds.items() if m.controlled_since}
+    if since:
+        q = q.filter(or_(StockMovement.medicine_id.notin_(list(since)),
+                         *[and_(StockMovement.medicine_id == mid, StockMovement.created_at >= ts)
+                           for mid, ts in since.items()]))
+    ids = [i for (i,) in q.order_by(StockMovement.id.asc()).limit(100).all()]
+    return len(ids), ids
 
 
 def _entry_dict(mv, bal, med, d, mask_id: bool) -> dict:
@@ -174,10 +197,13 @@ def register(db: Session, current_user: User, medicine_id: Optional[int], branch
     """Entries oldest first with the balance after each one (per medicine and branch, from the start of history)."""
     meds, base, inner = _register_query(db, current_user, medicine_id, branch_id, date_from, date_to, missing_only)
     if not meds:
-        return {"total": 0, "entries": []}
+        return {"total": 0, "entries": [], "unknown_unit_rows": 0, "unknown_unit_row_ids": []}
     total = base.count()
     keys = (base.order_by(inner.c.cat.asc(), inner.c.mid.asc()).offset(offset).limit(limit).all())
-    return {"total": total, "entries": _entries_for_keys(db, current_user, meds, keys)}
+    unknown, unknown_ids = _unknown_unit_rows(db, current_user, meds, medicine_id, branch_id, date_from, date_to)
+    return {"total": total, "entries": _entries_for_keys(db, current_user, meds, keys),
+            # rows whose unit is unknown: kept out of every balance above, reported here instead
+            "unknown_unit_rows": unknown, "unknown_unit_row_ids": unknown_ids}
 
 
 def register_export_rows(db: Session, current_user: User, medicine_id: Optional[int], branch_id: Optional[int],

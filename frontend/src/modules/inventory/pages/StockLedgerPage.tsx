@@ -19,7 +19,7 @@ const KINDS: [string, string, string][] = [
 ];
 
 interface Row { medicine_id: number | null; medicine_name_en: string; medicine_name_ar: string; barcode?: string; opening: number; closing: number; on_hand_now?: number; difference?: number; [k: string]: any }
-interface Report { unit?: string; date_from: string; date_to: string; total: number; rows: Row[]; totals: Record<string, number> }
+interface Report { unit?: string; unknown_unit_rows?: number; unknown_unit_row_ids?: number[]; date_from: string; date_to: string; total: number; rows: Row[]; totals: Record<string, number> }
 
 const PAGE = 50;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -63,6 +63,12 @@ export const StockLedgerPage: React.FC = () => {
     <div className="space-y-4">
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Stock ledger', 'كارت الصنف')}</h1>
       <p className="text-xs text-slate-600">{pick(`Every quantity on this page is in ${unit}, the smallest sellable unit.`, `كل الكميات في الصفحة دي ${unit}، أصغر وحدة بيع.`)}</p>
+      {!!data?.unknown_unit_rows && (
+        <div role="status" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+          {pick(`Rows with no recorded unit: ${formatNum(data.unknown_unit_rows || 0, lang)}. They are not counted in the quantities below.`,
+                `حركات من غير وحدة مسجلة: ${formatNum(data.unknown_unit_rows || 0, lang)}، ومش محسوبة في الكميات تحت.`)}
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-3 bg-white rounded-2xl border border-slate-200 p-3">
         <label className="text-xs text-slate-600 block">{pick('From', 'من')}<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>

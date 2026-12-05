@@ -37,6 +37,7 @@ export const ControlledRegisterPage: React.FC = () => {
   const [offset, setOffset] = useState(0);
   const [rows, setRows] = useState<Entry[]>([]);
   const [total, setTotal] = useState(0);
+  const [unknownRows, setUnknownRows] = useState(0);  // rows whose unit the API could not place, kept out of the balances
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [tick, setTick] = useState(0);
@@ -59,7 +60,7 @@ export const ControlledRegisterPage: React.FC = () => {
       try {
         setLoading(true); setErr('');
         const r = await apiRequest(`/api/controlled/register?${qs}`, { signal });
-        setRows(r.entries); setTotal(r.total);
+        setRows(r.entries); setTotal(r.total); setUnknownRows(r.unknown_unit_rows || 0);
       } catch (e: any) {
         if (e?.name === 'AbortError') return;
         setErr(e?.message || pick('Could not load the data.', 'تعذر تحميل البيانات'));
@@ -103,6 +104,12 @@ export const ControlledRegisterPage: React.FC = () => {
       {rangeBad && <div role="alert" className="text-xs font-bold text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</div>}
       {rangeLong && <div role="alert" className="text-xs font-bold text-rose-700">{pick('The period is too long: two years at most.', 'الفترة طويلة جدا: سنتين كحد أقصى.')}</div>}
       {exportErr && <div role="alert" className="text-xs font-bold text-rose-700">{pick('Could not download the register. Try again.', 'ماقدرناش ننزل السجل. جرّب تاني.')}</div>}
+      {unknownRows > 0 && (
+        <div role="status" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
+          {pick(`Rows with no recorded unit: ${formatNum(unknownRows, lang)}. They are not counted in the balances below.`,
+                `حركات من غير وحدة مسجلة: ${formatNum(unknownRows, lang)}، ومش محسوبة في الأرصدة تحت.`)}
+        </div>
+      )}
       {missingHere > 0 && !onlyMissing && (
         <div role="status" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
           {pick(`${missingHere} sale entries on this page have no prescription record.`, `${formatNum(missingHere, lang)} حركة بيع في الصفحة دي من غير بيانات روشتة.`)}
