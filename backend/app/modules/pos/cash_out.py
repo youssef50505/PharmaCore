@@ -10,7 +10,6 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import (
     is_owner,
-    can_close_shift,
     can_manage_drawer,
     can_see_expected_cash,
 )
@@ -114,9 +113,11 @@ def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_
             raise ApiError(404, "record_not_found", "Record not found.")
         if shift.status != "open":
             raise ApiError(400, "shift_closed", "This shift is already closed.")
-        if not (can_see_expected_cash(current_user) or (can_close_shift(current_user) and exp.recorded_by == current_user.id)):
+        # the recorder or the owner, not whoever holds the grantable "see expected cash" capability: voiding a
+        # payment puts drawer cash back without anyone counting it
+        if not is_owner(current_user) and exp.recorded_by != current_user.id:
             raise ApiError(403, "cash_out_cancel_forbidden", "Only the person who recorded it or the owner can cancel it.")
-        if not can_see_expected_cash(current_user) and db.query(CashOutRequest.id).filter(CashOutRequest.expense_id == exp.id).first():
+        if not is_owner(current_user) and db.query(CashOutRequest.id).filter(CashOutRequest.expense_id == exp.id).first():
             # the owner approved this payout: the person who asked for it cannot undo the owner's decision
             raise ApiError(403, "cash_out_cancel_forbidden", "The owner approved this payment. Only the owner can cancel it.")
         if exp.category == "supplier_payment" or exp.payment_method != "cash" or exp.created_at < shift.opened_at:
