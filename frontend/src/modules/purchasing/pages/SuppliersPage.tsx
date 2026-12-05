@@ -66,7 +66,7 @@ export const SuppliersPage: React.FC = () => {
   const load = async () => {
     const poMeta: { total?: number } = {};
     const [sups, pos, open, meds, agingData] = await Promise.all([
-      apiRequest<any[]>('/api/suppliers?include_inactive=true'),
+      apiRequest<any[]>('/api/suppliers?include_inactive=true&limit=1000'),
       // newest orders, one page at a time; "load more" below the list fetches the rest
       apiRequest<any[]>(`/api/purchases?${branchQs}limit=200`, {}, poMeta),
       // every order that is still open, so the pending KPI is exact even when the list is paged

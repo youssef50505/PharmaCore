@@ -23,7 +23,7 @@ export const PartyOpeningPanel: React.FC<{ asOf: string; onSaved?: () => void }>
   const load = useCallback(async () => {
     try {
       const [s, c, r] = await Promise.all([
-        apiRequest<any[]>('/api/suppliers'), apiRequest<any[]>('/api/customers'), apiRequest<any>('/api/ledger/opening-balances/parties'),
+        apiRequest<any[]>('/api/suppliers?limit=1000'), apiRequest<any[]>('/api/customers'), apiRequest<any>('/api/ledger/opening-balances/parties'),
       ]);
       setSuppliers((Array.isArray(s) ? s : []).map((x) => ({ id: x.id, name_en: x.name_en, name_ar: x.name_ar, balance: Number(x.balance_due || 0) })));
       setCustomers((Array.isArray(c) ? c : []).map((x) => ({ id: x.id, name_en: x.name_en, name_ar: x.name_ar, balance: Number(x.debt_balance || 0) })));

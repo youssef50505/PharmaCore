@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.core import clock
@@ -53,11 +53,28 @@ def _lookup(db: Session, model, ids) -> dict:
     return out
 
 
-def list_suppliers(include_inactive: bool, db: Session, current_user: User):
+DEFAULT_LIMIT = 200
+MAX_LIMIT = 1000
+
+
+def list_suppliers(include_inactive: bool, db: Session, current_user: User,
+                   limit: Optional[int] = None, offset: int = 0, search: Optional[str] = None):
+    """One page of suppliers plus how many match in total.
+
+    The list used to return every supplier with a per-supplier PO roll-up, so the response grew with the
+    pharmacy and a big one shipped hundreds of kilobytes on every view. Callers now take a page and can
+    search by either name or phone; `limit` above MAX_LIMIT is capped rather than rejected so an old client
+    asking for "everything" still gets a usable answer.
+    """
     q = db.query(Supplier)
     if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
         q = q.filter(Supplier.is_active == True)
-    suppliers = q.order_by(Supplier.name_en.asc()).all()
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        q = q.filter(or_(Supplier.name_en.ilike(pattern), Supplier.name_ar.ilike(pattern), Supplier.phone.ilike(pattern)))
+    total = q.count()
+    page = DEFAULT_LIMIT if limit is None or limit <= 0 else min(limit, MAX_LIMIT)
+    suppliers = q.order_by(Supplier.name_en.asc()).offset(max(offset, 0)).limit(page).all()
     # PO count and total purchased come from one grouped query, not two queries per supplier
     ids = [s.id for s in suppliers]
     po_stats = {}
@@ -95,7 +112,7 @@ def list_suppliers(include_inactive: bool, db: Session, current_user: User):
                 "total_purchased": money_float(D(total_purchased)),
             }
         )
-    return out
+    return out, total
 
 
 def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:
