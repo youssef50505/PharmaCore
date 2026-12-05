@@ -126,7 +126,7 @@ def payables_summary(db: Session) -> dict:
         .filter(Supplier.is_active == True, Supplier.balance_due > 0)  # noqa: E712
         .one()
     )
-    return {"suppliers_with_balance": int(count or 0), "total_payables": money_float(D(total or 0))}
+    return {"suppliers_with_balance": int(count or 0), "total_outstanding": money_float(D(total or 0))}
 
 
 def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:

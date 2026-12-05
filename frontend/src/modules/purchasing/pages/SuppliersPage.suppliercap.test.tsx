@@ -25,7 +25,7 @@ function setup(opts: { lang?: string; total?: number; withBalance?: number; paya
     calls.push({ url, init });
     if (url.includes('/api/auth/me')) return Promise.resolve(res(200, mkUser('admin')));
     if (url.includes('/api/branches')) return Promise.resolve(res(200, [BRANCH]));
-    if (url.includes('/api/suppliers/payables-summary')) return Promise.resolve(res(200, { suppliers_with_balance: opts.withBalance ?? SUPPLIERS.length, total_payables: opts.payables ?? 0 }));
+    if (url.includes('/api/suppliers/payables-summary')) return Promise.resolve(res(200, { suppliers_with_balance: opts.withBalance ?? SUPPLIERS.length, total_outstanding: opts.payables ?? 0 }));
     if (url.includes('/api/suppliers')) return Promise.resolve(res(200, SUPPLIERS, { 'X-Total-Count': String(opts.total ?? SUPPLIERS.length) }));
     if (url.includes('/payables-aging')) return Promise.resolve(res(200, { as_of: '2026-12-01', overdue_total: 0, suppliers: [] }));
     return Promise.resolve(res(200, []));

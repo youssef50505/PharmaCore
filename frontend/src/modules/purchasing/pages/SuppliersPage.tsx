@@ -31,7 +31,8 @@ export const SuppliersPage: React.FC = () => {
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging' | 'prices'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [suppliersTotal, setSuppliersTotal] = useState(0);
-  const [payables, setPayables] = useState<{ suppliers_with_balance: number; total_payables: number } | null>(null);
+  const [payables, setPayables] = useState<{ suppliers_with_balance: number; total_outstanding: number } | null>(null);
+  const canSeeBookPayables = hasAnyRole(user?.role, ['admin']);
   const [supQuery, setSupQuery] = useState('');
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
@@ -69,7 +70,6 @@ export const SuppliersPage: React.FC = () => {
   const load = async () => {
     const poMeta: { total?: number } = {};
     const supMeta: { total?: number } = {};
-    apiRequest<any>('/api/suppliers/payables-summary').then(setPayables).catch(() => setPayables(null));
     const supQs = supQuery.trim() ? `&q=${encodeURIComponent(supQuery.trim())}` : '';
     const [sups, pos, open, meds, agingData] = await Promise.all([
       // one page, and the server says how many suppliers match so the page can say when it is not showing all of them
@@ -108,6 +108,13 @@ export const SuppliersPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [selectedBranchId]);
+
+  // Supplier money is owner-only, so only an owner asks for the book-wide payables figure; everyone else keeps
+  // summing the page, as before.
+  useEffect(() => {
+    if (!canSeeBookPayables) { setPayables(null); return; }
+    apiRequest<any>('/api/suppliers/payables-summary').then(setPayables).catch(() => setPayables(null));
+  }, [canSeeBookPayables]);
 
   // The search asks the server, so it is how a pharmacy with more suppliers than one page reaches the rest;
   // the short pause keeps it to one request per word.
@@ -408,7 +415,7 @@ export const SuppliersPage: React.FC = () => {
   };
   // The payables figure covers every supplier, not the page that happens to be loaded: it comes from the server's
   // aggregate, and the fallback (summing the page) only applies while that request is still in flight.
-  const totalPayables = payables ? payables.total_payables : suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
+  const totalPayables = payables ? payables.total_outstanding : suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
   const suppliersWithBalance = payables ? payables.suppliers_with_balance : suppliers.filter((s) => Number(s.balance_due || 0) > 0).length;
   const pendingOrdersCount = openOrders.length;
   const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);

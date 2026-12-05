@@ -107,7 +107,7 @@ class SuppliersListCapTests(unittest.TestCase):
         r, queries = self.get_page("/api/suppliers/payables-summary")
         body = r.json()
         self.assertGreaterEqual(body["suppliers_with_balance"], len(owing))
-        self.assertGreater(body["total_payables"], 500.0 * len(owing) - 1)
+        self.assertGreater(body["total_outstanding"], 500.0 * len(owing) - 1)
         self.assertLessEqual(queries, 5, f"{queries} queries for the payables summary")
 
     def test_search_matches_arabic_and_english_names(self):

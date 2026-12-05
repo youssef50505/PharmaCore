@@ -43,7 +43,8 @@ def list_suppliers(
 @router.get("/api/suppliers/payables-summary")
 def payables_summary(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_page("suppliers")),
+    # supplier money stays owner-only, the same rule as /api/purchases/payables-aging
+    current_user: User = Depends(require_roles(["admin"])),
 ):
     """Total supplier payables and how many suppliers carry them, counted over every supplier, not one page."""
     return suppliers_service.payables_summary(db=db)
