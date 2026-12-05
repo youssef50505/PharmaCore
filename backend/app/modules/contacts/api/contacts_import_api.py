@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.core.security import get_current_user, require_roles
-from app.models import CatalogImportRun, User
+from app.models import User
 from app.modules.contacts import import_service as service
 from app.modules.contacts.importing import FileProblem, MAX_FILE_BYTES
 
@@ -89,17 +89,7 @@ def list_runs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_CONTACTS_ROLES)),
 ):
-    q = db.query(CatalogImportRun).filter(CatalogImportRun.kind.in_(service.KINDS))
-    if kind:
-        q = q.filter(CatalogImportRun.kind == _kind(kind))
-    return [_run_dict(r) for r in q.order_by(CatalogImportRun.id.desc()).limit(limit).all()]
-
-
-def _run_dict(run: CatalogImportRun) -> dict:
-    return {"id": run.id, "kind": run.kind, "filename": run.filename, "file_sha256": run.file_sha256,
-            "rows_total": run.rows_total, "created": run.created_count, "skipped": run.skipped_count,
-            "existing": run.unchanged_count, "source_label": run.source_label, "username": run.username,
-            "created_at": run.created_at.isoformat() if run.created_at else None}
+    return service.list_runs(db, _kind(kind) if kind else None, limit)
 
 
 @router.post("/import/runs/{run_id}/undo", dependencies=[Depends(export_guard_dependency)])

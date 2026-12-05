@@ -1,6 +1,4 @@
 """Catalog import and official price-list update. Preview first (writes nothing), then apply the same file."""
-import csv
-import io
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
@@ -9,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.core.security import get_current_user, require_roles
-from app.models import CatalogImportRun, Medicine, MedicinePriceHistory, User
+from app.models import User
 from app.modules.catalog.importing import service
 from app.modules.catalog.importing.readers import MAX_FILE_BYTES, FileProblem
 from app.modules.catalog.importing.schema import ImportOptions
@@ -60,9 +58,7 @@ def _file_error(e: FileProblem) -> HTTPException:
 def download_template(kind: str, current_user: User = Depends(get_current_user)):
     """Empty CSV with the right column names, for Excel (UTF-8 with BOM so Arabic opens correctly)."""
     kind = _kind(kind.replace("-", "_"))
-    buf = io.StringIO()
-    csv.writer(buf).writerow(TEMPLATE_HEADERS[kind])
-    return Response(content=buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
+    return Response(content=service.template_csv(TEMPLATE_HEADERS[kind]), media_type="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=pharmacore_{kind}_template.csv"})
 
 
@@ -122,15 +118,12 @@ def list_runs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_CATALOG_ROLES)),
 ):
-    q = db.query(CatalogImportRun)
-    if kind:
-        q = q.filter(CatalogImportRun.kind == kind.replace("-", "_"))
-    return [service.run_to_dict(r) for r in q.order_by(CatalogImportRun.id.desc()).limit(limit).all()]
+    return service.list_runs(db, kind.replace("-", "_") if kind else None, limit)
 
 
 @router.get("/import/runs/{run_id}")
 def get_run(run_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_roles(_CATALOG_ROLES))):
-    run = db.query(CatalogImportRun).filter(CatalogImportRun.id == run_id).first()
+    run = service.get_run(db, run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Import run not found.")
     return service.run_to_dict(run, with_summary=True)
@@ -144,10 +137,7 @@ def price_history(
     current_user: User = Depends(require_roles(_CATALOG_ROLES)),
 ):
     """Official and selling price changes made by imports, newest first."""
-    if not db.query(Medicine.id).filter(Medicine.id == medicine_id).first():
+    rows = service.price_history(db, medicine_id, limit)
+    if rows is None:
         raise HTTPException(status_code=404, detail="Medicine not found.")
-    rows = (db.query(MedicinePriceHistory).filter(MedicinePriceHistory.medicine_id == medicine_id)
-            .order_by(MedicinePriceHistory.id.desc()).limit(limit).all())
-    return [{"id": r.id, "field": r.field, "old": r.old_value, "new": r.new_value, "rule": r.rule, "batch_id": r.batch_id,
-             "run_id": r.run_id, "effective_date": r.effective_date.isoformat() if r.effective_date else None,
-             "user_id": r.user_id, "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+    return rows
