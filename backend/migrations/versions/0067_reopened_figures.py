@@ -40,7 +40,7 @@ def upgrade() -> None:
     have = _columns(bind)
     for name in COLUMNS:
         if name not in have:
-            op.add_column("shifts", sa.Column(name, sa.Numeric(12, 2), nullable=True))
+            op.add_column("shifts", sa.Column(name, sa.Numeric(14, 2, asdecimal=False), nullable=True))  # Money
 
 
 def downgrade() -> None:
