@@ -65,6 +65,7 @@ _AR_HEADERS = {
     "Expiry Date": "تاريخ الصلاحية", "Days Left": "الأيام المتبقية", "Cost Value (EGP)": "قيمة التكلفة (ج.م)",
     "Description": "الوصف", "Method": "الطريقة", "Amount (EGP)": "المبلغ (ج.م)",
     "PO Number": "رقم الأمر", "Order Date": "تاريخ الأمر", "Supplier": "المورد",
+    "Orders": "أوامر الشراء", "Purchased (EGP)": "المشتريات (ج.م)",
     "Paid (EGP)": "المدفوع (ج.م)", "Remaining (EGP)": "المتبقي (ج.م)",
     "Employee": "الموظف", "Schedule": "الجدول", "Day Off": "الإجازة الأسبوعية", "Days": "الأيام", "Hours": "الساعات",
     "Late (min)": "التأخير (د)", "Early Leave (min)": "انصراف مبكر (د)", "Overtime (min)": "إضافي (د)",
@@ -80,7 +81,7 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "sales_by_customer": "تقرير المبيعات لكل عميل", "expiry_action": "تقرير الصلاحية لكل دفعة", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "purchases_by_supplier": "تقرير المشتريات لكل مورد", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "sales_by_customer": "تقرير المبيعات لكل عميل", "expiry_action": "تقرير الصلاحية لكل دفعة", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
 _AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
@@ -638,6 +639,28 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
     return Sheet(headers, rows, money_cols=[5, 6, 7], text_cols=[0, 1], period=period)
 
 
+def _purchases_by_supplier_sheet(req: ExportRequest) -> Sheet:
+    """The per-supplier purchases report, taken from the report's own service so the sheet and the screen
+    can never show different figures."""
+    from app.modules.analytics.reports_service import purchases_by_supplier_report
+    data = purchases_by_supplier_report(req.date_from, req.date_to, req.db, req.user)
+    period = ""
+    if req.date_from or req.date_to:
+        start, end = _open_range(req.date_from, req.date_to)
+        period = req.range_title(start, end)
+    rows = [
+        [(r["name_ar"] or r["name_en"]) if req.ar else r["name_en"], str(r["orders"]),
+         _money(D(r["purchased"])), _money(D(r["paid"])), _money(D(r["balance_due"]))]
+        for r in data["rows"]
+    ]
+    t = data["totals"]
+    if data["rows"]:
+        rows.append([req.total_label(), str(t["orders"]), _money(D(t["purchased"])), _money(D(t["paid"])),
+                     _money(D(t["balance_due"]))])
+    headers = ["Supplier", "Orders", "Purchased (EGP)", "Paid (EGP)", "Balance Due (EGP)"]
+    return Sheet(headers, rows, money_cols=[2, 3, 4], text_cols=[0], period=period)
+
+
 def _suppliers_sheet(req: ExportRequest) -> Sheet:
     rows = [[req.name(s), s.contact_person, s.phone, ar_payment_terms(s.payment_terms) if req.ar else s.payment_terms, f"{s.balance_due:.2f}"] for s in req.db.query(Supplier).all()]
     return Sheet(["Supplier", "Contact", "Phone", "Payment Terms", "Balance Due (EGP)"], rows, money_cols=[4], text_cols=[2])
@@ -657,6 +680,7 @@ SHEET_BUILDERS: dict[str, Callable[[ExportRequest], Sheet]] = {
     "expired": _expired_sheet,
     "financial": _financial_sheet,
     "purchases": _purchases_sheet,
+    "purchases_by_supplier": _purchases_by_supplier_sheet,
     "suppliers": _suppliers_sheet,
 }
 

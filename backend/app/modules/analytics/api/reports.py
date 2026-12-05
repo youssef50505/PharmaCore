@@ -94,6 +94,19 @@ def sales_by_customer(
     return reports_service.sales_by_customer_report(branch_id=branch_id, date_from=date_from, date_to=date_to, db=db, current_user=current_user)
 
 
+@router.get("/api/reports/purchases-by-supplier")
+def purchases_by_supplier(
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page_roles("reports", ["admin", "pharmacist", "inventory_manager"])),
+):
+    """What was bought from and paid to each supplier in a period, on the supplier statement's basis
+    (received value plus the invoice VAT, and the payments made), so a row equals that supplier's statement.
+    Supplier accounts are pharmacy-wide, so there is no branch filter."""
+    return reports_service.purchases_by_supplier_report(date_from=date_from, date_to=date_to, db=db, current_user=current_user)
+
+
 @router.get("/api/reports/branch-comparison")
 def branch_comparison(
     date_from: Optional[date] = Query(default=None),
@@ -129,7 +142,7 @@ def expiry_action(
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|sales_by_medicine|sales_by_customer|expiry_action|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
+    report_type: str = Query(pattern="^(sales|sales_by_medicine|sales_by_customer|expiry_action|inventory|low_stock|expired|financial|suppliers|purchases|purchases_by_supplier|attendance|daily_profit|payables_aging|notifications)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
