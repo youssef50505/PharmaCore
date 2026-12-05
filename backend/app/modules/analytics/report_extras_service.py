@@ -195,14 +195,8 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
                     headers={"Content-Disposition": f"attachment; filename=pharmacore_profit_loss_{d['month']}.xlsx"})
 
 
-def product_movement(db: Session, days: int, branch_id: Optional[int], limit: int, current_user: User) -> dict:
-    """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
-    if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
-        raise ApiError(403, "report_forbidden", "Permission denied.")
-    check_branch(db, branch_id)
-    show_cost = can_see_profit(current_user)
-    since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
-
+def _sold_in_window(db: Session, since: datetime, branch_id: Optional[int], show_cost: bool) -> tuple[dict, dict]:
+    """Boxes, loose units, revenue and cost sold per medicine since `since`, with each medicine's pack size."""
     cols = [
         SaleItem.medicine_id,
         SaleItem.unit,
@@ -232,6 +226,11 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
         if show_cost:
             r["cost"] += D(row[6] or 0)
 
+    return sold, pack
+
+
+def _apply_returns(db: Session, sold: dict, pack: dict, since: datetime, branch_id: Optional[int], show_cost: bool) -> None:
+    """Take partial returns off what was sold, in the unit the customer handed back."""
     # a partial return on a still-completed invoice comes off what was sold (a fully returned invoice is already
     # out: its status is "refunded"). Same window as the sale rows, so a return never outruns its own sale.
     # a return is stored in the unit the customer handed back, which can be smaller than the line's unit: five
@@ -267,6 +266,10 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
         else:
             r["loose"] -= tablets
 
+
+
+def _stock_on_hand(db: Session, branch_id: Optional[int]) -> dict:
+    """Whole boxes plus loose tablets per medicine, with its cost value."""
     # stock is whole boxes PLUS loose tablets (the serialize_medicine rule): a medicine holding only the
     # loose tablets of opened boxes is still slow-moving stock, and its value includes the loose share
     tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
@@ -283,6 +286,35 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
     # round the float share before flooring: 7 + 3 loose of 10 can sum one ulp under a whole box
     stock = {mid: (int(D(q or 0) + D(round(float(ls or 0), 6))), D(v or 0))
              for mid, q, ls, v in bq.group_by(MedicineBatch.medicine_id).all()}
+    return stock
+
+
+def _last_sale_dates(db: Session, branch_id: Optional[int], slow_ids: list[int]) -> dict:
+    """When each of these medicines last sold, so a slow mover can say how long it has sat."""
+    if not slow_ids:
+        return {}
+    return dict(
+        db.query(SaleItem.medicine_id, func.max(Sale.created_at)).join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.status == "completed", SaleItem.medicine_id.in_(slow_ids),
+                *([Sale.branch_id == branch_id] if branch_id else [])).group_by(SaleItem.medicine_id).all()
+    )
+
+
+def _movement_name(m: Medicine) -> dict:
+    return {"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "barcode": m.barcode, "category": m.category}
+
+
+def product_movement(db: Session, days: int, branch_id: Optional[int], limit: int, current_user: User) -> dict:
+    """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
+    if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
+        raise ApiError(403, "report_forbidden", "Permission denied.")
+    check_branch(db, branch_id)
+    show_cost = can_see_profit(current_user)
+    since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
+
+    sold, pack = _sold_in_window(db, since, branch_id, show_cost)
+    _apply_returns(db, sold, pack, since, branch_id, show_cost)
+    stock = _stock_on_hand(db, branch_id)
 
     # Active filter without a giant IN list: SQLite refuses more than 32,766 bound values, and a 100k
     # catalogue used to crash this report. Inactive medicines are few, so read those ids instead.
@@ -298,31 +330,22 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
     wanted = [mid for mid, _ in ranked] + [mid for mid, _, _ in slow_pick]
     meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(wanted)).all()} if wanted else {}
 
-    def name(m: Medicine) -> dict:
-        return {"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "barcode": m.barcode, "category": m.category}
-
     top = []
     for mid, r in ranked:
         if mid not in meds:
             continue
-        row = {**name(meds[mid]), "boxes_sold": r["boxes"], "loose_units_sold": r["loose"], "revenue": money_float(r["revenue"])}
+        row = {**_movement_name(meds[mid]), "boxes_sold": r["boxes"], "loose_units_sold": r["loose"], "revenue": money_float(r["revenue"])}
         if show_cost:
             row["profit"] = money_float(r["revenue"] - r["cost"])
         top.append(row)
 
-    last_sale = {}
-    if slow_pick:
-        last_sale = dict(
-            db.query(SaleItem.medicine_id, func.max(Sale.created_at)).join(Sale, Sale.id == SaleItem.sale_id)
-            .filter(Sale.status == "completed", SaleItem.medicine_id.in_([mid for mid, _, _ in slow_pick]),
-                    *([Sale.branch_id == branch_id] if branch_id else [])).group_by(SaleItem.medicine_id).all()
-        )
+    last_sale = _last_sale_dates(db, branch_id, [mid for mid, _, _ in slow_pick])
     slow = []
     for mid, qty, value in slow_pick:
         if mid not in meds:
             continue
         ls = last_sale.get(mid)
-        row = {**name(meds[mid]), "stock_boxes": qty, "last_sale": ls.date().isoformat() if ls else None,
+        row = {**_movement_name(meds[mid]), "stock_boxes": qty, "last_sale": ls.date().isoformat() if ls else None,
                "days_since_last_sale": (clock.today() - ls.date()).days if ls else None}
         if show_cost:
             row["stock_cost_value"] = money_float(value)
