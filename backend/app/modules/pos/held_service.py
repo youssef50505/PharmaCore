@@ -27,7 +27,7 @@ from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, HeldInvoice, Medicine, User
 from app.models.insurance import CustomerPolicy, InsuranceCompany
 from app.modules.pos import insurance_service
-from app.modules.pos.shift_lifecycle import open_drawer_or_none
+from app.modules.pos.shift_lifecycle import open_drawer_or_none, open_shift_for
 from app.shared.services import (
     D,
     get_settings_dict,
@@ -384,6 +384,20 @@ def _resume_notices(db: Session, payload) -> list[dict]:
                           f"or pick another customer.",
         })
     return notices
+
+
+def open_drawer_for_resume(db: Session, held_id: int, user: User) -> None:
+    """Refuse a resume that has no open drawer: the sale that follows needs one, so the resume needs one too.
+
+    Uses the same row lock a sale takes, so a drawer close cannot slip in between the check and the sale."""
+    row = db.get(HeldInvoice, held_id)
+    if row is not None and in_own_branch(user, row.branch_id):
+        try:
+            open_shift_for(db, row.branch_id, user, lock=True)  # the same row lock a sale takes, so a close cannot slip in
+        except ApiError as exc:
+            if exc.code == "shift_required":
+                raise ApiError(409, "shift_required", "Open a shift for this branch before resuming a held invoice.")
+            raise
 
 
 def resume(db: Session, held_id: int, user: User) -> dict:
