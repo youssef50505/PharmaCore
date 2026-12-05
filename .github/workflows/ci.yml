@@ -431,3 +431,44 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  nightly-report:
+    # A red scheduled run in a list is easy to miss. A failing nightly opens an issue labelled ci-nightly
+    # with the failing jobs, the commit and the run, and the first nightly that passes closes it again.
+    if: always() && github.event_name == 'schedule'
+    needs:
+      - secret-scan
+      - dependency-audit
+      - backend
+      - frontend
+      - frontend-tests
+      - desktop
+      - desktop-resilience
+      - e2e
+      - postgres-smoke
+      - compose-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the issue when the nightly failed, close it when it passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          gh label create ci-nightly --color B60205 --description "Nightly full matrix failure on main" 2>/dev/null || true
+          failed=$(printf '%s' "$RESULTS" | jq -r 'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map("\(.key) (\(.value.result))") | join(", ")')
+          if [ -n "$failed" ]; then
+            gh issue create --title "Nightly full matrix failed on main" --label ci-nightly \
+              --body "$(printf 'The nightly full matrix on main failed.\n\nFailed jobs: %s\nCommit: %s\nRun: %s\n\nThis issue closes itself on the first night the whole matrix passes.' "$failed" "$SHA" "$RUN_URL")"
+          else
+            for number in $(gh issue list --label ci-nightly --state open --json number --jq '.[].number' 2>/dev/null || true); do
+              gh issue close "$number" --comment "Nightly full matrix passed on $SHA: $RUN_URL"
+            done
+          fi
