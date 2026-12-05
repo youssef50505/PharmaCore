@@ -80,7 +80,7 @@ def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
     since = clock.now() - timedelta(days=VELOCITY_DAYS)
     q = (
         db.query(SaleItem.medicine_id, SaleItem.unit, func.coalesce(func.sum(SaleItem.quantity), 0),
-                 Medicine.strips_per_box, Medicine.tablets_per_strip)
+                 SaleItem.tablets_per_box, Medicine.strips_per_box, Medicine.tablets_per_strip)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .outerjoin(Medicine, Medicine.id == SaleItem.medicine_id)
         .filter(Sale.status == "completed", Sale.created_at >= since, SaleItem.unit.in_(("box", "tablet")))
@@ -88,8 +88,14 @@ def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
     boxes: dict = {}
-    for mid, unit, total, spb, tps in q.group_by(SaleItem.medicine_id, SaleItem.unit, Medicine.strips_per_box, Medicine.tablets_per_strip).all():
-        per_box = D(total) if unit == "box" else D(total) / D(max(1, spb or 1) * max(1, tps or 1))
+    for mid, unit, total, line_tpb, spb, tps in q.group_by(
+            SaleItem.medicine_id, SaleItem.unit, SaleItem.tablets_per_box,
+            Medicine.strips_per_box, Medicine.tablets_per_strip).all():
+        # the pack the line was sold under wins (SaleItem.tablets_per_box, recorded by 0066), so correcting the
+        # medicine's pack afterwards cannot rescale a past sale; a line from before 0066 has none and falls back to
+        # the live pack, the only answer an old row leaves
+        per_box_pack = int(line_tpb or 0) or max(1, spb or 1) * max(1, tps or 1)
+        per_box = D(total) if unit == "box" else D(total) / D(per_box_pack)
         boxes[mid] = boxes.get(mid, Decimal("0")) + per_box
     return {mid: total / D(VELOCITY_DAYS) for mid, total in boxes.items()}
 
