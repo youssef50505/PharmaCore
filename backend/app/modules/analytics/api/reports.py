@@ -82,6 +82,18 @@ def sales_by_medicine(
     return reports_service.sales_by_medicine_report(branch_id=branch_id, date_from=date_from, date_to=date_to, db=db, current_user=current_user)
 
 
+@router.get("/api/reports/sales-by-customer")
+def sales_by_customer(
+    branch_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page_roles("reports", ["admin", "pharmacist", "inventory_manager"])),
+):
+    """Invoices, revenue (net of tax and of the period's refunds) and current debt per customer for a period."""
+    return reports_service.sales_by_customer_report(branch_id=branch_id, date_from=date_from, date_to=date_to, db=db, current_user=current_user)
+
+
 @router.get("/api/reports/branch-comparison")
 def branch_comparison(
     date_from: Optional[date] = Query(default=None),
@@ -106,7 +118,7 @@ def expiry_by_branch(
 
 @router.get("/api/reports/export")
 def export_report(
-    report_type: str = Query(pattern="^(sales|sales_by_medicine|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
+    report_type: str = Query(pattern="^(sales|sales_by_medicine|sales_by_customer|inventory|low_stock|expired|financial|suppliers|purchases|attendance|daily_profit|payables_aging|notifications)$"),
     fmt: str = Query(default="pdf", pattern="^(pdf|xlsx)$"),
     branch_id: Optional[int] = Query(default=None),
     month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),

@@ -8,7 +8,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
-from app.models import Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, SystemSetting, User
+from app.models import Branch, Customer, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement, SystemSetting, User
 from app.core.permissions import can_see_profit, effective_roles, permissions_for
 from app.modules.analytics.report_export import (
     ExportRequest,
@@ -278,7 +278,7 @@ ANALYTICS_DEFAULT_DAYS = 90
 
 
 _PAGE = "reports"
-_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "sales_by_customer", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
 
 
 def check_export_access(report_type: str, user: User) -> None:
@@ -515,6 +515,87 @@ def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date]
         "rows": rows,
         "totals": totals,
     }
+def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+                             db: Session, current_user: User):
+    """Every customer who bought in the period: invoices, revenue net of tax and of the refunds made in the period,
+    and the debt they still owe. Sales with no customer are one row, so the totals always tie to the ledger.
+
+    Same days as accounting.sale_effects: a refunded invoice keeps its sale day and the refund lands on its own
+    day; an invoice settled through returns is booked per return. tests/test_sales_by_customer_report.py pins the
+    totals to the ledger and to the analytics summary for the same window.
+    """
+    check_branch(db, branch_id)
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo = datetime.combine(d_start, datetime.min.time())
+    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    books: dict = {}
+
+    def book(customer_id):
+        return books.setdefault(customer_id, {"customer_id": customer_id, "invoices": 0, "refunded_invoices": 0,
+                                              "revenue": Decimal("0"), "last_purchase": None})
+
+    net = lambda total, tax: D(total or 0) - D(tax or 0)  # noqa: E731  revenue without the tax the shop only collects
+
+    q = (db.query(Sale.customer_id, func.count(Sale.id), func.sum(Sale.total_amount), func.sum(Sale.tax_amount),
+                  func.max(Sale.created_at))
+         .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    for cid, n, total, tax, last in q.group_by(Sale.customer_id).all():
+        b = book(cid)
+        b["invoices"] += int(n or 0)
+        b["revenue"] += net(total, tax)
+        b["last_purchase"] = last
+
+    # invoices refunded in full in the window: the whole invoice comes back off that customer's revenue
+    first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+                    .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
+    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    rq = (db.query(Sale.customer_id, Sale.total_amount, Sale.tax_amount)
+          .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+          .filter(Sale.status == "refunded", day >= lo, day < hi)
+          .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
+    if branch_id:
+        rq = rq.filter(Sale.branch_id == branch_id)
+    for cid, total, tax in rq.all():
+        b = book(cid)
+        b["refunded_invoices"] += 1
+        b["revenue"] -= net(total, tax)
+
+    # a return on an invoice: what went back out, minus the returned share of the tax
+    sq = (db.query(Sale.customer_id, SaleReturn.refund_amount, Sale.total_amount, Sale.tax_amount)
+          .join(Sale, Sale.id == SaleReturn.sale_id)
+          .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
+    if branch_id:
+        sq = sq.filter(SaleReturn.branch_id == branch_id)
+    for cid, amount, total, tax in sq.all():
+        returned_tax = D(tax or 0) * D(amount or 0) / D(total) if D(total or 0) > 0 else Decimal("0")
+        book(cid)["revenue"] -= D(amount or 0) - returned_tax
+
+    ids = [c for c in books if c is not None]
+    customers = {}
+    for i in range(0, len(ids), 500):
+        customers.update({c.id: c for c in db.query(Customer).filter(Customer.id.in_(ids[i:i + 500])).all()})
+    rows = []
+    for cid, b in books.items():
+        c = customers.get(cid)
+        rows.append({
+            "customer_id": cid,
+            "name_en": c.name_en if c else "Walk-in",
+            "name_ar": (c.name_ar or c.name_en) if c else "بدون عميل",
+            "phone": c.phone if c else "",
+            "invoices": b["invoices"] - b["refunded_invoices"],  # an invoice refunded in full is not a sale any more
+            "revenue": money_float(b["revenue"]),
+            "debt_balance": money_float(D(c.debt_balance)) if c else 0.0,
+            "last_purchase": b["last_purchase"].isoformat() if b["last_purchase"] else None,
+        })
+    rows.sort(key=lambda r: (-D(r["revenue"]), r["customer_id"] or 0))
+    totals = {"customers": len([r for r in rows if r["customer_id"] is not None]),
+              "invoices": sum(r["invoices"] for r in rows),  # same rule as the ledger: a fully refunded invoice is not counted
+              "refunded_invoices": sum(b["refunded_invoices"] for b in books.values()),
+              "revenue": money_float(sum((D(r["revenue"]) for r in rows), Decimal("0")))}
+    return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+            "rows": rows, "totals": totals}
 
 
 def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
