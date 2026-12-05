@@ -114,8 +114,8 @@ def _near_expiry_days(med: Medicine) -> int:
     return days
 
 
-def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
-    today = clock.today()
+def _medicine_batches(med: Medicine, branch_id: Optional[int], today):
+    """The medicine's batches (all of them, or one branch's) and the sellable ones, earliest expiry first."""
     all_batches = med.batches or []
     if branch_id:
         batches = [b for b in all_batches if b.branch_id == branch_id]
@@ -129,15 +129,62 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         if b.status == "active" and (b.quantity > 0 or (b.loose_units or 0) > 0) and b.expiry_date > today
     ]
     sellable_batches.sort(key=lambda b: b.expiry_date)
+    return batches, sellable_batches
 
+
+def _medicine_stock(batches, sellable_batches, med: Medicine, today) -> dict:
+    """Whole-tablet stock figures (no float): expired boxes, sellable tablets, the box floor and the low-stock flag.
+    The box count floors the tablet total, and low stock compares tablets to tablets so a boundary like 2.5 boxes
+    against a minimum of 2 is exact."""
+    tpb = tablets_per_box(med)
     expired_qty = sum(
         b.quantity for b in batches if b.quantity > 0 and (b.expiry_date <= today or b.status == "expired")
     )
-    # whole-tablet math (no float): the box count floors the tablet total, the low-stock flag
-    # compares tablets to tablets so a boundary like 2.5 boxes vs a minimum of 2 is exact
-    tpb = tablets_per_box(med)
-    available_tablets_total = sum(b.quantity * tpb + (b.loose_units or 0) for b in sellable_batches)
-    available_qty = available_tablets_total // tpb
+    available_tablets = sum(b.quantity * tpb + (b.loose_units or 0) for b in sellable_batches)
+    return {
+        "tablets_per_box": tpb,
+        "expired_quantity": expired_qty,
+        "available_tablets": available_tablets,
+        "available_quantity": available_tablets // tpb,
+        "is_low_stock": available_tablets <= med.min_stock * tpb,
+    }
+
+
+def _margin_percent(med: Medicine) -> float:
+    """Selling price against purchase price, one decimal; 0 when the medicine has no selling price."""
+    if med.selling_price > 0:
+        return float(
+            ((D(med.selling_price) - D(med.purchase_price)) / D(med.selling_price) * Decimal("100")).quantize(
+                Decimal("0.1"), rounding=ROUND_HALF_UP
+            )
+        )
+    return 0.0
+
+
+def _batch_view(batch, med: Medicine, today) -> dict:
+    """One batch as the medicine screen shows it."""
+    return {
+        "id": batch.id,
+        "branch_id": batch.branch_id,
+        "branch_name_en": batch.branch.name_en if batch.branch else "",
+        "branch_name_ar": batch.branch.name_ar if batch.branch else "",
+        "batch_number": batch.batch_number,
+        "manufacture_date": batch.manufacture_date.isoformat() if batch.manufacture_date else None,
+        "expiry_date": batch.expiry_date.isoformat(),
+        "quantity": batch.quantity,
+        "initial_quantity": batch.initial_quantity,
+        "purchase_price": batch.purchase_price,
+        "selling_price": batch.selling_price if batch.selling_price is not None else med.selling_price,
+        "status": "expired" if batch.expiry_date <= today and batch.status == "active" else batch.status,
+        "days_left": (batch.expiry_date - today).days,
+    }
+
+
+def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
+    today = clock.today()
+    batches, sellable_batches = _medicine_batches(med, branch_id, today)
+    stock = _medicine_stock(batches, sellable_batches, med, today)
+
     nearest_expiry = sellable_batches[0].expiry_date.isoformat() if sellable_batches else None
     nearest_batch_no = sellable_batches[0].batch_number if sellable_batches else None
 
@@ -161,52 +208,27 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "selling_price": med.selling_price,
         # official public price from the price list; None until a list was loaded (the screen shows a dash)
         "official_price": med.official_price,
-        "margin_percent": float(
-            ((D(med.selling_price) - D(med.purchase_price)) / D(med.selling_price) * Decimal("100")).quantize(
-                Decimal("0.1"), rounding=ROUND_HALF_UP
-            )
-        )
-        if med.selling_price > 0
-        else 0.0,
+        "margin_percent": _margin_percent(med),
         "min_stock": med.min_stock,
         "storage_requirements": med.storage_requirements,
         "image_url": med.image_url,
         "strips_per_box": med.strips_per_box or 1,
         "tablets_per_strip": med.tablets_per_strip or 1,
-        "available_tablets": sum(
-            b.quantity * tablets_per_box(med) + (b.loose_units or 0)
-            for b in batches
-            if b.status == "active" and b.expiry_date > today and (b.quantity > 0 or (b.loose_units or 0) > 0)
-        ),
+        "available_tablets": stock["available_tablets"],
         "requires_prescription": med.requires_prescription,
         "controlled_class": med.controlled_class or "",
         "is_active": med.is_active,
-        "available_quantity": available_qty,
-        "expired_quantity": expired_qty,
-        "is_low_stock": available_tablets_total <= med.min_stock * tpb,
+        "available_quantity": stock["available_quantity"],
+        "expired_quantity": stock["expired_quantity"],
+        "is_low_stock": stock["is_low_stock"],
         "nearest_expiry": nearest_expiry,
         "nearest_batch_number": nearest_batch_no,
         "days_to_expiry": days_to_expiry,
         "is_near_expiry": days_to_expiry is not None and days_to_expiry <= near_expiry_days,
-        "batches": [
-            {
-                "id": b.id,
-                "branch_id": b.branch_id,
-                "branch_name_en": b.branch.name_en if b.branch else "",
-                "branch_name_ar": b.branch.name_ar if b.branch else "",
-                "batch_number": b.batch_number,
-                "manufacture_date": b.manufacture_date.isoformat() if b.manufacture_date else None,
-                "expiry_date": b.expiry_date.isoformat(),
-                "quantity": b.quantity,
-                "initial_quantity": b.initial_quantity,
-                "purchase_price": b.purchase_price,
-                "selling_price": b.selling_price if b.selling_price is not None else med.selling_price,
-                "status": "expired" if b.expiry_date <= today and b.status == "active" else b.status,
-                "days_left": (b.expiry_date - today).days,
-            }
-            for b in sorted(batches, key=lambda x: x.expiry_date)
-        ],
+        "batches": [_batch_view(b, med, today) for b in sorted(batches, key=lambda x: x.expiry_date)],
     }
+
+
 
 
 def strip_medicine_cost(item: dict) -> dict:
