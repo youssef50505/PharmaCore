@@ -87,16 +87,17 @@ jobs:
     # half-suites inside one job) could never go faster than the runner's core count: the two halves
     # competed for the same four cores and the job's wall time stayed at ~14 minutes. Each shard below is
     # its own job on its own runner, so the wall time is the slowest shard instead of the whole suite.
-    # Every test still runs: the shards are interleaved file lists, and their union is tests/test_*.py.
+    # Every test still runs: scripts/ci_shard.py packs the files by weight, and the shards partition
+    # tests/test_*.py exactly (test_ci_shard.py asserts it).
     # The required check names stay the same, because each required name is a fan-in job that needs every
     # shard of its Python version (see "backend (py3.12)" below).
-    name: backend tests (py3.12 shard ${{ matrix.shard }}/4)
+    name: backend tests (py3.12 shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -113,18 +114,18 @@ jobs:
         run: |
           pip install ruff==0.17.6
           ruff check .
-      - name: Backend tests (py3.12, shard ${{ matrix.shard }} of 4)
+      - name: Backend tests (py3.12, shard ${{ matrix.shard }} of 6)
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%4==k%4')
+          files=$(python scripts/ci_shard.py --shard ${{ matrix.shard }} --count 6)
           echo "files in this shard: $(echo "$files" | wc -l)"
           # Coverage is reported per shard, never enforced. There is no single job that holds every data
           # file any more, so the cross-shard combined total is gone; each shard reports its own.
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
           tail -60 /tmp/shard.log
           {
-            echo "### Backend coverage (py3.12, shard ${{ matrix.shard }}/4) - reported, not enforced"
+            echo "### Backend coverage (py3.12, shard ${{ matrix.shard }}/6) - reported, not enforced"
             echo '```'
             COVERAGE_FILE=/tmp/.coverage python -m coverage report --skip-covered 2>&1 | tail -25 || true
             echo '```'
@@ -133,13 +134,13 @@ jobs:
   backend-313:
     # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays as the supported floor
     # and must also pass. The suite runs 1.35x faster on 3.13, so it needs three shards, not four.
-    name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
+    name: backend tests (py3.13 shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -150,16 +151,16 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
-      - name: Backend tests (py3.13, shard ${{ matrix.shard }} of 3)
+      - name: Backend tests (py3.13, shard ${{ matrix.shard }} of 4)
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%3==k%3')
+          files=$(python scripts/ci_shard.py --shard ${{ matrix.shard }} --count 4)
           echo "files in this shard: $(echo "$files" | wc -l)"
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
           tail -60 /tmp/shard.log
           {
-            echo "### Backend coverage (py3.13, shard ${{ matrix.shard }}/3) - reported, not enforced"
+            echo "### Backend coverage (py3.13, shard ${{ matrix.shard }}/4) - reported, not enforced"
             echo '```'
             COVERAGE_FILE=/tmp/.coverage python -m coverage report --skip-covered 2>&1 | tail -25 || true
             echo '```'
@@ -174,14 +175,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo backend py3.12 shards passed, all four
+      - run: echo backend py3.12 shards passed, all six
   backend-py313:
     name: backend (py3.13)
     needs: [backend-313]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: echo backend py3.13 shards passed, all three
+      - run: echo backend py3.13 shards passed, all four
 
   frontend:
     runs-on: ubuntu-latest
@@ -355,14 +356,15 @@ jobs:
     # streams on four cores (three pytest thirds, the alembic drill, and API smoke plus POS soak): the
     # streams competed for the same cores and the job's wall time was 20.5 minutes. Each stream now has its
     # own runner and its own postgres service, so nothing shares a database or a port and the wall time is
-    # the slowest stream. Every test and every drill still runs.
-    name: postgres suite (shard ${{ matrix.shard }}/8)
+    # the slowest stream. Every test and every drill still runs. The suite split five ways was measured at
+    # 209-289s per shard when it was split eight ways, so five is enough and the wall time is elsewhere.
+    name: postgres suite (shard ${{ matrix.shard }}/5)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5]
     services:
       postgres:
         image: postgres:16
@@ -391,11 +393,11 @@ jobs:
         # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless connection
         # leaves the environment untouched (tests/test_backup_pg_password.py).
         run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE pharmacore_suite_${{ matrix.shard }}"
-      - name: Suite shard ${{ matrix.shard }} of 8 on PostgreSQL
+      - name: Suite shard ${{ matrix.shard }} of 5 on PostgreSQL
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
+          files=$(python scripts/ci_shard.py --shard ${{ matrix.shard }} --count 5)
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             python -m pytest $files -q > /tmp/pg_shard.log 2>&1 || rc=$?

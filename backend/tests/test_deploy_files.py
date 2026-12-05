@@ -133,14 +133,14 @@ class CiWorkflow(unittest.TestCase):
                 self.assertIn("pytest", jobs[dep], f"'{name}' fans in over '{dep}', which runs no tests")
 
     def test_each_suite_is_sharded_and_every_shard_selects_its_own_share(self):
-        """Shards are file-level round robins: the modulus must equal the shard count, or a shard would
-        run a subset twice or not at all, and the union would stop being the whole suite."""
+        """The shard count in the matrix and the count handed to scripts/ci_shard.py must agree, or a
+        shard runs a subset twice or not at all and the union stops being the whole suite."""
         jobs = self.jobs()
-        for job_id, count in (("backend-312", 4), ("backend-313", 3), ("postgres-suite", 8)):
+        for job_id, count in (("backend-312", 6), ("backend-313", 4), ("postgres-suite", 5)):
             self.assertIn(job_id, jobs, f"suite shard job '{job_id}' is missing from ci.yml")
             job = jobs[job_id]
             self.assertIn("shard: [%s]" % ", ".join(str(i) for i in range(1, count + 1)), job)
-            self.assertIn("NR%%%d==k%%%d" % (count, count), job,
+            self.assertIn("scripts/ci_shard.py --shard ${{ matrix.shard }} --count %d" % count, job,
                           f"'{job_id}' does not split the file list {count} ways")
 
     def test_a_failing_nightly_opens_an_issue_and_a_passing_one_closes_it(self):
