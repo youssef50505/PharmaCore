@@ -59,8 +59,8 @@ def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None,
         "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
         "units_quarantined": units if units is not None else sum(i.quantity for i in r.items),
         "loose_quarantined": loose if loose is not None else sum(i.loose_units or 0 for i in r.items),
-        "units_held_now": held_now,  # open recalls only: what is still in quarantine today
-        "loose_held_now": loose_now,  # open recalls only: the loose tablets of it
+        "units_held_now": held_now if r.status == "open" else None,  # open recalls only: what is still in quarantine today
+        "loose_held_now": (loose_now or 0) if r.status == "open" else None,  # open recalls only: the loose tablets of it
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "closed_at": r.closed_at.isoformat() if r.closed_at else None,
     }

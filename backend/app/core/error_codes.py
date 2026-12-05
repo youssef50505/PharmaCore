@@ -266,6 +266,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "return_not_found": "No such return (404).",
     "return_item_not_on_invoice": "The item does not belong to the invoice being returned (400).",
     "return_quantity_exceeds": "The quantity is more than what is left to return (400).",
+    "return_unit_invalid": "A return is in boxes, strips or tablets, and this medicine is not sold in that unit (400).",
+    "return_quantity_invalid": "A return line needs at least one unit (400).",
     "return_quantity_exceeds_sales": "A no-invoice return cannot exceed the unreturned quantity previously sold by this branch (409).",
     "return_amount_exceeds_sales": "A no-invoice refund cannot exceed the unrefunded value previously sold by this branch (409).",
     "return_owner_approval_required": "A no-invoice return above the approval threshold must be completed by the owner (403).",
