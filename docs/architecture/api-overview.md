@@ -568,6 +568,7 @@
 | `return_request_decided` | The return request was already decided (400). |
 | `return_request_requester_missing` | The person who asked for the return no longer exists (409). |
 | `return_request_note_required` | Say why the return is refused (400). |
+| `return_request_amount_changed` | The return prices at a different amount than the one the owner approved, so nothing was paid; reject it and ask for a fresh return (409). |
 | `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
 | `branch_required` | The request needs a branch and none was given (400). |
 | `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
