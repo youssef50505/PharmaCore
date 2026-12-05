@@ -1,0 +1,47 @@
+"""Money and text values shared across the app: the exact Decimal helpers, money rounding and float display,
+payment terms, and the CSV cell guard. Kept apart from the ORM helpers in services.py so modules that only need
+these values (the PDF and Excel builders) can import them without the database side."""
+import re
+from decimal import Decimal, ROUND_HALF_UP
+
+
+TWOPLACES = Decimal("0.01")
+
+
+MAX_TERMS_DAYS = 3650  # ten years: far beyond any real term, and a due date that always fits in a date
+
+
+def payment_terms_days(terms: str) -> int:
+    """'Net 30' -> 30, 'Net 45' -> 45, 'Cash on Delivery' -> 0 (due on receipt).
+    A typo with a huge number is capped, so the payables aging never fails on a date overflow."""
+    m = re.search(r"(\d+)", terms or "")
+    return min(int(m.group(1)), MAX_TERMS_DAYS) if m else 0
+
+
+def D(val) -> Decimal:
+    """Exact Decimal conversion for financial arithmetic."""
+    if isinstance(val, Decimal):
+        return val
+    return Decimal(str(val or 0))
+
+
+def money_round(val: Decimal) -> Decimal:
+    return D(val).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+
+def money_float(val: Decimal) -> float:
+    f = float(money_round(val))
+    return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)
+
+
+_PLAIN_NUMBER = re.compile(r"^[+-]?\d+(\.\d+)?$")
+
+
+def sanitize_csv_cell(value) -> str:
+    """Mitigate CSV / Excel Formula Injection (OWASP): prefix a cell that starts with = + - @ TAB CR with a
+    single quote. Plain numbers such as -50.00 are left alone, so negative amounts stay numbers in Excel."""
+    s = str(value if value is not None else "")
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r") and not _PLAIN_NUMBER.match(s):
+        return f"'{s}"
+    return s
+
