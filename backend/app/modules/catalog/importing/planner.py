@@ -172,70 +172,108 @@ def plan_catalog(rows: list[CleanRow], existing: list[MedSnap], options: ImportO
             plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=match.reason))
             continue
         if match.status == "match":
-            m = match.medicine
-            item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues))
-            item.changes = _master_changes(m, d, options)
-            _price_for_update(m, d, options, item)
-            if cand.lots:
-                if options.add_stock_to_existing:
-                    item.lots = _merge_lots(cand.lots)
-                else:
-                    item.issues.append(Issue("stock_not_added", "quantity",
-                                             "This medicine already exists: its quantity was NOT added. Tick 'add stock to existing medicines' to add it as a new batch.", "warning"))
-            if item.action == "update" and not item.changes and not item.price and not item.lots:
-                item.action, item.reason = ("held", item.held_price) if item.held_price else ("unchanged", "")
-            plan.items.append(item)
+            plan.items.append(_update_item(cand, d, match, options))
             continue
-        # create
-        rec = dict(d)
-        item = PlanItem("create", cand.lines, cand.label(), issues=list(cand.issues))
-        for have, miss, lang in (("name_ar", "name_en", "English"), ("name_en", "name_ar", "Arabic")):
-            if have in rec and miss not in rec:
-                rec[miss] = rec[have]
-                item.issues.append(Issue("name_copied", miss, f"No {lang} name: the other name is used for both.", "warning"))
-        barcode = rec.get("barcode") or (N.gtin_to_barcode(rec["gtin"]) if rec.get("gtin") else "")
-        if not barcode:
-            if options.generate_missing_barcodes:
-                pk = N.product_key(rec.get("name_en", ""), rec.get("name_ar", ""), rec.get("strength", ""), rec.get("dosage_form", ""),
-                                   rec.get("package_size", ""), rec.get("manufacturer", "")) or str(cand.lines[0])
-                attempt = 0
-                barcode = N.internal_barcode(pk, attempt)
-                while barcode in index.barcodes_taken:
-                    attempt += 1
-                    barcode = N.internal_barcode(pk, attempt)
-                item.issues.append(Issue("barcode_generated", "barcode", f"No barcode: in-store barcode {barcode} generated.", "warning"))
-            else:
-                item.action = "error"
-                item.reason = "No barcode or GTIN. Add one, or run with 'generate in-store barcodes'."
-                item.issues.append(Issue("missing_barcode", "barcode", item.reason, "error"))
-                plan.items.append(item)
-                continue
-        rec["barcode"] = barcode
-        official = rec.get("official_price")
-        selling = rec.get("selling_price")
-        if official is not None:
-            selling = min(selling, official) if selling is not None else official
-        if selling is None:
-            selling = ZERO
-            item.issues.append(Issue("no_price", "selling_price", "No price in the file: selling price is 0. Set it before selling.", "warning"))
-        rec["selling_price"] = selling
-        rec.setdefault("purchase_price", ZERO)
-        rec.setdefault("min_stock", 15)
-        item.data = rec
-        if cand.lots:
-            item.lots = _merge_lots(cand.lots)
-            if not rec["purchase_price"]:
-                item.issues.append(Issue("stock_cost_zero", "purchase_price",
-                                         "Opening stock is added but purchase_price is 0: the stock will be valued at 0 in reports. Add purchase_price to value it.", "warning"))
-        if official is not None:
-            item.price = PriceChange(None, official, ZERO, selling, None, "set")
+        item, new_snap = _create_item(cand, d, index, options, next_id)
         plan.items.append(item)
-        index.add_new(MedSnap(id=next_id, name_en=rec.get("name_en", ""), name_ar=rec.get("name_ar", ""), barcode=barcode,
-                              gtin=rec.get("gtin", ""), egs_code=rec.get("egs_code", ""), manufacturer=rec.get("manufacturer", ""),
-                              strength=rec.get("strength", ""), dosage_form=rec.get("dosage_form", ""), package_size=rec.get("package_size", "")))
-        next_id -= 1
+        if new_snap is not None:
+            index.add_new(new_snap)
+            next_id -= 1
     plan.items.sort(key=lambda i: i.lines[0])
     return plan
+
+
+def _update_item(cand: Candidate, d: dict, match, options: ImportOptions) -> PlanItem:
+    """A row that matches a medicine already in the catalog: what would change on it."""
+    m = match.medicine
+    item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues))
+    item.changes = _master_changes(m, d, options)
+    _price_for_update(m, d, options, item)
+    if cand.lots:
+        if options.add_stock_to_existing:
+            item.lots = _merge_lots(cand.lots)
+        else:
+            item.issues.append(Issue("stock_not_added", "quantity",
+                                     "This medicine already exists: its quantity was NOT added. Tick 'add stock to existing medicines' to add it as a new batch.", "warning"))
+    if item.action == "update" and not item.changes and not item.price and not item.lots:
+        item.action, item.reason = ("held", item.held_price) if item.held_price else ("unchanged", "")
+    return item
+
+
+def _create_item(cand: Candidate, d: dict, index: MedicineIndex, options: ImportOptions, next_id: int):
+    """A row that matches nothing: the new record, or the error that stops it.
+
+    Returns the item and the snapshot to register in the index, or None for the
+    snapshot when the row cannot be created (no barcode and none to be made).
+    """
+    rec = dict(d)
+    item = PlanItem("create", cand.lines, cand.label(), issues=list(cand.issues))
+    _copy_the_missing_name(rec, item)
+    barcode = _barcode_for_create(rec, cand, index, options, item)
+    if barcode is None:
+        return item, None
+    rec["barcode"] = barcode
+    official = _fill_create_prices(rec, item)
+    _fill_create_stock(rec, cand, item)
+    if official is not None:
+        item.price = PriceChange(None, official, ZERO, rec["selling_price"], None, "set")
+    snap = MedSnap(id=next_id, name_en=rec.get("name_en", ""), name_ar=rec.get("name_ar", ""), barcode=barcode,
+                   gtin=rec.get("gtin", ""), egs_code=rec.get("egs_code", ""), manufacturer=rec.get("manufacturer", ""),
+                   strength=rec.get("strength", ""), dosage_form=rec.get("dosage_form", ""), package_size=rec.get("package_size", ""))
+    return item, snap
+
+
+def _copy_the_missing_name(rec: dict, item: PlanItem) -> None:
+    for have, miss, lang in (("name_ar", "name_en", "English"), ("name_en", "name_ar", "Arabic")):
+        if have in rec and miss not in rec:
+            rec[miss] = rec[have]
+            item.issues.append(Issue("name_copied", miss, f"No {lang} name: the other name is used for both.", "warning"))
+
+
+def _barcode_for_create(rec: dict, cand: Candidate, index: MedicineIndex, options: ImportOptions, item: PlanItem):
+    """The barcode the new record gets, or None when there is none and none may be made."""
+    barcode = rec.get("barcode") or (N.gtin_to_barcode(rec["gtin"]) if rec.get("gtin") else "")
+    if barcode:
+        return barcode
+    if not options.generate_missing_barcodes:
+        item.action = "error"
+        item.reason = "No barcode or GTIN. Add one, or run with 'generate in-store barcodes'."
+        item.issues.append(Issue("missing_barcode", "barcode", item.reason, "error"))
+        return None
+    pk = N.product_key(rec.get("name_en", ""), rec.get("name_ar", ""), rec.get("strength", ""), rec.get("dosage_form", ""),
+                       rec.get("package_size", ""), rec.get("manufacturer", "")) or str(cand.lines[0])
+    attempt = 0
+    barcode = N.internal_barcode(pk, attempt)
+    while barcode in index.barcodes_taken:
+        attempt += 1
+        barcode = N.internal_barcode(pk, attempt)
+    item.issues.append(Issue("barcode_generated", "barcode", f"No barcode: in-store barcode {barcode} generated.", "warning"))
+    return barcode
+
+
+def _fill_create_prices(rec: dict, item: PlanItem):
+    """Selling and purchase prices of the new record; returns the official price when the file has one."""
+    official = rec.get("official_price")
+    selling = rec.get("selling_price")
+    if official is not None:
+        selling = min(selling, official) if selling is not None else official
+    if selling is None:
+        selling = ZERO
+        item.issues.append(Issue("no_price", "selling_price", "No price in the file: selling price is 0. Set it before selling.", "warning"))
+    rec["selling_price"] = selling
+    rec.setdefault("purchase_price", ZERO)
+    rec.setdefault("min_stock", 15)
+    item.data = rec
+    return official
+
+
+def _fill_create_stock(rec: dict, cand: Candidate, item: PlanItem) -> None:
+    if not cand.lots:
+        return
+    item.lots = _merge_lots(cand.lots)
+    if not rec["purchase_price"]:
+        item.issues.append(Issue("stock_cost_zero", "purchase_price",
+                                 "Opening stock is added but purchase_price is 0: the stock will be valued at 0 in reports. Add purchase_price to value it.", "warning"))
 
 
 def plan_price_list(rows: list[CleanRow], existing: list[MedSnap], options: ImportOptions, today: dt.date) -> Plan:
