@@ -85,8 +85,13 @@ class ExportUnitLabels(unittest.TestCase):
         for row in grid[start + 1:]:
             if not row or len(row) <= col:
                 continue
-            label = str(row[0] or "")
+            label = str(row[0] or "").strip()
             if label.startswith("TOTAL") or label.startswith("الإجمالي"):
+                continue
+            # The sheet ends with one breakdown row per unit ("", "box", "1207", "") because a total across a
+            # mixed period cannot add boxes to tablets. Those rows name a unit but are not medicines, so they
+            # are not data rows here either.
+            if not label:
                 continue
             out.append(row[col])
         return out
