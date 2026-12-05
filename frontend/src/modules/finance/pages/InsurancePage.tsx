@@ -9,9 +9,9 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
 
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
-interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number }
+interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number; credit?: number }
 interface Drawer { id: number; branch_id: number; name: string; open_shift_id: number | null }
-interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
+interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
 
 const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
 const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '', drawer: '' };
@@ -200,7 +200,8 @@ export const InsurancePage: React.FC = () => {
                   <tr key={l.claim_id}>
                     <td className={`${td} font-mono`}><bdi dir="ltr">{l.invoice_number}</bdi></td><td className={`${td} whitespace-nowrap`}>{day(l.date)}</td><td className="px-3 py-2.5 text-xs">{l.customer}</td>
                     <td className={td}><bdi dir="ltr">{l.member_no}</bdi></td><td className={td}><bdi dir="ltr">{l.coverage_pct}%</bdi></td><td className={td}>{money(l.company_share)}</td><td className={td}>{money(l.settled)}</td>
-                    <td className={`${td} font-bold`}>{money(l.outstanding)}</td>
+                    <td className={`${td} font-bold`}>{l.credit && l.credit > 0
+                      ? `${money(l.credit)} ${pick('credit', 'دائن')}` : money(l.outstanding)}</td>
                   </tr>
                 ))}
               </tbody>

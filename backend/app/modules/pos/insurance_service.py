@@ -254,7 +254,9 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
                       "member_no": c.member_no or "", "invoice_total": money_float(D(sale.total_amount)) if sale else 0.0,
                       "coverage_pct": money_float(D(c.coverage_pct)), "company_share": money_float(D(c.company_share)),
                       "reversed": money_float(D(c.reversed_amount)), "settled": money_float(D(c.settled_amount)),
-                      "outstanding": money_float(out)})
+                      # the signed figure stays for every consumer that nets the line; a claim the company has
+                      # already paid for and then reversed by a return is a credit, and the statement prints it as one
+                      "outstanding": money_float(out), "credit": money_float(-out if out < 0 else Decimal("0"))})
         tot["claimed"] += D(c.company_share)
         tot["reversed"] += D(c.reversed_amount)
         tot["settled"] += D(c.settled_amount)
