@@ -20,6 +20,7 @@ import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { sameBarcode, unwrapInternalQr } from '@/shared/lib/barcodeCheck';
 import { MedicineItem, SaleRecord } from '@/shared/types';
 import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
+import { ReturnApprovals } from '@/modules/pos/components/ReturnApprovals';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
@@ -1206,7 +1207,10 @@ export const POSPage: React.FC = () => {
       )}
 
       {tab === 'return' ? (
-        <ReturnInvoice branchId={activeBranchId} onDone={(ret) => { setSavedReturn(ret || null); loadData(); }} />
+        <div className="space-y-3">
+          <ReturnApprovals />
+          <ReturnInvoice branchId={activeBranchId} onDone={(ret) => { setSavedReturn(ret || null); loadData(); }} />
+        </div>
       ) : tab === 'register' ? (
         <div className="space-y-3">
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
