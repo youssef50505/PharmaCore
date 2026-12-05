@@ -162,19 +162,7 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
         tax = ZERO
         if sale is not None and D(str(sale.total_amount)) > 0:
             tax = D(str(sale.tax_amount)) * amount / D(str(sale.total_amount))
-        cost = ZERO
-        for ri in ret.items:
-            if ri.sale_item_id:
-                it = sale_items.get(ri.sale_item_id)
-                med = meds.get(ri.medicine_id or (it.medicine_id if it else None))
-                # a strip or tablet off a box line costs its share of the box, not the whole box
-                per_unit = unit_cost_share(it.unit_cost if it else 0, getattr(it, "unit", None), med, ri.unit,
-                                           line=it)
-                cost += per_unit * D(ri.quantity)
-            else:
-                med = meds.get(ri.medicine_id)
-                per_unit = unit_cost_share(med.purchase_price or 0, "box", med, ri.unit) if med else ZERO
-                cost += per_unit * D(ri.quantity)
+        cost = _return_cost(ret, sale_items, meds)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None
         rails = return_rails(ret)
@@ -199,6 +187,54 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
         row["tax"] += tax
         row["cost"] += cost
     return list(agg.values())
+
+
+def _return_cost(ret: SaleReturn, sale_items: dict, meds: dict) -> Decimal:
+    """What the items of one return cost: a strip or tablet handed back off a box line is a share of the box,
+    priced against the pack the line was sold under (unit_cost_share)."""
+    cost = ZERO
+    for ri in ret.items:
+        if ri.sale_item_id:
+            it = sale_items.get(ri.sale_item_id)
+            med = meds.get(ri.medicine_id or (it.medicine_id if it else None))
+            # a strip or tablet off a box line costs its share of the box, not the whole box
+            per_unit = unit_cost_share(it.unit_cost if it else 0, getattr(it, "unit", None), med, ri.unit,
+                                       line=it)
+            cost += per_unit * D(ri.quantity)
+        else:
+            med = meds.get(ri.medicine_id)
+            per_unit = unit_cost_share(med.purchase_price or 0, "box", med, ri.unit) if med else ZERO
+            cost += per_unit * D(ri.quantity)
+    return cost
+
+
+def returned_profit_by_sale(db: Session, sale_ids: list) -> dict[int, dict]:
+    """{sale_id: {"amount", "tax", "cost"}} for every return recorded against those invoices, priced exactly the
+    way sale_effects prices a return: the refund amount, the returned share of the sale's tax, and what the
+    returned items cost. An invoice's profit net of its returns is
+    (total_amount - tax_amount - total_cost) - (amount - tax - cost)."""
+    out: dict[int, dict] = {}
+    ids = [i for i in sale_ids if i is not None]
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        returns = db.query(SaleReturn).filter(SaleReturn.sale_id.in_(chunk)).all()
+        if not returns:
+            continue
+        sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(chunk)).all()}
+        items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
+        sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
+        meds_in = {ri.medicine_id for r in returns for ri in r.items if ri.medicine_id}
+        meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(meds_in)).all()} if meds_in else {}
+        for ret in returns:
+            sale = sales.get(ret.sale_id)
+            amount = D(str(ret.refund_amount))
+            total = D(str(sale.total_amount)) if sale is not None else ZERO
+            tax = D(str(sale.tax_amount)) * amount / total if total > 0 else ZERO
+            row = out.setdefault(ret.sale_id, {"amount": ZERO, "tax": ZERO, "cost": ZERO})
+            row["amount"] += amount
+            row["tax"] += tax
+            row["cost"] += _return_cost(ret, sale_items, meds)
+    return out
 
 
 def cashier_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] = None) -> dict[int, dict]:

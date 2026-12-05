@@ -63,14 +63,14 @@ class SalesExportNetTests(unittest.TestCase):
         rows = self.grid("admin", "&lang=en&date_from=2020-03-01&date_to=2020-03-31")
         header = rows[0]
         self.assertEqual(header[4], "Total (EGP)")
-        self.assertEqual(header[6], "Net of returns (EGP)")
+        self.assertEqual(header[7], "Net of returns (EGP)")
         by_inv = {r[0]: r for r in rows[1:] if r and str(r[0]).startswith("NET-")}
         self.assertAlmostEqual(by_inv["NET-1"][4], 100.0, places=2)  # gross stays gross
-        self.assertAlmostEqual(by_inv["NET-1"][6], 70.0, places=2)   # 100 - the 30 return (made a day later, still nets)
-        self.assertAlmostEqual(by_inv["NET-2"][6], 50.0, places=2)   # no returns: net equals gross
+        self.assertAlmostEqual(by_inv["NET-1"][7], 70.0, places=2)   # 100 - the 30 return (made a day later, still nets)
+        self.assertAlmostEqual(by_inv["NET-2"][7], 50.0, places=2)   # no returns: net equals gross
         total = next(r for r in rows if r and r[0] == "TOTAL")
         self.assertAlmostEqual(total[4], 150.0, places=2)
-        self.assertAlmostEqual(total[6], 120.0, places=2)  # the figure that reconciles with net revenue
+        self.assertAlmostEqual(total[7], 120.0, places=2)  # the figure that reconciles with net revenue
 
     def test_arabic_header_and_profit_hidden_role_keeps_net(self):
         ar = self.grid("admin", "&lang=ar&date_from=2020-03-01&date_to=2020-03-31")

@@ -82,9 +82,9 @@ class SalesExportRefundedTests(unittest.TestCase):
         rows = self.grid()
         by_inv = {r[0]: r for r in rows[1:] if r and str(r[0]).startswith("REF-")}
         self.assertIn("REF-GONE", by_inv, "the refunded invoice is missing from its own sale day")
-        self.assertEqual(by_inv["REF-GONE"][7], "refunded")          # Status says so
-        self.assertAlmostEqual(by_inv["REF-GONE"][6], 0.0, places=2)  # Net of returns lands at 0.00
-        self.assertEqual(by_inv["REF-KEPT"][7], "completed")
+        self.assertEqual(by_inv["REF-GONE"][8], "refunded")          # Status says so
+        self.assertAlmostEqual(by_inv["REF-GONE"][7], 0.0, places=2)  # Net of returns lands at 0.00
+        self.assertEqual(by_inv["REF-KEPT"][8], "completed")
         self.assertAlmostEqual(by_inv["REF-GONE"][4], 100.0, places=2)  # gross stays gross
 
         total = next(r for r in rows if r and r[0] == "TOTAL")
@@ -95,7 +95,7 @@ class SalesExportRefundedTests(unittest.TestCase):
     def test_arabic_status_says_returned(self):
         ar = self.grid("ar")
         by_inv = {r[0]: r for r in ar[1:] if r and str(r[0]).startswith("REF-")}
-        self.assertEqual(by_inv["REF-GONE"][7], "مرتجعة")
+        self.assertEqual(by_inv["REF-GONE"][8], "مرتجعة")
 
 
 if __name__ == "__main__":
