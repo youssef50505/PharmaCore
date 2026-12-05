@@ -126,7 +126,7 @@ export function createSetupRunner(deps: WizardDeps): (input: SetupCompleteInput)
       try {
         // First-ever engine start: the frozen exe unpacks, antivirus scans it, and the schema is
         // built - 30 s is not always enough. Give the first start two minutes before failing.
-        await deps.sidecar.start(next, { healthAttempts: 240 });
+        await deps.sidecar.start(next, { healthAttempts: 600 }); // 5 min at the 500 ms poll: a fresh install on a cold machine
       } catch (err: unknown) {
         deps.log?.warn(`Setup: engine did not start: ${err instanceof Error ? err.message : String(err)}`);
         return {

@@ -34,8 +34,15 @@ export interface SidecarManagerOptions {
   sleepFn?: (ms: number) => Promise<void>;
   backoffMs?: number[];
   maxRestarts?: number;
+  /** Explicit attempt count for the start-up health wait. Overrides the time budget when set. */
   healthPollAttempts?: number;
   healthPollIntervalMs?: number;
+  /**
+   * How long a *live* engine may take to answer `/api/health` before the start counts as failed. A dead engine
+   * still fails fast: an early exit or a spawn error is reported the moment it happens. The first start of a new
+   * app version gets the wider first-start budget on top of this one.
+   */
+  healthStartBudgetMs?: number;
   stopGraceMs?: number;
   /** Longest a pre-start backup + migration may run before it counts as failed. */
   upgradeTimeoutMs?: number;
@@ -50,6 +57,10 @@ export interface SidecarManagerOptions {
 const DEFAULT_BACKOFF_MS = [1000, 3000, 6000];
 const DEFAULT_MAX_RESTARTS = 3;
 const DEFAULT_UPGRADE_TIMEOUT_MS = 10 * 60_000;
+/** How long a live engine may take to answer before the start is called failed (see healthStartBudgetMs). */
+const DEFAULT_START_BUDGET_MS = 3 * 60_000;
+/** A slow start logs a heartbeat this often, so the log says the engine is still coming up, not stuck. */
+const START_HEARTBEAT_MS = 10_000;
 const DEFAULT_STABLE_AFTER_MS = 2 * 60_000;
 const DEFAULT_WATCHDOG_INTERVAL_MS = 15_000;
 const DEFAULT_WATCHDOG_FAILURES = 3;
@@ -103,8 +114,8 @@ export class SidecarManager extends EventEmitter {
       | 'sleepFn'
       | 'backoffMs'
       | 'maxRestarts'
-      | 'healthPollAttempts'
       | 'healthPollIntervalMs'
+      | 'healthStartBudgetMs'
       | 'stopGraceMs'
       | 'upgradeTimeoutMs'
       | 'stableAfterMs'
@@ -127,8 +138,12 @@ export class SidecarManager extends EventEmitter {
   /** Output of the current launch (upgrade step and engine), for the failure screen. */
   private readonly output = new TailBuffer();
 
+  /** An attempt count the caller set explicitly (tests, a bespoke caller); unset means the time budget applies. */
+  private readonly explicitAttempts?: number;
+
   constructor(options: SidecarManagerOptions) {
     super();
+    this.explicitAttempts = options.healthPollAttempts;
     this.opts = {
       platform: process.platform,
       envSource: process.env,
@@ -146,10 +161,11 @@ export class SidecarManager extends EventEmitter {
       backoffMs: DEFAULT_BACKOFF_MS,
       maxRestarts: DEFAULT_MAX_RESTARTS,
       // A daily start on a slow pharmacy PC (spinning disk, antivirus scanning the onedir engine tree,
-      // schema check and seed in the engine's lifespan) can outlast 30 s even though nothing is wrong;
-      // the failure screen on a healthy-but-slow engine is how pharmacies lose a morning. A genuinely dead
-      // engine still fails fast: an early exit is reported as soon as it happens, not after the budget.
-      healthPollAttempts: 120,
+      // schema check and seed in the engine's lifespan) can outlast a minute even though nothing is wrong, and a
+      // cold CI runner or a fresh install is slower still; the failure screen on a healthy-but-slow engine is how
+      // pharmacies lose a morning. A genuinely dead engine still fails fast: an early exit is reported as soon as
+      // it happens, not after the budget.
+      healthStartBudgetMs: DEFAULT_START_BUDGET_MS,
       healthPollIntervalMs: 500,
       stopGraceMs: 3000,
       upgradeTimeoutMs: DEFAULT_UPGRADE_TIMEOUT_MS,
@@ -286,9 +302,9 @@ export class SidecarManager extends EventEmitter {
   }
 
   /** The first start of a NEW app version (right after an update) pays the one-time costs again:
-   * fresh exe unpack, antivirus scan of the new binary, post-migration cache warm-up. 30 s is not
-   * always enough, so that start gets the same wider budget the wizard's first start gets. */
-  private static readonly FIRST_START_ATTEMPTS = 240;
+   * fresh exe unpack, antivirus scan of the new binary, post-migration cache warm-up, and on a machine that just
+   * installed there is no warm page cache at all. That start gets a wider budget than a normal one. */
+  private static readonly FIRST_START_BUDGET_MS = 5 * 60_000;
 
   private engineVersionMarkerPath(): string {
     return path.join(this.opts.dirs.userData, 'engine-version.json');
@@ -540,7 +556,18 @@ export class SidecarManager extends EventEmitter {
     // First engine start on a real PC includes the frozen exe unpack, antivirus scanning and the
     // initial schema build; the wizard passes a wider budget for it (healthAttempts).
     const firstOfVersion = this.readEngineVersionMarker() !== this.opts.appVersion;
-    const maxAttempts = healthAttempts ?? (upgrade.ran || firstOfVersion ? SidecarManager.FIRST_START_ATTEMPTS : this.opts.healthPollAttempts);
+    const wider = upgrade.ran || firstOfVersion;
+    const interval = this.opts.healthPollIntervalMs;
+    // An explicit per-call count (the setup wizard) is the whole budget; otherwise the configured budget applies,
+    // and a first start of a version or a start right after an upgrade gets at least the wider first-start budget.
+    const baseBudgetMs = this.explicitAttempts != null
+      ? this.explicitAttempts * interval
+      : this.opts.healthStartBudgetMs;
+    const budgetMs = healthAttempts != null
+      ? healthAttempts * interval
+      : (wider ? Math.max(baseBudgetMs, SidecarManager.FIRST_START_BUDGET_MS) : baseBudgetMs);
+    const maxAttempts = Math.max(1, Math.ceil(budgetMs / interval));
+    const heartbeatEvery = Math.max(1, Math.round(START_HEARTBEAT_MS / interval));
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (this.isSuperseded(generation)) return;
       if (spawnError) {
@@ -572,10 +599,15 @@ export class SidecarManager extends EventEmitter {
         this.armWatchdog(generation, localUrl, proc);
         return;
       }
-      await this.opts.sleepFn(this.opts.healthPollIntervalMs);
+      if (attempt > 0 && attempt % heartbeatEvery === 0) {
+        this.opts.logger.info(
+          `Engine still starting on ${localUrl}: ${Math.round((attempt * interval) / 1000)}s elapsed, no answer on /api/health yet (pid=${proc.pid ?? 'n/a'})`
+        );
+      }
+      await this.opts.sleepFn(interval);
     }
 
-    const waitedSec = Math.round((maxAttempts * this.opts.healthPollIntervalMs) / 1000);
+    const waitedSec = Math.round((maxAttempts * interval) / 1000);
     const timeoutMsg = `FastAPI local engine did not respond on ${localUrl}/api/health within ${waitedSec}s. Check logs at ${this.opts.backendLogger.filePath}`;
     this.opts.logger.error(timeoutMsg);
     this.failWith('start', timeoutMsg, { apiUrl: localUrl, pid: proc.pid });
