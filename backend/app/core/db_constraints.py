@@ -63,6 +63,11 @@ VALUE_CHECKS = {
     "payroll_bonuses": [("ck_payroll_bonuses_amount_non_negative", "amount >= 0")],
     "employee_advances": [("ck_employee_advances_amount_positive", "amount > 0")],
     "shifts": [("ck_shifts_opening_cash_non_negative", "opening_cash >= 0")],
+    "statutory_settlements": [
+        ("ck_statutory_settlements_amount_positive", "amount > 0"),
+        ("ck_statutory_settlements_parts_non_negative",
+         "insurance_amount >= 0 AND tax_amount >= 0 AND employer_amount >= 0"),
+    ],
 }
 
 

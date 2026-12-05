@@ -6,7 +6,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,7 @@ from app.core.errors import ApiError
 from app.core.permissions import can_see_profit, is_owner
 from app.core.security import log_audit
 from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
-from app.modules.finance import ledger, opening_parties, period_close
+from app.modules.finance import ledger, opening_parties, period_close, statutory_dues
 from app.shared.services import money_float
 
 
@@ -88,6 +88,22 @@ class PartyCorrectionIn(BaseModel):
 
 class CloseIn(BaseModel):
     note: str = Field(default="", max_length=255)
+
+
+class SettlementIn(BaseModel):
+    """One payment to the insurance and tax authority. `paid_on` defaults to today: the day the money moves."""
+    amount: Decimal = Field(gt=0, le=Decimal("999999999999"))
+    payment_method: str = Field(default="cash", max_length=40)
+    reference_no: str = Field(default="", max_length=80)
+    notes: str = Field(default="", max_length=255)
+    branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
+    paid_on: Optional[date] = None
+
+    @field_validator("payment_method", mode="after")
+    @classmethod
+    def _normalize_method(cls, v):
+        # "CASH" or " cash " must still be cash: the drawer and the ledger compare against the exact lowercase value
+        return v.strip().lower() or "cash"
 
 
 class ReopenIn(BaseModel):
@@ -191,3 +207,15 @@ def reconciliation_view(as_of: Optional[date], db: Session, current_user: User) 
     _owner(current_user)
     return ledger.reconciliation(db, as_of or clock.today())
 
+
+def statutory_dues_view(db: Session, current_user: User) -> dict:
+    """What is still owed to the insurance and tax authority per account, and the remittances already recorded."""
+    _owner(current_user)
+    return statutory_dues.view(db)
+
+
+def record_settlement_flow(body: SettlementIn, db: Session, current_user: User) -> dict:
+    """Record one payment to the authority: it closes 2200, 2210 and 2220 for what it actually paid, out of the drawer or
+    the bank, and never touches the profit and loss."""
+    _owner_write(current_user)
+    return statutory_dues.record(db, body, current_user)

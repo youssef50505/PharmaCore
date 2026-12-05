@@ -343,6 +343,9 @@ EXACT: dict[str, str] = {
     "Unknown import kind. Use catalog, price-list, or eda-catalog.": "نوع الاستيراد مش معروف. استخدم كتالوج أو قائمة أسعار أو كتالوج هيئة الدواء.",
     "Import run not found.": "عملية الاستيراد دي مش موجودة.",
     "User is not assigned to a branch.": "المستخدم ده مش مربوط بفرع.",
+    "Remittance amount must be at least 0.01 EGP.": "مبلغ التوريد لازم يكون 0.01 جنيه على الأقل.",
+    "There is nothing left to remit: the insurance, income tax and employer share payables are already settled.":
+        "مفيش حاجة متبقية للتوريد: مستحقات التأمينات والضريبة وحصة الشركة كلها اتسددت.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -403,6 +406,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Batch is (\w+); only active or recalled batches can be returned\.$"), "التشغيلة حالتها {st0}؛ مينفعش يترجع غير التشغيلات النشطة أو المسحوبة."),
     (re.compile(r"^Only (\d+) boxes? and (\d+) tablets? are in stock for this batch\.$"), "المتاح في المخزون من التشغيلة دي {0} عبوة و{1} قرص بس."),
     (re.compile(r"^Payment exceeds supplier balance due \(([\d.]+) EGP\)\.$"), "الدفعة أكبر من الرصيد المستحق للمورد ({0} جنيه)."),
+    (re.compile(r"^The remittance is more than what is still owed \(([\d.]+) EGP\)\.$"), "المبلغ المورّد أكبر من اللي لسه مستحق ({0} جنيه)."),
+    (re.compile(r"^The accounting month (\d{4}-\d{2}) of this remittance is closed\. The owner can reopen it to record this payment\.$"), "الشهر المحاسبي {0} للتوريد ده مقفول. المالك يقدر يفتحه من جديد عشان يتسجل الدفع."),
     (re.compile(r"^Cannot pay against purchase order (\S+): nothing was received on it \(status '(\w+)'\)\.$"), "مينفعش تدفع على أمر الشراء {0}: لسه ما اتستلمش منه حاجة (الحالة '{st1}')."),
     (re.compile(r"^Payment exceeds what is still owed on (\S+) \(([\d.]+) EGP\)\. Pay on account without a PO for the rest\.$"), "الدفعة أكبر من المتبقي على {0} ({1} جنيه). ادفع الباقي على الحساب من غير أمر شراء."),
     (re.compile(r"^Cannot deduct (\d+); batch only has (\d+)\.$"), "مينفعش تخصم {0}؛ التشغيلة فيها {1} بس."),

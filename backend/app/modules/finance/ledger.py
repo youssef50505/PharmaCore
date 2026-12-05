@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, SupplierCreditNote, SupplierPayment, StockMovement, User
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
@@ -337,6 +337,21 @@ def _advance_entries(db: Session, first: date, last: date, branch_id: Optional[i
     return out
 
 
+def _statutory_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Payments to the insurance and tax authority: they close the payables the payroll run credited and never touch the
+    profit and loss, so remitting does not book the same cost twice."""
+    out: list[dict] = []
+    q = db.query(StatutorySettlement).filter(StatutorySettlement.paid_at >= lo, StatutorySettlement.paid_at < hi)
+    if branch_id:
+        q = q.filter(StatutorySettlement.branch_id == branch_id)
+    for s in q.all():
+        out.append(_entry(s.paid_at.date(), "statutory_settlements", f"Statutory remittance #{s.id}",
+                          [("2200", _dec(s.insurance_amount), ZERO), ("2210", _dec(s.tax_amount), ZERO),
+                           ("2220", _dec(s.employer_amount), ZERO), (money_account(s.payment_method), ZERO, _dec(s.amount))]))
+
+    return out
+
+
 def _shift_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """A closed shift's drawer shortage or overage against cash."""
     out: list[dict] = []
@@ -406,6 +421,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_expense_entries(db, first, last, branch_id))
     out.extend(_advance_entries(db, first, last, branch_id))
     out.extend(_employer_insurance_entries(db, first, last, branch_id))
+    out.extend(_statutory_settlement_entries(db, lo, hi, branch_id))
     out.extend(_shift_variance_entries(db, lo, hi, branch_id))
     out.extend(_handover_variance_entries(db, lo, hi, branch_id))
     entries = [e for e in out if e]

@@ -1,0 +1,268 @@
+"""Paying the insurance and tax authority closes what the payroll books owe, without charging the cost twice.
+
+Hand-computed to the piaster: a payroll of gross 5000.00 with employee insurance 550.00 (11%), income tax 300.00
+(10% of 5000.00 - 450.00 exempt - 550.00 insurance, above the first 1000.00) and an advance installment of 200.00 pays
+a net of 3950.00 and credits 2200 550.00 and 2210 300.00. Remitting 850.00 debits both to zero, leaves the salaries line
+at 5000.00, and the balance sheet balanced. A second case adds the employer's own share (10% = 500.00 on 2220) and
+remits it too, so the third account is proven. Isolated temporary SQLite database."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_statutory_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'st.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Attendance, Expense, PayrollPayment, User  # noqa: E402
+from app.modules.finance import ledger  # noqa: E402
+from app.modules.finance.finance_service import finance_summary  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from support import login_headers  # noqa: E402
+
+MONTH = "2026-03"
+MAR = date(2026, 3, 1)
+END = date(2026, 3, 31)
+GROSS = Decimal("5000.00")
+INSURANCE = Decimal("550.00")
+TAX = Decimal("300.00")
+ADVANCE = Decimal("200.00")
+NET = Decimal("3950.00")
+DUES = INSURANCE + TAX  # 850.00
+
+
+def rates(employer_pct: str) -> dict:
+    return {"payroll_insurance_employee_pct": "11", "payroll_insurance_employer_pct": employer_pct,
+            "payroll_insurance_floor": "0", "payroll_insurance_ceiling": "0", "payroll_tax_exempt_monthly": "450",
+            "payroll_tax_brackets": '[{"up_to":1000,"pct":0},{"up_to":null,"pct":10}]'}
+
+
+def scheduled(start=MAR, end=END, days=26):
+    """26 worked days of 8 hours = the 208-hour divisor, so the pay is the salary exactly and no overtime."""
+    d, out = start, []
+    while d <= end:
+        if d.weekday() != 4:
+            out.append(d)
+        d += timedelta(days=1)
+    return out[:days]
+
+
+def rows_of(tb: dict) -> dict:
+    return {r["code"]: r for r in tb["accounts"]}
+
+
+def liabilities_of(bs: dict) -> dict:
+    return {r["code"]: r["amount"] for r in bs["liabilities"]}
+
+
+class _Payroll(unittest.TestCase):
+    """A seeded shop with one pay in March 2026 and nothing else in the month, and the client that pays it."""
+
+    employer_pct = "0"
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(Attendance).delete()
+            # the month holds this pay and nothing else, so its expense total is the pay itself
+            db.query(Expense).filter(Expense.expense_date >= MAR, Expense.expense_date <= END).delete()
+            u = db.query(User).filter(User.username == "cashier").first()
+            u.salary, u.allowance, u.shift_schedule, u.weekly_off = 5000.0, 0.0, "09:00-17:00", "friday"
+            u.created_at = datetime(2026, 3, 1)
+            u.overtime_limit_hours, u.overtime_multiplier = 0.0, 1.5
+            for d in scheduled():
+                start = datetime.combine(d, datetime.min.time()).replace(hour=9)
+                db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, check_in=start,
+                                  check_out=start + timedelta(hours=8), shift_name="x", status="present", source="manual"))
+            cls.user_id, cls.branch_id = u.id, u.branch_id
+            cls.admin_id = db.query(User).filter(User.username == "admin").first().id
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123")})["admin"]
+        assert cls.c.put("/api/settings", json={"settings": rates(cls.employer_pct)}, headers=cls.h).status_code == 200
+        r = cls.c.post("/api/advances", headers=cls.h,
+                       json={"user_id": cls.user_id, "amount": 400.0, "advance_date": "2026-03-05", "installments": 2})
+        assert r.status_code == 200, r.text
+        assert cls.c.post("/api/payroll/lock", headers=cls.h, json={"month": MONTH, "note": ""}).status_code == 200
+        r = cls.c.post("/api/payroll/run", headers=cls.h, json={"month": MONTH, "payment_method": "bank_transfer"})
+        assert r.status_code == 200, r.text
+        db = SessionLocal()
+        try:
+            pay = db.query(PayrollPayment).filter(PayrollPayment.month == MONTH, PayrollPayment.user_id == cls.user_id).one()
+            cls.pay_id, cls.expense_id = pay.id, pay.expense_id
+        finally:
+            db.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def session(self):
+        return SessionLocal()
+
+    def dues(self) -> dict:
+        r = self.c.get("/api/ledger/statutory-dues", headers=self.h)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def settle(self, amount, **kw):
+        body = {"amount": amount, "payment_method": "bank_transfer", **kw}
+        return self.c.post("/api/ledger/statutory-dues/settlements", headers=self.h, json=body)
+
+
+class StatutorySettlement(_Payroll):
+    employer_pct = "0"
+
+    def test_01_the_run_credits_2200_and_2210_and_nothing_clears_them_yet(self):
+        db = self.session()
+        try:
+            entry = next(e for e in ledger.journal(db, MAR, END)
+                         if e["source"] == "expenses" and e["memo"] == f"Expense #{self.expense_id} salaries (gross pay)")
+            tb = ledger.trial_balance(ledger.journal(db, MAR, END))
+        finally:
+            db.close()
+        self.assertEqual({c: (d, cr) for c, d, cr in entry["lines"]},
+                         {"6100": (GROSS, Decimal("0")), "1010": (Decimal("0"), NET),
+                          "2200": (Decimal("0"), INSURANCE), "2210": (Decimal("0"), TAX), "1300": (Decimal("0"), ADVANCE)})
+        rows = rows_of(tb)
+        self.assertEqual(rows["2200"]["balance"], -float(INSURANCE))  # credit side: owed
+        self.assertEqual(rows["2210"]["balance"], -float(TAX))
+        self.assertEqual(self.dues()["total_outstanding"], float(DUES))
+
+    def test_02_more_than_is_owed_is_refused_and_the_balance_stays(self):
+        r = self.settle(900.0)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "settlement_exceeds_balance")
+        self.assertIn("850.00", r.json()["detail"])
+        self.assertEqual(self.dues()["total_outstanding"], float(DUES))
+
+    def test_03_a_closed_month_refuses_the_remittance_and_names_the_month(self):
+        self.assertEqual(self.c.post("/api/ledger/periods/2026-03/close", headers=self.h, json={"note": ""}).status_code, 200)
+        r = self.settle(100.0, paid_on="2026-03-31")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "period_closed")
+        self.assertIn("2026-03", r.json()["detail"])
+        # and the payables are untouched: nothing was posted for the refused remittance
+        self.assertEqual(self.dues()["total_outstanding"], float(DUES))
+        r = self.c.post("/api/ledger/periods/2026-03/reopen", headers=self.h, json={"reason": "testing the remittance"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_04_a_partial_remittance_closes_2200_and_leaves_the_rest_payable(self):
+        r = self.settle(500.0, paid_on="2026-03-31")
+        self.assertEqual(r.status_code, 200, r.text)
+        after = r.json()["outstanding"]
+        # 500.00 of the 550.00 insurance withheld is closed; the other 50.00 and the whole 300.00 tax are still owed
+        self.assertEqual(after["insurance"], 50.0)
+        self.assertEqual(after["tax"], float(TAX))
+        self.assertEqual(after["total"], 350.0)
+        self.assertEqual(r.json()["settlement"]["insurance"], 500.0)
+        self.assertEqual(r.json()["settlement"]["tax"], 0.0)
+        db = self.session()
+        try:
+            tb = ledger.trial_balance(ledger.journal(db, MAR, END))
+        finally:
+            db.close()
+        rows = rows_of(tb)
+        self.assertEqual(rows["2200"]["balance"], -50.0)
+        self.assertEqual(rows["2210"]["balance"], -float(TAX))
+
+    def test_05_the_rest_clears_all_three_and_the_salaries_line_stays_5000(self):
+        r = self.settle(350.0, paid_on="2026-03-31")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["outstanding"]["total"], 0.0)
+        db = self.session()
+        try:
+            tb = ledger.trial_balance(ledger.journal(db, MAR, END))
+            bs = ledger.balance_sheet(db, END)
+            admin = db.get(User, self.admin_id)
+            summary = finance_summary(db, admin, None, 0, MAR, END)
+        finally:
+            db.close()
+        rows = rows_of(tb)
+        for code in ("2200", "2210", "2220"):
+            self.assertEqual(rows.get(code, {"balance": 0})["balance"], 0, code)
+        self.assertTrue(tb["balanced"])
+        self.assertTrue(bs["balanced"])
+        self.assertEqual(liabilities_of(bs)["2200"], 0.0)
+        self.assertEqual(liabilities_of(bs)["2210"], 0.0)
+        # the remittance is not a cost: the salaries line and the period's expenses are the gross, not the gross plus 850
+        self.assertEqual(summary["pnl"]["salaries_recorded"], float(GROSS))
+        self.assertEqual(summary["pnl"]["operating_expenses"], float(GROSS))
+        self.assertEqual(rows["6100"]["debit"], float(GROSS))
+        # and nothing is left to remit
+        r = self.settle(1.0)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "no_statutory_dues")
+
+    def test_06_a_remittance_out_of_the_drawer_credits_the_cash_account(self):
+        # April carries its own pay, so the cash path is checked on its own without touching March's figures
+        apr = date(2026, 4, 30)
+        db = self.session()
+        try:
+            exp = Expense(branch_id=self.branch_id, category="salaries", description="Payroll 2026-04",
+                          amount=float(NET), payment_method="cash", expense_date=apr)
+            db.add(exp)
+            db.flush()
+            db.add(PayrollPayment(month="2026-04", user_id=self.user_id, amount=float(NET), payment_method="cash",
+                                  expense_id=exp.id, paid_by=self.admin_id, paid_at=datetime(2026, 4, 30, 12),
+                                  insurance_withheld=float(INSURANCE), tax_withheld=float(TAX), advance_booked=0.0))
+            db.commit()
+            exp_id = exp.id
+        finally:
+            db.close()
+        r = self.c.post("/api/ledger/statutory-dues/settlements", headers=self.h,
+                        json={"amount": float(DUES), "payment_method": "cash", "paid_on": "2026-04-30"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["outstanding"]["total"], 0.0)
+        sid = r.json()["settlement"]["id"]
+        db = self.session()
+        try:
+            entry = next(e for e in ledger.journal(db, MAR, date(2026, 4, 30))
+                         if e["source"] == "statutory_settlements" and e["memo"] == f"Statutory remittance #{sid}")
+        finally:
+            db.close()
+        # cash out of the drawer: the money account 1000 is credited, and the two payables debited, nothing else
+        self.assertEqual(entry["date"], apr)
+        self.assertEqual({c: (d, cr) for c, d, cr in entry["lines"]},
+                         {"2200": (INSURANCE, Decimal("0")), "2210": (TAX, Decimal("0")), "1000": (Decimal("0"), DUES)})
+        self.assertIsNotNone(exp_id)
+
+
+class StatutorySettlementEmployerShare(_Payroll):
+    employer_pct = "10"
+    EMPLOYER = Decimal("500.00")  # 10% of the 5000.00 gross
+
+    def test_01_the_employer_share_accrues_on_2220_and_is_remitted_with_the_rest(self):
+        self.assertEqual(self.dues()["payables"][2]["outstanding"], float(self.EMPLOYER))
+        r = self.settle(float(DUES + self.EMPLOYER), paid_on="2026-03-31")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["outstanding"], {"insurance": 0.0, "tax": 0.0, "employer": 0.0, "total": 0.0})
+        self.assertEqual(r.json()["settlement"]["employer"], float(self.EMPLOYER))
+        db = self.session()
+        try:
+            rows = rows_of(ledger.trial_balance(ledger.journal(db, MAR, END)))
+            bs = ledger.balance_sheet(db, END)
+        finally:
+            db.close()
+        for code in ("2200", "2210", "2220"):
+            self.assertEqual(rows.get(code, {"balance": 0})["balance"], 0, code)
+        self.assertTrue(bs["balanced"])
+        self.assertEqual(liabilities_of(bs)["2220"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

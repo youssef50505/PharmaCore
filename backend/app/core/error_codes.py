@@ -167,6 +167,9 @@ SPECIFIC_CODES: dict[str, str] = {
     "supplier_changed_elsewhere": "The supplier was edited by someone else (412, ETag mismatch).",
     "payment_amount_too_small": "Supplier payment is below 0.01 EGP (400).",
     "payment_exceeds_balance": "Payment is more than the supplier balance due (400).",
+    "settlement_amount_too_small": "A remittance to the insurance and tax authority is below 0.01 EGP (400).",
+    "no_statutory_dues": "Nothing is left to remit: the insurance, tax and employer share payables are already settled (400).",
+    "settlement_exceeds_balance": "The remittance is more than what is still owed to the authority (400).",
     "payment_exceeds_po_balance": "Payment is more than what is still owed on the order (400).",
     # stock
     "movement_type_invalid": "Unsupported stock movement type (400).",

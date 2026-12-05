@@ -65,6 +65,7 @@ from app.models.finance_shifts import (
     ShiftCorrection,
     ShiftHandover,
     ShiftMember,
+    StatutorySettlement,
 )
 from app.models.hr_payroll import (
     AdvanceInstallment,
@@ -142,6 +143,7 @@ __all__ = [
     "ReturnApprovalRequest",
     "Expense",
     "AccountingPeriodClose",
+    "StatutorySettlement",
     "OpeningBalance",
     "PartyOpeningBalance",
     "Shift",
