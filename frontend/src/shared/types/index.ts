@@ -148,6 +148,11 @@ export interface SaleRecord {
     discount_amount: number;
     line_total: number;
     returned_quantity?: number;
+    // return figures in tablets, so a box line can be returned as strips or tablets
+    returned_tablets?: number;
+    line_tablets?: number;
+    tablets_per_box?: number;
+    tablets_per_strip?: number;
   }[];
 }
 

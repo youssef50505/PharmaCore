@@ -64,12 +64,48 @@ def hide_cost(data: dict) -> dict:
     return data
 
 
-def serialize_sale(sale: Sale, viewer: Optional[User] = None) -> dict:
-    data = _serialize_sale_full(sale)
+def serialize_sale(sale: Sale, viewer: Optional[User] = None, returns_known: bool = True) -> dict:
+    data = _serialize_sale_full(sale, returns_known=returns_known)
     return data if viewer is None or can_see_cost(viewer) else hide_cost(data)
 
 
-def _serialize_sale_full(sale: Sale) -> dict:
+def _line_unit_tablets(it) -> int:
+    """Tablets in one selling unit of this line: a till needs it to offer boxes, strips and tablets."""
+    med = getattr(it, "medicine", None)
+    if med is None:
+        return 1
+    try:
+        return unit_size(med, it.unit or "box")
+    except ValueError:
+        return max(1, tablets_per_box(med))
+
+
+def _line_return_json(it, returns_known: bool = True) -> dict:
+    """How much of this line came back, counted in tablets, and the unit sizes the return screen offers.
+
+    Return rows are stored in the unit the customer handed back, so adding their quantities together would
+    count two strips as two boxes. Everything here is in tablets; returned_quantity stays the line's own unit.
+    """
+    med = getattr(it, "medicine", None)
+    size = _line_unit_tablets(it)
+    returned = 0
+    for r in (it.return_items if returns_known else []):
+        unit = r.unit or (it.unit or "box")
+        try:
+            rsize = unit_size(med, unit) if med is not None else 1
+        except ValueError:
+            rsize = max(1, tablets_per_box(med)) if med is not None else 1
+        returned += int(r.quantity) * rsize
+    return {
+        "returned_quantity": round(returned / size, 4) if size else 0,
+        "returned_tablets": returned,
+        "line_tablets": int(it.quantity) * size,
+        "tablets_per_box": max(1, tablets_per_box(med)) if med is not None else 1,
+        "tablets_per_strip": max(1, getattr(med, "tablets_per_strip", 1) or 1) if med is not None else 1,
+    }
+
+
+def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
     return {
         "id": sale.id,
         "invoice_number": sale.invoice_number,
@@ -131,7 +167,7 @@ def _serialize_sale_full(sale: Sale) -> dict:
                 "unit_cost": it.unit_cost,
                 "discount_amount": it.discount_amount,
                 "line_total": it.line_total,
-                "returned_quantity": sum(r.quantity for r in it.return_items),
+                **_line_return_json(it, returns_known),
             }
             for it in sale.items
         ],
@@ -543,6 +579,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     done_total += portion_total
                     db.add(
                         SaleItem(
+                            sale=sale,
+                            medicine=med,  # already in hand: the sale JSON reads its unit size without a query
                             sale_id=sale.id,
                             medicine_id=med.id,
                             batch_id=batch.id,
@@ -591,6 +629,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
                 db.add(
                     SaleItem(
+                        sale=sale,
+                        medicine=med,  # already in hand: the sale JSON reads its unit size without a query
                         sale_id=sale.id,
                         medicine_id=med.id,
                         batch_id=batch.id,
@@ -673,7 +713,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale, current_user)
+        # a fresh invoice has no returns, so the checkout answer must not pay a query per line to prove it
+        return serialize_sale(sale, current_user, returns_known=False)
 
 
 def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session, current_user: User):
@@ -686,6 +727,7 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     rows = (
         base_q.options(
             selectinload(Sale.items).selectinload(SaleItem.return_items),  # one query each, not one per invoice or line
+            selectinload(Sale.items).selectinload(SaleItem.medicine),  # the unit size per line, one query for the page
             selectinload(Sale.payments),
             selectinload(Sale.controlled_dispensing),
             selectinload(Sale.claim).joinedload(SaleClaim.company),

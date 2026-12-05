@@ -200,6 +200,8 @@ class BatchRecallItem(Base):
     batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=False)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
     quantity = Column(Integer, nullable=False, default=0)
+    # tablets, counted apart from the whole units: a customer returning part of a box brings tablets into quarantine
+    loose_units = Column(Integer, nullable=False, default=0)
 
     recall = relationship("BatchRecall", back_populates="items")
     batch = relationship("MedicineBatch")

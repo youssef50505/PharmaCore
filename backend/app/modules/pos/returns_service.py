@@ -31,7 +31,7 @@ from app.models import (
 from app.core.permissions import can_see_expected_cash, has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box
+from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box, unit_size
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
@@ -78,9 +78,34 @@ def refuse_while_with_driver(order_type: Optional[str], delivery_status: Optiona
                        "The goods are out with the driver. Mark the delivery delivered or failed before returning them.")
 
 
+def _unit_tablets(med, unit: str) -> int:
+    """Tablets in one selling unit. A catalogue that changed under an old row falls back to a whole box."""
+    if med is None:
+        return 1
+    try:
+        return unit_size(med, unit or "box")
+    except ValueError:
+        return max(1, tablets_per_box(med))
+
+
 def returned_so_far(db: Session, sale_item_id: int) -> tuple:
-    rows = db.query(SaleReturnItem.quantity, SaleReturnItem.amount).filter(SaleReturnItem.sale_item_id == sale_item_id).all()
-    return sum(r[0] for r in rows), sum((D(r[1]) for r in rows), Decimal("0"))
+    """What has already come back off this invoice line, counted in the line's own unit.
+
+    A customer can hand back part of a box as strips or tablets, and those rows are stored in the unit they
+    were returned in. Counting them as if they were whole boxes would let the same tablets come back twice."""
+    item = db.query(SaleItem).filter(SaleItem.id == sale_item_id).first()
+    rows = db.query(SaleReturnItem.quantity, SaleReturnItem.unit, SaleReturnItem.amount).filter(
+        SaleReturnItem.sale_item_id == sale_item_id).all()
+    amount = sum((D(r[2]) for r in rows), Decimal("0"))
+    if item is None:
+        return sum(r[0] for r in rows), amount
+    med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
+    line_size = _unit_tablets(med, item.unit or "box")
+    qty = Decimal("0")
+    for quantity, unit, _amount in rows:
+        size = _unit_tablets(med, unit or item.unit or "box")
+        qty += Decimal(int(quantity)) * Decimal(size) / Decimal(line_size)
+    return qty, amount
 
 
 def _serialize_return(r: SaleReturn) -> dict:
@@ -117,13 +142,41 @@ def _serialize_return(r: SaleReturn) -> dict:
 
 
 def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
-    """Check every wanted line first and return [(sale item, quantity, refund amount)]. Changes nothing.
+    """Check every wanted line first and return [(sale item, quantity, refund amount)].
 
-    What the customer paid (total_amount) already has the invoice discount and the tax in it, so each line is
-    refunded by its share of the invoice total, not by its bare line total."""
+    `wanted` maps a sale item id to what is coming back: a bare quantity in the line's own unit, or a list of
+    (unit, quantity) pairs when the customer hands back part of a box as strips or tablets. The refund is the
+    line's share of what was actually paid, pro-rated to the tablets returned, so a discounted, taxed line gives
+    back exactly its share. What the customer paid (total_amount) already has the invoice discount and the tax in
+    it, so each line is refunded by its share of the invoice total, not by its bare line total."""
     items_by_id = {it.id: it for it in sale.items}
     lines_sum = sum((D(i.line_total) for i in sale.items), Decimal("0"))
     paid_total = D(sale.total_amount)
+    meds: dict = {}
+
+    def med_of(it):
+        mid = getattr(it, "medicine_id", None)
+        if mid is None:
+            return None
+        if mid not in meds:
+            meds[mid] = db.query(Medicine).filter(Medicine.id == mid).first()
+        return meds[mid]
+
+    def size_of(it, unit: str) -> int:
+        med = med_of(it)
+        return 1 if med is None else _unit_tablets(med, unit or (getattr(it, "unit", None) or "box"))
+
+    def requests_of(value) -> list:
+        if isinstance(value, (int, Decimal)):
+            return [("", int(value))]
+        out = []
+        for entry in value:
+            if isinstance(entry, (int, Decimal)):
+                out.append(("", int(entry)))
+            else:
+                unit, qty = entry
+                out.append(((unit or "").strip().lower(), int(qty)))
+        return out
 
     def full_refund_of(it) -> Decimal:
         if lines_sum <= 0:
@@ -133,30 +186,49 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
     remaining = max(Decimal("0"), paid_total - already)
     plan = []
-    for item_id, qty in wanted.items():
+    left_after = {}
+    for item_id, value in wanted.items():
         it = items_by_id.get(item_id)
         if not it:
             raise ApiError(400, "return_item_not_on_invoice", "Item does not belong to this invoice.")
+        line_unit = getattr(it, "unit", None) or "box"
+        line_size = size_of(it, line_unit)
+        line_tabs = int(it.quantity) * line_size
         done_qty, done_amount = returned_so_far(db, it.id)
-        left = it.quantity - done_qty
-        if qty > left:
-            raise ApiError(400, "return_quantity_exceeds", f"Cannot return {qty} of {it.medicine_name_en}: only {left} left to return.")
+        done_tabs = int((D(done_qty) * D(line_size)).to_integral_value(rounding=ROUND_HALF_UP))
         full = full_refund_of(it)
-        if qty == left:
-            amount = full - done_amount  # last piece takes the rounding rest
-        else:
-            amount = money_round(full * D(qty) / D(it.quantity))
-        # Rounding each unit or line independently must never pay more than
-        # either the remaining line allocation or the remaining invoice total.
-        amount = min(max(Decimal("0"), amount), max(Decimal("0"), full - done_amount), remaining)
-        plan.append((it, qty, amount))
-        remaining -= amount
+        for unit, qty in requests_of(value):
+            unit = unit or line_unit
+            if unit not in ("box", "strip", "tablet"):
+                raise ApiError(400, "return_unit_invalid", f"{it.medicine_name_en}: a return is in boxes, strips or tablets.")
+            tabs = qty * size_of(it, unit)
+            left_tabs = line_tabs - done_tabs
+            if tabs > left_tabs:
+                raise ApiError(400, "return_quantity_exceeds",
+                               f"Cannot return {tabs} tablets of {it.medicine_name_en}: only {left_tabs} left to return.")
+            if tabs == left_tabs:
+                amount = full - done_amount  # the last piece takes the rounding rest
+            else:
+                amount = money_round(full * D(tabs) / D(line_tabs))
+            # Rounding each unit or line independently must never pay more than
+            # either the remaining line allocation or the remaining invoice total.
+            amount = min(max(Decimal("0"), amount), max(Decimal("0"), full - done_amount), remaining)
+            plan.append((it, unit, qty, amount))
+            done_tabs += tabs
+            done_amount += amount
+            remaining -= amount
+        left_after[it.id] = line_tabs - done_tabs
+    for it in sale.items:
+        if it.id in left_after:
+            continue
+        line_size = size_of(it, getattr(it, "unit", None) or "box")
+        done = int((D(returned_so_far(db, it.id)[0]) * D(line_size)).to_integral_value(rounding=ROUND_HALF_UP))
+        left_after[it.id] = int(it.quantity) * line_size - done
 
     # when this return gives back the very last piece, the sum of all returns must equal what was paid
-    qty_left_after = {i.id: i.quantity - returned_so_far(db, i.id)[0] - wanted.get(i.id, 0) for i in sale.items}
-    if all(v <= 0 for v in qty_left_after.values()) and plan:
-        it0, q0, a0 = plan[-1]
-        plan[-1] = (it0, q0, a0 + remaining)
+    if all(v <= 0 for v in left_after.values()) and plan:
+        it0, u0, q0, a0 = plan[-1]
+        plan[-1] = (it0, u0, q0, a0 + remaining)
     return plan
 
 
@@ -183,7 +255,7 @@ def _quarantining_recall(db: Session, medicine_id: int, batch_number: str):
     return recall
 
 
-def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) -> MedicineBatch:
+def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int, loose: int = 0) -> MedicineBatch:
     """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
     closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
     row of the same lot - quarantined when an open recall covers the lot or the lot's latest closed recall
@@ -222,28 +294,38 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int) ->
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == target.id).first()
         if item is None:
-            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id, quantity=qty))
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id,
+                                   quantity=qty, loose_units=loose))
         else:
-            # SQL-side add: a concurrent return into the same quarantine row must not be overwritten with a stale absolute number
-            db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
+            # SQL-side add: a concurrent return into the same quarantine row must not be overwritten with a stale absolute
+            # number. Tablets are kept apart from whole units, so a strip never lands in a box count.
+            db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(
+                quantity=BatchRecallItem.quantity + qty, loose_units=BatchRecallItem.loose_units + loose))
     return target
 
 
-def _put_sale_item_back(db: Session, it, qty: int) -> Optional[int]:
-    """Return the quantity to the batch the item was sold from (tablets go back as loose units).
+def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[int]:
+    """Return the quantity to the batch the item was sold from.
+
+    A whole unit goes back the way the line was sold. Anything short of a whole unit goes back as loose tablets
+    in the same batch, never as a whole box, so stock never counts tablets that are still with the customer.
     Returns the batch that actually received the units, so the refund movement names the right row."""
     if not it.batch_id:
         return None
+    line_unit = it.unit or "box"
+    unit = unit or line_unit
+    rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
+    tablets = qty * _unit_tablets(rm, unit)
     # lock + repopulate: restore_tablets computes the absolute quantity/loose_units from this read, so a
     # concurrent sale or receipt committed since the transaction's snapshot must be seen, not overwritten
     rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).with_for_update().populate_existing().first()
     if rb is None:
         return None
-    target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(db, rb, qty)
-    if (it.unit or "box") == "tablet":
-        rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
-        if rm:
-            restore_tablets(target, qty, tablets_per_box(rm), db=db)
+    partial = unit != line_unit
+    target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(
+        db, rb, 0 if partial else qty, loose=tablets if partial else 0)
+    if partial or line_unit == "tablet":
+        restore_tablets(target, tablets, max(1, tablets_per_box(rm)) if rm else 1, db=db)
     else:
         db.execute(update(MedicineBatch).where(MedicineBatch.id == target.id).values(quantity=MedicineBatch.quantity + qty))
     return target.id
@@ -301,10 +383,15 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
 
         wanted: dict = {}
         for line in payload.items:
-            wanted[line.sale_item_id] = wanted.get(line.sale_item_id, 0) + line.quantity
+            if line.quantity <= 0:
+                raise ApiError(400, "return_quantity_invalid", "A return line needs at least one unit.")
+            unit = (getattr(line, "unit", "") or "").strip().lower()
+            if unit not in ("", "box", "strip", "tablet"):
+                raise ApiError(400, "return_unit_invalid", "A return is in boxes, strips or tablets.")
+            wanted.setdefault(line.sale_item_id, []).append((unit, int(line.quantity)))
         plan = _plan_sale_refund(db, sale, wanted)
 
-        refund_total = sum((a for _, _, a in plan), Decimal("0"))
+        refund_total = sum((a for *_, a in plan), Decimal("0"))
         refunded_before = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
         company_part = insurance_service.reverse_for_return(sale, refund_total, refunded_before)  # the insurer's share of this refund
         ret = SaleReturn(
@@ -333,17 +420,30 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 raise
             return replay
 
-        for it, qty, amount in plan:
+        meds: dict = {}
+
+        def _med_of(item):
+            mid = getattr(item, "medicine_id", None)
+            if mid is None:
+                return None
+            if mid not in meds:
+                meds[mid] = db.query(Medicine).filter(Medicine.id == mid).first()
+            return meds[mid]
+
+        for it, unit, qty, amount in plan:
+            unit = unit or (it.unit or "box")
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
-                                  unit=it.unit or "box", unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
-            receiving_batch_id = _put_sale_item_back(db, it, qty)
+                                  unit=unit, unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
+            receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
+            # a whole unit moves as sold; part of a box moves the tablets that actually came back
+            moved = qty if unit == (it.unit or "box") else qty * _unit_tablets(_med_of(it), unit)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
                     batch_id=receiving_batch_id or it.batch_id,
                     branch_id=sale.branch_id,
                     movement_type="refund",
-                    quantity_change=qty,
+                    quantity_change=moved,
                     unit_cost=it.unit_cost,
                     reference_type="RETURN",
                     reference_id=ret.id,

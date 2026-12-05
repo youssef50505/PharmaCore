@@ -128,6 +128,9 @@ class ShiftHandoverIn(_Base):
 class ReturnLine(_Base):
     sale_item_id: int
     quantity: int = Field(gt=0, le=100000)
+    # the unit the customer is handing back; empty means the invoice line's own unit. A box line can come
+    # back as strips or tablets, which is how a customer returns part of a box.
+    unit: str = ""
 
 
 class SaleReturnCreate(_Base):

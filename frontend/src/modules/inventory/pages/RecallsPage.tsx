@@ -7,10 +7,10 @@ import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
-interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; created_at: string | null; closed_at: string | null }
+interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; loose_quarantined?: number; loose_held_now?: number | null; created_at: string | null; closed_at: string | null }
 interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
 interface Detail extends Recall {
-  batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; batch_status: string }[];
+  batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; loose_at_recall?: number; loose_now?: number; batch_status: string }[];
   sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; customer_name?: string; customer_phone?: string }[];
 }
 
@@ -46,7 +46,8 @@ export const RecallsPage: React.FC = () => {
       if (!window.confirm(pick(`Recall lot ${form.batch_number.trim()}? It stops selling in every branch right away.`, `سحب التشغيلة \u2066${form.batch_number.trim()}\u2069؟ هتتوقف عن البيع في كل الفروع فورا.`))) return;
       try {
         const r = await apiRequest<Recall>('/api/recalls', { method: 'POST', body: JSON.stringify({ medicine_id: Number(form.medicine_id), batch_number: form.batch_number.trim(), reason: form.reason.trim() }) });
-        notify(pick(`Recall opened, ${formatNum(r.units_quarantined, lang)} units quarantined`, `تم فتح السحب، \u2066${formatNum(r.units_quarantined, lang)}\u2069 وحدة في الحجر`));
+        notify(pick(`Recall opened, ${unitsText(r.units_quarantined, r.loose_quarantined || 0)} quarantined`,
+                    `تم فتح السحب، \u2066${unitsText(r.units_quarantined, r.loose_quarantined || 0)}\u2069 في الحجر`));
         setForm({ medicine_id: '', batch_number: '', reason: '' }); setStatus('open'); setTick((t) => t + 1); refreshGlobal();
       } catch (e2: any) { notify(e2.message, 'error'); }
     });
@@ -87,6 +88,18 @@ export const RecallsPage: React.FC = () => {
   const td = 'px-3 py-2.5 text-xs';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
   const day = (s: string | null) => formatDate(s, lang, true);
+  // Whole units and loose tablets are counted apart, so a returned strip reads as 20 tablets, never as 20 boxes.
+  const unitsText = (boxes: number, loose: number) =>
+    loose > 0
+      ? pick(`${formatNum(boxes, lang)} box + ${formatNum(loose, lang)} tablets`,
+             `\u2066${formatNum(boxes, lang)}\u2069 علبة + \u2066${formatNum(loose, lang)}\u2069 قرص`)
+      : formatNum(boxes, lang);
+  const heldText = (r: Recall) => {
+    const live = r.units_held_now != null;
+    return unitsText(live ? r.units_held_now as number : r.units_quarantined,
+                     (live ? r.loose_held_now : r.loose_quarantined) || 0);
+  };
+
   // sale-item units arrive as raw English codes ("box" default); label them in the UI language
   const unitLabel = (u: string) => pick(({ box: 'box', strip: 'strip', tablet: 'tablet' } as Record<string, string>)[u] || u, ({ box: 'علبة', strip: 'شريط', tablet: 'قرص' } as Record<string, string>)[u] || u);
   const tab = (id: 'open' | 'closed', en: string, ar: string) => (
@@ -145,7 +158,7 @@ export const RecallsPage: React.FC = () => {
                 <tr key={r.id}>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={`${td} font-mono`}><bdi dir="ltr">{r.batch_number}</bdi></td>
-                  <td className={`${td} tabular-nums`}>{formatNum(r.units_held_now ?? r.units_quarantined, lang)}</td>
+                  <td className={`${td} tabular-nums`}>{heldText(r)}</td>
                   <td className={td}>{r.reason}</td>
                   <td className={td}>{badge(r)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{day(r.created_at)}</td>
@@ -171,7 +184,11 @@ export const RecallsPage: React.FC = () => {
               <thead><tr><th className={th}>{pick('Branch', 'الفرع')}</th><th className={th}>{pick('At recall', 'وقت السحب')}</th><th className={th}>{pick('Now', 'الآن')}</th></tr></thead>
               <tbody>
               {detail.batches.map((b) => (
-                <tr key={b.batch_id}><td className={td}>{pick(b.branch_name_en, b.branch_name_ar)}</td><td className={`${td} tabular-nums`}>{formatNum(b.quantity_at_recall, lang)}</td><td className={`${td} tabular-nums`}>{formatNum(b.quantity_now, lang)}</td></tr>
+                <tr key={b.batch_id}>
+                  <td className={td}>{pick(b.branch_name_en, b.branch_name_ar)}</td>
+                  <td className={`${td} tabular-nums`}>{unitsText(b.quantity_at_recall, b.loose_at_recall || 0)}</td>
+                  <td className={`${td} tabular-nums`}>{unitsText(b.quantity_now, b.loose_now || 0)}</td>
+                </tr>
               ))}
               </tbody>
             </table>
