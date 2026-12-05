@@ -52,7 +52,7 @@ class StockLedgerAccessTests(unittest.TestCase):
                                   quantity=qty, initial_quantity=qty, purchase_price=2, selling_price=5, status="active")
                 db.add(b)
                 db.flush()
-                db.add(StockMovement(medicine_id=m.id, batch_id=b.id, branch_id=branch, movement_type="purchase", quantity_change=qty, created_at=when))
+                db.add(StockMovement(units_per_box=1, medicine_id=m.id, batch_id=b.id, branch_id=branch, movement_type="purchase", quantity_change=qty, created_at=when))
                 cls.med[tag] = m.id
             db.commit()
         finally:

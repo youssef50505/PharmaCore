@@ -34,7 +34,7 @@ class RegisterControlledSinceTests(_Base):
                               purchase_price=10, selling_price=20, status="active")
             db.add(b)
             db.flush()
-            db.add(StockMovement(medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type="purchase",
+            db.add(StockMovement(units_per_box=1, medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type="purchase",
                                  quantity_change=10, reference_type="PO", reference_id=1))
             cashier = db.query(User).first().id
             sale = Sale(invoice_number="S-" + tag, branch_id=self.branch_id, cashier_id=cashier, subtotal=40,
@@ -43,7 +43,7 @@ class RegisterControlledSinceTests(_Base):
             db.flush()
             db.add(SaleItem(sale_id=sale.id, medicine_id=m.id, batch_id=b.id, medicine_name_en=tag, quantity=2,
                             unit="box", unit_price=20, line_total=40))
-            db.add(StockMovement(medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type="sale",
+            db.add(StockMovement(units_per_box=1, medicine_id=m.id, batch_id=b.id, branch_id=self.branch_id, movement_type="sale",
                                  quantity_change=-2, reference_type="SALE", reference_id=sale.id))
             db.commit()
             return m.id, b.id
@@ -60,7 +60,7 @@ class RegisterControlledSinceTests(_Base):
             db.flush()
             db.add(SaleItem(sale_id=sale.id, medicine_id=med, batch_id=batch, medicine_name_en=tag, quantity=3,
                             unit="box", unit_price=20, line_total=60))
-            db.add(StockMovement(medicine_id=med, batch_id=batch, branch_id=self.branch_id, movement_type="sale",
+            db.add(StockMovement(units_per_box=1, medicine_id=med, batch_id=batch, branch_id=self.branch_id, movement_type="sale",
                                  quantity_change=-3, reference_type="SALE", reference_id=sale.id))
             db.commit()
             return sale.id

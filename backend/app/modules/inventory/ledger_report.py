@@ -45,6 +45,10 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         raise ApiError(400, "branch_invalid", "Branch not found.")
 
     qty = StockMovement.quantity_change
+    # A row the base-unit migration could not classify keeps its stored number and keeps units_per_box NULL, so its
+    # unit is unknown. It is left out of the tablet columns rather than converted with today's pack (what #1204
+    # refused to guess), and it is counted instead so the owner sees how many rows the ledger cannot place.
+    known = StockMovement.units_per_box.isnot(None)
     in_window = (StockMovement.created_at >= lo) & (StockMovement.created_at < hi)
     cols = [
         StockMovement.medicine_id.label("mid"),
@@ -53,12 +57,27 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
     for kind, types in KINDS.items():
         cols.append(func.coalesce(func.sum(case((in_window & StockMovement.movement_type.in_(types), qty), else_=0)), 0).label(kind))
     cols.append(func.coalesce(func.sum(case((in_window & StockMovement.movement_type.notin_(_KNOWN), qty), else_=0)), 0).label("other"))
-    mq = db.query(*cols).filter(StockMovement.created_at < hi)
+    mq = db.query(*cols).filter(StockMovement.created_at < hi, known)
     if branch_id:
         mq = mq.filter(StockMovement.branch_id == branch_id)
     if medicine_id:
         mq = mq.filter(StockMovement.medicine_id == medicine_id)
     rows = {r.mid: r for r in mq.group_by(StockMovement.medicine_id).all()}
+
+    # the rows this report cannot place: counted per medicine and named by id, so an unclassified row is visible
+    # instead of silently missing from the closing
+    uq = db.query(StockMovement.medicine_id, func.count(StockMovement.id)).filter(
+        StockMovement.created_at < hi, StockMovement.units_per_box.is_(None))
+    if branch_id:
+        uq = uq.filter(StockMovement.branch_id == branch_id)
+    if medicine_id:
+        uq = uq.filter(StockMovement.medicine_id == medicine_id)
+    unknown = {mid: int(n) for mid, n in uq.group_by(StockMovement.medicine_id).all()}
+    unknown_ids = [i for (i,) in db.query(StockMovement.id).filter(
+        StockMovement.created_at < hi, StockMovement.units_per_box.is_(None))
+        .filter(*( [StockMovement.branch_id == branch_id] if branch_id else [] ))
+        .filter(*( [StockMovement.medicine_id == medicine_id] if medicine_id else [] ))
+        .order_by(StockMovement.id.asc()).limit(100).all()]
 
     on_hand: dict = {}
     if date_to >= today:
@@ -75,7 +94,7 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
             bq = bq.filter(MedicineBatch.medicine_id == medicine_id)
         on_hand = {mid: int(n) for mid, n in bq.group_by(MedicineBatch.medicine_id).all()}
 
-    ids = set(rows) | set(on_hand)
+    ids = set(rows) | set(on_hand) | set(unknown)
     meds = []
     if ids:
         # Name columns only (no ORM objects). A short id list goes in as IN (...); a long one is never bound as
@@ -99,11 +118,15 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         if date_to >= today:
             entry["on_hand_now"] = on_hand.get(m.id, 0)
             entry["difference"] = entry["on_hand_now"] - entry["closing"]
-        if entry["opening"] or entry["closing"] or any(entry[k] for k in list(KINDS) + ["other"]) or entry.get("on_hand_now"):
+        entry["unknown_unit_rows"] = unknown.get(m.id, 0)
+        if entry["opening"] or entry["closing"] or any(entry[k] for k in list(KINDS) + ["other"]) or entry.get("on_hand_now") or entry["unknown_unit_rows"]:
             out.append(entry)
     return {
         # every quantity here counts tablets, the smallest sellable unit: the screen labels its columns from this
         "unit": "tablet",
+        # rows whose unit is unknown: left out of every tablet number above, and reported here instead
+        "unknown_unit_rows": sum(unknown.values()),
+        "unknown_unit_row_ids": unknown_ids,
         "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
         "total": len(out), "rows": out[offset:offset + limit],
         "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]}
