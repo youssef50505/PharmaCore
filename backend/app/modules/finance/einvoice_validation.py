@@ -29,17 +29,9 @@ def _close(a: Decimal, b: Decimal) -> bool:
     return abs(a - b) <= TOL
 
 
-def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> list[str]:
-    """Return a list of problems; empty means the receipt passes the local checks."""
+def _header_and_seller_problems(header: dict, seller: dict, now: datetime) -> list[str]:
+    """The seller identity, the branch address, and the receipt header fields ETA refuses a batch for."""
     errors: list[str] = []
-    now = now_utc or datetime.now(timezone.utc)
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    header = doc.get("header", {})
-    seller = doc.get("seller", {})
-    buyer = doc.get("buyer", {})
-    items = doc.get("itemData") or []
-
     if not re.fullmatch(r"\d{9}", str(seller.get("rin", ""))):
         errors.append("seller.rin must be 9 digits")
     for key in ("companyTradeName", "branchCode", "deviceSerialNumber", "activityCode"):
@@ -61,6 +53,12 @@ def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> li
             errors.append("header.dateTimeIssued is in the future")
     except ValueError:
         errors.append("header.dateTimeIssued must look like 2026-01-31T10:00:00Z")
+    return errors
+
+
+def _document_problems(doc: dict[str, Any], buyer: dict, items: list) -> list[str]:
+    """Document type, payment method, the buyer's id shape, and whether there are lines to send at all."""
+    errors: list[str] = []
     if doc.get("documentType", {}).get("typeVersion") != codes.TYPE_VERSION:
         errors.append("documentType.typeVersion must be 1.2")
     if doc.get("paymentMethod") not in codes.PAYMENT_METHOD_CODES:
@@ -73,7 +71,12 @@ def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> li
         errors.append("itemData is empty")
     if len(items) > codes.MAX_LINES_PER_RECEIPT:
         errors.append("too many lines")
+    return errors
 
+
+def _item_problems(items: list) -> list[str]:
+    """Each line: quantity, price, code and type, the line's own totals, and its VAT arithmetic."""
+    errors: list[str] = []
     for n, it in enumerate(items, 1):
         tag = f"itemData[{n}]"
         qty, price = _d(it.get("quantity", 0)), _d(it.get("unitPrice", 0))
@@ -101,7 +104,12 @@ def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> li
             if t["taxType"] == "T1" and _d(t.get("rate", 0)) > 0:
                 if not _close(_d(t["amount"]), _d(it["netSale"]) * _d(t["rate"]) / 100):
                     errors.append(f"{tag} VAT amount does not match rate x netSale")
+    return errors
 
+
+def _totals_problems(doc: dict[str, Any], items: list) -> list[str]:
+    """The document totals against the lines they are supposed to add up from."""
+    errors: list[str] = []
     if not _close(_d(doc.get("totalSales", 0)), _sum(i.get("totalSale", 0) for i in items)):
         errors.append("totalSales must equal the sum of line totalSale")
     if not _close(_d(doc.get("netAmount", 0)), _sum(i.get("netSale", 0) for i in items)):
@@ -118,4 +126,22 @@ def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> li
         i.get("additionalCommercialDiscount", {}).get("amount", 0) for i in items)
     if not _close(_d(doc.get("totalCommercialDiscount", 0)), commercial_sum):
         errors.append("totalCommercialDiscount must equal the sum of line commercial discounts")
+    return errors
+
+
+def validate_receipt(doc: dict[str, Any], now_utc: datetime | None = None) -> list[str]:
+    """Return a list of problems; empty means the receipt passes the local checks."""
+    now = now_utc or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    header = doc.get("header", {})
+    seller = doc.get("seller", {})
+    buyer = doc.get("buyer", {})
+    items = doc.get("itemData") or []
+
+    errors: list[str] = []
+    errors += _header_and_seller_problems(header, seller, now)
+    errors += _document_problems(doc, buyer, items)
+    errors += _item_problems(items)
+    errors += _totals_problems(doc, items)
     return errors
