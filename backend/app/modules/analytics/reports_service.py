@@ -328,11 +328,14 @@ def check_branch(db: Session, branch_id: Optional[int]) -> None:
         raise ApiError(400, "branch_invalid", "Branch not found.")
 
 
-def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
-    check_branch(db, branch_id)
-    start, end = report_period(30, date_from, date_to)
-    lo = datetime.combine(start, datetime.min.time())
-    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+def _employee_row(rows: dict, cashier_id) -> dict:
+    """The running totals for one employee, created on first sight."""
+    return rows.setdefault(cashier_id, {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"),
+                                        "refunds_count": 0, "refunds_total": Decimal("0")})
+
+
+def _collect_sales(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int], rows: dict) -> None:
+    """Completed invoices in the window: count, total and discounts per cashier."""
     q = db.query(Sale).filter(Sale.created_at >= lo, Sale.created_at < hi)
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
@@ -341,17 +344,16 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
     # columns only (whole Sale objects were the cost at 50k+ invoices a month)
     sales = q.with_entities(Sale.id, Sale.cashier_id, Sale.status, Sale.total_amount, Sale.discount_amount).all()
 
-    rows: dict = {}
     for s in sales:
-        r = rows.setdefault(
-            s.cashier_id,
-            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
-        )
+        r = _employee_row(rows, s.cashier_id)
         if s.status == "completed":
             r["transactions"] += 1
             r["total"] += D(s.total_amount)
             r["discounts"] += D(s.discount_amount)
 
+
+def _collect_whole_invoice_refunds(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int], rows: dict) -> None:
+    """Whole-invoice refunds, counted on the refund day and credited to the cashier who made the sale."""
     # Refunds count on the refund day, not the invoice day (docs/accounting-rules.md), credited to the cashier
     # who made the sale. A whole-invoice refund counts once on the day the refund happened (its REFUND stock
     # movement, falling back to the invoice day for old rows); an invoice settled through returns is booked per
@@ -376,13 +378,13 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
     if user_id:
         whole_q = whole_q.filter(Sale.cashier_id == user_id)
     for cid, total in whole_q.all():
-        r = rows.setdefault(
-            cid,
-            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
-        )
+        r = _employee_row(rows, cid)
         r["refunds_count"] += 1
         r["refunds_total"] += D(total)
 
+
+def _collect_return_refunds(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int], rows: dict) -> None:
+    """An invoice settled through returns, booked per return on each return's day."""
     ret_q = (
         db.query(Sale.cashier_id, SaleReturn.refund_amount)
         .join(Sale, Sale.id == SaleReturn.sale_id)
@@ -393,31 +395,31 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
     if user_id:
         ret_q = ret_q.filter(Sale.cashier_id == user_id)
     for cid, refund_amount in ret_q.all():
-        r = rows.setdefault(
-            cid,
-            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
-        )
+        r = _employee_row(rows, cid)
         r["refunds_count"] += 1
         r["refunds_total"] += D(refund_amount)
 
+
+def _collect_loose_returns(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], user_id: Optional[int], rows: dict) -> None:
+    """Return invoices with no original sale, counted for the employee who made them."""
     # return invoices without an old sale count for the employee who made them
     loose = db.query(SaleReturn).filter(
         SaleReturn.sale_id.is_(None),
-        SaleReturn.created_at >= datetime.combine(start, datetime.min.time()),
-        SaleReturn.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+        SaleReturn.created_at >= lo,
+        SaleReturn.created_at < hi,
     )
     if branch_id:
         loose = loose.filter(SaleReturn.branch_id == branch_id)
     if user_id:
         loose = loose.filter(SaleReturn.user_id == user_id)
     for ret in loose.all():
-        r = rows.setdefault(
-            ret.user_id,
-            {"transactions": 0, "total": Decimal("0"), "discounts": Decimal("0"), "refunds_count": 0, "refunds_total": Decimal("0")},
-        )
+        r = _employee_row(rows, ret.user_id)
         r["refunds_count"] += 1
         r["refunds_total"] += D(ret.refund_amount)
 
+
+def _employee_rows(db: Session, rows: dict) -> list[dict]:
+    """One row per employee with the figures the report shows, biggest total first."""
     users = {u.id: u for u in db.query(User).options(joinedload(User.branch)).filter(User.id.in_(rows.keys())).all()} if rows else {}
     employees = []
     for uid, r in rows.items():
@@ -439,6 +441,20 @@ def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], d
             }
         )
     employees.sort(key=lambda e: e["total"], reverse=True)
+    return employees
+
+
+def employee_sales_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date], user_id: Optional[int], db: Session, current_user: User):
+    check_branch(db, branch_id)
+    start, end = report_period(30, date_from, date_to)
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    rows: dict = {}
+    _collect_sales(db, lo, hi, branch_id, user_id, rows)
+    _collect_whole_invoice_refunds(db, lo, hi, branch_id, user_id, rows)
+    _collect_return_refunds(db, lo, hi, branch_id, user_id, rows)
+    _collect_loose_returns(db, lo, hi, branch_id, user_id, rows)
+    employees = _employee_rows(db, rows)
     return {
         "date_from": start.isoformat(),
         "date_to": end.isoformat(),
