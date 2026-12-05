@@ -174,6 +174,8 @@ class StockTransferCreate(_Base):
     to_branch_id: int
     medicine_id: int
     quantity: int = Field(gt=0, le=MAX_UNITS)
+    # boxes by default, so every existing caller keeps its meaning; tablets for a lot left as an opened box
+    unit: Literal["box", "tablet"] = "box"
     notes: str = Field(default="", max_length=255)
 
 

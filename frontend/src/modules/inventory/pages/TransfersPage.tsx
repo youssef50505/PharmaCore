@@ -13,7 +13,7 @@ import { isOwnerRole } from '@/shared/lib/roles';
 interface Transfer {
   id: number; transfer_number: string; status: string; from_branch_id: number; from_branch_en: string; from_branch_ar: string;
   to_branch_id: number; to_branch_en: string; to_branch_ar: string; medicine_name_en: string; medicine_name_ar: string; quantity: number;
-  notes: string; created_at: string | null; batches: { batch_number: string; expiry_date: string | null; quantity: number }[];
+  unit?: string; notes: string; created_at: string | null; batches: { batch_number: string; expiry_date: string | null; quantity: number }[];
 }
 
 /** Transfers that travel: ship stock from one branch, see what is in transit, confirm receipt at the other end or cancel and return it. */
@@ -30,6 +30,8 @@ export const TransfersPage: React.FC = () => {
   const [filter, setFilter] = useState('');
   const [medId, setMedId] = useState('');
   const [qty, setQty] = useState('1');
+  // a lot whose boxes are all opened still holds tablets, and those can be sent on too
+  const [unit, setUnit] = useState<'box' | 'tablet'>('box');
   const [notes, setNotes] = useState('');
 
   const active = branches.filter((b) => b.is_active !== false);
@@ -67,7 +69,7 @@ export const TransfersPage: React.FC = () => {
       if (!Number.isInteger(q) || q <= 0) { notify(pick('Quantity must be a whole number above zero.', 'الكمية لازم تكون رقم صحيح أكبر من صفر.'), 'error'); return; }
       if (!fromId || !toId || fromId === toId) { notify(pick('Choose two different branches.', 'اختار فرعين مختلفين.'), 'error'); return; }
       try {
-        const r = await apiRequest<{ transfer_number: string }>('/api/transfers/ship', { method: 'POST', body: JSON.stringify({ from_branch_id: fromId, to_branch_id: toId, medicine_id: Number(medId), quantity: q, notes: notes.trim() }) });
+        const r = await apiRequest<{ transfer_number: string }>('/api/transfers/ship', { method: 'POST', body: JSON.stringify({ from_branch_id: fromId, to_branch_id: toId, medicine_id: Number(medId), quantity: q, unit, notes: notes.trim() }) });
         notify(pick(`Shipped ${r.transfer_number}. Stock is in transit until the other branch confirms.`, `تم شحن ${r.transfer_number}. المخزون في الطريق لحد ما الفرع التاني يأكد.`));
         setQty('1'); setNotes(''); setTick((t) => t + 1); refreshGlobal();
       } catch (e2: any) { notify(e2.message, 'error'); }
@@ -93,8 +95,13 @@ export const TransfersPage: React.FC = () => {
           <select value={fromId} onChange={(e) => setFrom(Number(e.target.value))} className={sel}>{active.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}</select></label>
         <label className="text-xs text-slate-600">{pick('To branch', 'إلى فرع')}
           <select value={toId} onChange={(e) => setTo(Number(e.target.value))} className={sel}>{active.filter((b) => b.id !== fromId).map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}</select></label>
-        <label className="text-xs text-slate-600">{pick('Quantity (boxes)', 'الكمية (علب)')}
+        <label className="text-xs text-slate-600">{unit === 'box' ? pick('Quantity (boxes)', 'الكمية (علب)') : pick('Quantity (tablets)', 'الكمية (أقراص)')}
           <input type="text" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} className={sel} /></label>
+        <label className="text-xs text-slate-600">{pick('Unit', 'الوحدة')}
+          <select aria-label={pick('Unit', 'الوحدة')} value={unit} onChange={(e) => setUnit(e.target.value === 'tablet' ? 'tablet' : 'box')} className={sel}>
+            <option value="box">{pick('boxes', 'علب')}</option>
+            <option value="tablet">{pick('tablets', 'أقراص')}</option>
+          </select></label>
         <label className="text-xs text-slate-600">{pick('Find medicine', 'ابحث عن الدواء')}
           <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} className={sel} /></label>
         <label className="text-xs text-slate-600">{pick('Medicine', 'الدواء')}
@@ -120,7 +127,7 @@ export const TransfersPage: React.FC = () => {
                 <tr key={t.id}>
                   <td className={`${td} font-mono font-bold text-teal-700`}>{t.transfer_number}</td>
                   <td className={`${td} font-medium`}>{pick(t.medicine_name_en, t.medicine_name_ar)}</td>
-                  <td className={`${td} tabular-nums`}>{formatNum(t.quantity, lang)}</td>
+                  <td className={`${td} tabular-nums`}>{formatNum(t.quantity, lang)} {t.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('boxes', 'علب')}</td>
                   <td className={td}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
                   <td className={td}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{formatDate(t.created_at, lang, true)}</td>

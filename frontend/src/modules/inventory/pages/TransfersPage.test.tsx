@@ -52,8 +52,9 @@ describe('TransfersPage', () => {
     localStorage.setItem('pharmacore_lang', 'ar');
     setup();
     await screen.findByText('TR-9');
-    // quantity 5 shows as ٥, and the shipped date uses the shared Arabic date format, not a raw ISO string
-    expect(screen.getByText('٥')).toBeInTheDocument();
+    // quantity 5 shows as ٥ with the unit it counts, and the shipped date uses the shared Arabic date format,
+    // not a raw ISO string
+    expect(screen.getByText('٥ علب')).toBeInTheDocument();
     expect(screen.getByText(/[٠-٩]{4}/)).toBeInTheDocument(); // Arabic-Indic year, e.g. ٢٠٢٦
     expect(screen.queryByText(/2026-11-30/)).not.toBeInTheDocument(); // never the raw ISO string
   });

@@ -275,6 +275,9 @@ class StockTransfer(Base):
     batch_number = Column(String(80), default="")
     expiry_date = Column(Date, nullable=True)
     quantity = Column(Integer, nullable=False)
+    # what `quantity` counts: a whole box or a single tablet. A lot left as loose tablets can travel too, and "25"
+    # alone would not say which it was. Every transfer written before this column existed counted boxes.
+    unit = Column(String(10), default="box", server_default="box", nullable=False)
     status = Column(String(30), default="completed")
     notes = Column(String(255), default="")
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
