@@ -26,10 +26,12 @@ from app.core.security import log_audit
 from app.shared.services import (
     D,
     ledger_row,
+    low_stock_expr,
     medicine_etag,
     money_float,
     money_round,
     sanitize_csv_cell,
+    sellable_tablets,
     serialize_medicine,
     strip_medicine_cost,
     movement_cost,
@@ -82,28 +84,11 @@ def list_medicines(
 
     load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
     if low_stock_only:
-        # Same rule as serialize_medicine (sellable tablets <= min_stock in tablets), decided in SQL so
-        # that only the requested page is loaded and serialized instead of the whole catalogue. Whole
-        # tablets on both sides: loose tablets of opened boxes count, and no float division can flip a boundary.
-        today = clock.today()
-        tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-            (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
-        sellable = db.query(
-            MedicineBatch.medicine_id.label("mid"),
-            func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0).label("tablets"),
-        ).join(
-            Medicine, Medicine.id == MedicineBatch.medicine_id
-        ).filter(
-            MedicineBatch.status == "active",
-            or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
-            MedicineBatch.expiry_date > today,
-        )
-        if branch_id:
-            sellable = sellable.filter(MedicineBatch.branch_id == branch_id)
-        sellable = sellable.group_by(MedicineBatch.medicine_id).subquery()
-        q = q.outerjoin(sellable, sellable.c.mid == Medicine.id).filter(
-            func.coalesce(sellable.c.tablets, 0) <= Medicine.min_stock * tpb
-        )
+        # The shared low-stock rule (sellable tablets <= min_stock worth of tablets), decided in SQL so that
+        # only the requested page is loaded and serialized instead of the whole catalogue. Loose tablets of
+        # opened boxes count, and whole tablets on both sides means no division can flip a boundary.
+        sellable = sellable_tablets(db, branch_id)
+        q = q.outerjoin(sellable, sellable.c.medicine_id == Medicine.id).filter(low_stock_expr(sellable))
     ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
     # a short first page already IS the whole result set: the total is its length and the

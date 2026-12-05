@@ -15,7 +15,10 @@ from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_match, normalize_query
-from app.shared.services import D, money_float, money_round, ledger_row, next_sequence_number, tablets_per_box, movement_cost
+from app.shared.services import (
+    D, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
+    next_sequence_number, sellable_tablets, tablets_per_box,
+)
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
 
@@ -121,19 +124,8 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     # medicine whose stock sits in opened boxes looks understocked and gets ordered while the shelf is full.
     # The comparison stays in whole TABLETS on both sides (no division, no float): the sum is exact and
     # a boundary like 2.5 boxes vs a minimum of 2 boxes (25 > 20 tablets) can never flip.
-    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
-    avail_q = (
-        db.query(MedicineBatch.medicine_id.label("medicine_id"),
-                 func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units).label("available_tablets"))
-        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-        .filter(MedicineBatch.status == "active", MedicineBatch.expiry_date > today,
-                or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
-    )
-    if branch_id:
-        avail_q = avail_q.filter(MedicineBatch.branch_id == branch_id)
-    avail = avail_q.group_by(MedicineBatch.medicine_id).subquery()
-    avail_expr = func.coalesce(avail.c.available_tablets, 0)
+    avail = sellable_tablets(db, branch_id, today)
+    avail_expr = func.coalesce(avail.c.tablets, 0)
     rows = (
         db.query(
             Medicine.id,
@@ -148,7 +140,7 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         )
         .outerjoin(avail, avail.c.medicine_id == Medicine.id)
         .filter(Medicine.is_active == True)  # noqa: E712
-        .filter(avail_expr <= Medicine.min_stock * tpb)
+        .filter(low_stock_expr(avail))
         .order_by(Medicine.id.asc())
         .all()
     )

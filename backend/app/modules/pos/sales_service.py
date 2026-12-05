@@ -3,7 +3,7 @@
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
-from sqlalchemy import func, update
+from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
@@ -39,6 +39,7 @@ from app.shared.services import (
     build_sale_receipt_pdf,
     deduct_tablets,
     get_settings_dict,
+    is_low_stock,
     money_float,
     money_round,
     next_sequence_number,
@@ -667,18 +668,27 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     )
                 )
 
-            # Deduplicated low-stock check
-            rem = (
-                db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0))
+            # Deduplicated low-stock check, through the shared rule: sellable tablets (boxes x pack plus the
+            # opened box's loose tablets) against min_stock boxes worth. Counting whole boxes here used to raise
+            # "Low Stock" for a shelf holding 1 box and 25 loose tablets of a 30 pack while every other screen
+            # said the stock was fine.
+            rem_tablets = int(
+                db.query(
+                    func.coalesce(
+                        func.sum(MedicineBatch.quantity * tablets_per_box(med) + MedicineBatch.loose_units), 0
+                    )
+                )
                 .filter(
                     MedicineBatch.medicine_id == med.id,
                     MedicineBatch.branch_id == payload.branch_id,
                     MedicineBatch.status == "active",
                     MedicineBatch.expiry_date > clock.today(),
+                    or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
                 )
                 .scalar()
+                or 0
             )
-            if rem <= med.min_stock:
+            if is_low_stock(med, rem_tablets):
                 alert_title_en = f"Low Stock: {med.name_en}"
                 existing_unread = (
                     db.query(Notification)
@@ -695,8 +705,14 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         Notification(
                             title_en=alert_title_en,
                             title_ar=f"نقص مخزون: {med.name_ar}",
-                            message_en=f"Remaining stock is {rem} units (minimum: {med.min_stock}).",
-                            message_ar=f"الرصيد المتبقي {rem} عبوة (الحد الأدنى: {med.min_stock}).",
+                            message_en=(
+                                f"Remaining stock is {rem_tablets // tablets_per_box(med)} boxes and "
+                                f"{rem_tablets % tablets_per_box(med)} tablets (minimum: {med.min_stock} boxes)."
+                            ),
+                            message_ar=(
+                                f"الرصيد المتبقي {rem_tablets // tablets_per_box(med)} عبوة و"
+                                f"{rem_tablets % tablets_per_box(med)} قرص (الحد الأدنى: {med.min_stock} عبوة)."
+                            ),
                             category="low_stock",
                             severity="warning",
                             branch_id=payload.branch_id,

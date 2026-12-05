@@ -2,7 +2,7 @@ import io
 import re
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
-from sqlalchemy import func, inspect, select, update
+from sqlalchemy import case, func, inspect, or_, select, update
 from sqlalchemy.orm import Session, object_session
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -138,7 +138,7 @@ def _medicine_stock(batches, sellable_batches, med: Medicine, today) -> dict:
         "expired_quantity": expired_qty,
         "available_tablets": available_tablets,
         "available_quantity": available_tablets // tpb,
-        "is_low_stock": available_tablets <= med.min_stock * tpb,
+        "is_low_stock": is_low_stock(med, available_tablets),
     }
 
 
@@ -249,6 +249,46 @@ def movement_cost(price_per_box, med) -> dict:
     means the number a purchase was posted at is still readable and the two can never disagree."""
     box = money_float(D(price_per_box or 0))
     return {"unit_cost": box, "unit_cost_per_tablet": tablet_cost(box, med), "cost_basis": "box"}
+def tablets_per_box_expr():
+    """tablets_per_box() in SQL: the pack size of a box, 1 when it is unknown, never 0."""
+    return case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
+        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+
+
+def sellable_tablets(db: Session, branch_id: Optional[int] = None, today=None):
+    """Per-medicine sellable stock in whole tablets: boxes x pack PLUS the opened box's loose tablets.
+
+    The one stock rule, as a subquery (medicine_id, tablets) to outerjoin the catalogue on. Batches that are
+    expired, disposed or empty of both boxes and loose tablets are not sellable. Callers that compare it to a
+    minimum must go through low_stock_expr() / is_low_stock() so the comparison is the same everywhere.
+    """
+    today = today or clock.today()
+    tpb = tablets_per_box_expr()
+    q = (
+        db.query(
+            MedicineBatch.medicine_id.label("medicine_id"),
+            func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0).label("tablets"),
+        )
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .filter(
+            MedicineBatch.status == "active",
+            or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
+            MedicineBatch.expiry_date > today,
+        )
+    )
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    return q.group_by(MedicineBatch.medicine_id).subquery()
+
+
+def low_stock_expr(sellable):
+    """SQL: sellable tablets at or under min_stock boxes worth, both sides in tablets (no division, no float)."""
+    return func.coalesce(sellable.c.tablets, 0) <= Medicine.min_stock * tablets_per_box_expr()
+
+
+def is_low_stock(med, available_tablets: int) -> bool:
+    """The same comparison in Python, for a medicine whose tablet total is already at hand."""
+    return int(available_tablets or 0) <= int(med.min_stock or 0) * tablets_per_box(med)
 
 
 def ledger_row(med, boxes: int) -> dict:
