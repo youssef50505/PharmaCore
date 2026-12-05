@@ -8,7 +8,7 @@ import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGri
 import { apiDownload, apiRequest, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
-import { formatDate, formatPct } from '@/shared/i18n/i18n';
+import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
 import { LoadError } from '@/shared/ui/LoadError';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
@@ -331,7 +331,7 @@ export const FinancePage: React.FC = () => {
               <BarChart data={(data?.payment_methods || []).map((m: any) => ({ ...m, method: lab(methodLabel, m.method) }))}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="method" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 11 }} />
+                <YAxis tick={{ fontSize: 11 }} tickFormatter={(v: number) => formatNum(v, lang)} />
                 <Tooltip />
                 <Bar dataKey="amount" fill="#0f766e" radius={[8, 8, 0, 0]} />
               </BarChart>
