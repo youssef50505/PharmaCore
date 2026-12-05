@@ -130,3 +130,11 @@ Notes:
 - One-process only in this mode: all files share the database, so the conftest per-module isolation (backup dir reset, login-throttle clear) is what keeps files independent — same contract as a one-process sqlite run.
 - Dialect differences this mode exists to catch: varchar length enforcement, case-sensitive `LIKE`, stricter type coercion, real foreign keys under concurrency.
 - Known PG-only failures that belong to a feature lane are listed in `docs/teammate-handoff.md`, not fixed in test code.
+
+## Continuous integration: the same jobs on a pull request and on main
+
+`.github/workflows/ci.yml` runs all eleven of its jobs on a `pull_request` and on a `push` to `main`, so main
+cannot be green on a smaller set than a PR. Only `codeql.yml`'s analyze jobs and `image-scan.yml` are deliberately
+PR-only (main runs CodeQL on its own push workflow). Each push run is keyed by its commit in the concurrency group,
+so a queued run is not cancelled by the next merge: a run that shows zero jobs was cancelled, never green. If a
+merge does not show all eleven, treat main as unverified until it does.
