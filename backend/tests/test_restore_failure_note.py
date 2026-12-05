@@ -12,7 +12,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rn.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.errors import ApiError  # noqa: E402
-from app.modules.platform.api import backup_api  # noqa: E402
+from app.modules.platform import restore_service as restore  # noqa: E402  (the restore work lives here)
 
 
 class RestoreFailureNoteTests(unittest.TestCase):
@@ -20,31 +20,31 @@ class RestoreFailureNoteTests(unittest.TestCase):
         src = TMP / "src.dump"
         src.write_bytes(b"x")
         db = mock.Mock()
-        with mock.patch.object(backup_api, "BACKUP_DIR", TMP), \
-                mock.patch.object(backup_api, "pg_tools_available", return_value=True), \
-                mock.patch.object(backup_api, "pg_dump_to", side_effect=lambda p: Path(p).write_bytes(b"safe")), \
-                mock.patch.object(backup_api, "engine"), \
-                mock.patch.object(backup_api, "pg_restore_from", side_effect=RuntimeError("pg_restore failed: boom")):
+        with mock.patch.object(restore, "BACKUP_DIR", TMP), \
+                mock.patch.object(restore, "pg_tools_available", return_value=True), \
+                mock.patch.object(restore, "pg_dump_to", side_effect=lambda p: Path(p).write_bytes(b"safe")), \
+                mock.patch.object(restore, "engine"), \
+                mock.patch.object(restore, "pg_restore_from", side_effect=RuntimeError("pg_restore failed: boom")):
             with self.assertRaises(ApiError) as ctx:
-                backup_api._restore_postgres(db, src, None)
+                restore._restore_postgres(db, src, None)
         self.assertEqual(ctx.exception.code, "backup_failed")
         self.assertIn("pre_restore_safety_", ctx.exception.detail)
 
     def test_failed_safety_copy_says_nothing_changed(self):
         src = TMP / "src2.dump"
         src.write_bytes(b"x")
-        with mock.patch.object(backup_api, "BACKUP_DIR", TMP), \
-                mock.patch.object(backup_api, "pg_tools_available", return_value=True), \
-                mock.patch.object(backup_api, "pg_dump_to", side_effect=RuntimeError("pg_dump failed: no space")), \
-                mock.patch.object(backup_api, "engine"):
+        with mock.patch.object(restore, "BACKUP_DIR", TMP), \
+                mock.patch.object(restore, "pg_tools_available", return_value=True), \
+                mock.patch.object(restore, "pg_dump_to", side_effect=RuntimeError("pg_dump failed: no space")), \
+                mock.patch.object(restore, "engine"):
             with self.assertRaises(ApiError) as ctx:
-                backup_api._restore_postgres(mock.Mock(), src, None)
+                restore._restore_postgres(mock.Mock(), src, None)
         self.assertIn("Nothing was changed", ctx.exception.detail)
 
     def test_schema_behind_is_false_on_a_current_database(self):
         from app.core.database import Base, engine
         Base.metadata.create_all(bind=engine)
-        self.assertFalse(backup_api._schema_behind())
+        self.assertFalse(restore._schema_behind())
 
 
 if __name__ == "__main__":

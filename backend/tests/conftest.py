@@ -160,11 +160,13 @@ def _module_env(request):
 def _isolate_module_state(request):
     import app.core.database as db_mod
     import app.modules.platform.api.backup_api as backup_api_mod
+    import app.modules.platform.restore_service as restore_service_mod
 
     target = getattr(request.module, "TEST_BACKUP_DIR", _DEFAULT_BACKUPS)
     Path(target).mkdir(parents=True, exist_ok=True)
     db_mod.BACKUP_DIR = target
     backup_api_mod.BACKUP_DIR = target
+    restore_service_mod.BACKUP_DIR = target
     # modules that imported BACKUP_DIR by name keep the pre-isolation value otherwise
     if hasattr(request.module, "BACKUP_DIR"):
         request.module.BACKUP_DIR = target

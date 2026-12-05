@@ -32,16 +32,16 @@ logger = logging.getLogger("pharmacore")
 
 router = APIRouter()
 
-
-def _backup_file_or_404(filename: str) -> Path:
-    """A client-supplied file name resolved inside the backup folder, or a plain 404 (never a path error)."""
-    try:
-        path = resolve_backup_path(BACKUP_DIR, filename)
-    except ValueError:
-        raise ApiError(404, "backup_not_found", "Backup file not found.")
-    if not path.is_file():
-        raise ApiError(404, "backup_not_found", "Backup file not found.")
-    return path
+# The restore work lives in platform/restore_service.py; these names stay importable from here.
+from app.modules.platform.restore_service import (  # noqa: E402,F401
+    _backup_file_or_404,
+    _restore_postgres,
+    _restore_sqlite,
+    _safety_stamp,
+    _schema_behind,
+    restore_snapshot_file,
+    upgrade_restored_schema,
+)
 
 
 @router.get("/api/security/backups")
@@ -160,116 +160,6 @@ def restore_backup(
         "schema_upgraded": upgraded,
         "schema_note": note,
     }
-
-
-def restore_snapshot_file(db: Session, safe_name: str) -> Path:
-    """Deep-check a BACKUP_DIR file and replace the live database with it; returns the
-    pre-restore safety copy. Shared by the admin restore and the first-run restore
-    (no account exists yet there), so both paths validate and fail the same way."""
-    source = _backup_file_or_404(safe_name)
-    kind = backup_kind(source.name)
-    if kind is None:
-        raise ApiError(404, "backup_not_found", "Backup file not found.")
-
-    # Deep-check the file before overwriting the live database (header, integrity, core tables)
-    try:
-        inspect_backup(source)
-    except ValueError as exc:
-        raise ApiError(400, "backup_invalid", str(exc))
-
-    live_path = live_sqlite_path()
-    plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
-    try:
-        if kind == DUMP_SUFFIX:
-            return _restore_postgres(db, plain_source, live_path)
-        return _restore_sqlite(db, plain_source, live_path)
-    finally:
-        if is_temp:
-            try:
-                plain_source.unlink()
-            except OSError:
-                pass
-
-
-def upgrade_restored_schema() -> tuple[bool, str]:
-    """Bring a freshly restored snapshot up to the schema the running code expects.
-
-    A backup taken by an older build lacks columns the models read. Until it is upgraded the app answers
-    500 to every request, login included, so the pharmacy cannot get back in after its own restore. Runs the
-    same safe upgrade the CLI does (it writes a pre-upgrade backup first) and reports what happened.
-    Returns (upgraded, note). The note is a code the screen understands, never the exception or the migration
-    output: those name paths, SQL and row values, and the answer goes to a browser."""
-    if not _schema_behind():
-        return False, ""
-    from app.modules.platform import safe_upgrade
-
-    lines: list[str] = []
-    try:
-        code = safe_upgrade.run(out=lines.append)
-    except Exception:  # noqa: BLE001 - the database is already swapped; the caller must still answer
-        logger.exception("restore: the schema upgrade raised; the restored copy is left as it was")
-        return False, "upgrade_failed"
-    if code != 0 or _schema_behind():
-        logger.error("restore: the schema upgrade did not finish: %s", " | ".join(ln for ln in lines[-4:] if ln))
-        return False, "upgrade_failed"
-    return True, "upgraded"
-
-
-def _schema_behind() -> bool:
-    from app.core.schema_guard import schema_is_behind
-    try:
-        return schema_is_behind(engine)
-    except Exception:
-        return False
-
-
-def _safety_stamp() -> str:
-    return clock.now().strftime("%Y%m%d_%H%M%S_%f")
-
-
-def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
-    """Replace a PostgreSQL database from a dump; returns the encrypted pre-restore safety copy."""
-    if live_path is not None:
-        raise ApiError(400, "backup_engine_mismatch", "This is a PostgreSQL backup; the server is running on SQLite.")
-    if not pg_tools_available():
-        raise ApiError(400, "pg_restore_missing", "pg_restore is not installed on this server.")
-    with WRITE_LOCK:
-        safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}{DUMP_SUFFIX}"
-        db.close()
-        engine.dispose()
-        saved = None
-        try:
-            pg_dump_to(safety_path)
-            safety_path = encrypt_backup(safety_path)
-            saved = safety_path.name
-            pg_restore_from(plain_source)
-        except RuntimeError as exc:
-            # A restore that stops half way leaves the database in an unknown state: tell the owner where the way back is.
-            note = f" The database as it was before this restore is saved as {saved}." if saved else " Nothing was changed."
-            raise ApiError(500, "backup_failed", str(exc) + note)
-    return safety_path
-
-
-def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
-    """Replace the SQLite file from a snapshot; returns the pre-restore safety copy."""
-    if live_path is None:
-        raise ApiError(400, "backup_engine_mismatch", "This is a SQLite backup; the server is running on PostgreSQL.")
-    with WRITE_LOCK:
-        safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}.db"
-        if live_path.exists():
-            consistent_backup(live_path, safety_path)
-            safety_path = encrypt_backup(safety_path)
-        db.close()
-        engine.dispose()
-        # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
-        for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
-            if sidecar.exists():
-                try:
-                    sidecar.unlink()
-                except OSError:
-                    pass
-        consistent_backup(plain_source, live_path)
-    return safety_path
 
 
 def _record_restore(safe_name: str, safety_path: Path, current_user: User) -> None:
