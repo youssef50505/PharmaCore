@@ -224,13 +224,18 @@ def tablets_per_box(med) -> int:
 
 def unit_size(med, unit: str) -> int:
     """How many tablets one selling unit holds. Raises ValueError for a unit this medicine cannot be sold in."""
-    tpb = tablets_per_box(med)
+    return _size_in_tablets(unit, tablets_per_box(med), max(1, med.tablets_per_strip or 1))
+
+
+def _size_in_tablets(unit: str, tpb: int, tps: int) -> int:
+    """The unit_size rule stated on the two pack numbers, so a sale line's own pack can be used instead of the
+    medicine's current one."""
     if unit == "box":
         return tpb
     if unit == "strip":
-        if (med.strips_per_box or 1) <= 1:
+        if tpb <= tps:  # a box of one strip is not sold by strip
             raise ValueError("This medicine is not sold by strip.")
-        return max(1, med.tablets_per_strip or 1)
+        return tps
     if unit == "tablet":
         if tpb <= 1:
             raise ValueError("This medicine is not sold by tablet.")
@@ -238,19 +243,26 @@ def unit_size(med, unit: str) -> int:
     raise ValueError("Unknown unit.")
 
 
-def unit_cost_share(line_cost, line_unit: str, med, unit: str):
+def unit_cost_share(line_cost, line_unit: str, med, unit: str, line=None):
     """What one returned unit costs against a line that was sold in `line_unit`.
 
     A line sold by the box carries the box cost, so strips or tablets handed back off it are a fraction of that
-    box, never a whole box. A line sold by the tablet already carries the per-tablet cost. An unknown unit (a
-    catalogue that changed under an old row) keeps the line's own cost, which is what the code did before."""
+    box, never a whole box. A line sold by the tablet already carries the per-tablet cost. The fraction is taken
+    on the pack the line was sold under when the caller passes the sale line: a pack correction made after the
+    sale must not move the cost the shop takes off. A line from before migration 0066 records no pack, so it
+    falls back to the medicine's pack, the only answer an old row leaves. An unknown unit keeps the line's own
+    cost, which is what the code did before."""
     base = line_unit or "box"
     want = unit or base
-    if med is None:
+    tpb = int(getattr(line, "tablets_per_box", 0) or 0)
+    tps = int(getattr(line, "tablets_per_strip", 0) or 0)
+    if (tpb <= 0 or tps <= 0) and med is not None:
+        tpb, tps = tablets_per_box(med), max(1, med.tablets_per_strip or 1)
+    if tpb <= 0 or tps <= 0:
         return D(line_cost)
     try:
-        line_size = unit_size(med, base)
-        unit_s = unit_size(med, want)
+        line_size = _size_in_tablets(base, tpb, tps)
+        unit_s = _size_in_tablets(want, tpb, tps)
     except ValueError:
         return D(line_cost)
     if not line_size or line_size == unit_s:

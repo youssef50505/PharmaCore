@@ -73,8 +73,9 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
         out.append({"medicine_id": mid, "name_en": en, "name_ar": ar, "unit": unit or "box", "qty": int(qty or 0),
                     "revenue": D(line or 0), "cost": D(cost or 0) * D(qty or 0)})
     rq = (
-        db.query(SaleReturnItem.medicine_id, SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount,
-                 SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar, SaleItem.unit)
+        db.query(SaleItem.id, SaleReturnItem.medicine_id, SaleReturnItem.unit, SaleReturnItem.quantity,
+                 SaleReturnItem.amount, SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar,
+                 SaleItem.unit)
         .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
         .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
@@ -82,18 +83,23 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
     if scope.branch_id:
         rq = rq.filter(SaleReturn.branch_id == scope.branch_id)
     ret_rows = rq.all()
-    ret_ids = sorted({r[0] for r in ret_rows if r[0] is not None})
+    ret_ids = sorted({r[1] for r in ret_rows if r[1] is not None})
     meds: dict = {}
     for i in range(0, len(ret_ids), 500):  # only the refunded medicines, not the whole catalog
         meds.update({m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ret_ids[i:i + 500])).all()})
-    for mid, unit, qty, amount, unit_cost, en, ar, line_unit in ret_rows:
+    line_ids = sorted({r[0] for r in ret_rows if r[0] is not None})
+    lines: dict = {}
+    for i in range(0, len(line_ids), 500):  # the sale lines that were returned against, for their own pack
+        lines.update({l.id: l for l in db.query(SaleItem).filter(SaleItem.id.in_(line_ids[i:i + 500])).all()})
+    for line_id, mid, unit, qty, amount, unit_cost, en, ar, line_unit in ret_rows:
         med = meds.get(mid)
         if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price per box
             per = unit_cost_share(med.purchase_price or 0, "box", med, unit) if med else Decimal("0")
             cost = per * D(qty or 0)
         else:
-            # a strip or tablet off a box line costs its share of the box, not the whole box
-            cost = unit_cost_share(unit_cost, line_unit, med, unit) * D(qty or 0)
+            # a strip or tablet off a box line costs its share of the box the line was sold under, not the whole
+            # box and not today's pack if the catalogue was corrected since
+            cost = unit_cost_share(unit_cost, line_unit, med, unit, line=lines.get(line_id)) * D(qty or 0)
         # A sale line is stored in boxes or, when it was sold by strip or tablet, in tablets (the till converts it).
         # A return keeps the unit the customer handed back, so one strip comes back as quantity 1 in strips: counted
         # as one loose unit it would take a single tablet off the units sold instead of the ten in the strip.
