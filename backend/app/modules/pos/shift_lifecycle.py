@@ -300,8 +300,10 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             raise ApiError(403, "shift_not_your_drawer", "Only the person holding this drawer can count it closed.")
         close_reason = (payload.close_reason or "").strip()
         if owner_outside and len(close_reason) < 5:
-            raise ApiError(409, "reason_required",
-                           "reason_required: you are closing someone else's drawer, write the reason.")
+            # its own code: the page has to tell "this is someone else's drawer" apart from "the count does not
+            # match", because the two ask for different reasons
+            raise ApiError(409, "close_reason_required",
+                           "close_reason_required: you are closing someone else's drawer, write the reason.")
         shift.closed_at = clock.now()
         fig = shift_figures(db, shift)
         counted = D(payload.counted_cash)

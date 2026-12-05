@@ -46,6 +46,8 @@ export const ShiftsPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
   const [needReason, setNeedReason] = useState(false);
+  const [closeReason, setCloseReason] = useState('');
+  const [needCloseReason, setNeedCloseReason] = useState(false);
   const [staff, setStaff] = useState<any[]>([]);
   const [members, setMembers] = useState<number[]>([]);
   const [summary, setSummary] = useState('');
@@ -114,6 +116,8 @@ export const ShiftsPage: React.FC = () => {
       setNotes('');
       setReason('');
       setNeedReason(false);
+      setCloseReason('');
+      setNeedCloseReason(false);
       setMembers([]);
       setHandTo('');
       setHandCounted('');
@@ -122,11 +126,16 @@ export const ShiftsPage: React.FC = () => {
       await load();
       return res;
     } catch (e: any) {
-      if (String(e.message).startsWith('reason_required')) {
+      const msg = String(e.message);
+      if (msg.startsWith('close_reason_required')) {
+        // the owner is closing a drawer they did not hold: that asks why, not why the count is short
+        setNeedCloseReason(true);
+        notify(ar ? 'انت بتقفل درج حد تاني. اكتب السبب.' : 'You are closing someone else\'s drawer. Write why.', 'error');
+      } else if (msg.startsWith('reason_required')) {
         setNeedReason(!onHand.current);
         setHandNeedReason(onHand.current);
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
-      } else notify(e.message, 'error');
+      } else notify(msg, 'error');
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -452,11 +461,17 @@ export const ShiftsPage: React.FC = () => {
                 </label>
                 <button
                   disabled={busy || counted === ''}
-                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && (onHand.current = false, act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: cash(counted), notes, difference_reason: reason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : ''))}                  className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                  onClick={() => window.confirm(ar ? 'تأكيد قفل الشفت؟' : 'Close the shift?') && (onHand.current = false, act(async () => { const r = await apiRequest<any>(`/api/shifts/${shift.id}/close`, { method: 'POST', body: JSON.stringify({ counted_cash: cash(counted), notes, difference_reason: reason, close_reason: closeReason }) }); setSlip(r.slip || null); return r; }, ar ? 'تم قفل الشفت' : 'Shift closed', (r) => r?.sessions_ended?.length ? (ar ? `انتهت جلسات: ${r.sessions_ended.map((n: any) => n.ar || n.en).join('، ')}` : `Sessions ended: ${r.sessions_ended.map((n: any) => n.en || n.ar).join(', ')}`) : ''))}                  className="px-5 py-2.5 max-lg:min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
                 >
                   {ar ? 'قفل الشفت' : 'Close shift'}
                 </button>
               </div>
+              {(needCloseReason || (isOwner && !(shift.members || []).some((m: any) => m.id === user!.id))) && (
+                <label className="text-xs text-slate-500 block">
+                  {ar ? 'انت بتقفل درج مش بتاعك، اكتب السبب (مطلوب)' : 'You did not open this drawer: write why you are closing it (required)'}
+                  <input value={closeReason} maxLength={255} onChange={(e) => setCloseReason(e.target.value)} data-testid="close-reason" className="block mt-1 px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 text-sm w-full" />
+                </label>
+              )}
               {(needReason || (diffPreview !== null && Math.abs(diffPreview) >= 0.005)) && (
                 <label className="text-xs text-slate-500 block">
                   {ar ? 'سبب العجز أو الزيادة (مطلوب)' : 'Reason for the shortage or surplus (required)'}
