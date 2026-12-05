@@ -49,7 +49,11 @@ afterEach(() => {
 });
 
 /** Manager whose engine answers health checks only after `slowPolls` poll attempts. */
-function slowEngineManager(dirs: UserDataDirs, slowPolls: number): SidecarManager {
+function slowEngineManager(
+  dirs: UserDataDirs,
+  slowPolls: number,
+  extra: { healthStartBudgetMs?: number; healthPollAttempts?: number; healthPollIntervalMs?: number } = {}
+): SidecarManager {
   let calls = 0;
   return new SidecarManager({
     isPackaged: false,
@@ -62,6 +66,7 @@ function slowEngineManager(dirs: UserDataDirs, slowPolls: number): SidecarManage
     backendLogger: new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') }),
     healthPollAttempts: 3,
     healthPollIntervalMs: 5,
+    ...extra,
     sleepFn: async () => {},
     healthCheckFn: async () => {
       calls += 1;
@@ -80,11 +85,26 @@ describe('first engine start health budget', () => {
     await mgr.stop();
   });
 
-  it('without the override the same slow engine times out, and the message says how long it waited', async () => {
+  it('an engine that needs longer than the old 60 s budget is still waited for', async () => {
+    // 15 000 polls at the 5 ms test interval is 75 s of waiting at the production 500 ms poll: past the budget
+    // this code used to have (120 attempts), inside the one it has now. A cold CI runner and a fresh install
+    // both land here, and the failure screen on a healthy engine is how a pharmacy loses a morning.
+    const dirs = makeDirs();
+    fs.writeFileSync(path.join(dirs.userData, 'engine-version.json'), JSON.stringify({ version: '2.0.0' }));
+    const mgr = slowEngineManager(dirs, 15_000, { healthPollAttempts: undefined, healthPollIntervalMs: 5 });
+    await mgr.start(DEFAULT_CONFIG);
+    expect(mgr.getStatus().state).toBe('running');
+    // and the log says it was still coming up, not stuck
+    const log = fs.readFileSync(resolveLogFilePath(dirs.logDir, 'desktop'), 'utf8');
+    expect(log).toMatch(/Engine still starting on http:\/\/127\.0\.0\.1:\d+: \d+s elapsed, no answer on \/api\/health yet/);
+    await mgr.stop();
+  });
+
+  it('with a budget that is really too small the start fails, and the message says how long it waited', async () => {
     const dirs = makeDirs();
     // Same-version restart (marker already written): the default budget applies, no first-start grace.
     fs.writeFileSync(path.join(dirs.userData, 'engine-version.json'), JSON.stringify({ version: '2.0.0' }));
-    const mgr = slowEngineManager(dirs, 5);
+    const mgr = slowEngineManager(dirs, 5, { healthPollAttempts: undefined, healthStartBudgetMs: 20 });
     await expect(mgr.start(DEFAULT_CONFIG)).rejects.toThrow(/did not respond on http:\/\/127\.0\.0\.1:\d+\/api\/health within \d+s\. Check logs at /);
     await mgr.stop({ silentStatus: true });
   });
