@@ -52,12 +52,12 @@ All run from `.github/workflows/`. Open the **Actions** tab to see them.
 | --- | --- |
 | `ci.yml` secret-scan | No password or key was committed |
 | dependency-audit | No library with a known security hole |
-| backend | Server tests pass |
+| backend (py3.12), backend (py3.13) | Server tests pass: the suite split across shards, one job per shard, fanning in on the required name |
 | frontend | The screens compile (type check) and build |
 | frontend-tests | Screen tests pass |
 | desktop, desktop-resilience | The Windows app code and its crash and restart behaviour |
 | e2e | A real browser clicks through the main flows |
-| postgres-smoke | It also works on PostgreSQL |
+| postgres-suite, postgres-migration-drill, postgres-api-soak | It also works on PostgreSQL, the migration drills refuse a bad row, and the POS load test holds |
 | compose-smoke | The Docker setup starts |
 | `codeql.yml` | Deeper security scan, weekly and on PRs |
 | `db-resilience.yml` | Database survives restarts, backup and restore |

@@ -82,21 +82,26 @@ jobs:
       - name: npm audit (frontend)
         working-directory: frontend
         run: npm audit --audit-level=high
-  backend:
-    name: backend (py${{ matrix.python }})
+  backend-312:
+    # The backend suite, sharded across runners. One pytest process uses one core, so the old shape (two
+    # half-suites inside one job) could never go faster than the runner's core count: the two halves
+    # competed for the same four cores and the job's wall time stayed at ~14 minutes. Each shard below is
+    # its own job on its own runner, so the wall time is the slowest shard instead of the whole suite.
+    # Every test still runs: the shards are interleaved file lists, and their union is tests/test_*.py.
+    # The required check names stay the same, because each required name is a fan-in job that needs every
+    # shard of its Python version (see "backend (py3.12)" below).
+    name: backend tests (py3.12 shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays in the matrix as the
-    # supported floor and must also pass.
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.12"
           cache: pip
           cache-dependency-path: |
             backend/requirements.txt
@@ -104,41 +109,80 @@ jobs:
       # requirements-dev.txt is requirements.txt plus pytest and httpx: the same list a developer installs.
       - run: pip install -r backend/requirements-dev.txt
       - name: Lint (ruff, rules selected in pyproject.toml)
+        if: matrix.shard == 1
         run: |
           pip install ruff==0.17.6
           ruff check .
-      # Two pytest processes in parallel on the same runner, each on its own throwaway database
-      # (tests/conftest.py isolates per module, so interleaved halves of the suite do not interfere).
-      # One job per Python version keeps the required check names stable; the in-runner split roughly
-      # halves the wall time at zero extra runner minutes.
-      - name: Backend tests (two parallel half-suites, isolated per module by tests/conftest.py)
+      - name: Backend tests (py3.12, shard ${{ matrix.shard }} of 4)
         working-directory: backend
         run: |
-          set -e
-          ls tests/test_*.py | sort | awk 'NR%2==1' > /tmp/shard_a.txt
-          ls tests/test_*.py | sort | awk 'NR%2==0' > /tmp/shard_b.txt
-          # Coverage is reported, never enforced: two data files (one per shard), combined afterwards.
-          COVERAGE_FILE=/tmp/.coverage.a python -m pytest $(cat /tmp/shard_a.txt) -q --durations=10 --cov=app --cov-report= > /tmp/shard_a.log 2>&1 & pa=$!
-          COVERAGE_FILE=/tmp/.coverage.b python -m pytest $(cat /tmp/shard_b.txt) -q --durations=10 --cov=app --cov-report= > /tmp/shard_b.log 2>&1 & pb=$!
-          rc=0; wait $pa || rc=1; wait $pb || rc=1
-          cat /tmp/shard_a.log; cat /tmp/shard_b.log
+          rc=0
+          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%4==k%4')
+          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Coverage is reported per shard, never enforced. There is no single job that holds every data
+          # file any more, so the cross-shard combined total is gone; each shard reports its own.
+          COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
+          tail -60 /tmp/shard.log
           {
-            echo "### Backend coverage (${{ matrix.python }}) - reported, not enforced"
+            echo "### Backend coverage (py3.12, shard ${{ matrix.shard }}/4) - reported, not enforced"
             echo '```'
-            COVERAGE_FILE=/tmp/.coverage python -m coverage combine /tmp/.coverage.a /tmp/.coverage.b > /dev/null 2>&1 || true
             COVERAGE_FILE=/tmp/.coverage python -m coverage report --skip-covered 2>&1 | tail -25 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          # Structure-review hot spots: per-file lines and the exact missing line ranges for the files
-          # that hold the longest functions on the sale, return, stock and closing paths. Report only.
+          exit ${rc:-0}
+  backend-313:
+    # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays as the supported floor
+    # and must also pass. The suite runs 1.35x faster on 3.13, so it needs three shards, not four.
+    name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Backend tests (py3.13, shard ${{ matrix.shard }} of 3)
+        working-directory: backend
+        run: |
+          rc=0
+          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%3==k%3')
+          echo "files in this shard: $(echo "$files" | wc -l)"
+          COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
+          tail -60 /tmp/shard.log
           {
-            echo "### Coverage of the structure-review hot spots (${{ matrix.python }}) - reported, not enforced"
+            echo "### Backend coverage (py3.13, shard ${{ matrix.shard }}/3) - reported, not enforced"
             echo '```'
-            COVERAGE_FILE=/tmp/.coverage python -m coverage report -m --include='*/modules/pos/sales_service.py,*/modules/pos/returns_service.py,*/modules/pos/api/daily_closing.py,*/modules/pos/shift_read_model.py,*/modules/inventory/stock_service.py,*/modules/purchasing/purchases_service.py,*/modules/catalog/clinical.py,*/modules/catalog/medicines_service.py,*/modules/finance/ledger.py,*/modules/finance/accounting.py,*/shared/services.py' 2>&1 | tail -20 || true
+            COVERAGE_FILE=/tmp/.coverage python -m coverage report --skip-covered 2>&1 | tail -25 || true
             echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          COVERAGE_FILE=/tmp/.coverage python -m coverage report 2>&1 | tail -3 || true
-          exit $rc
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit ${rc:-0}
+  backend-py312:
+    # Required check name, kept exactly as branch protection knows it. The tests are the four shards
+    # above; this job exists so the required context is the AND of them, and it is skipped (not green)
+    # when any shard fails.
+    name: backend (py3.12)
+    needs: [backend-312]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo backend py3.12 shards passed, all four
+  backend-py313:
+    name: backend (py3.13)
+    needs: [backend-313]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo backend py3.13 shards passed, all three
+
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -306,9 +350,19 @@ jobs:
           path: frontend/playwright-report
           retention-days: 7
           if-no-files-found: ignore
-  postgres-smoke:
+  postgres-suite:
+    # The PostgreSQL half of the merge path, split into separate jobs. It used to be one job running five
+    # streams on four cores (three pytest thirds, the alembic drill, and API smoke plus POS soak): the
+    # streams competed for the same cores and the job's wall time was 20.5 minutes. Each stream now has its
+    # own runner and its own postgres service, so nothing shares a database or a port and the wall time is
+    # the slowest stream. Every test and every drill still runs.
+    name: postgres suite (shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres:16
@@ -333,75 +387,115 @@ jobs:
             backend/requirements-dev.txt
       # This job runs pytest, so it needs the test dependencies too (pytest is not in requirements.txt).
       - run: pip install -r backend/requirements-dev.txt
-      - name: Create scratch databases for the test suite (one per parallel shard)
-        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -c "CREATE DATABASE pharmacore_suite_a" -c "CREATE DATABASE pharmacore_suite_b" -c "CREATE DATABASE pharmacore_suite_c"
-      # Five concurrent streams in one job: three interleaved thirds of the suite (one scratch database
-      # each), the alembic drill on its own mig_* databases, and the API smoke + POS soak against the
-      # service's `pharmacore` database. Nothing shares a database or a port, so the streams cannot
-      # interfere; the job's wall time is the slowest stream, not their sum. Coverage is unchanged:
-      # the union of the shards is the whole suite on PostgreSQL.
-      - name: Suite shards, migration drill, API smoke and POS soak (concurrent streams)
+      - name: Create this shard's scratch database
+        # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless connection
+        # leaves the environment untouched (tests/test_backup_pg_password.py).
+        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE pharmacore_suite_${{ matrix.shard }}"
+      - name: Suite shard ${{ matrix.shard }} of 8 on PostgreSQL
+        working-directory: backend
+        run: |
+          rc=0
+          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
+          echo "files in this shard: $(echo "$files" | wc -l)"
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
+            python -m pytest $files -q > /tmp/pg_shard.log 2>&1 || rc=$?
+          tail -80 /tmp/pg_shard.log
+          exit ${rc:-0}
+  postgres-migration-drill:
+    # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
+    # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pharmacore
+          POSTGRES_DB: pharmacore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Alembic drill (fresh, populated-with-a-bad-row, and the v2.0.1 upgrade)
         working-directory: backend
         run: |
           set -e
-          # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless
-          # connection leaves the environment untouched (tests/test_backup_pg_password.py).
           psql() { PGPASSWORD=pharmacore command psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 "$@"; }
-
-          ls tests/test_*.py | sort | awk 'NR%3==1' > /tmp/pg_shard_a.txt
-          ls tests/test_*.py | sort | awk 'NR%3==2' > /tmp/pg_shard_b.txt
-          ls tests/test_*.py | sort | awk 'NR%3==0' > /tmp/pg_shard_c.txt
-          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_a \
-            python -m pytest $(cat /tmp/pg_shard_a.txt) -q > /tmp/pg_shard_a.log 2>&1 & pa=$!
-          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_b \
-            python -m pytest $(cat /tmp/pg_shard_b.txt) -q > /tmp/pg_shard_b.log 2>&1 & pb=$!
-          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_c \
-            python -m pytest $(cat /tmp/pg_shard_c.txt) -q > /tmp/pg_shard_c.log 2>&1 & pc=$!
-
-          ( # alembic drill: fresh database, then a populated one with a bad row
-            set -e
-            psql -d postgres -c "CREATE DATABASE mig_fresh" -c "CREATE DATABASE mig_old"
-            DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_fresh python -m alembic upgrade head
-            # existing-style: stop one step before the value checks, plant a bad row, the upgrade must refuse and change nothing
-            export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_old
-            python -m alembic upgrade 0022_payroll_snapshots
-            # the baseline revision builds tables from the current models, so remove the check to mimic an old database
-            psql -d mig_old -c "ALTER TABLE customers DROP CONSTRAINT ck_customers_debt_non_negative"
-            psql -d mig_old -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('bad', '01000000000', -5)"
-            if python -m alembic upgrade head > /tmp/mig.log 2>&1; then echo "upgrade should have refused"; exit 1; fi
-            grep -q "stopped and changed nothing" /tmp/mig.log
-            test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "0"
-            psql -d mig_old -c "DELETE FROM customers WHERE name_en = 'bad'"
-            python -m alembic upgrade head
-            test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "1"
-            # v2.0.1 upgrade drill: a database stamped at the v2.0.1 head (0023) with real rows upgrades cleanly
-            psql -d postgres -c "CREATE DATABASE mig_v201"
-            export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_v201
-            python -m alembic upgrade 0023_value_check_constraints
-            psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
-            python -m alembic upgrade head
-            test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
-          ) > /tmp/pg_drill.log 2>&1 & pd=$!
-
-          ( # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency gates)
-            set -e
-            export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/pharmacore
-            export PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production
-            export PHARMACORE_DEMO_DATA=1
-            python -m uvicorn app.main:app --port 8001 > /tmp/api.log 2>&1 &
-            api_pid=$!
-            for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8001/api/health >/dev/null 2>&1 && break; sleep 1; done
-            python scripts/pg_smoke.py http://127.0.0.1:8001 || { cat /tmp/api.log; exit 1; }
-            python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8001 --terminals 10 --soak-minutes 2 || { tail -80 /tmp/api.log; exit 1; }
-            kill $api_pid 2>/dev/null || true
-          ) > /tmp/pg_smoke.log 2>&1 & pm=$!
-
-          rc=0
-          wait $pa || rc=1; wait $pb || rc=1; wait $pc || rc=1; wait $pd || rc=1; wait $pm || rc=1
-          for f in /tmp/pg_shard_a.log /tmp/pg_shard_b.log /tmp/pg_shard_c.log /tmp/pg_drill.log /tmp/pg_smoke.log; do
-            echo "===== $f"; cat "$f"
-          done
-          exit $rc
+          psql -d postgres -c "CREATE DATABASE mig_fresh" -c "CREATE DATABASE mig_old"
+          DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_fresh python -m alembic upgrade head
+          # existing-style: stop one step before the value checks, plant a bad row, the upgrade must refuse and change nothing
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_old
+          python -m alembic upgrade 0022_payroll_snapshots
+          # the baseline revision builds tables from the current models, so remove the check to mimic an old database
+          psql -d mig_old -c "ALTER TABLE customers DROP CONSTRAINT ck_customers_debt_non_negative"
+          psql -d mig_old -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('bad', '01000000000', -5)"
+          if python -m alembic upgrade head > /tmp/mig.log 2>&1; then echo "upgrade should have refused"; exit 1; fi
+          grep -q "stopped and changed nothing" /tmp/mig.log
+          test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "0"
+          psql -d mig_old -c "DELETE FROM customers WHERE name_en = 'bad'"
+          python -m alembic upgrade head
+          test "$(psql -d mig_old -tAc "SELECT count(*) FROM pg_constraint WHERE conname = 'ck_customers_debt_non_negative'")" = "1"
+          # v2.0.1 upgrade drill: a database stamped at the v2.0.1 head (0023) with real rows upgrades cleanly
+          psql -d postgres -c "CREATE DATABASE mig_v201"
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/mig_v201
+          python -m alembic upgrade 0023_value_check_constraints
+          psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
+          python -m alembic upgrade head
+          test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
+  postgres-api-soak:
+    # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
+    # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pharmacore
+          POSTGRES_DB: pharmacore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - name: API smoke and POS soak on PostgreSQL
+        working-directory: backend
+        run: |
+          set -e
+          export DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5432/pharmacore
+          export PHARMACORE_SECRET_KEY=ci-only-secret-key-not-for-production
+          export PHARMACORE_DEMO_DATA=1
+          python -m uvicorn app.main:app --port 8001 > /tmp/api.log 2>&1 &
+          api_pid=$!
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:8001/api/health >/dev/null 2>&1 && break; sleep 1; done
+          python scripts/pg_smoke.py http://127.0.0.1:8001 || { cat /tmp/api.log; exit 1; }
+          python ../deploy/loadtest/pos_load_test.py --base-url http://127.0.0.1:8001 --terminals 10 --soak-minutes 2 || { tail -80 /tmp/api.log; exit 1; }
+          kill $api_pid 2>/dev/null || true
 
   compose-smoke:
     # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it.
@@ -447,13 +541,16 @@ jobs:
     needs:
       - secret-scan
       - dependency-audit
-      - backend
+      - backend-312
+      - backend-313
       - frontend
       - frontend-tests
       - desktop
       - desktop-resilience
       - e2e
-      - postgres-smoke
+      - postgres-suite
+      - postgres-migration-drill
+      - postgres-api-soak
       - compose-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
