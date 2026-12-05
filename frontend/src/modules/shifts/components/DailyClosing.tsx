@@ -99,7 +99,7 @@ export const DailyClosing: React.FC = () => {
             {d.shifts.map((s: any) => (
               <tr key={s.id}>
                 <td className="px-4 py-3 font-bold text-slate-800 whitespace-nowrap">#{localizeDigits(String(s.id), lang)} {ar ? s.branch_name_ar || s.branch_name_en : s.branch_name_en}</td>
-                <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{tm(s.opened_at)} - {s.status === 'closed' ? tm(s.closed_at) : (ar ? 'مفتوح' : 'open')}</td>
+                <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{tm(s.opened_at)} - {s.status === 'closed' ? tm(s.closed_at) : s.reopened ? (ar ? 'مفتوح تاني' : 'open again') : (ar ? 'مفتوح' : 'open')}</td>
                 <td className="px-4 py-3 whitespace-nowrap">{s.status === 'closed' ? nm(s.closed_by) : '-'}</td>
                 <td className="px-4 py-3 text-end whitespace-nowrap">{money(s.expected_cash)}</td>
                 <td className="px-4 py-3 text-end whitespace-nowrap">{s.counted_cash === null ? '-' : money(s.counted_cash)}</td>
