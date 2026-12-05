@@ -21,6 +21,7 @@ from app.shared.services import (
     ledger_row,
     money_float,
     next_sequence_number,
+    movement_cost,
     tablets_per_box,
 )
 
@@ -310,7 +311,7 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
                     branch_id=payload.from_branch_id,
                     movement_type="transfer_out",
                     **ledger_row(batch.medicine, -take_qty),
-                    unit_cost=batch.purchase_price,
+                    **movement_cost(batch.purchase_price, batch.medicine),
                     reason=f"Transfer {tr_number} out",
                     user_id=current_user.id,
                 )
@@ -322,7 +323,7 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
                     branch_id=payload.to_branch_id,
                     movement_type="transfer_in",
                     **ledger_row(batch.medicine, take_qty),
-                    unit_cost=batch.purchase_price,
+                    **movement_cost(batch.purchase_price, batch.medicine),
                     reason=f"Transfer {tr_number} in",
                     user_id=current_user.id,
                 )

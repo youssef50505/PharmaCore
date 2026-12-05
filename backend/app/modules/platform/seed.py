@@ -24,7 +24,7 @@ from app.models import (
 )
 from app.core.security import hash_password
 from app.core import clock
-from app.shared.services import ledger_row
+from app.shared.services import ledger_row, movement_cost
 
 
 def _demo_enabled() -> bool:
@@ -540,7 +540,7 @@ def seed_database(db: Session):
                     branch_id=branch_for_sale.id,
                     movement_type="sale",
                     **ledger_row(m, -qty),
-                    unit_cost=m.purchase_price,
+                    **movement_cost(m.purchase_price, m),
                     reference_type="SALE",
                     reference_id=sale.id,
                     reason=f"POS Sale {sale.invoice_number} (FEFO)",
@@ -656,7 +656,7 @@ def seed_database(db: Session):
                     branch_id=b_main.id,
                     movement_type="purchase",
                     **ledger_row(med, b.initial_quantity),
-                    unit_cost=med.purchase_price,
+                    **movement_cost(med.purchase_price, med),
                     reference_type="PO",
                     reason="Initial opening stock",
                     user_id=u_admin.id,

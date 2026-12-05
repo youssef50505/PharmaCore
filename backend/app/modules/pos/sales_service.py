@@ -46,6 +46,7 @@ from app.shared.services import (
     serialize_medicine,
     tablets_per_box,
     unit_size,
+    movement_cost,
 )
 from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.eptts import service as eptts_service
@@ -567,7 +568,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     except ValueError as exc:
                         db.rollback()
                         raise ApiError(409, "stock_conflict", str(exc))
-                    unit_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price) / D(tpb)
+                    box_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
+                    unit_cost = box_cost / D(tpb)
                     total_cost += money_round(unit_cost * D(take_tabs))
                     if i == len(allocs) - 1:
                         portion_disc = item_disc - done_disc
@@ -605,7 +607,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             movement_type="sale",
                             quantity_change=-take_tabs,
                             units_per_box=tablets_per_box(med),
-                            unit_cost=float(round(unit_cost, 4)),
+                            **movement_cost(box_cost, med),
                             reference_type="SALE",
                             reference_id=sale.id,
                             reason=f"POS Sale {invoice_number} (FEFO, {take_tabs} tablets)",
@@ -657,7 +659,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         movement_type="sale",
                         quantity_change=-take_qty * tablets_per_box(med),
                         units_per_box=tablets_per_box(med),
-                        unit_cost=money_float(unit_cost),
+                        **movement_cost(unit_cost, med),
                         reference_type="SALE",
                         reference_id=sale.id,
                         reason=f"POS Sale {invoice_number} (FEFO)",
@@ -798,7 +800,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
                     # the item went back in its own selling unit; the ledger counts tablets
                     quantity_change=it.quantity * returns_service._unit_tablets(db.query(Medicine).filter(Medicine.id == it.medicine_id).first(), it.unit or "box", it),
                     units_per_box=(it.tablets_per_box or tablets_per_box(db.query(Medicine).filter(Medicine.id == it.medicine_id).first())),
-                    unit_cost=it.unit_cost,
+                    **movement_cost(returns_service._refund_box_cost(db, it, receiving_batch_id or it.batch_id),
+                                    db.query(Medicine).filter(Medicine.id == it.medicine_id).first()),
                     reference_type="REFUND",
                     reference_id=sale.id,
                     reason=f"Authorized refund of {sale.invoice_number}",

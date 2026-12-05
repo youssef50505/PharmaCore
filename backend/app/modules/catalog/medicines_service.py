@@ -32,6 +32,7 @@ from app.shared.services import (
     sanitize_csv_cell,
     serialize_medicine,
     strip_medicine_cost,
+    movement_cost,
 )
 
 MEDICINES_DEFAULT_LIMIT = 100
@@ -390,7 +391,7 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
                 db.flush()
             db.add(StockMovement(
                 medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-                unit_cost=med.purchase_price, reason="Opening stock from CSV import", user_id=current_user.id))
+                **movement_cost(med.purchase_price, med), reason="Opening stock from CSV import", user_id=current_user.id))
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
                   user=current_user, severity="warning")
@@ -564,7 +565,7 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
                 branch_id=branch_id,
                 movement_type="adjustment_in",
                 **ledger_row(med, payload.initial_quantity),
-                unit_cost=med.purchase_price,
+                **movement_cost(med.purchase_price, med),
                 reason="Initial stock on medicine creation",
                 user_id=current_user.id,
             )
@@ -699,7 +700,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
             branch_id=payload.branch_id,
             movement_type="purchase",
             **ledger_row(med, payload.quantity),
-            unit_cost=batch.purchase_price,
+            **movement_cost(batch.purchase_price, med),
             reason=f"New batch {batch.batch_number} added",
             user_id=current_user.id,
         )
@@ -711,6 +712,20 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         db.rollback()
         raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.") from exc
     return {"id": batch.id, "batch_number": batch.batch_number, "quantity": batch.quantity}
+
+
+def _movement_per_tablet(mv) -> Optional[float]:
+    """What one tablet of this movement cost: the stored tablet cost, or the box price over the row's own pack."""
+    if mv.unit_cost_per_tablet is not None:
+        return float(mv.unit_cost_per_tablet)
+    if mv.unit_cost is not None and mv.units_per_box:
+        return float(round(D(mv.unit_cost) / D(mv.units_per_box), 4))
+    return None
+
+
+def _movement_value(mv) -> Optional[float]:
+    per_tablet = _movement_per_tablet(mv)
+    return money_float(money_round(D(mv.quantity_change) * D(per_tablet))) if per_tablet is not None else None
 
 
 def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
@@ -731,7 +746,9 @@ def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
             "quantity_change": movement.quantity_change,  # tablets, the smallest sellable unit
             "unit": "tablet",
             "units_per_box": movement.units_per_box,
-            **({"unit_cost": movement.unit_cost} if can_see_cost(current_user) else {}),
+            **({"unit_cost": movement.unit_cost, "unit_cost_unit": movement.cost_basis or "unknown",
+                "unit_cost_per_tablet": _movement_per_tablet(movement), "unit_cost_per_tablet_unit": "tablet",
+                "value": _movement_value(movement)} if can_see_cost(current_user) else {}),
             "batch_number": movement.batch.batch_number if movement.batch else "",
             "branch_name_en": movement.branch.name_en if movement.branch else "",
             "branch_name_ar": movement.branch.name_ar if movement.branch else "",

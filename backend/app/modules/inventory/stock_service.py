@@ -15,7 +15,7 @@ from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_match, normalize_query
-from app.shared.services import D, money_float, money_round, ledger_row, next_sequence_number, tablets_per_box
+from app.shared.services import D, money_float, money_round, ledger_row, next_sequence_number, tablets_per_box, movement_cost
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
 
@@ -233,11 +233,31 @@ def movement_row(mv: StockMovement) -> dict:
         "quantity_change": mv.quantity_change,  # tablets, the smallest sellable unit
         "unit": "tablet",
         "units_per_box": mv.units_per_box,
-        "unit_cost": mv.unit_cost,
+        # the cost says what it is per: the box price it was posted at, the tablet cost, and the value of this row
+        "unit_cost": mv.unit_cost, "unit_cost_unit": mv.cost_basis or "unknown",
+        "unit_cost_per_tablet": _per_tablet(mv), "unit_cost_per_tablet_unit": "tablet",
+        "value": _movement_value(mv),
         "reason": mv.reason,
         "user_name": mv.user.full_name_en if mv.user else "System",
         "created_at": mv.created_at.isoformat(),
     }
+
+
+def _per_tablet(mv) -> Optional[float]:
+    """What one tablet of this movement cost: the stored tablet cost, or the box price over the row's own pack."""
+    if mv.unit_cost_per_tablet is not None:
+        return float(mv.unit_cost_per_tablet)
+    if mv.unit_cost is not None and mv.units_per_box:
+        return float(round(D(mv.unit_cost) / D(mv.units_per_box), 4))
+    return None
+
+
+def _movement_value(mv) -> Optional[float]:
+    """What moved, at cost: quantity_change is tablets, so the tablet cost is the one that values it."""
+    per_tablet = _per_tablet(mv)
+    if per_tablet is None:
+        return None
+    return money_float(money_round(D(mv.quantity_change) * D(per_tablet)))
 
 
 def recent_movements(db: Session, branch_id: Optional[int], limit: int = 50) -> list:
@@ -389,7 +409,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                 branch_id=batch.branch_id,
                 movement_type=payload.movement_type,
                 **ledger_row(batch.medicine, delta),
-                unit_cost=batch.purchase_price,
+                **movement_cost(batch.purchase_price, batch.medicine),
                 reason=payload.reason or payload.movement_type,
                 user_id=current_user.id,
             )
@@ -505,7 +525,7 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                         branch_id=batch.branch_id,
                         movement_type="stocktake",
                         **ledger_row(batch.medicine, diff),
-                        unit_cost=batch.purchase_price,
+                        **movement_cost(batch.purchase_price, batch.medicine),
                         reference_type="STOCKTAKE",
                         reference_id=session.id,
                         reason=item.reason,
@@ -522,7 +542,7 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                         movement_type="stocktake",
                         quantity_change=loose_diff,
                         units_per_box=pack,
-                        unit_cost=batch.purchase_price,
+                        **movement_cost(batch.purchase_price, batch.medicine),
                         reference_type="STOCKTAKE",
                         reference_id=session.id,
                         reason=item.reason,
@@ -725,7 +745,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 branch_id=batch.branch_id,
                 movement_type="disposal" if action == "dispose" else "return_supplier",
                 **ledger_row(batch.medicine, -qty),
-                unit_cost=batch.purchase_price,
+                **movement_cost(batch.purchase_price, batch.medicine),
                 reference_type="SUPPLIER_RETURN" if sup else None,
                 reference_id=sup.id if sup else None,
                 reason=reason or (f"Expired batch {action}" + (f" (+{loose} loose tablets)" if loose else "")),
@@ -745,7 +765,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     movement_type="disposal" if action == "dispose" else "return_supplier",
                     quantity_change=-loose,
                     units_per_box=tpb,
-                    unit_cost=float(round(D(batch.purchase_price or 0) / D(tpb), 4)),
+                    **movement_cost(batch.purchase_price, batch.medicine),
                     reference_type="SUPPLIER_RETURN" if sup else None,
                     reference_id=sup.id if sup else None,
                     reason=(reason or f"Expired batch {action}") + f" ({loose} loose tablets)",

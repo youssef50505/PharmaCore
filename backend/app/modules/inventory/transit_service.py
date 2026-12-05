@@ -15,7 +15,7 @@ from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineB
 from app.models.base import local_now
 from app.modules.inventory.recall_service import is_recalled
 from app.schemas import StockTransferCreate
-from app.shared.services import allocate_fefo_batches, atomic_deduct_batch, ledger_row, next_sequence_number
+from app.shared.services import allocate_fefo_batches, atomic_deduct_batch, ledger_row, next_sequence_number, movement_cost
 
 
 def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine, qty: int) -> MedicineBatch:
@@ -137,7 +137,7 @@ def ship(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
             ))
             db.add(StockMovement(
                 medicine_id=payload.medicine_id, batch_id=batch.id, branch_id=payload.from_branch_id, movement_type="transfer_out",
-                **ledger_row(batch.medicine, -take), unit_cost=batch.purchase_price, reason=f"Transfer {number} shipped", user_id=current_user.id,
+                **ledger_row(batch.medicine, -take), **movement_cost(batch.purchase_price, batch.medicine), reason=f"Transfer {number} shipped", user_id=current_user.id,
             ))
         log_audit(db, "STOCK_TRANSFER_SHIPPED", "transfer", number, f"Shipped {payload.quantity} units of med #{payload.medicine_id}", user=current_user)
         db.commit()
@@ -154,7 +154,7 @@ def receive(db: Session, current_user: User, transfer_id: int) -> dict:
             dest = _pour(db, t.to_branch_id, t.medicine_id, ln, ln.quantity)
             db.add(StockMovement(
                 medicine_id=t.medicine_id, batch_id=dest.id, branch_id=t.to_branch_id, movement_type="transfer_in",
-                **ledger_row(dest.medicine, ln.quantity), unit_cost=ln.purchase_price, reason=f"Transfer {t.transfer_number} received", user_id=current_user.id,
+                **ledger_row(dest.medicine, ln.quantity), **movement_cost(ln.purchase_price, dest.medicine), reason=f"Transfer {t.transfer_number} received", user_id=current_user.id,
             ))
         t.status = "completed"
         t.closed_by = current_user.id
@@ -174,7 +174,7 @@ def cancel(db: Session, current_user: User, transfer_id: int) -> dict:
             back = _pour(db, t.from_branch_id, t.medicine_id, ln, ln.quantity)
             db.add(StockMovement(
                 medicine_id=t.medicine_id, batch_id=back.id, branch_id=t.from_branch_id, movement_type="transfer_in",
-                **ledger_row(back.medicine, ln.quantity), unit_cost=ln.purchase_price, reason=f"Transfer {t.transfer_number} cancelled, returned", user_id=current_user.id,
+                **ledger_row(back.medicine, ln.quantity), **movement_cost(ln.purchase_price, back.medicine), reason=f"Transfer {t.transfer_number} cancelled, returned", user_id=current_user.id,
             ))
         t.status = "cancelled"
         t.closed_by = current_user.id

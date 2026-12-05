@@ -164,7 +164,12 @@ class StockMovement(Base):
     # what one box meant when this row was posted. A later pack-size edit must never reinterpret a stored row, and
     # the migration that converted history to base units used this same stamp. NULL only on rows written before it.
     units_per_box = Column(Integer, nullable=True)
+    # cost per box as the batch was priced, the same basis on every row; unit_cost_per_tablet is that divided by the
+    # pack, and quantity_change is in tablets, so value = quantity_change * unit_cost_per_tablet. cost_basis is 'box'
+    # on rows whose unit_cost is known to be per box and NULL on rows from before this (never guessed).
     unit_cost = Column(Price, default=0.0)
+    unit_cost_per_tablet = Column(Price, nullable=True)
+    cost_basis = Column(String(8), nullable=True)
     reference_type = Column(String(40), default="")
     reference_id = Column(Integer, nullable=True)
     reason = Column(String(255), default="")
