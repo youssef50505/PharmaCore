@@ -1,7 +1,8 @@
 """Stock integrity under a random sequence of real operations (sales, returns, receipts, transfers, adjustments,
 stocktakes, disposals, recalls, manual batches). After every step the invariants below must still hold:
-- per batch, ledger sum minus batch quantity is what it was before the run (the demo seed has no opening movements;
-  medicines sold by strip or tablet are left out because the ledger mixes units for them, see the decision brief)
+- per batch, the ledger converted to tablets (the smallest sellable unit) minus the batch's tablets (whole boxes x
+  tablets per box + loose tablets) is what it was before the run, for EVERY medicine (the demo seed has no opening
+  movements, so the check is a delta from the state at the start of the run)
 - no negative quantity, no loose tablets beyond a box
 - a sale never takes from an expired lot and always takes the earliest-expiry sellable lot first
 - selling or returning by box, strip or tablet changes the medicine's tablets by exactly quantity x unit size
@@ -50,10 +51,15 @@ class StockInvariants(unittest.TestCase):
 
     # ----- state readers
     def ledger_gaps(self):
+        """Ledger minus the batch's tablets, in tablets: the ledger stores the smallest sellable unit, so a box is
+        tablets_per_box of them. Every medicine is checked; a medicine sold by strip or tablet is where a box/tablet
+        mix shows up."""
         db = SessionLocal()
         try:
+            per_box = {m.id: max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1) for m in db.query(Medicine).all()}
             led = dict(db.query(StockMovement.batch_id, func.sum(StockMovement.quantity_change)).group_by(StockMovement.batch_id).all())
-            return {b.id: int(led.get(b.id, 0) or 0) - b.quantity for b in db.query(MedicineBatch).filter(MedicineBatch.medicine_id < 4).all()}  # medicines 4, 5: mixed-unit ledger
+            return {b.id: int(led.get(b.id, 0) or 0) - (int(b.quantity) * per_box.get(b.medicine_id, 1) + int(b.loose_units or 0))
+                    for b in db.query(MedicineBatch).all()}
         finally:
             db.close()
 
