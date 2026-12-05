@@ -495,6 +495,19 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
     return remaining_quantity, remaining_value
 
 
+def _allowance_words(med, tablets: int) -> tuple[str, str]:
+    """A quantity of tablets in the till's own words: the unit this medicine is actually sold in, Arabic and English.
+
+    A medicine sold by the box only must never be counted in tablets on the screen (one tablet is one box for those,
+    and one tablet is one strip for a medicine sold by the strip), so the figure stays exact in every case.
+    """
+    if int(med.tablets_per_strip or 1) > 1:
+        return f"{tablets} قرص", f"{tablets} tablets"
+    if int(med.strips_per_box or 1) > 1:
+        return f"{tablets} شريط", f"{tablets} strips"
+    return f"{tablets} علبة", f"{tablets} boxes"
+
+
 def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
     Stock goes back into a batch, the money goes back by the chosen method."""
@@ -601,16 +614,25 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             med = request["medicine"]
             available_quantity, available_value = _no_invoice_return_allowance(db, branch_id, med)
             if request["quantity"] > available_quantity:
+                # the cashier has to know what the allowance actually is, in tablets like the rest of the till,
+                # or the only way forward is to guess a smaller number and try again
+                ar_asked, en_asked = _allowance_words(med, request["quantity"])
+                ar_left, en_left = _allowance_words(med, available_quantity)
                 raise ApiError(
                     409,
                     "return_quantity_exceeds_sales",
-                    f"{med.name_en}: return quantity exceeds the unreturned quantity previously sold by this branch.",
+                    f"{med.name_en}: مينفعش ترجّع {ar_asked}. اللي اتباع في الفرع ده ولسه ما رجعش {ar_left}. "
+                    f"({med.name_en}: cannot return {en_asked}; only {en_left} are still returnable, "
+                    f"the rest was already returned or never sold in this branch.)",
                 )
             if money_round(request["amount"]) > available_value:
                 raise ApiError(
                     409,
                     "return_amount_exceeds_sales",
-                    f"{med.name_en}: refund value exceeds the unrefunded value previously sold by this branch.",
+                    f"{med.name_en}: المرتجع بقيمة {money_float(money_round(request['amount'])):.2f} جنيه، واللي لسه ممكن يترجع قيمته "
+                    f"{money_float(available_value):.2f} جنيه. "
+                    f"({med.name_en}: a refund of {money_float(money_round(request['amount'])):.2f} EGP exceeds the "
+                    f"{money_float(available_value):.2f} EGP still returnable in this branch.)",
                 )
 
         total = sum((money_round(p * q) for _, _, _, q, p, _, _ in plan), Decimal("0"))
@@ -619,7 +641,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             raise ApiError(
                 403,
                 "return_owner_approval_required",
-                f"Returns above {approval_threshold:.2f} EGP must be completed by the owner.",
+                f"المرتجعات اللي فوق {approval_threshold:.2f} جنيه لازم المالك يعملها. "
+                f"(Returns above {approval_threshold:.2f} EGP must be completed by the owner.)",
             )
         ret = SaleReturn(
             sale_id=None, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
