@@ -1,7 +1,7 @@
 """The stock ledger counts in the smallest sellable unit.
 
-Revision ID: 0067_ledger_base_units
-Revises: 0066_user_allowance
+Revision ID: 0068_ledger_base_units
+Revises: 0067_user_allowance
 
 `stock_movements.quantity_change` had no unit: a box sale wrote boxes and a strip or tablet sale wrote tablets into
 the same column of the same batch, so for any medicine ever sold by strip or tablet the ledger sum was in no unit at
@@ -30,8 +30,8 @@ import logging
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0067_ledger_base_units"
-down_revision = "0066_user_allowance"
+revision = "0068_ledger_base_units"
+down_revision = "0067_user_allowance"
 branch_labels = None
 depends_on = None
 

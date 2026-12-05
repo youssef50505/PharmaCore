@@ -26,7 +26,7 @@ from app.models import Medicine, MedicineBatch  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("ledger_base_units", ROOT / "migrations" / "versions" / "0067_ledger_base_units.py")
+_spec = importlib.util.spec_from_file_location("ledger_base_units", ROOT / "migrations" / "versions" / "0068_ledger_base_units.py")
 mig = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mig)
 
