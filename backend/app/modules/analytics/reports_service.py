@@ -658,27 +658,16 @@ def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date]
 
 
 
-def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
-    """What the pharmacy bought from and paid to each supplier in the period, on the supplier statement's own
-    basis: what was actually received (received quantity x unit cost, plus the supplier invoice's VAT) on the
-    order day, and the payments made in the window. The months of a period add up to the whole period, and the
-    all-time figures equal suppliers_service.supplier_statement's total_purchased and total_paid, so a supplier
-    can be handed this row instead of the statement.
+def _supplier_book(books: dict, supplier_id) -> dict:
+    """The per-supplier running totals, created on first sight of that supplier."""
+    return books.setdefault(supplier_id, {"supplier_id": supplier_id, "orders": 0, "purchased": Decimal("0"), "paid": Decimal("0")})
 
-    Supplier accounts are pharmacy-wide: a PO's branch says where the goods landed, not who is owed, so there
-    is no branch filter here (payables aging is the same). The balance due is the supplier's balance now, not
-    a period figure, so it is reported as such and never added into the period's movement.
-    """
+
+def _supplier_books(db: Session, d_start: date, d_end: date, lo: datetime, hi: datetime) -> dict:
+    """What each supplier sold us and was paid in the period, on the supplier statement's basis."""
     from app.modules.purchasing.purchases_service import po_owed_value
 
-    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
-    lo = datetime.combine(d_start, datetime.min.time())
-    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
     books: dict = {}
-
-    def book(sid):
-        return books.setdefault(sid, {"supplier_id": sid, "orders": 0, "purchased": Decimal("0"), "paid": Decimal("0")})
-
     # purchased: only goods actually received (a pending or cancelled order buys nothing), valued the way the
     # statement values it, on the day the order was placed
     for po in (db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items))
@@ -686,14 +675,18 @@ def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[da
         day = po.order_date or (po.created_at.date() if po.created_at else None)
         if day is None or day < d_start or day > d_end:
             continue
-        b = book(po.supplier_id)
+        b = _supplier_book(books, po.supplier_id)
         b["orders"] += 1
         b["purchased"] += po_owed_value(po)
 
     for amount, sid in (db.query(SupplierPayment.amount, SupplierPayment.supplier_id)
                         .filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi).all()):
-        book(sid)["paid"] += D(amount or 0)
+        _supplier_book(books, sid)["paid"] += D(amount or 0)
+    return books
 
+
+def _supplier_rows(db: Session, books: dict) -> list[dict]:
+    """One row per supplier with a purchase or a payment, largest purchased first, with its balance now."""
     ids = list(books)
     sups: dict = {}
     for i in range(0, len(ids), 500):
@@ -712,12 +705,63 @@ def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[da
             "balance_due": money_float(D(s.balance_due)) if s else 0.0,
         })
     rows.sort(key=lambda r: (-D(r["purchased"]), r["supplier_id"]))
-    totals = {"suppliers": len(rows), "orders": sum(r["orders"] for r in rows),
-              "purchased": money_float(sum((D(r["purchased"]) for r in rows), Decimal("0"))),
-              "paid": money_float(sum((D(r["paid"]) for r in rows), Decimal("0"))),
-              "balance_due": money_float(sum((D(r["balance_due"]) for r in rows), Decimal("0")))}
+    return rows
+
+
+def _supplier_totals(rows: list[dict]) -> dict:
+    """Column totals over the supplier rows."""
+    return {"suppliers": len(rows), "orders": sum(r["orders"] for r in rows),
+            "purchased": money_float(sum((D(r["purchased"]) for r in rows), Decimal("0"))),
+            "paid": money_float(sum((D(r["paid"]) for r in rows), Decimal("0"))),
+            "balance_due": money_float(sum((D(r["balance_due"]) for r in rows), Decimal("0")))}
+
+
+def purchases_by_supplier_report(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
+    """What the pharmacy bought from and paid to each supplier in the period, on the supplier statement's own
+    basis: what was actually received (received quantity x unit cost, plus the supplier invoice's VAT) on the
+    order day, and the payments made in the window. The months of a period add up to the whole period, and the
+    all-time figures equal suppliers_service.supplier_statement's total_purchased and total_paid, so a supplier
+    can be handed this row instead of the statement.
+
+    Supplier accounts are pharmacy-wide: a PO's branch says where the goods landed, not who is owed, so there
+    is no branch filter here (payables aging is the same). The balance due is the supplier's balance now, not
+    a period figure, so it is reported as such and never added into the period's movement.
+    """
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo = datetime.combine(d_start, datetime.min.time())
+    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    rows = _supplier_rows(db, _supplier_books(db, d_start, d_end, lo, hi))
     return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
-            "rows": rows, "totals": totals}
+            "rows": rows, "totals": _supplier_totals(rows)}
+
+
+
+
+def _branch_net_figures(db: Session, lo: datetime, hi: datetime) -> dict:
+    """Sales, profit and invoice count per branch for one window."""
+    by_branch: dict[int, list] = {}
+    for r in sale_effects(db, lo, hi):
+        by_branch.setdefault(r["branch_id"], []).append(r)
+    return {b: net_figures(rows_) for b, rows_ in by_branch.items()}
+
+
+def _branch_comparison_row(branch, cur: dict, prev: dict, show_profit: bool) -> dict:
+    """One branch's row: this period against the one before it, with profit only for those who may see it."""
+    row = {
+        "branch_id": branch.id,
+        "name_en": branch.name_en,
+        "name_ar": branch.name_ar,
+        "total_sales": money_float(cur["sales"]),
+        "invoices": cur["count"],
+        "avg_ticket": money_float(cur["sales"] / D(cur["count"])) if cur["count"] else 0.0,
+        "previous_sales": money_float(prev["sales"]),
+        "sales_change_pct": pct_change(cur["sales"], prev["sales"]),
+    }
+    if show_profit:
+        row["total_profit"] = money_float(cur["profit"])
+        row["margin_pct"] = float(pct_of(cur["profit"], cur["sales"]))
+        row["profit_change_pct"] = pct_change(cur["profit"], prev["profit"])
+    return row
 
 
 def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Session, current_user: User):
@@ -727,33 +771,13 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
     end = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
     prev_start = start - timedelta(days=days)
 
-    def totals(lo: datetime, hi: datetime) -> dict:
-        by_branch: dict[int, list] = {}
-        for r in sale_effects(db, lo, hi):
-            by_branch.setdefault(r["branch_id"], []).append(r)
-        return {b: net_figures(rows_) for b, rows_ in by_branch.items()}
-
-    cur, prev = totals(start, end), totals(prev_start, start)
+    cur, prev = _branch_net_figures(db, start, end), _branch_net_figures(db, prev_start, start)
     show_profit = can_see_profit(current_user)
     rows = []
     for b in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
         c = cur.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
         p = prev.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
-        row = {
-            "branch_id": b.id,
-            "name_en": b.name_en,
-            "name_ar": b.name_ar,
-            "total_sales": money_float(c["sales"]),
-            "invoices": c["count"],
-            "avg_ticket": money_float(c["sales"] / D(c["count"])) if c["count"] else 0.0,
-            "previous_sales": money_float(p["sales"]),
-            "sales_change_pct": pct_change(c["sales"], p["sales"]),
-        }
-        if show_profit:
-            row["total_profit"] = money_float(c["profit"])
-            row["margin_pct"] = float(pct_of(c["profit"], c["sales"]))
-            row["profit_change_pct"] = pct_change(c["profit"], p["profit"])
-        rows.append(row)
+        rows.append(_branch_comparison_row(b, c, p, show_profit))
     total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
     for r in rows:
         r["share_pct"] = float(pct_of(D(r["total_sales"]), total_sales))
@@ -767,6 +791,8 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
             **({"total_profit": money_float(sum((D(r["total_profit"]) for r in rows), Decimal("0")))} if show_profit else {}),
         },
     }
+
+
 
 
 def expiry_by_branch(db: Session, current_user: User):
