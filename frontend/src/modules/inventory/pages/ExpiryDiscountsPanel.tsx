@@ -5,7 +5,8 @@ import { useApp } from '@/shared/state/AppContext';
 
 interface Row {
   batch_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; expiry_date: string; days_left: number;
-  quantity: number; avg_daily_sales: number; units_at_risk: number; selling_price: number; suggested_discount_pct: number; suggested_price: number;
+  quantity: number; unit?: string; loose_units?: number; loose_unit?: string;
+  avg_daily_sales: number; units_at_risk: number; units_at_risk_unit?: string; selling_price: number; suggested_discount_pct: number; suggested_price: number;
 }
 
 /** Batches that will not sell out before they expire, with the discount the API suggests. Read only. */
@@ -44,7 +45,8 @@ export const ExpiryDiscountsPanel: React.FC = () => {
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Batch #', 'رقم التشغيلة')}</th><th className={th}>{pick('Days left', 'الأيام المتبقية')}</th>
-              <th className={th}>{pick('Qty', 'الكمية')}</th><th className={th}>{pick('Sells per day', 'بيع يومي')}</th><th className={th}>{pick('Units at risk', 'وحدات في خطر')}</th>
+              <th className={th}>{pick('Qty (boxes + tablets)', 'الكمية (علب + أقراص)')}</th><th className={th}>{pick('Sells per day', 'بيع يومي')}</th>
+              <th className={th}>{pick('At risk', 'في خطر')}{rows[0]?.units_at_risk_unit === 'box_equivalent' ? pick(' (boxes equivalent)', ' (ما يعادل العبوات)') : ''}</th>
               <th className={th}>{pick('Price', 'السعر')}</th><th className={th}>{pick('Discount', 'الخصم')}</th><th className={th}>{pick('Suggested price', 'السعر المقترح')}</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
@@ -53,7 +55,13 @@ export const ExpiryDiscountsPanel: React.FC = () => {
                   <td className="px-3 py-2.5 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={`${td} font-mono`}>{r.batch_number}</td>
                   <td className={td}>{formatNum(r.days_left, lang)}</td>
-                  <td className={td}>{formatNum(r.quantity, lang)}</td>
+                  <td className={`${td} whitespace-nowrap`}>
+                    {/* an opened box holds no whole boxes but still holds tablets, so both numbers say their unit */}
+                    <span>{formatNum(r.quantity, lang)} {r.unit === 'box' ? pick('boxes', 'علب') : (r.unit || '')}</span>
+                    {Number(r.loose_units) > 0 && (
+                      <span className="block text-[11px] font-semibold text-amber-700">+ {formatNum(r.loose_units, lang)} {pick('tablets', 'أقراص')}</span>
+                    )}
+                  </td>
                   <td className={td}>{formatNum(r.avg_daily_sales, lang, 2)}</td>
                   <td className={`${td} font-bold text-amber-700`}>{formatNum(r.units_at_risk, lang)}</td>
                   <td className={td}>{money(r.selling_price)}</td>

@@ -59,22 +59,25 @@ def _resolve_branch_id(db: Session, current_user: User, requested_branch_id: Opt
 
 def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: bool, today) -> dict:
     batches = med.batches or []
+    # an opened box holds no whole boxes but still holds tablets, and those tablets are stock the counter can sell:
+    # a batch with only loose tablets left is available, not out of stock
     sellable_in_branch = [
         b for b in batches
         if (branch_id is None or b.branch_id == branch_id)
         and b.status == "active"
-        and b.quantity > 0
+        and (b.quantity > 0 or (b.loose_units or 0) > 0)
         and b.expiry_date > today
     ]
     sellable_in_branch.sort(key=lambda b: b.expiry_date)
     available_boxes = sum(b.quantity for b in sellable_in_branch)
+    available_loose_units = sum(b.loose_units or 0 for b in sellable_in_branch)
     nearest_expiry = sellable_in_branch[0].expiry_date.isoformat() if sellable_in_branch else None
 
     by_other: dict[int, dict] = {}
     for b in batches:
         if branch_id is not None and b.branch_id == branch_id:
             continue
-        if b.status != "active" or b.quantity <= 0 or b.expiry_date <= today:
+        if b.status != "active" or (b.quantity <= 0 and (b.loose_units or 0) <= 0) or b.expiry_date <= today:
             continue
         br = b.branch
         if br is not None and not br.is_active:
@@ -86,9 +89,11 @@ def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: b
                 "branch_name_en": br.name_en if br else "",
                 "branch_name_ar": br.name_ar if br else "",
                 "available_boxes": 0,
+                "available_loose_units": 0,
             }
             by_other[b.branch_id] = entry
         entry["available_boxes"] += b.quantity
+        entry["available_loose_units"] += b.loose_units or 0
 
     other_branches = sorted(
         by_other.values(),
@@ -109,6 +114,8 @@ def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: b
         "selling_price": float(med.selling_price or 0.0),
         "requires_prescription": bool(med.requires_prescription),
         "available_boxes": available_boxes,
+        # the loose tablets of opened boxes, counted separately: 0 boxes with 5 loose tablets is stock, not nothing
+        "available_loose_units": available_loose_units,
         "nearest_expiry": nearest_expiry,
         "other_branches": other_branches,
     }
