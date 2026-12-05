@@ -128,6 +128,10 @@ def set_opening_balances_flow(body: OpeningBalancesIn, db: Session, current_user
     _owner_write(current_user)
     # payables and receivables that are itemised per supplier / customer are changed through the correction, never overwritten here
     cur = ledger.current_opening(db)
+    # a new version replaces the opening on both dates: the one it is saved on and the one it takes over from
+    period_close.assert_expense_day_open(db, body.as_of)
+    if cur:
+        period_close.assert_expense_day_open(db, cur["as_of"])
     for kind, acct, sent in (("supplier", "2000", body.payables), ("customer", "1100", body.receivables)):
         if db.query(PartyOpeningBalance.id).filter(PartyOpeningBalance.kind == kind).first() and Decimal(str(cur["amounts"].get(acct, 0))) != sent:
             raise ApiError(409, "opening_itemised", f"The {'payables' if kind == 'supplier' else 'receivables'} opening is itemised per {kind}; "

@@ -29,9 +29,10 @@ def month_bounds(month: str) -> tuple[date, date]:
         raise ApiError(400, "month_invalid", "Invalid month.")
 
 
-def assert_expense_day_open(db: Session, day: Optional[date]) -> None:
+def assert_expense_day_open(db: Session, day: Optional[date], message: Optional[str] = None) -> None:
+    """409 `period_closed` when `day` falls in a closed month. `message` says what the owner can do for this action."""
     if day and db.query(AccountingPeriodClose.month).filter(AccountingPeriodClose.month == f"{day.year:04d}-{day.month:02d}").first():
-        raise ApiError(409, "period_closed", "This accounting month is closed. Reopen it (with a reason) before changing it.")
+        raise ApiError(409, "period_closed", message or "This accounting month is closed. Reopen it (with a reason) before changing it.")
 
 
 def _summary(db: Session, first: date, next_first: date) -> dict:

@@ -68,6 +68,8 @@ Tested in test_daily_closing_corrections, test_untagged_cash_multi_drawer and te
 Period close (`/api/ledger/periods`, migration 0026): the owner can close a finished month.
 Expenses dated in a closed month cannot be added, edited (old or new date) or deleted (409 `period_closed`); the month's figures are kept in the close record.
 A shift opened in a closed month cannot be reopened or get a correction (409 `period_closed`), so its counted cash and variance stay as the owner froze them.
+Opening balances (shop wide, per party, and the per-party correction) cannot be saved on a date in a closed month or over an opening that sits in one (409 `period_closed`).
+A purchase order received in a closed month cannot be cancelled, and the rest of a part-received order cannot be received after its first receipt day falls in a closed month (409 `period_closed`); the ledger books the whole order on its first receipt day.
 Sales cannot be back-dated and supplier payments are dated when paid, so expenses are the records that can still land in an old month.
 Reopening needs a reason and is audited.
 Tested in test_period_close.
