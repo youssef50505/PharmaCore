@@ -328,6 +328,9 @@ def returnable_batches(supplier_id: int, db: Session, current_user: User):
             "branch_name_en": b.branch.name_en if b.branch else "",
             "branch_name_ar": b.branch.name_ar if b.branch else "",
             "quantity": b.quantity,
+            "unit": "box",
+            "loose_units": b.loose_units or 0,
+            "loose_unit": "tablet",
             "expiry_date": b.expiry_date.isoformat(),
             "unit_cost": money_float(D(b.purchase_price)),
         }

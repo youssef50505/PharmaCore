@@ -167,7 +167,7 @@ export const ExpirationsPage: React.FC = () => {
               <th className="px-2.5 xl:px-4 py-3 text-start">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
               <th className="px-2.5 xl:px-4 py-3 text-start whitespace-nowrap">{lang === 'ar' ? 'رقم التشغيلة' : 'Batch #'}</th>
               <th className="px-2.5 xl:px-4 py-3 text-start whitespace-nowrap">{lang === 'ar' ? 'تاريخ الصلاحية' : 'Expiry Date'}</th>
-              <th className="px-2.5 xl:px-4 py-3 text-center whitespace-nowrap">{lang === 'ar' ? 'الكمية' : 'Qty'}</th>
+              <th className="px-2.5 xl:px-4 py-3 text-center whitespace-nowrap">{lang === 'ar' ? 'الكمية (علب + أقراص)' : 'Qty (boxes + tablets)'}</th>
               {showCost && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'قيمة التكلفة' : 'Cost Value'}</th>}
               {canAct && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>}
             </tr>
@@ -190,7 +190,15 @@ export const ExpirationsPage: React.FC = () => {
                         : `${b.days_left}d left`})
                   </span>
                 </td>
-                <td className="px-2.5 xl:px-4 py-3 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
+                <td className="px-2.5 xl:px-4 py-3 text-center font-bold tabular-nums whitespace-nowrap">
+                  {/* both numbers carry the unit the API gives them: an opened box is 0 boxes plus its loose tablets, never nothing */}
+                  <span>{formatNum(b.quantity, lang)} {b.unit === 'box' ? pick('boxes', 'علب') : (b.unit || '')}</span>
+                  {Number(b.loose_units) > 0 && (
+                    <span className="block text-[11px] font-semibold text-amber-700">
+                      + {formatNum(b.loose_units, lang)} {pick('tablets', 'أقراص')}
+                    </span>
+                  )}
+                </td>
                 {showCost && <td className="px-2.5 xl:px-4 py-3 text-end font-semibold whitespace-nowrap tabular-nums">{money(b.cost_value)}</td>}
                 {canAct && (
                   <td className="px-2.5 xl:px-4 py-3 text-end">

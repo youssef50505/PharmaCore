@@ -37,7 +37,7 @@ describe('ExpirationsPage (Arabic)', () => {
     for (const l of ['منتهي الصلاحية (محظور)', 'حرج (خلال 30 يوم)', 'قرب الانتهاء (31–90 يوم)', 'آمن (> 90 يوم)']) expect(screen.getByText(l)).toBeInTheDocument();
     expect(screen.getByPlaceholderText('بحث في التشغيلات بالاسم أو رقم التشغيلة...')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'تقرير الصلاحيات PDF' })).toBeInTheDocument();
-    for (const h of ['الدواء', 'الفرع', 'رقم التشغيلة', 'تاريخ الصلاحية', 'الكمية', 'قيمة التكلفة', 'إجراءات']) expect(screen.getByText(h)).toBeInTheDocument();
+    for (const h of ['الدواء', 'الفرع', 'رقم التشغيلة', 'تاريخ الصلاحية', 'الكمية (علب + أقراص)', 'قيمة التكلفة', 'إجراءات']) expect(screen.getByText(h)).toBeInTheDocument();
   });
 
   it('writes days left and days ago in Arabic and switches bucket', async () => {

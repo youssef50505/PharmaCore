@@ -232,7 +232,7 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
       </AppProvider>
     );
 
-    for (const h of ['الدواء', 'الفرع', 'رقم التشغيلة', 'تاريخ الصلاحية', 'الكمية', 'قيمة التكلفة', 'إجراءات']) {
+    for (const h of ['الدواء', 'الفرع', 'رقم التشغيلة', 'تاريخ الصلاحية', 'الكمية (علب + أقراص)', 'قيمة التكلفة', 'إجراءات']) {
       expect(await screen.findByRole('columnheader', { name: h })).toBeInTheDocument();
     }
   });
