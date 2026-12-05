@@ -24,9 +24,9 @@ const heldRow = (boxes: number) => ({
 });
 
 /** The server the till talks to: one held cart, resumable once, optionally failing to list. */
-function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; resumeStatus?: number; stock?: any[] }) {
-  const server: { rows: any[]; held: any[]; medicineReads: number } = {
-    rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0,
+function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; resumeStatus?: number; stock?: any[]; notices?: any[] }) {
+  const server: { rows: any[]; held: any[]; medicineReads: number; sales: any[] } = {
+    rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0, sales: [],
   };
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     const method = (init?.method || 'GET').toUpperCase();
@@ -35,6 +35,10 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
       server.medicineReads += 1;
       // the till loads the catalogue at page start; a cart that waited through a price change must show the new one
       return Promise.resolve(json(200, [med(opts.available, server.medicineReads === 1 ? 30 : (opts.repricedTo || 30))]));
+    }
+    if (url.includes('/api/sales') && method === 'POST') {
+      server.sales.push(JSON.parse(String(init.body)));
+      return Promise.resolve(json(200, { id: 77, invoice_number: 'INV-77', total_amount: 30, items: [] }));
     }
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
@@ -57,6 +61,8 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
           estimate: { total: row.estimated_total },
           price_changes: opts.priceChanges || [],
           stock: opts.stock || {},
+          notices: opts.notices || [],
+          needs_ack: !!opts.notices,
         }));
       }
       if (method === 'POST') {
@@ -71,7 +77,7 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
   return server;
 }
 
-async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; stock?: any[]; ar?: boolean }) {
+async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; stock?: any[]; notices?: any[]; ar?: boolean }) {
   const server = stubServer(opts);
   const user = userEvent.setup();
   render(<AppProvider><POSPage /></AppProvider>);
@@ -150,6 +156,43 @@ describe('POS held invoices', () => {
     const box = await screen.findByLabelText(/Heldol 400 - boxes/);
     fireEvent.change(box, { target: { value: '0' } });
     await waitFor(() => expect(document.querySelector('[data-held-short]')).toBeNull());
+  });
+
+  it('TC-POS-HELD-12 a resumed cart whose insurance stopped covering says so and refuses to sell until confirmed', async () => {
+    const server = await openHeldAndResume({
+      available: 200, boxes: 1,
+      notices: [{ code: 'held_insurance_inactive', message_en: 'The insurance is not active (MedLife): this invoice is charged at full price. Pick another policy or confirm the full price.', message_ar: 'التأمين مش سارٍ (ميدلايف): الفاتورة هتتحسب بالسعر الكامل.' }],
+    });
+    const bar = await waitFor(() => {
+      const el = document.querySelector('[data-held-notice]');
+      if (!el) throw new Error('the resumed cart carries no notice');
+      return el as HTMLElement;
+    });
+    expect(bar.textContent).toMatch(/charged at full price/);
+    // the sale must not go through on a cart the pharmacist has not acknowledged, even by the F9 shortcut
+    fireEvent.keyDown(window, { key: 'F9' });
+    await waitFor(() => expect(screen.getByText(/acknowledge the resumed cart/i)).toBeInTheDocument());
+    expect(server.sales).toHaveLength(0);
+    // confirming the price lets it through
+    fireEvent.click(screen.getByRole('button', { name: /Confirm: continue at this price/ }));
+    await waitFor(() => expect(document.querySelector('[data-held-notice]')).toBeNull());
+    fireEvent.keyDown(window, { key: 'F9' });
+    await waitFor(() => expect(server.sales).toHaveLength(1));
+  });
+
+  it('TC-POS-HELD-13 the notice and its confirm read in Arabic too', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    await openHeldAndResume({
+      available: 200, boxes: 1, ar: true,
+      notices: [{ code: 'held_insurance_inactive', message_en: 'The insurance is not active (MedLife): this invoice is charged at full price.', message_ar: 'التأمين مش سارٍ (ميدلايف): الفاتورة هتتحسب بالسعر الكامل. اختار بوليصة تانية أو أكّد السعر الكامل.' }],
+    });
+    const bar = await waitFor(() => {
+      const el = document.querySelector('[data-held-notice]');
+      if (!el) throw new Error('the resumed cart carries no notice');
+      return el as HTMLElement;
+    });
+    expect(bar.textContent).toMatch(/بالسعر الكامل/);
+    expect(bar.textContent).toMatch(/أكّد/);
   });
 
   it('TC-POS-HELD-04 a resumed cart keeps the delivery details, the points and the walk-in name it was parked with', async () => {
