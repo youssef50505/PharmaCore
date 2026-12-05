@@ -138,6 +138,7 @@ EXACT: dict[str, str] = {
     "Advance amount is too small.": "مبلغ السلفة صغير جداً (أقل حاجة ٠٫٠١ جنيه).",
     "Too many installments for this amount (each must be at least 0.01).": "عدد الأقساط كبير على المبلغ ده (القسط لازم يكون ٠٫٠١ جنيه على الأقل).",
     "Invalid month.": "الشهر غير صحيح.",
+    "month must look like 2026-11": "الشهر لازم يكون بالشكل 2026-11.",
     "No installment in that month.": "مفيش قسط في الشهر ده.",
     "A month that has not started yet cannot be settled.": "مينفعش تقفل سلف شهر لسه ماجاش.",
     "Payroll for this month is not finalized yet. Lock the month, then settle the advance.": "مرتب الشهر ده لسه ما اتقفلش. اقفل الشهر الأول وبعدين سجل سداد السلفة.",
