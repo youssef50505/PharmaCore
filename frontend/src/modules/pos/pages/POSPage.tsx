@@ -756,6 +756,7 @@ export const POSPage: React.FC = () => {
     shiftMissing: currentShift !== undefined && !currentShift?.shift,
     customerAddressMissing: !!customerId && !addr.trim(),
     deliveryIncomplete: orderType === 'delivery' && (!driverId || !addr.trim()),
+    heldNoticePending: heldNotices.length > 0,
   });
 
   // F9 while the sale is blocked used to die silently. Say why and put focus where the

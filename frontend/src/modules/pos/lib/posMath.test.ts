@@ -199,4 +199,10 @@ describe('complete-sale block rule', () => {
     expect(saleBlocked({ ...ok, underpaid: true })).toBe(true);
     expect(saleBlocked({ ...ok, underpaid: true, atDoor: true })).toBe(false);
   });
+
+  it('stops a sale with an unacknowledged notice on the cart, whichever way it is submitted', () => {
+    expect(saleBlocked({ ...ok, heldNoticePending: true })).toBe(true);
+    expect(saleBlocked({ ...ok, heldNoticePending: false })).toBe(false);
+    expect(saleBlocked(ok)).toBe(false);
+  });
 });
