@@ -203,7 +203,11 @@ export const InventoryPage: React.FC = () => {
       {/* Valuation Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
-          <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي العبوات النشطة' : 'Total Active Units'}</div>
+          <div className="text-xs font-semibold text-slate-500">
+            {/* the count is whole boxes plus the fraction of an opened box, so it is labelled a box equivalent from the API */}
+            {lang === 'ar' ? 'إجمالي المخزون' : 'Total stock'}
+            {val.total_active_units_unit === 'box_equivalent' ? (lang === 'ar' ? ' (ما يعادل العبوات)' : ' (boxes equivalent)') : ''}
+          </div>
           <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums">{formatNum(val.total_active_units, lang)}</div>
           <div className="text-[11px] text-slate-400">{formatNum(val.total_batches || 0, lang)} {lang === 'ar' ? 'تشغيلة' : 'active batches'}</div>
         </div>

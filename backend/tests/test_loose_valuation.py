@@ -59,6 +59,14 @@ class LooseValuationTests(_Base):
         self.assertEqual(delta["cost_value"], 320.0)  # 2 x 100 + 1.2 x 100
         self.assertEqual(delta["retail_value"], 480.0)  # 2 x 150 + 1.2 x 150
 
+    def test_the_valuation_says_its_count_is_a_box_equivalent(self):
+        """The card counts whole boxes plus the fraction of an opened box, so the number is a box
+        equivalent; the response names that unit so the screen can label it from the API."""
+        self.make_med("LOOSE-UNIT", [(1, 5)])  # 1 whole box + half a box
+        val = self.overview()["valuation"]
+        self.assertEqual(val["total_active_units_unit"], "box_equivalent")
+        self.assertIsInstance(val["total_active_units"], int)
+
     def test_loose_share_landing_on_a_whole_box_is_not_dropped(self):
         # 7 + 3 loose of 10 = exactly one box: naive per-row float division sums to
         # 0.9999999999999999 and a plain int() would drop the unit
