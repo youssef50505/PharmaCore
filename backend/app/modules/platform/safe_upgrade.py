@@ -5,15 +5,17 @@
 
 Docker:  docker compose run --rm api python -m app.modules.platform.safe_upgrade     (run it before `docker compose up -d` on every update)
 
-Exit code 0: up to date, or upgraded. 1: the backup failed, or a migration stopped. In both cases the
-database was not changed by this command (PostgreSQL runs the whole upgrade in one transaction; on SQLite use the
-backup it just wrote). A database the app created itself and that was never stamped is stamped at the baseline first:
+Exit code 0: up to date, or upgraded. 1: the backup failed, or a migration stopped. PostgreSQL runs the whole
+upgrade in one transaction, so a stop leaves the database untouched. On SQLite each step commits on its own, so a
+stop leaves the database at the last step that applied and the message names that revision; every step is guarded,
+so fixing the rows it lists and running it again carries on from there. The backup is the way back either way. A database the app created itself and that was never stamped is stamped at the baseline first:
 the revisions after the baseline only add things that are checked for, so this is safe on an existing install."""
 import sys
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
 
 from app.core import database as _dbm
@@ -35,6 +37,14 @@ def _cfg() -> Config:
     c = Config(str(root / "alembic.ini"))
     c.set_main_option("script_location", str(root / "migrations"))
     return c
+
+
+def _revisions_after(cfg: Config, current: str | None) -> list[str]:
+    """Every revision newer than `current`, oldest first."""
+    steps = [r.revision for r in reversed(list(ScriptDirectory.from_config(cfg).walk_revisions()))]
+    if not current or current not in steps:
+        return steps
+    return steps[steps.index(current) + 1:]
 
 
 def _has_app_tables() -> bool:
@@ -71,13 +81,27 @@ def run(check_only: bool = False, out=print) -> int:
         if existing and state["state"] == "not_tracked":
             command.stamp(cfg, BASELINE)
             out(f"Existing database was never tracked by Alembic: stamped at {BASELINE}.")
-        command.upgrade(cfg, "head")
+        if _dbm.IS_SQLITE:
+            # One revision per command. SQLite commits DDL on its own, so a single run that stops at a later
+            # revision leaves the earlier steps on disk while the version row still names the revision it started
+            # from: the owner is then told the database is older than it is, and the engine's schema guard reads the
+            # same stale number. Stepping one at a time keeps the recorded revision true after every step.
+            for revision in _revisions_after(cfg, migration_state()["current"]):
+                command.upgrade(cfg, revision)
+        else:
+            command.upgrade(cfg, "head")  # PostgreSQL: the whole upgrade in one transaction
     except Exception as e:
         after = migration_state()
-        out(f"STOP: the upgrade did not finish. Nothing was deleted. Database revision is now: {after['current'] or 'not tracked'}.")
+        # The revision is read again after the stop, not reused from before it: the steps that ran before the
+        # failing one are on disk (SQLite commits each step on its own), so reporting the starting revision would
+        # tell an owner their database is older than it is and send them to a backup they do not need.
+        stopped_at = after["current"] or "not tracked"
+        out(f"STOP: the upgrade did not finish. Nothing was deleted. Database revision is now: {stopped_at}.")
+        out("توقفت ترقية قاعدة البيانات ولم يُحذف أي شيء. أصلح الصف أو الإعداد المذكور بالأعلى، ثم شغّل الترقية مرة أخرى.")
         out(str(e))
         if existing:
-            out("The backup above is the way back. Fix the rows or settings named above, then run this again.")
+            out(f"The backup above is the way back. Fix the rows or settings named above, then run this again: "
+                f"the steps already applied are skipped or guarded, so re-running it is safe.")
         return 1
     after = migration_state()
     out(f"Done. Database revision: {after['current']}.")

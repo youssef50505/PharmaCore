@@ -152,6 +152,40 @@ class SafeUpgradeTests(unittest.TestCase):
         self.assertEqual(su.run(out=out2), 0, again)
         self.assertTrue(self.has_index())
 
+    def test_blocked_upgrade_names_the_revision_the_database_is_really_at(self):
+        """An upgrade that stops at 0060 must not report the revision it started from.
+
+        SQLite commits each migration on its own, so 0058 and 0059 are on disk when 0060 refuses. Telling the owner
+        the database is still at 0057 sends them to a backup they do not need; the message must name 0059.
+        """
+        cfg = su._cfg()
+        command.upgrade(cfg, "0057_fold_search_indexes")
+        with engine.begin() as c:
+            c.execute(text("INSERT INTO branches (id, name_en, name_ar, code) VALUES (1,'A','أ','A1')"))
+            c.execute(text("INSERT INTO medicines (id, name_en, name_ar, barcode, purchase_price, selling_price) "
+                           "VALUES (1,'M','م','6221000000017',1,2)"))
+            # An install created by an older version carries this row: 2.0.5 had no rule on loose_units, so the
+            # negative value is in the data even though today's model declares the check. Write it the same way.
+            c.exec_driver_sql("PRAGMA ignore_check_constraints=ON")
+            c.execute(text("INSERT INTO medicine_batches (id, medicine_id, branch_id, batch_number, expiry_date, quantity, "
+                           "loose_units, initial_quantity, purchase_price) VALUES (1,1,1,'B1','2027-01-01',5,-2,5,1)"))
+            c.exec_driver_sql("PRAGMA ignore_check_constraints=OFF")
+        lines, out = messages()
+        self.assertEqual(su.run(out=out), 1)
+        text_out = " ".join(lines)
+        actual = su.migration_state()["current"]
+        self.assertEqual(actual, "0059_party_opening_balances")  # 0058 and 0059 really are applied
+        self.assertIn(f"Database revision is now: {actual}", text_out)
+        self.assertNotIn("Database revision is now: 0057", text_out)
+        self.assertIn("Nothing was deleted", text_out)
+        self.assertIn("re-running it is safe", text_out)
+        self.assertIn("loose_units >= 0", text_out)
+        with engine.begin() as c:
+            c.execute(text("UPDATE medicine_batches SET loose_units=0 WHERE id=1"))
+        again, out2 = messages()
+        self.assertEqual(su.run(out=out2), 0, again)
+        self.assertEqual(su.migration_state()["current"], "0064_recall_loose_units")
+
     def test_untracked_existing_database_is_stamped_then_upgraded(self):
         self.legacy_db(stamp=None)
         self.assertEqual(su.migration_state()["state"], "not_tracked")
