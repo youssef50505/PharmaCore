@@ -152,15 +152,18 @@ def pay_block(db, u: User, hours: float, settings: Optional[dict] = None) -> dic
     }
 
 
-def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
-    """The attendance report computation, shared by the API endpoint and the payroll export."""
+def _report_window(month: Optional[str]) -> tuple[int, int, date, date, datetime]:
+    """The month the report covers: year, month, first day, last day, and the first midnight of the next month."""
     today = clock.today()
     y, m = (int(month[:4]), int(month[5:])) if month else (today.year, today.month)
     check_year_month(y, m)
     first, last = date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
     month_end = datetime.combine(last + timedelta(days=1), time.min)  # first midnight of the next month
-    now = clock.now()
+    return y, m, first, last, month_end
 
+
+def _report_users(db: Session, current_user: User, branch_id: Optional[int], first: date, last: date) -> list[User]:
+    """Everyone the report lists, in id order: active staff, anyone who worked this month, and a leaver's last month."""
     # Someone deactivated mid-month still gets paid for the hours he worked: include inactive staff who have
     # attendance in this month (they were dropped from the payroll the moment the account was switched off).
     worked_this_month = db.query(Attendance.user_id).filter(Attendance.work_date >= first, Attendance.work_date <= last)
@@ -172,8 +175,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         uq = uq.filter(User.branch_id == current_user.branch_id)
     elif branch_id:
         uq = uq.filter(User.branch_id == branch_id)
-    users = uq.order_by(User.id).all()
+    return uq.order_by(User.id).all()
 
+
+def _report_inputs(db: Session, users: list[User], first: date, last: date) -> tuple[dict, dict, dict, dict]:
+    """What the per-employee rows are built from: attendance by user and day, leave days, permission hours, review counts."""
     recs = db.query(Attendance).filter(Attendance.work_date >= first, Attendance.work_date <= last,
                                        Attendance.user_id.in_([u.id for u in users] or [0])).all()
     leaves = db.query(Leave).filter(Leave.date_from <= last, Leave.date_to >= first,
@@ -194,6 +200,54 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     review_by_user: dict[int, int] = {}
     for ws in db.query(WorkSession).filter(WorkSession.needs_review == True, WorkSession.started_at >= datetime.combine(first, time.min), WorkSession.started_at < datetime.combine(last + timedelta(days=1), time.min)).all():  # noqa: E712
         review_by_user[ws.user_id] = review_by_user.get(ws.user_id, 0) + 1
+    return by_user, leave_days_by_user, permission_hours_by_user, review_by_user
+
+
+def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current_user: User, month_key: str, grace: int, stat) -> None:
+    """Owner-only money on top of each row: advances, statutory deductions and the rota comparison, in place."""
+    if is_owner(current_user) and out:
+        from app.modules.hr.advance_service import month_deductions  # owner only: advances are never shown to a shift manager
+        from app.modules.hr.statutory import statutory_deductions
+        from app.shared.services import D, money_float, money_round
+        ded = month_deductions(db, [e["user_id"] for e in out], month_key)
+        insured_by_id = {u.id: u.insured_salary for u in users}  # per-employee insurance base (issue 241 phase 2)
+        for e in out:
+            d = ded[e["user_id"]]
+            e["advance_deduction"] = float(d["deduction"])
+            e["advance_outstanding"] = float(d["outstanding"])
+            e["advance_lines"] = d["lines"]
+            if "total_pay" in e:
+                if e.get("pro_rata"):
+                    e["regular_pay"] = e["pro_rata_amount"]
+                    e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
+                    e["total_pay"] = e["pro_rata_amount"]
+                gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
+                st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]))
+                e["insurance_employee"] = money_float(st["insurance_employee"])
+                e["insurance_employer"] = money_float(st["insurance_employer"])  # shown for visibility, not deducted
+                e["income_tax"] = money_float(st["income_tax"])
+                # what the absence cost, priced at the same hourly rate. Not subtracted again: an absent day carries
+                # no hours, so the pay already leaves it out (subtracting here would charge it twice).
+                e["absence_pay"] = money_float(money_round(D(str(e.get("hourly_rate", 0))) * D(str(e.get("absence_hours", 0)))))
+                e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
+                e["net_pay"] = money_float(gross - D(str(d["deduction"])) - st["insurance_employee"] - st["income_tax"])
+        from app.modules.hr.rota_service import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
+        rota = {r["user_id"]: r for r in compare_rows(db, month_key, grace)["employees"]}
+        for e in out:
+            r = rota.get(e["user_id"])
+            e["rota_scheduled_hours"] = r["scheduled_so_far"] if r else None
+            e["rota_difference"] = r["difference"] if r else None
+            e["rota_late_count"] = r["late_count"] if r else None
+            e["rota_absent_count"] = r["absent_count"] if r else None
+
+
+def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
+    """The attendance report computation, shared by the API endpoint and the payroll export."""
+    today = clock.today()
+    y, m, first, last, month_end = _report_window(month)
+    now = clock.now()
+    users = _report_users(db, current_user, branch_id, first, last)
+    by_user, leave_days_by_user, permission_hours_by_user, review_by_user = _report_inputs(db, users, first, last)
 
     month_key = f"{y:04d}-{m:02d}"
     sales_by_user = dict(
@@ -358,39 +412,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             **(_extras(u.id) if is_owner(current_user) else {}),
         })
     if is_owner(current_user) and out:
-        from app.modules.hr.advance_service import month_deductions  # owner only: advances are never shown to a shift manager
-        from app.modules.hr.statutory import statutory_deductions
-        from app.shared.services import D, money_float, money_round
-        ded = month_deductions(db, [e["user_id"] for e in out], f"{y:04d}-{m:02d}")
-        insured_by_id = {u.id: u.insured_salary for u in users}  # per-employee insurance base (issue 241 phase 2)
-        for e in out:
-            d = ded[e["user_id"]]
-            e["advance_deduction"] = float(d["deduction"])
-            e["advance_outstanding"] = float(d["outstanding"])
-            e["advance_lines"] = d["lines"]
-            if "total_pay" in e:
-                if e.get("pro_rata"):
-                    e["regular_pay"] = e["pro_rata_amount"]
-                    e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
-                    e["total_pay"] = e["pro_rata_amount"]
-                gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
-                st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]))
-                e["insurance_employee"] = money_float(st["insurance_employee"])
-                e["insurance_employer"] = money_float(st["insurance_employer"])  # shown for visibility, not deducted
-                e["income_tax"] = money_float(st["income_tax"])
-                # what the absence cost, priced at the same hourly rate. Not subtracted again: an absent day carries
-                # no hours, so the pay already leaves it out (subtracting here would charge it twice).
-                e["absence_pay"] = money_float(money_round(D(str(e.get("hourly_rate", 0))) * D(str(e.get("absence_hours", 0)))))
-                e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
-                e["net_pay"] = money_float(gross - D(str(d["deduction"])) - st["insurance_employee"] - st["income_tax"])
-        from app.modules.hr.rota_service import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
-        rota = {r["user_id"]: r for r in compare_rows(db, f"{y:04d}-{m:02d}", grace)["employees"]}
-        for e in out:
-            r = rota.get(e["user_id"])
-            e["rota_scheduled_hours"] = r["scheduled_so_far"] if r else None
-            e["rota_difference"] = r["difference"] if r else None
-            e["rota_late_count"] = r["late_count"] if r else None
-            e["rota_absent_count"] = r["absent_count"] if r else None
+        _apply_owner_totals(db, out, users, current_user, f"{y:04d}-{m:02d}", grace, stat)
     return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
 
 
