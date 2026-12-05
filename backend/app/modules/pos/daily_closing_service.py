@@ -304,8 +304,16 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     for sh in d["shifts"]:
         who = (sh["closed_by"]["ar"] or sh["closed_by"]["en"]) if ar else sh["closed_by"]["en"]
         name = (sh["branch_name_ar"] or sh["branch_name_en"]) if ar else sh["branch_name_en"]
-        if sh["status"] == "closed":
-            rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('expected', 'المتوقع')} {m(sh['expected_cash'])} / {t('counted', 'المعدود')} {m(sh['counted_cash'])} / {t('closed by', 'قفل بواسطة')} {who}", m(sh["difference"]), sh["reason"]])
+        if sh["counted_cash"] is not None:
+            # the count decides the line, not the status: a drawer counted and then opened again still has a count
+            # and a variance, and the sheet that leaves the building must show them
+            line = (f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('expected', 'المتوقع')} {m(sh['expected_cash'])}"
+                    f" / {t('counted', 'المعدود')} {m(sh['counted_cash'])}")
+            if who:
+                line += f" / {t('closed by', 'قفل بواسطة')} {who}"
+            if sh.get("reopened"):
+                line += f" / {t('open again', 'مفتوح تاني')}"
+            rows.append([line, m(sh["difference"]), sh["reason"]])
         else:
             rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('still open', 'لسه مفتوح')}", "", ""])
     r = d["reconciliation"]

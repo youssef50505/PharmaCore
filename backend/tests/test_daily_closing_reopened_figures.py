@@ -22,6 +22,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Medicine, MedicineBatch, Shift  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.pos.api.daily_closing import closing_export_rows  # noqa: E402
 
 
 class DailyClosingReopenedFiguresTests(unittest.TestCase):
@@ -112,6 +113,24 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         self.assertEqual(body["status"], "open")
         self.assertIsNone(body.get("counted_cash"), "the reopened shift itself is counted again from scratch")
         self.assertIsNone(body.get("difference"))
+
+        # the copy that leaves the building: the exported sheet must show the count and the variance, and say
+        # "still open" only for a drawer with no count at all
+        sheet_day = dict(day)
+        exported = [dict(r) for r in day["shifts"] if r["id"] != shift_id]
+        exported.append(dict(row))
+        never_counted = {**row, "id": 999999, "counted_cash": None, "difference": None, "reason": "",
+                         "reopened": False, "status": "open"}
+        exported.append(never_counted)
+        sheet_day["shifts"] = exported
+        sheet = closing_export_rows(sheet_day, False)
+        counted_line = next(r for r in sheet if r[0].startswith(f"Shift #{shift_id} "))
+        self.assertIn("counted 220.00", counted_line[0], "the exported line shows what was counted")
+        self.assertIn("open again", counted_line[0], "the exported line says the drawer is open again")
+        self.assertEqual(counted_line[1], "-10.00", "the exported line carries the variance")
+        open_line = next(r for r in sheet if r[0].startswith("Shift #999999 "))
+        self.assertIn("still open", open_line[0], "a drawer with no count at all still reads as open")
+        self.assertEqual(open_line[1], "")
 
     def test_a_second_close_replaces_the_figures_the_day_shows(self):
         reg = self.c.post("/api/registers", headers=self.h["admin"], json={"branch_id": 1, "name": "Reopen Figs 2"})
