@@ -93,7 +93,11 @@ class ShiftReopenNotBalancedTests(unittest.TestCase):
         self.assertTrue(row.get("reopened"), "the day says this drawer is open again, not that it was never closed")
         self.assertFalse(rec["balanced"], "a day with a drawer open again cannot read balanced")
         self.assertEqual(rec.get("reopened_open_count"), 1)
-        self.assertIsNone(row["difference"], "an open drawer has no settled variance")
+        # the row keeps the count and the variance it was closed on (issue #1190): the day must not read as a drawer
+        # that was never counted, while the day's settled totals stay open
+        self.assertEqual(row["counted_cash"], 120.0, "the count from the last close stays on the row")
+        self.assertEqual(row["difference"], -10.0, "the variance from the last close stays on the row")
+        self.assertEqual(rec["counted_cash"], 0.0, "the reopened drawer adds nothing to the day's settled totals")
         # what the cashier counted is still on the record, in the audit entry the reopen wrote
         db = SessionLocal()
         try:
