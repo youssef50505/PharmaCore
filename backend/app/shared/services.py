@@ -1,27 +1,34 @@
 import io
 import re
-import sys
-from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from sqlalchemy import func, inspect, select, update
 from sqlalchemy.orm import Session, object_session
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-import arabic_reshaper
-from bidi.algorithm import get_display
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
 from app.core import clock
 from app.core.database import IS_SQLITE
-from app.models import Medicine, MedicineBatch, Sale, SequenceCounter, SystemSetting
+from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting
 
+from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep using app.shared.services
+    _resolve_font_dir,
+    _register_fonts,
+    shape_ar,
+    _escape,
+    wrap_logical,
+    RtlParagraph,
+    build_pdf_report,
+    unit_qty,
+    _sale_receipt_rows,
+    _refund_label,
+    _return_receipt_rows,
+    build_return_receipt_pdf,
+    payment_label,
+    build_sale_receipt_pdf,
+    _FONT_DIR,
+    _UNIT_WORDS,
+)
 
 from app.shared.values import (  # noqa: F401  re-exported: every module imports these from app.shared.services
     MAX_TERMS_DAYS,
@@ -442,277 +449,6 @@ def atomic_deduct_batch(db: Session, batch_id: int, qty: int) -> None:
     if res.rowcount != 1:
         raise ValueError("Concurrent stock change detected: insufficient non-expired batch quantity.")
 
-
-def _resolve_font_dir() -> Path:
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        return Path(sys._MEIPASS) / "app" / "shared" / "fonts"
-    return Path(__file__).resolve().parent / "fonts"
-
-
-_FONT_DIR = _resolve_font_dir()
-_FONT_READY: Optional[bool] = None
-
-
-def _register_fonts() -> bool:
-    """Register a font with Arabic and Latin glyphs. False when the files are missing."""
-    global _FONT_READY
-    if _FONT_READY is None:
-        font_dir = _resolve_font_dir() if (getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")) else _FONT_DIR
-        try:
-            pdfmetrics.registerFont(TTFont("PCSans", str(font_dir / "DejaVuSans.ttf")))
-            pdfmetrics.registerFont(TTFont("PCSans-Bold", str(font_dir / "DejaVuSans-Bold.ttf")))
-            pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
-            _FONT_READY = True
-        except Exception:
-            _FONT_READY = False
-    return _FONT_READY
-
-
-def shape_ar(text: str) -> str:
-    """Join Arabic letters and put mixed Arabic/Latin text into visual order for the PDF."""
-    text = str(text)
-    if not re.search(r"[\u0600-\u06FF]", text):
-        return text
-    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip.
-    text = re.sub(r"\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
-    # Force an RTL paragraph: with auto detection, a string that starts with a number
-    # (e.g. "3 مرة، 25 دقيقة") resolves LTR and the units end up before their numbers.
-    return get_display(arabic_reshaper.reshape(text), base_dir="R").replace("\u200e", "")
-
-
-def _escape(text: str) -> str:
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def wrap_logical(text: str, max_width: float, font: str, size: float) -> list[str]:
-    """Break text into lines on spaces in READING order, measuring each candidate line as it will be drawn.
-    Breaking has to happen before the Arabic text is put in visual order: wrapping the already reversed string
-    puts the first words of a cell on the last line ("الفرع" under "الرئيسي - مدينة نصر")."""
-    words = str(text).split(" ")
-    lines: list[str] = []
-    cur = ""
-    for w in words:
-        cand = f"{cur} {w}" if cur else w
-        if cur and pdfmetrics.stringWidth(shape_ar(cand), font, size) > max_width:
-            lines.append(cur)
-            cur = w
-        else:
-            cur = cand
-    lines.append(cur)
-    return lines
-
-
-class RtlParagraph(Paragraph):
-    """Paragraph for Arabic text: lines are chosen in reading order, then each line is shaped and ordered on its own."""
-
-    def __init__(self, text, style, esc=lambda t: t):
-        self._logical, self._esc = str(text), esc
-        super().__init__(esc(shape_ar(self._logical)), style)
-
-    def wrap(self, availWidth, availHeight):
-        st = self.style
-        lines = wrap_logical(self._logical, availWidth - st.leftIndent - st.rightIndent, st.fontName, st.fontSize)
-        Paragraph.__init__(self, "<br/>".join(self._esc(shape_ar(ln)) for ln in lines), st)
-        return Paragraph.wrap(self, availWidth, availHeight)
-
-
-def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
-    use_font = _register_fonts()
-    rtl = lang == "ar" and use_font
-    base_font = "PCSans" if use_font else "Helvetica"
-    bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
-    buf = io.BytesIO()
-    wide = len(headers) >= 9  # payroll/attendance sheets: landscape and smaller type so headers do not wrap
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4) if wide else A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
-    styles = getSampleStyleSheet()
-    align = TA_RIGHT if rtl else TA_LEFT
-    title_style = ParagraphStyle("t", parent=styles["Title"], fontName=bold_font, alignment=TA_RIGHT if rtl else TA_CENTER)
-    sub_style = ParagraphStyle("s", parent=styles["Normal"], fontName=base_font, alignment=align)
-    cell_style = ParagraphStyle("c", parent=styles["Normal"], fontName=base_font, fontSize=7.5 if wide else 8.5, leading=10 if wide else 11, alignment=align)
-    head_style = ParagraphStyle("h", parent=cell_style, fontName=bold_font, fontSize=7.5 if wide else 9, textColor=colors.white)
-
-    def fmt(x) -> str:
-        return _escape(shape_ar(x) if rtl else x)
-
-    def para(x, style):
-        # An Arabic cell is shaped and ordered whatever the report's language: the receipts and several exports
-        # are built in English, but a medicine or pharmacy name can still be Arabic, and unshaped Arabic prints
-        # as disconnected letters in reverse order (unreadable).
-        if use_font and re.search(r"[\u0600-\u06FF]", str(x)):
-            return RtlParagraph(x, style, _escape)
-        return Paragraph(fmt(x), style)
-
-    elements = [
-        Paragraph(f"<b>{fmt(title)}</b>", title_style) if (not use_font and not rtl) else para(title, title_style),
-        para(subtitle, sub_style),
-        Spacer(1, 14),
-    ]
-    head = [para(h, head_style) for h in headers]
-    body = [[para(c, cell_style) for c in r] for r in rows]
-    if rtl:
-        head.reverse()
-        for r in body:
-            r.reverse()
-    table = Table([head] + body, repeatRows=1)
-    table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ]
-        )
-    )
-    elements.append(table)
-    doc.build(elements)
-    return buf.getvalue()
-
-
-_UNIT_WORDS = {"box": ("box", "boxes"), "strip": ("strip", "strips"), "tablet": ("tablet", "tablets")}
-
-
-def unit_qty(quantity, unit) -> str:
-    """The count with its unit spelled out: "5" alone cannot say 5 boxes of 20 or 5 strips of 10."""
-    one, many = _UNIT_WORDS.get((unit or "box").strip().lower(), (unit or "box", unit or "box"))
-    return f"{quantity} {one if quantity == 1 else many}"
-
-
-def _sale_receipt_rows(sale) -> List[List[str]]:
-    """The receipt's table rows (the PDF builder and the tests share them)."""
-    rows = [
-        [
-            it.medicine_name_en,
-            it.batch_number or "-",
-            unit_qty(it.quantity, getattr(it, "unit", None)),
-            f"{it.unit_price:.2f}",
-            f"{it.line_total:.2f}",
-        ]
-        for it in sale.items
-    ]
-    rows.append(["", "", "", "Subtotal", f"{sale.subtotal:.2f}"])
-    if sale.discount_amount > 0:
-        rows.append(["", "", "", "Discount", f"-{sale.discount_amount:.2f}"])
-    if sale.tax_amount > 0:
-        rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
-    wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
-    if wallet_fee > 0:
-        # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
-        # line the receipt shows the customer handing over more than the total with nothing explaining the extra
-        rows.append(["", "", "", "Wallet fee", f"{wallet_fee:.2f}"])
-    claim = getattr(sale, "claim", None)
-    if claim is not None:
-        rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
-        rows.append(["", "", "", "Customer share", f"{claim.customer_share:.2f}"])
-        rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
-    else:
-        rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
-    # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
-    # rail the sale is stored under (its largest leg) and the customer's card payment appears nowhere
-    legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
-            if (p.method or "") != "insurance" and D(p.amount) > 0]
-    if len(legs) > 1:
-        for method, amount in legs:
-            rows.append(["", "", "", method.capitalize(), f"{amount:.2f}"])
-    if claim is None and sale.payment_method == "credit":
-        # a credit sale leaves part of the bill on the customer's account: the receipt says how much, instead of
-        # leaving him to subtract what he paid from the total
-        owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
-        if owed > 0:
-            rows.append(["", "", "", "On account", f"{owed:.2f}"])
-    if getattr(sale, "cash_at_door", False) and (sale.delivery_status or "") not in ("failed", "cancelled"):
-        # the driver collects this invoice at the door: the paper has to say how much he must bring back, and once
-        # it is delivered, what he actually collected and the shortfall the customer now owes
-        total = D(sale.total_amount)
-        collected = max(Decimal("0"), D(sale.delivery_collected or 0))
-        if sale.delivery_status == "delivered":
-            rows.append(["", "", "", "Collected at the door", f"{collected:.2f}"])
-            if total - collected > 0 and sale.payment_method != "credit":  # a credit sale already shows its debt above
-                rows.append(["", "", "", "On account", f"{total - collected:.2f}"])
-        else:
-            rows.append(["", "", "", "To collect at the door", f"{max(Decimal('0'), total - collected):.2f}"])
-    if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
-        # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
-        # and the receipt shows both (NULL on older rows: their split is not known)
-        cancelled = D(sale.refund_debt_cancelled)
-        rows.append(["", "", "", "Refunded in cash", f"{D(sale.total_amount) - cancelled:.2f}"])
-        if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
-    return rows
-
-
-def _refund_label(ret) -> str:
-    """The rail a return went back on; a split-tender sale's return lists each rail with its amount."""
-    import json
-    try:
-        rails = json.loads(ret.rails) if getattr(ret, "rails", None) else None
-    except ValueError:
-        rails = None
-    if rails:
-        return " + ".join(f"{m.upper()} {D(v):.2f}" for m, v in rails.items())
-    return (ret.refund_method or "cash").upper()
-
-
-def _return_receipt_rows(ret) -> List[List[str]]:
-    """The return receipt's table rows (the PDF builder and the tests share them)."""
-    rows = [
-        [
-            i.medicine.name_en if i.medicine else "",
-            i.unit or "box",
-            str(i.quantity),
-            f"{i.unit_price:.2f}",
-            f"{i.amount:.2f}",
-        ]
-        for i in ret.items
-    ]
-    rows.append(["", "", "", "Refund total", f"{ret.refund_amount:.2f} EGP"])
-    if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
-        rows.append(["", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
-    if getattr(ret, "debt_part", None) is not None:
-        # paid-then-returned: the customer gets back what he actually paid; only the still-unpaid remainder
-        # cancelled debt, and the receipt shows both (NULL on older rows: their split is not known)
-        cancelled = D(ret.debt_part)
-        rows.append(["", "", "", "Refunded in cash", f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
-        if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
-    return rows
-
-
-def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
-    rows = _return_receipt_rows(ret)
-    invoice = ret.sale.invoice_number if ret.sale else ""
-    subtitle = (
-        f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Refund: {_refund_label(ret)}"
-    )
-    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows)
-
-
-def payment_label(sale) -> str:
-    """How the bill was paid, on the receipt's header line: every rail of a split tender, not only the largest."""
-    legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
-            if (p.method or "") != "insurance" and D(p.amount) > 0]
-    if len(legs) > 1:
-        return " + ".join(method.upper() for method, _ in legs)
-    return (sale.payment_method or "cash").upper()
-
-
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
-    rows = _sale_receipt_rows(sale)
-    subtitle = (
-        f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
-    )
-    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows)
 
 
 def _as_number(x):
