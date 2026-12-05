@@ -38,7 +38,7 @@ def withheld_parts(db: Session, start: date, end: date, branch_id: Optional[int]
     """Payroll expense id -> what that pay withheld beyond the net: insurance, income tax and the advance installments
     of advances whose own cash movement is posted, plus the branch the expense belongs to.
 
-    Only a payment recorded after migration 0073 carries these (the run fills them from the frozen sheet). An older
+    Only a payment recorded after migration 0076 carries these (the run fills them from the frozen sheet). An older
     payment has NULL there and is absent from this map, so it books exactly as it did before."""
     q = (db.query(PayrollPayment.expense_id, PayrollPayment.insurance_withheld, PayrollPayment.tax_withheld,
                   PayrollPayment.advance_booked, Expense.branch_id)

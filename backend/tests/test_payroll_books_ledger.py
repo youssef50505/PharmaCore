@@ -1,7 +1,7 @@
 """The books a payroll run posts, hand-computed to the piaster: gross 4980.00, employee insurance 547.80, income tax
 343.22, advance installment 300.00, net 3788.98. The whole gross is the salary expense (Dr 6100 4980.00); the net is
 the only credit to the money account (Cr 1010 3788.98); the rest is owed or taken off the advance (Cr 2200 547.80,
-Cr 2210 343.22, Cr 1300 300.00). The profit and loss reads the same gross. A payment from before migration 0073 carries
+Cr 2210 343.22, Cr 1300 300.00). The profit and loss reads the same gross. A payment from before migration 0076 carries
 nothing withheld and books the net only, so a closed month keeps the figure it had. Isolated temporary SQLite database."""
 import json
 import os
@@ -82,7 +82,7 @@ class PayrollBooksLedger(unittest.TestCase):
                                   check_out=start + timedelta(hours=8), shift_name="x", status="present", source="manual"))
             cls.user_id, cls.branch_id = u.id, u.branch_id
             cls.admin_id = db.query(User).filter(User.username == "admin").first().id
-            # February: a pay from before migration 0073 (nothing withheld recorded), in a closed month
+            # February: a pay from before migration 0076 (nothing withheld recorded), in a closed month
             feb = Expense(branch_id=u.branch_id, category="salaries", description="Payroll 2026-02 - legacy",
                           amount=float(NET), payment_method="bank_transfer", expense_date=date(2026, 2, 28))
             db.add(feb)

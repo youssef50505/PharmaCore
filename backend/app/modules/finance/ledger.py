@@ -274,7 +274,7 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     # A payroll run books its expense at the net it paid out, but the whole gross is the salary expense: what the
     # employee never received (his insurance, his income tax, the advance installment deducted from him) is spent on
     # his behalf, owed to the insurance and tax accounts or taken off his advance balance. The net stays the only
-    # credit to the money account. A payment from before migration 0073 carries nothing withheld and books as before.
+    # credit to the money account. A payment from before migration 0076 carries nothing withheld and books as before.
     parts = withheld_parts(db, first, last, branch_id)
     for e in eq.all():
         a = _dec(e.amount)
