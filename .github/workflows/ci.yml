@@ -3,16 +3,22 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 0 * * *" # 02:00 Cairo (EET), the nightly full matrix on main
 
 # What runs where:
 #   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes.
-#   push to main  the same every job below, keyed by the commit, so a merged commit always gets its own complete
-#                 run. Keying by ref alone let a second merge land while the first run was still queued and GitHub
-#                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is green"
-#                 could be true only because nothing had run.
+#   push to main  the integration smoke set only: secret-scan, migration-head, dependency-audit,
+#                 postgres-smoke, e2e, compose-smoke, desktop-resilience. Keyed by the commit, so a merged commit always gets its own
+#                 run. Keying by ref alone let a second merge land while the first run was still queued and
+#                 GitHub cancelled the queued one with zero jobs, so that commit had no checks at all and
+#                 "main is green" could be true only because nothing had run.
+#   schedule      02:00 Cairo (00:00 UTC): the full matrix below on main, once a night. A merge no longer pays for
+#                 a full suite, so this run is what catches a base-drift break, within a day rather than at merge.
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
 # commits): codeql.yml's analyze jobs (CodeQL scans the PR diff and a weekly schedule) and image-scan.yml. A job
-# added below without an event condition runs on both, and test_deploy_files.py enforces that.
+# added below without an event condition runs on every event including merges, and test_deploy_files.py pins the
+# merge set to exactly the smoke set above.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -35,6 +41,20 @@ jobs:
           ./gitleaks version
       - name: Scan the full history
         run: ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
+  migration-head:
+    # A branch can be green on every test and still land main with two alembic heads, where
+    # `alembic upgrade head` refuses and a deploy stops at the migration step. Standard library only, so it
+    # costs about a second, and it runs on every merge for that reason.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fail when the migrations have more than one head
+        run: python backend/scripts/check_single_alembic_head.py
+
   dependency-audit:
     # Known-vulnerability gate for pinned dependencies. pip-audit and npm audit block on any high finding
     # (the Electron 45 bump cleared the old electron/extract-zip findings).
@@ -62,6 +82,8 @@ jobs:
         run: npm audit --audit-level=high
   backend:
     name: backend (py${{ matrix.python }})
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays in the matrix as the
@@ -118,6 +140,8 @@ jobs:
           COVERAGE_FILE=/tmp/.coverage python -m coverage report 2>&1 | tail -3 || true
           exit $rc
   frontend:
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -136,6 +160,8 @@ jobs:
       - name: Enforce frontend bundle size budget (limits live in scripts/check-bundle-budget.mjs)
         run: node scripts/check-bundle-budget.mjs
   frontend-tests:
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -150,6 +176,8 @@ jobs:
       - run: npm run test
         working-directory: frontend
   desktop:
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -417,3 +445,44 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down -v
+
+  nightly-report:
+    # A red scheduled run in a list is easy to miss. A failing nightly opens an issue labelled ci-nightly
+    # with the failing jobs, the commit and the run, and the first nightly that passes closes it again.
+    if: always() && github.event_name == 'schedule'
+    needs:
+      - secret-scan
+      - dependency-audit
+      - backend
+      - frontend
+      - frontend-tests
+      - desktop
+      - desktop-resilience
+      - e2e
+      - postgres-smoke
+      - compose-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the issue when the nightly failed, close it when it passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          gh label create ci-nightly --color B60205 --description "Nightly full matrix failure on main" 2>/dev/null || true
+          failed=$(printf '%s' "$RESULTS" | jq -r 'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map("\(.key) (\(.value.result))") | join(", ")')
+          if [ -n "$failed" ]; then
+            gh issue create --title "Nightly full matrix failed on main" --label ci-nightly \
+              --body "$(printf 'The nightly full matrix on main failed.\n\nFailed jobs: %s\nCommit: %s\nRun: %s\n\nThis issue closes itself on the first night the whole matrix passes.' "$failed" "$SHA" "$RUN_URL")"
+          else
+            for number in $(gh issue list --label ci-nightly --state open --json number --jq '.[].number' 2>/dev/null || true); do
+              gh issue close "$number" --comment "Nightly full matrix passed on $SHA: $RUN_URL"
+            done
+          fi

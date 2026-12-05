@@ -1,15 +1,25 @@
 name: CodeQL
 # GitHub code scanning (free on public repos): static analysis for Python and JS/TS.
+#
+# What runs where:
+#   pull_request  both languages, but each one only when the paths it analyses changed: python for
+#                 backend/, js/ts for frontend/ or desktop/. A docs-only pull request scans neither.
+#                 The job still reports success either way, so a pull request is never left waiting on a
+#                 check that will not run.
+#   schedule      02:00 Cairo (00:00 UTC) nightly, and Monday 06:00 UTC: the whole tree, both languages,
+#                 whatever changed. This is the scan that covers a merged tree.
+# Deliberately NOT on a push to main: the pull request that introduced the change already scanned it, and
+# the nightly scan covers what the merge produced. Rescanning every merge cost 164 runs a day and, over the
+# 20 alerts this tool has raised so far, found nothing the pull request scan had not already reported.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 6 * * 1"
+    - cron: "0 0 * * *" # 02:00 Cairo (EET), nightly whole-tree scan
+    - cron: "0 6 * * 1" # Monday 06:00 UTC, the weekly scan
 
 # One run per PR branch: a new push cancels the CodeQL run it supersedes (same
-# pattern as ci.yml). Main push and weekly runs always run to completion.
+# pattern as ci.yml). Scheduled runs always run to completion.
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -28,11 +38,41 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [python, javascript-typescript]
+        include:
+          - language: python
+            paths: ^backend/
+          - language: javascript-typescript
+            paths: ^(frontend|desktop)/
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # What this run has to look at. A scheduled run scans everything. A pull request scans only the
+      # language whose paths it touched, and a docs-only pull request scans neither.
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          PATHS: ${{ matrix.paths }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          if printf '%s\n' "$changed" | grep -qE "$PATHS"; then
+            echo "scan=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "scan=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Say what this run is not scanning
+        if: steps.scope.outputs.scan != 'true'
+        run: echo "No ${{ matrix.language }} path changed in this pull request, so there is nothing to analyse."
       - uses: github/codeql-action/init@v4
+        if: steps.scope.outputs.scan == 'true'
         with:
           languages: ${{ matrix.language }}
       # Python and JS/TS need no build step.
       - uses: github/codeql-action/analyze@v4
+        if: steps.scope.outputs.scan == 'true'
