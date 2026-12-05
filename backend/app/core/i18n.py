@@ -98,6 +98,7 @@ EXACT: dict[str, str] = {
         "في أكتر من درج مفتوح في الفرع ده. اشتغل من درج انت عضو فيه، أو اقفل واحد.",
     "This branch has more than one drawer. Choose the drawer for this shift.": "الفرع ده فيه أكتر من درج. اختار درج الشفت.",
     "No such drawer in this branch.": "مفيش درج بالاسم ده في الفرع.",
+    "Credit note not found.": "إشعار الدائن غير موجود.",
     "This drawer is deactivated.": "الدرج ده موقوف.",
     "Only the owner can add a cash drawer.": "بس المالك يقدر يضيف درج كاش.",
     "Give the drawer a name.": "ادّي الدرج اسم.",
