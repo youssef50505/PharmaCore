@@ -1,7 +1,7 @@
 """HTTP routes only: the logic lives in `app.modules.purchasing.suppliers_service`."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import (
@@ -24,11 +24,20 @@ router = APIRouter()
 
 @router.get("/api/suppliers")
 def list_suppliers(
+    response: Response,
     include_inactive: bool = Query(default=False),
+    limit: Optional[int] = Query(default=None, ge=0),
+    offset: int = Query(default=0, ge=0),
+    q: Optional[str] = Query(default=None, max_length=100),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_page("suppliers")),
 ):
-    return suppliers_service.list_suppliers(include_inactive=include_inactive, db=db, current_user=current_user)
+    """One page of suppliers; X-Total-Count says how many match so a caller can page or show "N of M"."""
+    rows, total = suppliers_service.list_suppliers(
+        include_inactive=include_inactive, db=db, current_user=current_user, limit=limit, offset=offset, search=q
+    )
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
 @router.post("/api/suppliers")
