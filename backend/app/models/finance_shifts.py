@@ -94,6 +94,11 @@ class Shift(Base):
     reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
     reopen_reason = Column(String(255), default="")
+    # the figures the drawer was counted at, kept when a reopen wipes the live ones: the day sheet an owner
+    # reviews shows the count and the variance it was closed on, while the drawer itself is open again
+    last_closed_expected_cash = Column(Money, nullable=True)
+    last_closed_counted_cash = Column(Money, nullable=True)
+    last_closed_difference = Column(Money, nullable=True)
     opened_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
     closed_session_id = Column(Integer, ForeignKey("work_sessions.id", ondelete="RESTRICT"), nullable=True)
 

@@ -317,6 +317,7 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
         shift.difference = diff
         shift.difference_reason = reason
+        shift.last_closed_expected_cash = shift.last_closed_counted_cash = shift.last_closed_difference = None
         shift.closed_by = current_user.id
         shift.closed_session_id = current_session_id()
         shift.status = "closed"
@@ -488,6 +489,12 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
         shift.status = "open"
         shift.closed_at = None
         shift.closed_by = None
+        # the drawer is counted again, so the live figures go; the ones it was closed on stay on the row for the
+        # day the owner reviews (otherwise the day reads as a drawer that was never counted)
+        if shift.counted_cash is not None:  # never overwrite a preserved count with the empty state of a reopen
+            shift.last_closed_expected_cash = shift.expected_cash
+            shift.last_closed_counted_cash = shift.counted_cash
+            shift.last_closed_difference = shift.difference
         shift.expected_cash = shift.counted_cash = shift.difference = None
         shift.reopened_by = current_user.id
         shift.reopened_at = clock.now()
