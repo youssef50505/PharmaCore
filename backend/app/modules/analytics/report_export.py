@@ -87,6 +87,8 @@ _AR_VALUES = {
     "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
+    # the selling unit a per-medicine row is counted in (the sheet's Unit column): an Arabic sheet says it in Arabic
+    "box": "علبة", "strip": "شريط", "tablet": "قرص",
 }
 
 # Free-text-ish values that the system itself writes in English; translated in the Arabic exports, anything else passes through.
