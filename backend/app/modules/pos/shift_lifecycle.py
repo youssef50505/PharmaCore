@@ -28,7 +28,7 @@ from app.modules.finance.period_close import assert_expense_day_open
 from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
-    CORRECTION_TYPES, holds_drawer, prefetch_shift_lists, resolve_branch, shift_figures, person_name,
+    CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name,
     close_slip, shift_out,
 )
 from app.modules.pos.schemas import ShiftCorrectionIn

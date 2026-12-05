@@ -21,8 +21,9 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
     CASH_OUT_CATEGORIES, cash_outs, cash_out_threshold,
-    cash_out_requests_out, drawer_condition, holds_drawer,
+    cash_out_requests_out, drawer_condition,
 )
+from app.modules.pos.shift_lifecycle import user_holds_drawer
 from app.modules.pos.schemas import CashOutDecision, CashOutReject, ShiftCashOut
 
 def load_cash_out_request(db: Session, request_id: int) -> CashOutRequest:
@@ -51,7 +52,7 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
             raise ApiError(400, "shift_closed", "This shift is already closed.")
         # Cash leaving the drawer is closing it seen from the other side: the same test `close_shift` uses, so the
         # person the count would be refused for cannot empty the till first. A handover is the way in.
-        if not holds_drawer(db, shift, current_user):
+        if not user_holds_drawer(db, shift, current_user):
             log_audit(db, "SHIFT_CASH_OUT_REFUSED", "shift", str(shift.id),
                       f"{current_user.username} tried to take cash out of a drawer they do not hold.",
                       user=current_user, severity="warning")
