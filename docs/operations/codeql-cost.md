@@ -69,7 +69,26 @@ whole `main` tree, so the base-drift gap in B closes for 0.2% of today's spend.
 D. It is the only option that cuts the load without giving up a daily whole-tree reading, and the
 nightly run can ride in the same slot as the nightly full CI matrix at 02:00 Cairo.
 
-One caveat that belongs with the numbers: CodeQL's value here is not the minutes it costs, it is the
-alerts it raises. Before narrowing the triggers, the alerts it has actually produced should be
-counted, so the narrowing is judged against findings rather than only against load. That count is not
-in this document yet.
+## What it has actually found
+
+The alerts matter more than the minutes, so they were counted too. As of tonight the repository has
+**0 open code scanning alerts** and **20 closed ones**, all created between 2026-11-30 and
+2026-12-04 and all fixed rather than dismissed:
+
+| Rule | Severity | Alerts |
+| --- | --- | --- |
+| py/path-injection | high | 6 |
+| js/path-injection | high | 4 |
+| py/stack-trace-exposure | medium | 3 |
+| py/clear-text-logging-sensitive-data | high | 2 |
+| js/incomplete-multi-character-sanitization | high | 1 |
+| js/double-escaping | high | 1 |
+| js/incomplete-url-substring-sanitization | high | 1 |
+| js/xss-through-dom | high | 1 |
+| py/command-line-injection | critical | 1 |
+
+Two things follow. The tool earns its place: a critical command-line injection and a set of path
+injections in the desktop loopback server are exactly the findings a pharmacy install cannot ship
+with. And the yield is front-loaded: 20 findings in the first five days of scanning, none open now.
+The JS/TS findings came from `desktop/src`, which the path filter in option C keeps, so narrowing
+the triggers to changed paths would not have missed any of them.
