@@ -18,10 +18,10 @@ def _exercise(total, line_amounts, quantities, groups):
     with patch("app.modules.pos.returns_service.returned_so_far", side_effect=lambda db, item_id: returned[item_id]):
         for wanted in groups:
             plan = _plan_sale_refund(db, sale, wanted)
-            amount = sum((a for _, _, a in plan), Decimal("0"))
+            amount = sum((a for *_, a in plan), Decimal("0"))
             refunds.append(amount)
             assert sum(refunds) <= sale.total_amount
-            for it, qty, value in plan:
+            for it, _unit, qty, value in plan:
                 assert value >= 0
                 done_qty, done_amount = returned[it.id]
                 returned[it.id] = (done_qty + qty, done_amount + value)

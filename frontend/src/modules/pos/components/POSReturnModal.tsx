@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Layers, Package, Pill, X } from 'lucide-react';
 import { apiRequest, newIdempotencyKey } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -19,6 +19,8 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
 
   const title = L('مرتجع فاتورة', 'Return items');
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
+  // the unit each line is being handed back in: a customer who bought a box often brings two strips of it
+  const [returnUnit, setReturnUnit] = useState<Record<number, string>>({});
   const [returnReason, setReturnReason] = useState('');
   const returnGuard = useSubmitGuard();
   // One stable key per invoice being returned: a retry after a dropped
@@ -28,6 +30,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
 
   useEffect(() => {
     setReturnQty({});
+    setReturnUnit({});
     setReturnReason('');
     idemKeyRef.current = newIdempotencyKey();
   }, [sale?.id]);
@@ -40,11 +43,31 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
 
   if (!sale) return null;
 
-  // The customer paid total_amount (invoice discount and tax included): each line returns its share of that.
+  // Units are counted in tablets throughout: a line sold as boxes still has to allow two strips back.
+  const boxTabs = (it: SaleRecord['items'][number]) => Math.max(1, it.tablets_per_box || 1);
+  const stripTabs = (it: SaleRecord['items'][number]) => Math.max(1, it.tablets_per_strip || 1);
+  const sizeOf = (it: SaleRecord['items'][number], unit: string) =>
+    unit === 'tablet' ? 1 : unit === 'strip' ? stripTabs(it) : boxTabs(it);
+  const lineUnit = (it: SaleRecord['items'][number]) => it.unit || 'box';
+  const lineTabs = (it: SaleRecord['items'][number]) =>
+    it.line_tablets || Math.max(1, it.quantity) * sizeOf(it, lineUnit(it));
+  const returnedTabs = (it: SaleRecord['items'][number]) =>
+    it.returned_tablets ?? Math.round((it.returned_quantity || 0) * sizeOf(it, lineUnit(it)));
+  const leftTabs = (it: SaleRecord['items'][number]) => Math.max(0, lineTabs(it) - returnedTabs(it));
+  const unitOf = (it: SaleRecord['items'][number]) => returnUnit[it.id] || lineUnit(it);
+  const leftIn = (it: SaleRecord['items'][number], unit: string) => Math.floor(leftTabs(it) / sizeOf(it, unit));
+  const canUse = (it: SaleRecord['items'][number], unit: string) =>
+    unit === 'tablet' ? boxTabs(it) > 1 : unit === 'strip' ? (it.tablets_per_box || 1) > stripTabs(it) : true;
+  const unitWord = (unit: string) =>
+    unit === 'tablet' ? L('قرص', 'tabs') : unit === 'strip' ? L('شريط', 'strip') : L('علبة', 'box');
+
+  // The customer paid total_amount (invoice discount and tax included): each line returns its share of that,
+  // pro-rated to the tablets coming back.
   const linesSum = sale.items.reduce((a, it) => a + it.line_total, 0);
   const returnRefund = sale.items.reduce((sum, it) => {
     const q = returnQty[it.id] || 0;
-    return sum + (it.quantity && linesSum ? (sale.total_amount * (it.line_total / linesSum) * q) / it.quantity : 0);
+    const tabs = lineTabs(it);
+    return sum + (tabs && linesSum ? (sale.total_amount * (it.line_total / linesSum) * (q * sizeOf(it, unitOf(it)))) / tabs : 0);
   }, 0);
 
   // A credit sale hands back the money already paid and cancels the rest of the debt (the owner's rule), so the
@@ -58,7 +81,10 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   const submitReturn = () => {
     const lines = Object.entries(returnQty)
       .filter(([, q]) => q > 0)
-      .map(([id, q]) => ({ sale_item_id: Number(id), quantity: q }));
+      .map(([id, q]) => {
+        const line = sale.items.find((it) => it.id === Number(id));
+        return { sale_item_id: Number(id), quantity: q, unit: line ? unitOf(line) : '' };
+      });
     if (lines.length === 0) {
       notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
       return;
@@ -97,33 +123,76 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
         </p>
         <div className="space-y-2 max-h-72 overflow-y-auto">
           {sale.items.map((it) => {
-            const left = it.quantity - (it.returned_quantity || 0);
+            const unit = unitOf(it);
+            const left = leftIn(it, unit);
+            const leftNow = leftTabs(it);
+            const soldTabs = lineTabs(it);
+            const units: { id: string; icon: React.ReactNode; label: string }[] = [
+              { id: 'box', icon: <Package className="w-3.5 h-3.5" />, label: L('علبة', 'Box') },
+              { id: 'strip', icon: <Layers className="w-3.5 h-3.5" />, label: L('شريط', 'Strip') },
+              { id: 'tablet', icon: <Pill className="w-3.5 h-3.5" />, label: L('قرص', 'Tablet') },
+            ];
             return (
-              <div key={it.id} className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-3 py-2">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold truncate">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                  <div className="text-[11px] text-slate-400">
-                    {L('اتباع', 'Sold')} {formatNum(it.quantity, lang)}{' '}
-                    {it.unit === 'tablet' ? L('قرص', 'tabs') : it.unit === 'strip' ? L('شريط', 'strip') : L('علبة', 'box')}
-                    {!!it.returned_quantity &&
-                      ` - ${L('مرتجع قبل كده', 'returned before')} ${formatNum(it.returned_quantity, lang)}`}
+              <div key={it.id} className="border border-slate-200 rounded-xl px-3 py-2 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {L('اتباع', 'Sold')} {formatNum(it.quantity, lang)} {unitWord(lineUnit(it))}
+                      {soldTabs > it.quantity &&
+                        ` (${formatNum(soldTabs, lang)} ${L('قرص', 'tabs')})`}
+                      {!!returnedTabs(it) &&
+                        ` - ${L('مرتجع قبل كده', 'returned before')} ${formatNum(returnedTabs(it), lang)} ${L('قرص', 'tabs')}`}
+                    </div>
                   </div>
+                  <span className="text-[11px] text-slate-500 whitespace-nowrap" data-testid={`left-${it.id}`}>
+                    {L('متبقي', 'Left')} {formatNum(leftNow, lang)} {L('قرص', 'tabs')}
+                  </span>
                 </div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  dir="ltr"
-                  aria-label={`${L('كمية المرتجع', 'Return quantity')}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}
-                  disabled={left === 0}
-                  value={returnQty[it.id] || 0}
-                  onChange={(e) => {
-                    // text so an Arabic keyboard works (٣); clamp to what is left to return
-                    const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
-                    const v = Math.max(0, Math.min(left, Number(raw) || 0));
-                    setReturnQty({ ...returnQty, [it.id]: v });
-                  }}
-                  className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
-                />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex gap-1" role="group" aria-label={`${L('وحدة المرتجع', 'Return unit')}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}>
+                    {units.map((u) => {
+                      const usable = canUse(it, u.id) && leftIn(it, u.id) > 0;
+                      const active = unit === u.id;
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          disabled={!usable && !active}
+                          aria-pressed={active}
+                          aria-label={`${u.label}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}
+                          onClick={() => {
+                            // switching the unit re-clamps: one box of a 30-tablet pack is not 30 boxes
+                            const q = Math.min(returnQty[it.id] || 0, leftIn(it, u.id));
+                            setReturnUnit({ ...returnUnit, [it.id]: u.id });
+                            setReturnQty({ ...returnQty, [it.id]: q });
+                          }}
+                          className={`flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                            active ? 'bg-teal-600 text-white border-teal-600' : 'bg-white text-slate-600 border-slate-300'
+                          }`}
+                        >
+                          {u.icon}
+                          {u.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
+                    aria-label={`${L('كمية المرتجع', 'Return quantity')}: ${pick(it.medicine_name_en, it.medicine_name_ar)}`}
+                    disabled={left === 0}
+                    value={returnQty[it.id] || 0}
+                    onChange={(e) => {
+                      // text so an Arabic keyboard works (٣); clamp to what is left to return in this unit
+                      const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                      const v = Math.max(0, Math.min(left, Number(raw) || 0));
+                      setReturnQty({ ...returnQty, [it.id]: v });
+                    }}
+                    className="w-20 border border-slate-300 rounded-lg px-2 py-1 text-center text-sm"
+                  />
+                </div>
               </div>
             );
           })}
