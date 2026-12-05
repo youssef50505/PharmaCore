@@ -1,6 +1,8 @@
 """The two entry points: analyze (preview, writes nothing) and apply (same plan, written in one transaction)."""
+import csv
 import dataclasses
 import datetime as dt
+import io
 import json
 from decimal import Decimal
 from typing import Optional
@@ -11,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.security import log_audit
-from app.models import CatalogImportRun, Medicine
+from app.models import CatalogImportRun, Medicine, MedicinePriceHistory
 from app.modules.catalog.importing import executor
 from app.modules.catalog.importing.matching import MedSnap
 from app.modules.catalog.importing.planner import Plan, plan_catalog, plan_price_list
@@ -172,4 +174,36 @@ def run_to_dict(run: CatalogImportRun, with_summary: bool = False) -> dict:
     return d
 
 
-__all__ = ["analyze", "apply", "ApplyRefused", "FileProblem", "ImportOptions", "run_to_dict", "build_plan", "load_snapshots"]
+def template_csv(headers: list[str]) -> bytes:
+    """An empty CSV with those column names, UTF-8 with a BOM so Excel opens the Arabic headers."""
+    buf = io.StringIO()
+    csv.writer(buf).writerow(headers)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def list_runs(db: Session, kind: Optional[str], limit: int) -> list[dict]:
+    """The import history, newest first, narrowed to one kind when one is given."""
+    q = db.query(CatalogImportRun)
+    if kind:
+        q = q.filter(CatalogImportRun.kind == kind)
+    return [run_to_dict(r) for r in q.order_by(CatalogImportRun.id.desc()).limit(limit).all()]
+
+
+def get_run(db: Session, run_id: int) -> Optional[CatalogImportRun]:
+    """One run, or None when there is no such run."""
+    return db.query(CatalogImportRun).filter(CatalogImportRun.id == run_id).first()
+
+
+def price_history(db: Session, medicine_id: int, limit: int) -> Optional[list[dict]]:
+    """Official and selling price changes made by imports, newest first. None when the medicine is unknown."""
+    if not db.query(Medicine.id).filter(Medicine.id == medicine_id).first():
+        return None
+    rows = (db.query(MedicinePriceHistory).filter(MedicinePriceHistory.medicine_id == medicine_id)
+            .order_by(MedicinePriceHistory.id.desc()).limit(limit).all())
+    return [{"id": r.id, "field": r.field, "old": r.old_value, "new": r.new_value, "rule": r.rule, "batch_id": r.batch_id,
+             "run_id": r.run_id, "effective_date": r.effective_date.isoformat() if r.effective_date else None,
+             "user_id": r.user_id, "at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+
+
+__all__ = ["analyze", "apply", "ApplyRefused", "FileProblem", "ImportOptions", "run_to_dict", "build_plan", "load_snapshots",
+           "template_csv", "list_runs", "get_run", "price_history"]
