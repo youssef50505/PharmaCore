@@ -24,6 +24,7 @@ from app.shared.search import escape_like, fold_match, normalize_digits, normali
 from app.core.security import log_audit
 from app.shared.services import (
     D,
+    ledger_row,
     medicine_etag,
     money_float,
     money_round,
@@ -418,7 +419,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 db.add(batch)
                 db.flush()
             db.add(StockMovement(
-                medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", quantity_change=qty,
+                medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
                 unit_cost=med.purchase_price, reason="Opening stock from CSV import", user_id=current_user.id))
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
@@ -532,7 +533,7 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
                 batch_id=batch.id,
                 branch_id=branch_id,
                 movement_type="adjustment_in",
-                quantity_change=payload.initial_quantity,
+                **ledger_row(med, payload.initial_quantity),
                 unit_cost=med.purchase_price,
                 reason="Initial stock on medicine creation",
                 user_id=current_user.id,
@@ -659,7 +660,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
             batch_id=batch.id,
             branch_id=payload.branch_id,
             movement_type="purchase",
-            quantity_change=payload.quantity,
+            **ledger_row(med, payload.quantity),
             unit_cost=batch.purchase_price,
             reason=f"New batch {batch.batch_number} added",
             user_id=current_user.id,
@@ -689,7 +690,8 @@ def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
         {
             "id": movement.id,
             "movement_type": movement.movement_type,
-            "quantity_change": movement.quantity_change,
+            "quantity_change": movement.quantity_change,  # tablets, the smallest sellable unit
+            "units_per_box": movement.units_per_box,
             **({"unit_cost": movement.unit_cost} if can_see_cost(current_user) else {}),
             "batch_number": movement.batch.batch_number if movement.batch else "",
             "branch_name_en": movement.branch.name_en if movement.branch else "",

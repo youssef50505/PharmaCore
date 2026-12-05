@@ -24,7 +24,7 @@ from app.models import (
 from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
-from app.shared.services import D, money_float, money_round, next_sequence_number
+from app.shared.services import D, ledger_row, money_float, money_round, next_sequence_number
 from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
@@ -280,7 +280,7 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
                 batch_id=batch.id,
                 branch_id=batch.branch_id,
                 movement_type="return_supplier",
-                quantity_change=-payload.quantity,
+                **ledger_row(batch.medicine, -payload.quantity),
                 unit_cost=batch.purchase_price,
                 reference_type="SUPPLIER_RETURN",
                 reference_id=sup.id,

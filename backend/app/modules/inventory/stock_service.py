@@ -15,7 +15,7 @@ from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_match, normalize_query
-from app.shared.services import D, money_float, money_round, next_sequence_number, tablets_per_box
+from app.shared.services import D, money_float, money_round, ledger_row, next_sequence_number, tablets_per_box
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
 
@@ -221,7 +221,8 @@ def movement_row(mv: StockMovement) -> dict:
         "branch_name_en": mv.branch.name_en if mv.branch else "",
         "branch_name_ar": mv.branch.name_ar if mv.branch else "",
         "movement_type": mv.movement_type,
-        "quantity_change": mv.quantity_change,
+        "quantity_change": mv.quantity_change,  # tablets, the smallest sellable unit
+        "units_per_box": mv.units_per_box,
         "unit_cost": mv.unit_cost,
         "reason": mv.reason,
         "user_name": mv.user.full_name_en if mv.user else "System",
@@ -377,7 +378,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                 batch_id=batch.id,
                 branch_id=batch.branch_id,
                 movement_type=payload.movement_type,
-                quantity_change=delta,
+                **ledger_row(batch.medicine, delta),
                 unit_cost=batch.purchase_price,
                 reason=payload.reason or payload.movement_type,
                 user_id=current_user.id,
@@ -469,7 +470,7 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                     batch_id=batch.id,
                     branch_id=batch.branch_id,
                     movement_type="stocktake",
-                    quantity_change=diff,
+                    **ledger_row(batch.medicine, diff),
                     unit_cost=batch.purchase_price,
                     reference_type="STOCKTAKE",
                     reference_id=session.id,
@@ -665,7 +666,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 batch_id=batch.id,
                 branch_id=batch.branch_id,
                 movement_type="disposal" if action == "dispose" else "return_supplier",
-                quantity_change=-qty,
+                **ledger_row(batch.medicine, -qty),
                 unit_cost=batch.purchase_price,
                 reference_type="SUPPLIER_RETURN" if sup else None,
                 reference_id=sup.id if sup else None,
@@ -685,6 +686,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     branch_id=batch.branch_id,
                     movement_type="disposal" if action == "dispose" else "return_supplier",
                     quantity_change=-loose,
+                    units_per_box=tpb,
                     unit_cost=float(round(D(batch.purchase_price or 0) / D(tpb), 4)),
                     reference_type="SUPPLIER_RETURN" if sup else None,
                     reference_id=sup.id if sup else None,
