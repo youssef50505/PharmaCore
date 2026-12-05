@@ -88,6 +88,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "shift_open_forbidden": "The role may not open a shift (403).",
     "shift_close_forbidden": "The user may not close the shift (403).",
     "shift_not_your_drawer": "Only the opener, a member of this shift, or the owner with a reason may close the drawer (403).",
+    "expense_not_your_drawer": "A cash expense can only be tagged to a drawer the user holds (403).",
     "close_reason_required": "The owner closing a drawer they did not hold must write why (409).",
     "shift_owner_only": "Only the owner may do this on a shift (403).",
     "shift_corrections_forbidden": "The user may not see shift corrections (403).",

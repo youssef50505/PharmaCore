@@ -169,6 +169,18 @@ def create_register(db: Session, current_user: User, payload) -> dict:
             "open_shift_id": None}
 
 
+def user_holds_drawer(db: Session, shift: Shift, current_user: User) -> bool:
+    """Who holds a drawer: the owner, or the person who opened it or a member of the shift. Once the drawer has been
+    handed over, only the person holding it (the responsible member) or the owner, so the person who handed it over
+    cannot count or spend from a till they no longer hold."""
+    if is_owner(current_user):
+        return True
+    member_ids = {m.user_id for m in shift.members}
+    responsible = next((m.user_id for m in shift.members if m.is_responsible), None)
+    handed_over = db.query(ShiftHandover.id).filter(ShiftHandover.shift_id == shift.id).first() is not None
+    return (current_user.id == shift.opened_by or current_user.id in member_ids) and (not handed_over or current_user.id == responsible)
+
+
 def open_drawer_or_none(db: Session, branch_id: int, current_user: User):
     """The drawer that clearly owns this money, or None. Used to tag rows that are allowed without a drawer
     (an expense paid from the office, a card payment): a tag is a bonus, never a new refusal."""
@@ -284,16 +296,9 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
         # holding it), or the owner counting it closed deliberately with a written reason. Anyone else counting it
         # would record a cash difference on a till they never touched.
         member_ids = {m.user_id for m in shift.members}
-        responsible = next((m.user_id for m in shift.members if m.is_responsible), None)
-        handed_over = db.query(ShiftHandover.id).filter(ShiftHandover.shift_id == shift.id).first() is not None
         owner_outside = (is_owner(current_user) and current_user.id != shift.opened_by
                          and current_user.id not in member_ids)
-        # once the drawer has been handed over, only the person holding it (or the owner) may close it, so the
-        # person who handed it over cannot count a till they no longer hold
-        holds_drawer = is_owner(current_user) or (
-            (current_user.id == shift.opened_by or current_user.id in member_ids)
-            and (not handed_over or current_user.id == responsible))
-        if not holds_drawer:
+        if not user_holds_drawer(db, shift, current_user):
             log_audit(db, "SHIFT_CLOSE_REFUSED", "shift", str(shift.id),
                       f"{current_user.username} tried to close a drawer they do not hold.",
                       user=current_user, severity="warning")
