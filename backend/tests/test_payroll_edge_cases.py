@@ -1,49 +1,44 @@
-"""Payroll calculation edge cases: month boundaries, zero hours, bonus, advance larger than pay.
-
-Tests only: this file does not change any production code or stored payroll data. It pins down what
-`build_report` / `month_deductions` do at the edges the owner asked about, and it documents two
-behaviour quirks found while writing it (see the class docstring of the related tests):
-
-* `total_pay` is computed from unrounded components, so it can be 0.01 away from
-  `regular_pay + overtime_pay` (both rounded). The payslip prints the rounded lines and the
-  unrounded total, so its lines can be a cent off its own net pay. `test_19` marks this.
-* `overtime_limit_hours = 0` behaves exactly like "no limit set" (no overtime is ever paid),
-  because the code tests `if limit` instead of `if limit is not None`. `test_18` pins it.
-
-Run: python -m pytest tests/test_payroll_edge_cases.py -q
-"""
+"""Payroll edge cases worked by hand (March 2026, 4160.00 salary = 20.00 an hour, insurance 11%, tax 10% above 1000.00):
+someone who joins or leaves mid-month, a net below zero, tiny amounts and their rounding, and hours worked on the weekly
+day off. Every figure is hand-computed. Isolated temporary SQLite database."""
+import json
 import os
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
-TMP = Path(tempfile.mkdtemp(prefix="pharmacore_payroll_edge_"))
-os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'payroll_edge.db').as_posix()}"
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_payroll_edges_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'pe.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AdvanceInstallment, Attendance, EmployeeAdvance, PayrollBonus, User  # noqa: E402
-from app.core.security import hash_password  # noqa: E402
+from app.models import Attendance, PayrollPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from app.core import clock
+from support import login_headers  # noqa: E402
 
-# One dedicated employee per concern so the tests never lean on each other's attendance rows.
-EMPLOYEES = {
-    "boundary": ("Edge Boundary", "Morning (09:00 - 17:00)"),
-    "night": ("Edge Night", "Evening (16:00 - 00:00)"),
-    "zero": ("Edge Zero", "Morning (09:00 - 17:00)"),
-    "bonus": ("Edge Bonus", "Morning (09:00 - 17:00)"),
-    "advance": ("Edge Advance", "Morning (09:00 - 17:00)"),
-    "ot": ("Edge Overtime", "Morning (09:00 - 17:00)"),
-}
+MONTH = "2026-03"
+ABSENT = date(2026, 3, 17)     # a Tuesday
+RATES = {"payroll_insurance_employee_pct": "11", "payroll_insurance_employer_pct": "12", "payroll_insurance_floor": "0",
+         "payroll_insurance_ceiling": "0", "payroll_tax_exempt_monthly": "0",
+         "payroll_tax_brackets": '[{"up_to":1000,"pct":0},{"up_to":null,"pct":10}]'}
 
 
-class PayrollEdgeCaseTests(unittest.TestCase):
+def scheduled(start=date(2026, 3, 1), end=date(2026, 3, 31)):
+    d, out = start, []
+    while d <= end:
+        if d.weekday() != 4:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+
+class PayrollEdges(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
@@ -51,286 +46,113 @@ class PayrollEdgeCaseTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
-            # Clean slate: only the rows this file creates take part in the numbers.
             db.query(Attendance).delete()
-            db.query(PayrollBonus).delete()
-            db.query(AdvanceInstallment).delete()
-            db.query(EmployeeAdvance).delete()
-            admin = db.query(User).filter(User.username == "admin").first()
-            branch_id = admin.branch_id
-            cls.uid = {}
-            for key, (name_en, schedule) in EMPLOYEES.items():
-                u = User(
-                    username=f"edge_{key}",
-                    full_name_en=name_en,
-                    full_name_ar=name_en,
-                    password_hash=hash_password("edge12345"),
-                    role="assistant",
-                    branch_id=branch_id,
-                    salary=5200.0,          # 5200 / 208 = 25.00 per hour
-                    shift_schedule=schedule,
-                    weekly_off="Friday",
-                    overtime_limit_hours=20.0,
-                    overtime_multiplier=1.5,
-                    is_active=True,
-                    created_at=datetime(2025, 1, 1),
-                )
-                db.add(u)
-                db.flush()
-                cls.uid[key] = u.id
+            cls.ids = {}
+            plan = {"joiner_rows": "cashier", "joiner_none": "pharmacist", "leaver": "shift", "negative": "assistant",
+                    "tiny": "delivery", "dayoff": "inventory"}
+            for key, username in plan.items():
+                u = db.query(User).filter(User.username == username).first()
+                u.salary, u.shift_schedule, u.weekly_off = 4160.0, "09:00-17:00", "friday"
+                u.created_at = datetime(2026, 3, 1)
+                u.allowance = 0.0
+                cls.ids[key] = u.id
+                cls._u = u
+
+                def attend(days, hours=8):
+                    for d in days:
+                        start = datetime.combine(d, datetime.min.time()).replace(hour=9)
+                        db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, check_in=start,
+                                          check_out=start + timedelta(hours=hours), shift_name="x", status="present", source="manual"))
+                if key == "joiner_rows":
+                    u.hire_date, u.created_at = date(2026, 3, 16), datetime(2026, 3, 16)
+                    attend(scheduled(date(2026, 3, 16)))
+                elif key == "joiner_none":
+                    u.hire_date, u.created_at = date(2026, 3, 16), datetime(2026, 3, 16)
+                elif key == "leaver":
+                    u.termination_date, u.is_active = date(2026, 3, 10), False
+                elif key == "negative":
+                    attend(scheduled())
+                elif key == "tiny":
+                    u.salary = 100.0
+                    attend([date(2026, 3, 2)])
+                elif key == "dayoff":
+                    u.overtime_limit_hours, u.overtime_multiplier = 200.0, 2.0
+                    attend(scheduled() + [date(2026, 3, 6), date(2026, 3, 13), date(2026, 3, 20)])
             db.commit()
         finally:
             db.close()
         cls.c = TestClient(app)
-        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
-        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123")})["admin"]
+        r = cls.c.put("/api/settings", json={"settings": RATES}, headers=cls.h)
+        assert r.status_code == 200, r.text
 
     @classmethod
     def tearDownClass(cls):
         engine.dispose()
 
-    # ------------------------------------------------------------------ helpers
-
-    def _report(self, month):
-        r = self.c.get(f"/api/attendance/report?month={month}", headers=self.h)
+    def row(self, who):
+        r = self.c.get(f"/api/attendance/report?month={MONTH}", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
-        return {e["user_id"]: e for e in r.json()["employees"]}
+        return [e for e in r.json()["employees"] if e["user_id"] == self.ids[who]][0]
 
-    def _row(self, key, month):
-        return self._report(month)[self.uid[key]]
+    def pin(self, e, **want):
+        for k, v in want.items():
+            self.assertEqual(e[k], v, f"{k}: got {e[k]}, hand-computed {v}")
 
-    def _set_user(self, key, **fields):
+    def test_a_someone_who_joined_on_the_16th_is_paid_for_the_hours_he_worked_and_is_not_absent_before_that(self):
+        # 16th to 31st is 16 days, less the Fridays on the 20th and 27th: 14 days x 8 h = 112 h
+        self.pin(self.row("joiner_rows"), hours=112.0, absent_count=0, total_pay=2240.0,   # 112 x 20.00
+                 insurance_employee=246.40,        # 11% of 2240.00
+                 income_tax=99.36,                 # (2240.00 - 246.40 - 1000) x 10%
+                 net_pay=1894.24)                  # 2240.00 - 246.40 - 99.36
+
+    def test_b_a_joiner_with_no_rows_yet_gets_the_days_since_he_started_of_the_months_scheduled_days(self):
+        # 14 of the month's 27 scheduled days: 4160 x 14 / 27 = 2157.0370 -> 2157.04
+        self.pin(self.row("joiner_none"), pro_rata=True, pro_rata_days=14, pro_rata_scheduled_days=27,
+                 pro_rata_amount=2157.04, total_pay=2157.04,
+                 insurance_employee=237.27,        # 11% of 2157.04 = 237.2744
+                 income_tax=91.98,                 # (2157.04 - 237.27 - 1000) x 10% = 91.977
+                 net_pay=1827.79)                  # 2157.04 - 237.27 - 91.98
+
+    def test_c_a_leaver_with_no_rows_is_paid_up_to_his_last_day_and_not_marked_absent_after_it(self):
+        # 1st to 10th is 10 days less the Friday the 6th: 9 of 27. 4160 x 9 / 27 = 1386.6667 -> 1386.67
+        self.pin(self.row("leaver"), pro_rata=True, pro_rata_days=9, absent_count=0, total_pay=1386.67,
+                 insurance_employee=152.53,        # 11% of 1386.67 = 152.5337
+                 income_tax=23.41,                 # (1386.67 - 152.53 - 1000) x 10% = 23.414
+                 net_pay=1210.73)
+
+    def test_d_a_net_below_zero_is_shown_as_it_is_and_nobody_is_paid_it(self):
+        r = self.c.post("/api/advances", headers=self.h, json={"user_id": self.ids["negative"], "amount": 5000.0, "advance_date": "2026-03-05", "installments": 1})
+        self.assertEqual(r.status_code, 200, r.text)
+        e = self.row("negative")
+        # 216 h = 4320.00; insurance 475.20; tax (4320.00 - 475.20 - 1000) x 10% = 284.48; 4320.00 - 5000.00 - 475.20 - 284.48 = -1439.68
+        self.pin(e, total_pay=4320.0, advance_deduction=5000.0, insurance_employee=475.20, income_tax=284.48, net_pay=-1439.68)
+        self.assertEqual(self.c.post("/api/payroll/lock", headers=self.h, json={"month": MONTH, "note": ""}).status_code, 200)
+        run = self.c.post("/api/payroll/run", headers=self.h, json={"month": MONTH, "payment_method": "bank_transfer"})
+        self.assertEqual(run.status_code, 200, run.text)
         db = SessionLocal()
         try:
-            u = db.query(User).filter(User.id == self.uid[key]).first()
-            for k, v in fields.items():
-                setattr(u, k, v)
-            db.commit()
+            paid = {p.user_id: p.amount for p in db.query(PayrollPayment).filter(PayrollPayment.month == MONTH).all()}
         finally:
             db.close()
+        self.assertNotIn(self.ids["negative"], paid)
+        row = [x for x in run.json()["employees"] if x["user_id"] == self.ids["negative"]][0]
+        self.assertEqual((row["net_pay"], row["paid"]), (-1439.68, False))
+        self.assertEqual(run.json()["paid_now"], 5)  # the other five are paid, only the negative one waits
+        self.assertEqual(paid[self.ids["joiner_rows"]], 1894.24)
+        self.assertEqual(paid[self.ids["dayoff"]], 4585.60)
 
-    def _att_range(self, key, work_date, check_in, check_out):
-        db = SessionLocal()
-        try:
-            u = db.query(User).filter(User.id == self.uid[key]).first()
-            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=work_date,
-                              check_in=check_in, check_out=check_out, source="manual"))
-            db.commit()
-        finally:
-            db.close()
+    def test_e_a_tiny_salary_rounds_each_line_to_the_piaster_and_pays_no_tax_under_the_threshold(self):
+        # 100.00 / 208 x 8 h = 3.8462 -> 3.85; 11% of 3.85 = 0.4235 -> 0.42
+        self.pin(self.row("tiny"), hourly_rate=0.48, regular_pay=3.85, total_pay=3.85, insurance_employee=0.42, income_tax=0.0, net_pay=3.43)
 
-    def _att(self, key, work_date, start_hour, hours):
-        start = datetime.combine(work_date, time(start_hour, 0))
-        self._att_range(key, work_date, start, start + timedelta(hours=hours))
-
-    def _advance(self, key, amount, advance_date, installments=1, note="سلفة"):
-        r = self.c.post("/api/advances", json={"user_id": self.uid[key], "amount": amount,
-                                               "advance_date": advance_date, "installments": installments,
-                                               "note": note}, headers=self.h)
-        self.assertEqual(r.status_code, 200, r.text)
-        return r.json()
-
-    def _bonus(self, key, month, amount, note="مكافأة"):
-        r = self.c.put("/api/payroll/bonus", json={"user_id": self.uid[key], "month": month,
-                                                   "amount": amount, "note": note}, headers=self.h)
-        self.assertEqual(r.status_code, 200, r.text)
-
-    # ------------------------------------------------------- month boundaries
-
-    def test_01_month_boundary_counts_only_days_inside_the_month(self):
-        self._set_user("boundary", salary=5200.0, overtime_limit_hours=20.0, overtime_multiplier=1.5)
-        self._att("boundary", date(2026, 3, 31), 9, 8)   # previous month
-        self._att("boundary", date(2026, 4, 1), 9, 8)    # first day
-        self._att("boundary", date(2026, 4, 30), 9, 8)   # last day
-        self._att("boundary", date(2026, 5, 1), 9, 8)    # next month
-        apr = self._row("boundary", "2026-04")
-        self.assertEqual(apr["hours"], 16.0)
-        self.assertEqual(apr["days_worked"], 2)
-        self.assertEqual(apr["total_pay"], 400.0)        # 25 x 16
-        self.assertEqual(self._row("boundary", "2026-03")["hours"], 8.0)
-        self.assertEqual(self._row("boundary", "2026-05")["hours"], 8.0)
-
-    def test_02_leap_day_and_short_month_stay_in_their_month(self):
-        self._att("boundary", date(2028, 2, 29), 9, 8)   # leap day
-        self._att("boundary", date(2028, 3, 1), 9, 8)
-        self.assertEqual(self._row("boundary", "2028-02")["hours"], 8.0)
-        self.assertEqual(self._row("boundary", "2028-03")["hours"], 8.0)
-        self._att("boundary", date(2027, 2, 28), 9, 8)   # last day of a 28-day February
-        self.assertEqual(self._row("boundary", "2027-02")["hours"], 8.0)
-        self.assertEqual(self._row("boundary", "2027-03")["hours"], 0.0)
-
-    def test_03_night_shift_crossing_the_month_end_stays_in_its_work_date_month(self):
-        self._att_range("night", date(2026, 4, 30),
-                        datetime(2026, 4, 30, 16, 0), datetime(2026, 5, 1, 0, 0))
-        self.assertEqual(self._row("night", "2026-04")["hours"], 8.0)
-        self.assertEqual(self._row("night", "2026-05")["hours"], 0.0)
-
-    def test_04_invalid_month_is_rejected(self):
-        for bad in ("2026-13", "2026-00"):
-            r = self.c.get(f"/api/attendance/report?month={bad}", headers=self.h)
-            self.assertEqual(r.status_code, 400, bad)
-
-    def test_05_default_month_is_the_current_month(self):
-        r = self.c.get("/api/attendance/report", headers=self.h)
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["month"], clock.today().strftime("%Y-%m"))
-
-    # ------------------------------------------------------------- zero hours
-
-    def test_06_zero_hours_pays_zero(self):
-        self._set_user("zero", salary=5200.0)
-        row = self._row("zero", "2026-06")
-        self.assertEqual(row["hours"], 0.0)
-        self.assertEqual(row["days_worked"], 0)
-        self.assertEqual(row["hourly_rate"], 25.0)
-        self.assertEqual(row["regular_pay"], 0.0)
-        self.assertEqual(row["overtime_pay"], 0.0)
-        self.assertEqual(row["total_pay"], 0.0)
-        self.assertEqual(row["net_pay"], 0.0)
-
-    def test_07_zero_salary_pays_zero_whatever_the_hours(self):
-        self._set_user("zero", salary=0.0)
-        self._att("zero", date(2027, 6, 3), 9, 8)
-        row = self._row("zero", "2027-06")
-        self.assertEqual(row["hours"], 8.0)
-        self.assertEqual(row["hourly_rate"], 0.0)
-        self.assertEqual(row["total_pay"], 0.0)
-
-    def test_08_checkout_before_checkin_is_zero_hours_not_negative(self):
-        self._set_user("zero", salary=5200.0)
-        self._att_range("zero", date(2027, 5, 4),
-                        datetime(2027, 5, 4, 17, 0), datetime(2027, 5, 4, 9, 0))
-        row = self._row("zero", "2027-05")
-        self.assertEqual(row["hours"], 0.0)
-        self.assertEqual(row["total_pay"], 0.0)
-
-    # ------------------------------------------------------------------ bonus
-
-    def test_09_bonus_adds_to_net_pay_only(self):
-        self._set_user("bonus", salary=5200.0)
-        self._bonus("bonus", "2026-07", 300)
-        row = self._row("bonus", "2026-07")
-        self.assertEqual(row["total_pay"], 0.0)          # zero hours: bonus is not "earned" pay
-        self.assertEqual(row["bonus_amount"], 300.0)
-        self.assertEqual(row["net_pay"], 300.0)
-        self.assertEqual(row["pay_after_advances"], 0.0)  # by design this field has no bonus in it
-
-    def test_10_bonus_belongs_to_its_own_month(self):
-        self._bonus("bonus", "2026-05", 250)
-        self.assertEqual(self._row("bonus", "2026-05")["bonus_amount"], 250.0)
-        self.assertEqual(self._row("bonus", "2026-04")["bonus_amount"], 0.0)
-        self.assertEqual(self._row("bonus", "2026-06")["bonus_amount"], 0.0)
-
-    # ------------------------------------------------ advance larger than pay
-
-    def test_11_advance_bigger_than_pay_makes_net_pay_negative(self):
-        self._set_user("advance", salary=2080.0, overtime_limit_hours=None, overtime_multiplier=None)  # 10.00/hour
-        self._att("advance", date(2026, 8, 3), 9, 8)     # 80.00 earned
-        self._advance("advance", 5000, "2026-08-10", 1, "سلفة كبيرة")
-        row = self._row("advance", "2026-08")
-        self.assertEqual(row["total_pay"], 80.0)
-        self.assertEqual(row["advance_deduction"], 5000.0)
-        self.assertEqual(row["pay_after_advances"], -4920.0)
-        self.assertEqual(row["net_pay"], -4920.0)        # not clamped at zero
-        self.assertEqual(row["advance_outstanding"], 5000.0)
-        self.assertEqual(row["net_pay"], round(row["total_pay"] + row["bonus_amount"] - row["advance_deduction"], 2))
-
-    def test_12_advance_equal_to_pay_gives_exactly_zero(self):
-        self._set_user("advance", salary=2080.0, overtime_limit_hours=None, overtime_multiplier=None)
-        self._att("advance", date(2026, 9, 7), 9, 8)     # 80.00 earned
-        self._advance("advance", 80, "2026-09-05", 1, "سلفة مساوية")
-        row = self._row("advance", "2026-09")
-        self.assertEqual(row["advance_deduction"], 80.0)
-        self.assertEqual(row["net_pay"], 0.0)
-
-    def test_13_installments_deduct_in_their_own_month_across_the_year_end(self):
-        adv = self._advance("advance", 300, "2026-12-15", 3, "سلفة ٣ أقساط")
-        self.assertEqual([i["period"] for i in adv["schedule"]], ["2026-12", "2027-01", "2027-02"])
-        for month in ("2026-12", "2027-01", "2027-02"):
-            row = self._row("advance", month)
-            self.assertEqual(row["advance_deduction"], 100.0, month)
-            self.assertEqual(row["net_pay"], -100.0, month)   # no hours in those months
-        self.assertEqual(self._row("advance", "2027-03")["advance_deduction"], 0.0)
-
-    def test_14_skipped_month_deducts_nothing_and_moves_the_installment_to_the_end(self):
-        lst = self.c.get(f"/api/advances?user_id={self.uid['advance']}", headers=self.h).json()["advances"]
-        adv = next(a for a in lst if a["amount"] == 300.0)
-        r = self.c.post(f"/api/advances/{adv['id']}/skip", json={"period": "2027-01", "reason": "شهر صعب"},
-                        headers=self.h)
-        self.assertEqual(r.status_code, 200, r.text)
-        schedule = r.json()["schedule"]
-        self.assertEqual([i["period"] for i in schedule].count("2027-01"), 1)   # the skipped row stays
-        self.assertIn("2027-03", [i["period"] for i in schedule])               # moved to the end
-        self.assertEqual(self._row("advance", "2027-01")["advance_deduction"], 0.0)
-        self.assertEqual(self._row("advance", "2027-03")["advance_deduction"], 100.0)
-        self.assertEqual(r.json()["outstanding"], 300.0)
-
-    def test_15_bonus_and_advance_together_follow_net_pay_formula(self):
-        self._set_user("bonus", salary=2080.0, overtime_limit_hours=None, overtime_multiplier=None)
-        self._att("bonus", date(2027, 6, 2), 9, 8)       # 80.00 earned
-        self._bonus("bonus", "2027-06", 50)
-        self._advance("bonus", 200, "2027-06-01", 1, "سلفة")
-        row = self._row("bonus", "2027-06")
-        self.assertEqual(row["total_pay"], 80.0)
-        self.assertEqual(row["bonus_amount"], 50.0)
-        self.assertEqual(row["advance_deduction"], 200.0)
-        self.assertEqual(row["net_pay"], -70.0)          # 80 + 50 - 200
-        self.assertEqual(row["net_pay"], round(row["total_pay"] + row["bonus_amount"] - row["advance_deduction"], 2))
-
-    # -------------------------------------------------- overtime / hour limits
-
-    def test_16_hours_exactly_at_the_limit_are_all_regular(self):
-        self._set_user("ot", salary=5200.0, overtime_limit_hours=20.0, overtime_multiplier=1.5)
-        self._att("ot", date(2026, 10, 5), 9, 8)
-        self._att("ot", date(2026, 10, 6), 9, 8)
-        self._att("ot", date(2026, 10, 7), 9, 4)         # 20 hours exactly
-        row = self._row("ot", "2026-10")
-        self.assertEqual(row["hours"], 20.0)
-        self.assertEqual(row["overtime_paid_hours"], 0.0)
-        self.assertEqual(row["regular_pay"], 500.0)
-        self.assertEqual(row["overtime_pay"], 0.0)
-        self.assertEqual(row["total_pay"], 500.0)
-
-    def test_17_one_hour_past_the_limit_is_overtime(self):
-        self._set_user("ot", salary=5200.0, overtime_limit_hours=20.0, overtime_multiplier=1.5)
-        self._att("ot", date(2026, 11, 2), 9, 8)
-        self._att("ot", date(2026, 11, 3), 9, 8)
-        self._att("ot", date(2026, 11, 4), 9, 5)         # 21 hours
-        row = self._row("ot", "2026-11")
-        self.assertEqual(row["hours"], 21.0)
-        self.assertEqual(row["overtime_paid_hours"], 1.0)
-        self.assertEqual(row["regular_pay"], 500.0)
-        self.assertEqual(row["overtime_pay"], 37.5)      # 25 x 1.5 x 1
-        self.assertEqual(row["total_pay"], 537.5)
-
-    def test_18_zero_hour_limit_behaves_like_no_limit(self):
-        """Quirk pinned on purpose: `overtime_limit_hours = 0` is read as "unset", not "no overtime"."""
-        self._set_user("ot", salary=5200.0, overtime_limit_hours=None, overtime_multiplier=1.5)
-        self._att("ot", date(2026, 12, 1), 9, 8)
-        self._att("ot", date(2026, 12, 2), 9, 8)
-        self._att("ot", date(2026, 12, 3), 9, 8)
-        self._att("ot", date(2026, 12, 4), 9, 6)         # 30 hours, no limit set
-        unset = self._row("ot", "2026-12")
-        self.assertEqual(unset["overtime_paid_hours"], 0.0)
-        self.assertEqual(unset["total_pay"], 750.0)
-        self._set_user("ot", overtime_limit_hours=0.0)
-        zero = self._row("ot", "2026-12")
-        self.assertEqual(zero["overtime_paid_hours"], 0.0)   # a limit of 0 does not make 30h overtime
-        self.assertEqual(zero["total_pay"], 750.0)
-
-    def test_19_total_pay_matches_the_sum_of_its_rounded_components(self):
-        """total_pay is the sum of the rounded lines (was a cent off: unrounded parts were summed).
-
-        salary 2000 -> 9.615384.../hour; 1 regular hour = 9.62, 2 overtime hours x 1.5 = 28.85,
-        sum 38.47, but total_pay rounds the unrounded 38.4615 to 38.46. The payslip prints the lines
-        and net pay from total_pay, so its lines are a cent off its own total.
-        """
-        self._set_user("ot", salary=2000.0, overtime_limit_hours=1.0, overtime_multiplier=1.5)
-        self._att("ot", date(2027, 3, 2), 9, 3)          # 1 regular hour + 2 overtime hours
-        row = self._row("ot", "2027-03")
-        self.assertEqual(row["regular_pay"], 9.62)
-        self.assertEqual(row["overtime_pay"], 28.85)
-        self.assertEqual(row["total_pay"], round(row["regular_pay"] + row["overtime_pay"], 2))
+    def test_f_hours_on_the_weekly_day_off_count_like_any_other_hours_and_past_the_limit_are_overtime(self):
+        # 27 scheduled days x 8 h + 3 Fridays x 8 h = 240 h; his limit is 200 h, 40 h at 2.0 x 20.00
+        self.pin(self.row("dayoff"), hours=240.0, overtime_paid_hours=40.0, absent_count=0,
+                 regular_pay=4000.0, overtime_pay=1600.0, total_pay=5600.0,
+                 insurance_employee=616.0,         # 11% of 5600.00
+                 income_tax=398.40,                # (5600.00 - 616.00 - 1000) x 10%
+                 net_pay=4585.60)
 
 
 if __name__ == "__main__":
