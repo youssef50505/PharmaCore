@@ -62,7 +62,7 @@ class FiguresByPersonDrawerCashTests(unittest.TestCase):
         finally:
             db.close()
         r = self.c.post(f"/api/shifts/{self.shift['id']}/close", headers=self.admin,
-                        json={"counted_cash": expected})
+                        json={"counted_cash": expected, "close_reason": "the owner counted the till"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(Decimal(str(r.json().get("difference", 0))), Decimal("0"))
         return r.json()

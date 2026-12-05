@@ -82,7 +82,8 @@ class ShiftEdgeNegativeTests(unittest.TestCase):
 
     def close_shift(self, sid, counted, reason="", role="admin"):
         return self.call(role, "POST", f"/api/shifts/{sid}/close",
-                         {"counted_cash": counted, "difference_reason": reason})
+                         {"counted_cash": counted, "difference_reason": reason,
+                          "close_reason": "the owner counted the till"})
 
     def main_register_id(self):
         regs = self.call("admin", "GET", "/api/registers").json()

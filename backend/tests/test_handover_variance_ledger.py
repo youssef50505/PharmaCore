@@ -177,7 +177,8 @@ class HandoverVarianceMoneyTests(unittest.TestCase):
 
         # the next person closes on the money he actually has: the shift's own difference is zero
         closed = self.c.post(f"/api/shifts/{shift['id']}/close", headers=self.admin,
-                             json={"counted_cash": drawer["expected_cash"]}).json()
+                             json={"counted_cash": drawer["expected_cash"],
+                                   "close_reason": "the owner counted the till"}).json()
         self.assertEqual(float(closed["difference"]), 0.0)
 
         db = SessionLocal()

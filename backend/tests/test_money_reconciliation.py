@@ -303,7 +303,8 @@ class MoneyReconciliationTests(unittest.TestCase):
         counted = q2(expected - Decimal("5.00"))
         closed = self.c.post(f"/api/shifts/{self.shift_id}/close", headers=self.admin,
                              json={"counted_cash": float(counted), "notes": "recon short",
-                                   "difference_reason": "drawer short 5"})
+                                   "difference_reason": "drawer short 5",
+                                   "close_reason": "the owner counted the till"})
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertEqual(q2(closed.json()["difference"]), Decimal("-5.00"))
         self.assertEqual(q2(self.cash_account() - books_before), Decimal("-5.00"),
