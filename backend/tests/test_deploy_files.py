@@ -64,6 +64,35 @@ class CiWorkflow(unittest.TestCase):
         for name, job in self.jobs().items():
             self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
 
+    def test_every_ci_job_runs_on_a_pull_request_and_on_a_push_to_main(self):
+        """Main's push has to run the same jobs a PR runs, or "main is green" means nothing.
+
+        A job that names an event in its own `if:` silently narrows the set, and a hardcoded-head test then sits on
+        main while every PR turns red. Only the job-level condition is checked: a step may still be conditional.
+        """
+        self.assertIn("pull_request:", CI.split("\njobs:", 1)[0])
+        self.assertRegex(CI.split("\njobs:", 1)[0], r"push:\s*\n\s*branches:\s*\[main\]")
+        for name, job in self.jobs().items():
+            job_level_if = re.search(r"(?m)^    if:\s*(.+)$", job)
+            if job_level_if:
+                condition = job_level_if.group(1)
+                self.assertNotRegex(
+                    condition, r"github\.event_name|pull_request|refs/heads/main",
+                    f"CI job '{name}' only runs for one event ({condition}), so a push to main skips it")
+
+    def test_a_push_to_main_gets_its_own_run_and_is_not_cancelled_by_the_next_merge(self):
+        """Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all."""
+        group = re.search(r"(?m)^  group:\s*(.+)$", CI).group(1)
+        self.assertIn("github.sha", group,
+                      "the concurrency group is per ref, so a queued push run is cancelled by the next merge")
+        self.assertIn("github.event_name == 'push'", group)
+
+    def test_the_workflow_says_which_checks_are_deliberately_not_on_main(self):
+        head = CI.split("\njobs:", 1)[0]
+        self.assertIn("Deliberately NOT on a push to main", head)
+        for workflow in ("codeql.yml", "image-scan.yml"):
+            self.assertIn(workflow, head)
+
     def test_lint_runs_the_configured_ruff_rules(self):
         # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
         self.assertRegex(CI, r"ruff==\d+\.\d+\.\d+")
