@@ -72,6 +72,10 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
         tax_rate = sent_tax  # the estimate only needs a number; the sale refuses a rate the owner did not set
 
     lines, stock = [], []
+    # one stock row per medicine, not per till item: a line with boxes and strips of the same medicine is stored as
+    # two items, and comparing each of them with the branch total on its own lets a cart that cannot be sold come back
+    # "ok" (issue #1125). The row keeps the tablets the whole cart needs, which is what the till keys on.
+    stock_by_med: dict[int, dict] = {}
     gross = item_discounts = Decimal("0")
     for item in payload.items:
         med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
@@ -104,8 +108,14 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
         gross += line_gross
         item_discounts += line_disc
         available = int(serialize_medicine(med, branch_id)["available_tablets"])
-        stock.append({"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
-                      "available_tablets": available, "needed_tablets": int(needed), "ok": needed <= available})
+        row = stock_by_med.get(med.id)
+        if row is None:
+            row = {"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
+                   "available_tablets": available, "needed_tablets": 0, "ok": True}
+            stock_by_med[med.id] = row
+            stock.append(row)  # first appearance order, so the screen lists the cart's medicines in cart order
+        row["needed_tablets"] += int(needed)
+        row["ok"] = row["needed_tablets"] <= row["available_tablets"]
         lines.append({"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "", "unit": unit,
                       "quantity": item.quantity, "unit_price": money_float(unit_price),
                       "line_total": money_float(money_round(line_gross - line_disc)), "missing": False})
