@@ -93,7 +93,7 @@ class PayslipTests(unittest.TestCase):
             self.assertEqual(self.c.get("/api/payroll/payslips?month=2026-03&fmt=xlsx", headers=self.h[who]).status_code, 403)
         en = self.c.get("/api/payroll/payslips?month=2026-03&fmt=xlsx&lang=en", headers=self.h["admin"])
         en_head = list(load_workbook(io.BytesIO(en.content)).active.iter_rows(values_only=True))[0]
-        self.assertEqual(tuple(en_head[11:14]), ("Insurance", "Income tax", "Net pay"))  # statutory deduction columns sit before Net pay (issue 241)
+        self.assertEqual(tuple(en_head[12:15]), ("Insurance", "Income tax", "Net pay"))  # statutory deduction columns sit before Net pay (issue 241)
 
 
 if __name__ == "__main__":

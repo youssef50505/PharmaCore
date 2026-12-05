@@ -111,7 +111,7 @@ class AbsencePricedTests(unittest.TestCase):
         rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
         head = rows[0]
         self.assertIn("Absent pay (not earned)", head)  # appended after the old columns, none of them moved
-        self.assertEqual(tuple(head[11:14]), ("Insurance", "Income tax", "Net pay"))
+        self.assertEqual(tuple(head[12:15]), ("Insurance", "Income tax", "Net pay"))
         mine = [x for x in rows[1:] if x[0] == "Omar Khaled" or x[0] == "عمر خالد"][0]
         self.assertEqual(mine[head.index("Absent pay (not earned)")], 160.0)
         self.assertEqual(mine[head.index("Net pay")], round(mine[head.index("Regular pay")] + mine[head.index("Overtime pay")]

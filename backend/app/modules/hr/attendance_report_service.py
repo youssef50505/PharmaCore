@@ -137,6 +137,7 @@ def pay_block(db, u: User, hours: float, settings: Optional[dict] = None) -> dic
     regular_hours = hours - ot_hours
     regular_pay = round(hourly * regular_hours, 2)
     overtime_pay = round(hourly * mult * ot_hours, 2)
+    allowance = round(float(getattr(u, "allowance", 0.0) or 0.0), 2)  # fixed monthly, part of gross, never deducted
     return {
         "salary": round(u.salary or 0.0, 2),
         "hourly_rate": round(hourly, 2),
@@ -145,8 +146,9 @@ def pay_block(db, u: User, hours: float, settings: Optional[dict] = None) -> dic
         "overtime_paid_hours": round(ot_hours, 2),
         "regular_pay": regular_pay,
         "overtime_pay": overtime_pay,
+        "allowance_amount": allowance,
         # the total is the sum of the printed (rounded) lines, so a payslip always adds up
-        "total_pay": round(regular_pay + overtime_pay, 2),
+        "total_pay": round(regular_pay + overtime_pay + allowance, 2),
     }
 
 
