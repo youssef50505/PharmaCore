@@ -107,12 +107,8 @@ def _cover_notice(snapshot: Optional[dict], cart: dict) -> Optional[dict]:
                           f"{money_float(share):.2f} EGP instead of {money_float(old_share):.2f} EGP."}
 
 
-def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "default_price") -> dict:
-    """Price the cart from today's catalogue without allocating, locking or reserving anything.
-
-    This is the figure the till shows. It is not the invoice: `POST /api/sales` prices and allocates again when the
-    sale is completed, so a cart priced here can never become a bill by itself.
-    """
+def _cart_tax_rate(db: Session, payload) -> Decimal:
+    """The rate the estimate uses: the owner's setting, unless the till sent one."""
     settings = get_settings_dict(db)
     try:
         tax_rate = D(settings.get("tax_rate", "0") or "0")
@@ -121,7 +117,76 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
     sent_tax = D(getattr(payload, "tax_rate", 0) or 0)
     if sent_tax:
         tax_rate = sent_tax  # the estimate only needs a number; the sale refuses a rate the owner did not set
+    return tax_rate
 
+
+def _missing_line(med, item, unit: str) -> dict:
+    """A cart line the till cannot price: the medicine is gone, switched off, or not sold in that unit.
+
+    The name is kept when the medicine still exists: the refusal has to be able to tell the pharmacist which line to
+    re-ring, and the held payload only stores the id."""
+    return {"medicine_id": item.medicine_id,
+            "name_en": (med.name_en or "") if med is not None else "",
+            "name_ar": (med.name_ar or "") if med is not None else "",
+            "unit": unit, "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0, "missing": True}
+
+
+def _cart_line(db: Session, branch_id: int, item) -> tuple[dict, Optional[dict], Decimal, Decimal]:
+    """One cart line priced from the catalogue, the stock row it needs, its gross and its line discount.
+
+    The stock row is None for a line that cannot be priced."""
+    med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
+    unit = (item.unit or "box").lower()
+    if med is None or not med.is_active:
+        return _missing_line(med, item, unit), None, Decimal("0"), Decimal("0")
+    try:
+        if unit == "box":
+            unit_price = money_round(D(med.selling_price))
+            needed = item.quantity * tablets_per_box(med)
+        else:
+            size = unit_size(med, unit)
+            unit_price = money_round(D(med.selling_price) * D(size) / D(tablets_per_box(med)))
+            needed = item.quantity * size
+    except ValueError:
+        return _missing_line(med, item, unit), None, Decimal("0"), Decimal("0")
+    line_gross = money_round(unit_price * D(item.quantity))
+    line_disc = money_round(D(item.discount_amount))
+    if line_disc > line_gross:
+        line_disc = line_gross
+    need = {"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
+            "available_tablets": int(serialize_medicine(med, branch_id)["available_tablets"]),
+            "needed_tablets": int(needed), "ok": True}
+    line = {"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "", "unit": unit,
+            "quantity": item.quantity, "unit_price": money_float(unit_price),
+            "line_total": money_float(money_round(line_gross - line_disc)), "missing": False}
+    return line, need, line_gross, line_disc
+
+
+def _insurance_share(db: Session, payload, total: Decimal, out: dict) -> None:
+    """Split the total between the customer and the policy, when the till sent a policy that still covers."""
+    if not (getattr(payload, "insurance_policy_id", None) and getattr(payload, "customer_id", None)):
+        return
+    try:
+        plan = insurance_service.plan_claim(db, payload.customer_id, payload.insurance_policy_id, total)
+    except ApiError:
+        plan = None  # a policy that lapsed while the cart waited: the sale will say so when it is completed
+    if not plan:
+        return
+    out["company_share"] = money_float(plan["company_share"])
+    out["customer_share"] = money_float(plan["customer_share"])
+    out["insurance"] = {"company_id": plan["company"].id, "company_name_en": plan["company"].name_en,
+                        "company_name_ar": plan["company"].name_ar, "coverage_pct": money_float(plan["pct"]),
+                        "company_share": money_float(plan["company_share"]),
+                        "customer_share": money_float(plan["customer_share"])}
+
+
+def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "default_price") -> dict:
+    """Price the cart from today's catalogue without allocating, locking or reserving anything.
+
+    This is the figure the till shows. It is not the invoice: `POST /api/sales` prices and allocates again when the
+    sale is completed, so a cart priced here can never become a bill by itself.
+    """
+    tax_rate = _cart_tax_rate(db, payload)
     lines, stock = [], []
     # one stock row per medicine, not per till item: a line with boxes and strips of the same medicine is stored as
     # two items, and comparing each of them with the branch total on its own lets a cart that cannot be sold come back
@@ -129,47 +194,19 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
     stock_by_med: dict[int, dict] = {}
     gross = item_discounts = Decimal("0")
     for item in payload.items:
-        med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
-        unit = (item.unit or "box").lower()
-        if med is None or not med.is_active:
-            # keep the name when the medicine still exists but was switched off: the refusal has to be able to
-            # tell the pharmacist which line to re-ring, and the held payload only stores the id
-            lines.append({"medicine_id": item.medicine_id,
-                          "name_en": (med.name_en or "") if med is not None else "",
-                          "name_ar": (med.name_ar or "") if med is not None else "",
-                          "unit": unit, "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0,
-                          "missing": True})
-            continue
-        try:
-            if unit == "box":
-                unit_price = money_round(D(med.selling_price))
-                needed = item.quantity * tablets_per_box(med)
-            else:
-                size = unit_size(med, unit)
-                unit_price = money_round(D(med.selling_price) * D(size) / D(tablets_per_box(med)))
-                needed = item.quantity * size
-        except ValueError:
-            lines.append({"medicine_id": item.medicine_id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
-                          "unit": unit, "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0, "missing": True})
-            continue
-        line_gross = money_round(unit_price * D(item.quantity))
-        line_disc = money_round(D(item.discount_amount))
-        if line_disc > line_gross:
-            line_disc = line_gross
+        line, need, line_gross, line_disc = _cart_line(db, branch_id, item)
         gross += line_gross
         item_discounts += line_disc
-        available = int(serialize_medicine(med, branch_id)["available_tablets"])
-        row = stock_by_med.get(med.id)
-        if row is None:
-            row = {"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "",
-                   "available_tablets": available, "needed_tablets": 0, "ok": True}
-            stock_by_med[med.id] = row
-            stock.append(row)  # first appearance order, so the screen lists the cart's medicines in cart order
-        row["needed_tablets"] += int(needed)
-        row["ok"] = row["needed_tablets"] <= row["available_tablets"]
-        lines.append({"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "", "unit": unit,
-                      "quantity": item.quantity, "unit_price": money_float(unit_price),
-                      "line_total": money_float(money_round(line_gross - line_disc)), "missing": False})
+        if need is not None:
+            row = stock_by_med.get(need["medicine_id"])
+            if row is None:
+                row = need
+                stock_by_med[need["medicine_id"]] = row
+                stock.append(row)  # first appearance order, so the screen lists the cart's medicines in cart order
+            else:
+                row["needed_tablets"] += need["needed_tablets"]
+            row["ok"] = row["needed_tablets"] <= row["available_tablets"]
+        lines.append(line)
 
     net_subtotal = money_round(gross - item_discounts)
     invoice_discount = min(money_round(D(payload.discount_amount)), net_subtotal)
@@ -180,18 +217,7 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
            "invoice_discount": money_float(invoice_discount), "tax_rate": money_float(tax_rate),
            "tax": money_float(tax), "total": money_float(total), "customer_share": money_float(total),
            "company_share": 0.0, "insurance": None}
-    if getattr(payload, "insurance_policy_id", None) and getattr(payload, "customer_id", None):
-        try:
-            plan = insurance_service.plan_claim(db, payload.customer_id, payload.insurance_policy_id, total)
-        except ApiError:
-            plan = None  # a policy that lapsed while the cart waited: the sale will say so when it is completed
-        if plan:
-            out["company_share"] = money_float(plan["company_share"])
-            out["customer_share"] = money_float(plan["customer_share"])
-            out["insurance"] = {"company_id": plan["company"].id, "company_name_en": plan["company"].name_en,
-                                "company_name_ar": plan["company"].name_ar, "coverage_pct": money_float(plan["pct"]),
-                                "company_share": money_float(plan["company_share"]),
-                                "customer_share": money_float(plan["customer_share"])}
+    _insurance_share(db, payload, total, out)
     return out
 
 
