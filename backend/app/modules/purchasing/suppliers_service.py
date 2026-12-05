@@ -332,12 +332,16 @@ def credit_note_document_rows(note, lang: str = "en"):
         name = (med.name_ar or med.name_en) if lang == "ar" else med.name_en
     quantity = int(note.quantity or 0)
     qty_cell = (f"{_cn_text(quantity, lang)} {_CN_UNIT_WORD_AR['box']}" if lang == "ar" else unit_qty(quantity, "box"))
+    applied = D(note.applied_amount or 0)
+    # 0 applied is not the same statement as "nothing was deducted": a note against a supplier with no balance due
+    # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled
+    applied_cell = _cn_text(applied, lang) if applied > 0 else ("لسه ما اتخصمش" if lang == "ar" else "not applied yet")
     return [[
         name,
         (getattr(note, "batch", None).batch_number if getattr(note, "batch", None) is not None else "-"),
         qty_cell,
         _cn_text(D(note.amount), lang),
-        _cn_text(D(note.applied_amount or 0), lang),
+        applied_cell,
     ]]
 
 

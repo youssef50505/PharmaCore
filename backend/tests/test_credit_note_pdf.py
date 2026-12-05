@@ -108,6 +108,34 @@ class PrintedCreditNoteTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_a_note_that_deducted_nothing_says_so_instead_of_zero(self):
+        """No balance due means the whole credit stays unapplied: 0.00 would read as settled."""
+        cn = self.note(quantity=3)
+        rows = credit_note_document_rows(cn, "ar")
+        self.assertEqual(rows[0][4], "لسه ما اتخصمش", rows)
+        rows_en = credit_note_document_rows(cn, "en")
+        self.assertEqual(rows_en[0][4], "not applied yet", rows_en)
+
+    def test_a_note_that_was_deducted_prints_the_amount(self):
+        from app.models import Supplier
+        db = SessionLocal()
+        try:
+            sup = db.get(Supplier, self.sup["id"])
+            sup.balance_due = 500.0
+            db.commit()
+        finally:
+            db.close()
+        cn = self.note(quantity=3)  # 120.00 off a 500.00 balance
+        rows = credit_note_document_rows(cn, "en")
+        self.assertEqual(rows[0][4], "120.00", rows)
+        db = SessionLocal()
+        try:
+            sup = db.get(Supplier, self.sup["id"])
+            sup.balance_due = 0.0
+            db.commit()
+        finally:
+            db.close()
+
     def test_the_printed_amount_is_the_stored_amount(self):
         cn = self.note(quantity=3, price=40.0)  # 120.00
         self.assertEqual(Decimal(str(cn.amount)), Decimal("120.00"))
