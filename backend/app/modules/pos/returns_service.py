@@ -959,6 +959,25 @@ def list_return_approval_requests(db: Session, current_user: User, status: Optio
     return [_return_request_out(r, db) for r in rows]
 
 
+def _quote_return_total(db: Session, items: list) -> Decimal:
+    """What these stored lines price at right now, without touching stock, cash or a shift.
+
+    A line that carries its own unit price (the till quoted one, or a pharmacist set it) keeps that price; a line
+    without one follows the medicine's current selling price, which is why an approval has to re-quote: the price can
+    move between the request and the decision."""
+    total = Decimal("0")
+    for line in items:
+        med = db.get(Medicine, line.medicine_id)
+        if med is None:
+            raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
+        unit = (line.unit or "box").lower()
+        tpb = tablets_per_box(med)
+        default_price = D(med.selling_price) / D(tpb) if unit == "tablet" else D(med.selling_price)
+        price = default_price if line.unit_price is None else D(line.unit_price)
+        total += money_round(price * D(line.quantity))
+    return money_round(total)
+
+
 def approve_return_approval_request(db: Session, current_user: User, request_id: int, note: str = "") -> dict:
     """The owner approves a return above the limit: the return the pharmacist asked for is executed, in their name,
     and the audit names the owner who approved it."""
@@ -978,13 +997,36 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
             branch_id=req.branch_id, refund_method=req.refund_method or "cash", reason=req.reason or "",
             items=json.loads(req.lines or "[]"), idempotency_key=f"returnreq-{req.id}",
         )
+        # The return is priced again here, so it must price at what the owner actually approved. A medicine whose
+        # price moved since the request would pay a different amount than the one signed off (half of it, or ten times
+        # it), so nothing moves and the owner is shown both figures instead.
+        approved_total = money_round(D(req.total))
+        quoted_total = _quote_return_total(db, payload.items)
+        if quoted_total != approved_total:
+            log_audit(db, "RETURN_APPROVAL_BLOCKED", "return_approval_request", str(req.id),
+                      f"Owner approval of request #{req.id} refused: approved at {money_float(approved_total):.2f} EGP, "
+                      f"prices at {money_float(quoted_total):.2f} EGP now (a price changed after the return was asked "
+                      f"for). Nothing was paid.", user=current_user, severity="warning")
+            db.commit()
+            raise ApiError(
+                409, "return_request_amount_changed",
+                f"المرتجع ده اتوافق عليه بمبلغ {money_float(approved_total):.2f} جنيه، لكن سعره دلوقتي "
+                f"{money_float(quoted_total):.2f} جنيه، فمفيش أي فلوس اتحركت. ارفضه واطلب مرتجع جديد بسعر النهاردة. "
+                f"(This return was approved at {money_float(approved_total):.2f} EGP but prices at "
+                f"{money_float(quoted_total):.2f} EGP now, so nothing was paid. Reject it and ask for a fresh return "
+                f"at today's price.)",
+            )
         result = create_return_invoice(db, requester, payload, idem_key=f"returnreq-{req.id}", approved_by=current_user)
         req.status, req.decided_by, req.decided_at = "approved", current_user.id, clock.now()
         req.decision_note = (note or "").strip()[:255]
         req.sale_return_id = result["id"]
+        # the money trail states what left the drawer next to what the owner approved; they agree, or the approval
+        # above refused, so a reader can check the two figures against each other
+        paid = D(result.get("refund_amount") or 0)
         log_audit(db, "RETURN_APPROVAL_APPROVED", "return_approval_request", str(req.id),
                   f"Owner approved return RET-{result['id']:05d} requested by {requester.username}: "
-                  f"{money_float(D(req.total)):.2f} EGP", user=current_user, severity="warning")
+                  f"{money_float(paid):.2f} EGP paid (requested {money_float(approved_total):.2f} EGP)",
+                  user=current_user, severity="warning")
         db.commit()
     return {"id": req.id, "status": "approved", "sale_return": result}
 
