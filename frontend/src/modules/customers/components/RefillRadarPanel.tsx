@@ -125,9 +125,10 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
             className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs bg-white font-semibold text-slate-700"
           >
             <option value={0}>{ar ? 'متأخر / اليوم' : 'Overdue / Today'}</option>
-            <option value={7}>{ar ? 'خلال 7 أيام' : 'Next 7 days'}</option>
-            <option value={14}>{ar ? 'خلال 14 يوماً' : 'Next 14 days'}</option>
-            <option value={30}>{ar ? 'خلال 30 يوماً' : 'Next 30 days'}</option>
+            {[7, 14, 30].map((n) => (
+              // the window choices use the same counted noun and the same digits as the rows below them
+              <option key={n} value={n}>{ar ? `خلال ${arCountPhrase(n, AR_DAYS, (x) => formatNum(x, lang))}` : `Next ${n} days`}</option>
+            ))}
           </select>
           <button
             type="button"

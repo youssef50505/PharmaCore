@@ -43,6 +43,16 @@ describe('RefillRadarPanel Arabic day counts', () => {
     expect(screen.getByText('خلال يوم')).toBeInTheDocument();
   });
 
+  it('words the window choices in the same digits as the rows', async () => {
+    setup([item('Three Days Patient', { days_until_due: 3 })]);
+    expect(await screen.findByText('خلال ٣ أيام')).toBeInTheDocument();
+    const options = Array.from(document.querySelectorAll('option')).map((o) => o.textContent);
+    expect(options).toContain('خلال ٧ أيام');
+    expect(options).toContain('خلال ١٤ يوم');
+    expect(options).toContain('خلال ٣٠ يوم');
+    expect(options.some((o) => /[0-9]/.test(o || ''))).toBe(false);
+  });
+
   it('says a late refill the same way', async () => {
     setup([
       item('Late Two Patient', { is_overdue: true, days_overdue: 2, days_until_due: 0 }),
