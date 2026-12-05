@@ -158,7 +158,12 @@ class StockMovement(Base):
     batch_id = Column(Integer, ForeignKey("medicine_batches.id"), nullable=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     movement_type = Column(String(40), nullable=False)
+    # the smallest sellable unit: tablets. One box is `units_per_box` of them (1 for a medicine sold only by box),
+    # so a ledger sum is always in one unit and reconciles with a batch (whole boxes x units_per_box + loose tablets).
     quantity_change = Column(Integer, nullable=False)
+    # what one box meant when this row was posted. A later pack-size edit must never reinterpret a stored row, and
+    # the migration that converted history to base units used this same stamp. NULL only on rows written before it.
+    units_per_box = Column(Integer, nullable=True)
     unit_cost = Column(Price, default=0.0)
     reference_type = Column(String(40), default="")
     reference_id = Column(Integer, nullable=True)

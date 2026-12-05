@@ -57,7 +57,7 @@ class RegisterExportTests(_Base):
         text = r.content.decode("utf-8")
         self.assertTrue(text.startswith("\ufeff"), "CSV must open as UTF-8 in Excel (BOM)")
         lines = text.lstrip("\ufeff").splitlines()
-        self.assertEqual(lines[0].replace('"', '').split(","), ["Date", "Medicine", "Class", "Movement", "Qty", "Balance after",
+        self.assertEqual(lines[0].replace('"', '').split(","), ["Date", "Medicine", "Class", "Movement", "Qty (tablets)", "Balance after (tablets)",
                                                                "Prescription no", "Patient name", "Patient national ID",
                                                                "Prescriber name", "Prescriber license", "Branch", "Reason", "Missing prescription"])
         self.assertEqual(len(lines), 3)  # header + receipt + sale

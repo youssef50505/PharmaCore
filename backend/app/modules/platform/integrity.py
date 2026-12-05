@@ -98,19 +98,24 @@ def _sales_stock(db: Session):
     Returns (RETURN movements) are a different reference type and never count here."""
     sold = {}
     items_seen = set()
-    for sid, bid, qty in (db.query(SaleItem.sale_id, SaleItem.batch_id, func.sum(SaleItem.quantity))
-                          .group_by(SaleItem.sale_id, SaleItem.batch_id).all()):
-        items_seen.add(sid)
-        if bid is not None:
-            sold[(sid, bid)] = int(qty or 0)
     moved = {}
     moved_sales = set()
-    for sid, bid, qty in (db.query(StockMovement.reference_id, StockMovement.batch_id, func.sum(StockMovement.quantity_change))
-                          .filter(StockMovement.reference_type == "SALE", StockMovement.movement_type == "sale",
-                                  StockMovement.reference_id.isnot(None)).group_by(StockMovement.reference_id, StockMovement.batch_id).all()):
+    stamp = {}
+    # the ledger counts tablets, so a line sold by the box is converted with what one box meant when it was posted
+    for sid, bid, qty, upb in (db.query(StockMovement.reference_id, StockMovement.batch_id, func.sum(StockMovement.quantity_change),
+                                        func.max(StockMovement.units_per_box))
+                               .filter(StockMovement.reference_type == "SALE", StockMovement.movement_type == "sale",
+                                       StockMovement.reference_id.isnot(None)).group_by(StockMovement.reference_id, StockMovement.batch_id).all()):
         moved_sales.add(sid)
         if bid is not None:
             moved[(sid, bid)] = -int(qty or 0)
+            stamp[(sid, bid)] = max(1, int(upb or 1))
+    for sid, bid, unit, qty, tps in (db.query(SaleItem.sale_id, SaleItem.batch_id, SaleItem.unit, SaleItem.quantity, Medicine.tablets_per_strip)
+                                     .outerjoin(Medicine, Medicine.id == SaleItem.medicine_id).all()):
+        items_seen.add(sid)
+        if bid is not None:
+            size = {"tablet": 1, "strip": max(1, tps or 1)}.get(unit or "box", stamp.get((sid, bid), 1))
+            sold[(sid, bid)] = sold.get((sid, bid), 0) + int(qty or 0) * size
     mismatch = sorted({k[0] for k in set(sold) | set(moved) if k[0] in moved_sales and k[0] in items_seen and sold.get(k, 0) != moved.get(k, 0)})
     return mismatch, sorted(items_seen - moved_sales)
 

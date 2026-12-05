@@ -164,8 +164,8 @@ class TransfersMatrix(unittest.TestCase):
         ms = self.moves(med)
         out = [m for m in ms if m[1] == "transfer_out"]
         inn = [m for m in ms if m[1] == "transfer_in"]
-        self.assertEqual([(m[0], m[2], m[3]) for m in out], [(self.main, -6, 5.0)])
-        self.assertEqual([(m[0], m[2], m[3]) for m in inn], [(self.maadi, 6, 5.0)])
+        self.assertEqual([(m[0], m[2], m[3]) for m in out], [(self.main, -6 * 20, 5.0)])  # the ledger counts tablets: boxes of 20
+        self.assertEqual([(m[0], m[2], m[3]) for m in inn], [(self.maadi, 6 * 20, 5.0)])
         self.assertEqual(sum(m[2] for m in ms), 0)  # ledger balanced across branches
         self.assertTrue(all(f"TR-" in m[4] for m in ms))
 
@@ -300,7 +300,7 @@ class TransfersMatrix(unittest.TestCase):
         self.assertEqual(len(oks), 1, [r.status_code for r in results])
         self.assertTrue(all(r.status_code == 400 for r in results if r.status_code != 200))
         self.assertEqual(self.qty(med, self.maadi), 12)  # poured exactly once
-        self.assertEqual(sum(m[2] for m in self.moves(med) if m[1] == "transfer_in"), 12)
+        self.assertEqual(sum(m[2] for m in self.moves(med) if m[1] == "transfer_in"), 12 * 20)
 
     def test_parallel_ship_never_oversells_stock(self):
         med, _ = self.stock([10])
