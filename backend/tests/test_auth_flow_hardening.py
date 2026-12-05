@@ -16,7 +16,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.core import security as sec  # noqa: E402
-from app.modules.auth.api import auth_api as core  # noqa: E402
+from app.modules.auth import auth_service as core  # noqa: E402  (the login path lives here now)
 
 
 class AuthFlowHardeningTests(unittest.TestCase):
