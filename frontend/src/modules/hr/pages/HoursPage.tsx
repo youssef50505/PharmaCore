@@ -240,7 +240,10 @@ export const HoursPage: React.FC = () => {
                   <td className={`px-4 py-2 text-end ${e.leave_count || e.permission_count ? 'text-sky-700 font-bold' : ''}`} title={[...(e.leave_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${d.kind}`), ...(e.permission_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${ar ? 'إذن' : 'permission'} ${formatNum(d.hours, lang)}${ar ? 'س' : 'h'}`)].join(', ')}>
                     {e.leave_count ? formatNum(e.leave_count, lang) : ''}{e.leave_count && e.permission_count ? ' + ' : ''}{e.permission_count ? `${ar ? 'إذن' : 'perm'} ${formatNum(e.permission_hours, lang)}${ar ? 'س' : 'h'}` : ''}{!e.leave_count && !e.permission_count ? '-' : ''}
                   </td>
-                  <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>{e.schedule_known ? formatNum(e.absent_count, lang) : '-'}</td>
+                  <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>
+                    {e.schedule_known ? formatNum(e.absent_count, lang) : '-'}
+                    {e.absence_pay > 0 && <div className="text-[10px] font-normal">{formatNum(e.absence_pay, lang, 2)}</div>}
+                  </td>
                   {e.total_pay !== undefined && (
                     <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>
                       {formatNum(e.total_pay, lang)}

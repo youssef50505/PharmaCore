@@ -79,7 +79,9 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
             ded.append(row("خصومات" if ar else "Deductions", _money(0, ar)))
         flags = [row("تأخير" if ar else "Late", (f"{e['late_count']} مرة، {e['late_minutes']} دقيقة" if ar else f"{e['late_count']} ({e['late_minutes']} min)")),
                  row("خروج بدري" if ar else "Early leave", (f"{e['early_leave_count']} مرة، {e['early_leave_minutes']} دقيقة" if ar else f"{e['early_leave_count']} ({e['early_leave_minutes']} min)")),
-                 row("غياب (أيام)" if ar else "Absent (days)", e["absent_count"])]
+                 row("غياب (أيام)" if ar else "Absent (days)", e["absent_count"]),
+                 row("قيمة الغياب (غير مستحقة)" if ar else "Absent pay (not earned)",
+                     _money(e.get("absence_pay", 0), ar))]
 
         def block(heading, rows_):
             tb = Table([[P(heading, cellb), ""]] + rows_, colWidths=[300, 215] if ar else [215, 300])
@@ -112,9 +114,11 @@ def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> 
     from app.shared.services import build_excel_report
     ar = lang == "ar"
     headers = (["الموظف", "الوظيفة", "أيام العمل", "الساعات", "المرتب الأساسي", "سعر الساعة", "أجر الساعات العادية", "ساعات إضافي", "أجر الإضافي",
-                "المكافأة", "خصم السلف", "التأمينات", "ضريبة الدخل", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)"] if ar else
+                "المكافأة", "خصم السلف", "التأمينات", "ضريبة الدخل", "صافي المرتب", "تأخير (مرات)", "خروج بدري (مرات)", "غياب (أيام)",
+                "قيمة الغياب (غير مستحقة)"] if ar else
                ["Employee", "Role", "Days", "Hours", "Base salary", "Hourly rate", "Regular pay", "Overtime hours", "Overtime pay",
-                "Bonus", "Advance deduction", "Insurance", "Income tax", "Net pay", "Late (times)", "Early leave (times)", "Absent (days)"])
+                "Bonus", "Advance deduction", "Insurance", "Income tax", "Net pay", "Late (times)", "Early leave (times)", "Absent (days)",
+                "Absent pay (not earned)"])
     rows = []
     for e in employees:
         rows.append([
@@ -122,10 +126,10 @@ def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> 
             ROLE_AR.get(e.get("role", ""), e.get("role", "")) if ar else e.get("role", ""),
             e["days_worked"], round(e["hours"], 2), e["salary"], e["hourly_rate"], e["regular_pay"], e.get("overtime_paid_hours", 0), e["overtime_pay"],
             e.get("bonus_amount", 0.0), e.get("advance_deduction", 0.0), e.get("insurance_employee", 0.0), e.get("income_tax", 0.0),
-            net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"],
+            net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"], e.get("absence_pay", 0.0),
         ])
     if rows:
         tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
-        rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14), tot(15), tot(16)])
+        rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14), tot(15), tot(16), tot(17)])
     title = (f"مرتبات {month}" if ar else f"Payroll {month}")
-    return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11, 12, 13], text_cols=[0, 1])
+    return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11, 12, 13, 17], text_cols=[0, 1])
