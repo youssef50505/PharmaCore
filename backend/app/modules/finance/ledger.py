@@ -17,7 +17,7 @@ from sqlalchemy import func
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
 from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, SupplierCreditNote, SupplierPayment, StockMovement, User
 from app.modules.finance.accounting import ZERO, sale_effects
-from app.modules.finance.payroll_paid import withheld_parts
+from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float, money_round
 
@@ -33,12 +33,14 @@ ACCOUNTS = {
     "2100": ("VAT payable", "ضريبة القيمة المضافة المستحقة", "liability"),
     "2200": ("Insurance payable", "تأمينات مستحقة للموظفين", "liability"),
     "2210": ("Income tax payable", "ضرائب كسب العمل المستحقة", "liability"),
+    "2220": ("Employer insurance payable", "تأمينات مستحقة على الشركة (حصة صاحب العمل)", "liability"),
     "3000": ("Owner equity (opening balance)", "حقوق الملكية (رصيد افتتاحي)", "equity"),
     "4000": ("Sales", "المبيعات", "income"),
     "4700": ("Cash drawer overage", "زيادة الصندوق", "income"),
     "4900": ("Sales returns", "مرتجعات المبيعات", "income"),
     "5000": ("Cost of goods sold", "تكلفة البضاعة المباعة", "expense"),
     "6100": ("Salaries", "المرتبات", "expense"),
+    "6150": ("Employer insurance share", "تأمينات الشركة (حصة صاحب العمل)", "expense"),
     "6200": ("Rent", "الإيجار", "expense"),
     "6300": ("Utilities", "المرافق", "expense"),
     "6400": ("Marketing", "التسويق", "expense"),
@@ -292,6 +294,24 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     return out
 
 
+def _employer_insurance_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
+    """The employer's own insurance share for a period's pays: a cost of that month with no cash movement.
+
+    It is accrued when the payroll is run, because the obligation is born with the pay, and stays on 2220 until the
+    pharmacy pays the insurance authority (a separate entry that closes it). Only a payment made after migration 0074
+    carries it, so an older month accrues nothing and keeps the figure it had."""
+    out: list[dict] = []
+    parts = employer_insurance_parts(db, first, last, branch_id)
+    if not parts:
+        return out
+    for exp in db.query(Expense).filter(Expense.id.in_(list(parts))).all():
+        amount = parts[exp.id]["amount"]
+        out.append(_entry(exp.expense_date, "employer_insurance", f"Payroll {exp.reference_no or exp.id} employer share",
+                          [("6150", amount, ZERO), ("2220", ZERO, amount)]))
+
+    return out
+
+
 def _advance_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
     """An advance's money out of the drawer or the bank into the employee's advance balance (1300).
 
@@ -385,6 +405,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
     out.extend(_advance_entries(db, first, last, branch_id))
+    out.extend(_employer_insurance_entries(db, first, last, branch_id))
     out.extend(_shift_variance_entries(db, lo, hi, branch_id))
     out.extend(_handover_variance_entries(db, lo, hi, branch_id))
     entries = [e for e in out if e]
@@ -423,7 +444,7 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
     assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1050", "1100", "1110", "1200", "1300")}
-    liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100", "2200", "2210")}
+    liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100", "2200", "2210", "2220")}
     equity_opening = -bal.get("3000", ZERO)
     profit = D(str(tb["net_income"]))
     total_assets, total_liab = sum(assets.values(), ZERO), sum(liabilities.values(), ZERO)

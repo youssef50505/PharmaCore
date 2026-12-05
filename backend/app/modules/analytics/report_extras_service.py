@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
-from app.modules.finance.payroll_paid import paid_payroll, withheld_parts, withheld_total
+from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
+                                                  withheld_parts, withheld_total)
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, User
@@ -69,6 +70,10 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     # behalf. The ledger books it the same way (finance/ledger.py), so both read the same gross for the month.
     withheld = withheld_total(withheld_parts(db, first, last, branch_id))
     by_cat["salaries"] = salaries_net + withheld
+    # the employer's own insurance share is a cost of the month too: the ledger books it to 6150, so it belongs here
+    employer = employer_insurance_total(employer_insurance_parts(db, first, last, branch_id))
+    if employer:
+        by_cat["employer_insurance"] = employer
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
     users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)

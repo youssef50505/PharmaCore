@@ -7,7 +7,7 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PayslipButton } from '@/modules/hr/components/PayslipButton';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
-interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number }[] }
+interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
 
 const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
@@ -100,6 +100,13 @@ export const PayrollRunPage: React.FC = () => {
               {pick(`${data.no_pay_count} employee(s) have nothing to pay this month because advance installments cover their pay: `,
                 `${data.no_pay_count} موظف مفيش لهم مرتب يتدفع الشهر ده لأن أقساط السلف بتغطي مرتبهم: `)}
               {(data.no_pay_employees ?? []).map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
+            </div>
+          )}
+          {(data.insurance_employer_missing_count ?? 0) > 0 && (
+            <div role="note" className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-3">
+              {pick(`${data.insurance_employer_missing_count} employee(s) have no employer insurance percentage, so nothing is accrued for the employer's share on them: `,
+                `${data.insurance_employer_missing_count} موظف مش متحدد له نسبة تأمينات الشركة، فمفيش استحقاق لحصة الشركة عليه: `)}
+              {(data.insurance_employer_missing ?? []).map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
             </div>
           )}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">

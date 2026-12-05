@@ -77,19 +77,23 @@ def progressive_tax(taxable: Decimal, brackets: list[tuple[Optional[Decimal], De
     return money_round(tax)
 
 
-def statutory_deductions(s: dict, gross: Decimal, insured_salary=None) -> dict:
+def statutory_deductions(s: dict, gross: Decimal, insured_salary=None, employer_pct=None) -> dict:
     """One employee's month: insurance on the banded base, income tax on gross - exempt - employee insurance.
-    The employer share is reported for visibility; it is not deducted from the employee.
+    The employer share is on the same base; it is never deducted from the employee.
     When the employee has an insured salary set, insurance is charged on it (still banded) instead of the
-    real gross; an explicit 0 means no insurance for this employee. Income tax always uses the real gross."""
+    real gross; an explicit 0 means no insurance for this employee. Income tax always uses the real gross.
+    `employer_pct` is the employee's own employer-share percentage; None falls back to the setting, so an employee
+    with no percentage of his own keeps the shop-wide default. A percentage of 0 accrues nothing for him."""
     base = insurance_base(D(str(insured_salary)) if insured_salary is not None else gross, s)
     ins_emp = money_round(base * s["ins_employee_pct"] / HUNDRED)
-    ins_er = money_round(base * s["ins_employer_pct"] / HUNDRED)
+    pct_er = s["ins_employer_pct"] if employer_pct is None else D(str(employer_pct))
+    ins_er = money_round(base * pct_er / HUNDRED)
     taxable = max(ZERO, gross - s["tax_exempt"] - ins_emp)
     return {
         "insurance_base": base,
         "insurance_employee": ins_emp,
         "insurance_employer": ins_er,
+        "insurance_employer_pct": pct_er,
         "taxable_income": taxable,
         "income_tax": progressive_tax(taxable, s["tax_brackets"]),
     }

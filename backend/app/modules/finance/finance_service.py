@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, user_holds_drawer
 from app.modules.finance.period_close import assert_expense_day_open
-from app.modules.finance.payroll_paid import paid_payroll, withheld_parts, withheld_total
+from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
+                                                  withheld_parts, withheld_total)
 from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
 from app.core import clock
 from app.modules.finance.accounting import sale_effects, totals as acct_totals
@@ -163,7 +164,10 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     # his behalf and is owed or taken off his advance. The ledger books the same gross (finance/ledger.py).
     withheld_rows = withheld_parts(db, start, end, branch_id)
     withheld = withheld_total(withheld_rows)
-    payroll_accrued = operating_expenses + withheld
+    # the employer's own insurance share is a cost of the period with no cash movement, booked to 6150 by the ledger
+    employer_rows = employer_insurance_parts(db, start, end, branch_id)
+    employer = employer_insurance_total(employer_rows)
+    payroll_accrued = operating_expenses + withheld + employer
     supplier_payments_out = sum((D(p[0]) for p in pay_q.with_entities(SupplierPayment.amount).all()), Decimal("0"))
     # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
     cash_in = _cash_received(db, effects, since, until, branch_id)
@@ -178,9 +182,14 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     payment_breakdown, expense_breakdown, by_branch = _breakdowns(effects, expenses)
     # the same gross in the category and per-branch rows, so the parts add up to the total above
     expense_breakdown["salaries"] = expense_breakdown.get("salaries", Decimal("0")) + withheld
+    if employer:
+        expense_breakdown["employer_insurance"] = employer
     for part in withheld_rows.values():
         row = by_branch.setdefault(part["branch_id"], {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
         row["expenses"] += part["insurance"] + part["tax"] + part["advance"]
+    for part in employer_rows.values():
+        row = by_branch.setdefault(part["branch_id"], {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
+        row["expenses"] += part["amount"]
     branches_out = _branches_out(db, by_branch)
 
     supplier_debts = D(db.query(func.coalesce(func.sum(Supplier.balance_due), 0.0)).scalar() or 0)

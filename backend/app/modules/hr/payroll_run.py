@@ -36,7 +36,9 @@ def withheld(db: Session, e: dict) -> dict:
     return {"gross_amount": money_float(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0))))),
             "insurance_withheld": money_float(money_round(D(str(e.get("insurance_employee", 0))))),
             "tax_withheld": money_float(money_round(D(str(e.get("income_tax", 0))))),
-            "advance_booked": money_float(money_round(booked))}
+            "advance_booked": money_float(money_round(booked)),
+            # the employer's own share is a cost of this pay, accrued on the same day (6150 / 2220), not withheld
+            "employer_insurance": money_float(money_round(D(str(e.get("insurance_employer", 0)))))}
 
 
 def _rows(db: Session, month: str) -> list[dict]:
@@ -62,12 +64,16 @@ def run_status(db: Session, month: str) -> dict:
     # Listing them pays nothing; when the month is settled their unrecovered installments move to the end of the schedule (issue 447).
     no_pay = [{"user_id": x["user_id"], "name_en": x["name_en"], "name_ar": x["name_ar"], "net_pay": x["net_pay"]}
               for x in emps if not x["paid"] and x["net_pay"] <= 0]
-    # The employer's insurance share is what the pharmacy still owes the state for this month on top of net
-    # pay. Surfaced for visibility only: no Expense is booked here, because a run moves no cash; the owner
-    # records the actual payment as a manual expense when the state is paid (issue 241 phase 2).
+    # The employer's own insurance share is a cost of the month, accrued by the run (Dr 6150, Cr 2220) with no cash
+    # movement; paying the authority is a separate entry that closes 2220 (issue filed). An employee with no
+    # percentage anywhere accrues nothing and is listed here, so the month is never silently short.
     employer_total = money_float(sum((D(str(e.get("insurance_employer", 0))) for e in snap), D(0)))
+    employer_missing = [{"user_id": e["user_id"], "name_en": e.get("name_en", ""), "name_ar": e.get("name_ar", "")}
+                        for e in snap if e.get("insurance_employer_missing") and _net(e) > 0]
     return {"month": month, "employees": emps, "total_net": money_float(sum((D(str(x["net_pay"])) for x in emps), D(0))),
             "insurance_employer_total": employer_total,
+            "insurance_employer_missing_count": len(employer_missing),
+            "insurance_employer_missing": employer_missing,
             "total_paid": money_float(sum((D(str(x["paid_amount"])) for x in emps if x["paid"]), D(0))),
             "unpaid_count": len(due), "unpaid_total": money_float(sum((D(str(x["net_pay"])) for x in due), D(0))),
             "no_pay_count": len(no_pay), "no_pay_employees": no_pay}

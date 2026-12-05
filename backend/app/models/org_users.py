@@ -62,6 +62,10 @@ class User(Base):
     # Payroll (owner-only): the monthly salary social insurance is charged on when it differs from the
     # real salary. NULL = insurance on the real gross; an explicit 0 = no insurance for this employee.
     insured_salary = Column(Money, nullable=True)
+    # Payroll (owner-only): this employee's employer-share insurance percentage. NULL = use the
+    # payroll_insurance_employer_pct setting (the default the owner enters once); an explicit 0 = the employer share
+    # is not accrued for this employee and the month's sheet says so (migration 0074).
+    insurance_employer_pct = Column(Numeric(5, 2), nullable=True)
     # Fixed monthly allowance (بدل): part of the gross, never deducted, its own line on the payroll sheet.
     # Additive: existing employees start at 0, so no recorded payroll and no net changes.
     allowance = Column(Money, default=0.0)

@@ -211,6 +211,7 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
         from app.shared.services import D, money_float, money_round
         ded = month_deductions(db, [e["user_id"] for e in out], month_key)
         insured_by_id = {u.id: u.insured_salary for u in users}  # per-employee insurance base (issue 241 phase 2)
+        employer_pct_by_id = {u.id: u.insurance_employer_pct for u in users}  # per-employee employer share (issue 1317)
         for e in out:
             d = ded[e["user_id"]]
             e["advance_deduction"] = float(d["deduction"])
@@ -222,9 +223,13 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
                     e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
                     e["total_pay"] = e["pro_rata_amount"]
                 gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
-                st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]))
+                st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]), employer_pct_by_id.get(e["user_id"]))
                 e["insurance_employee"] = money_float(st["insurance_employee"])
-                e["insurance_employer"] = money_float(st["insurance_employer"])  # shown for visibility, not deducted
+                # the employer's own share: accrued by the run (6150 / 2220), never deducted from the employee
+                e["insurance_employer"] = money_float(st["insurance_employer"])
+                e["insurance_employer_pct"] = money_float(st["insurance_employer_pct"])
+                # no percentage anywhere means no accrual, and the sheet says so instead of guessing a rate
+                e["insurance_employer_missing"] = st["insurance_employer_pct"] <= 0
                 e["income_tax"] = money_float(st["income_tax"])
                 # what the absence cost, priced at the same hourly rate. Not subtracted again: an absent day carries
                 # no hours, so the pay already leaves it out (subtracting here would charge it twice).
