@@ -85,27 +85,30 @@ so the remaining volume is the number of pushes times the size of the suite. Any
 queue pressure has to touch PR-push volume or CodeQL scope; shortening the `main` suite alone
 removes at most a third.
 
-## Decision
+## Decision, and its reversal an hour later
 
-Adopted on 2026-12-05: the full matrix stays on pull requests, and a push to `main` runs the smoke set
-only (`secret-scan`, `migration-head`, `dependency-audit`, `postgres-smoke`, `e2e`, `compose-smoke`,
-`desktop-resilience`, about 24.4 job-minutes). To keep the base-drift hole from staying open, `ci.yml` also
-runs the complete matrix on `main` every night at 02:00 Cairo (00:00 UTC). A failing nightly opens an
-issue labelled `ci-nightly` naming the failed jobs, the commit and the run, and the first nightly that
-passes closes it, so a drift break leaves something durable to point at rather than a red run in a list.
-It also appears in the morning report.
+First adopted on 2026-12-05: the full matrix on pull requests, and a push to `main` running only the
+smoke set (`secret-scan`, `migration-head`, `dependency-audit`, `postgres-smoke`, `e2e`, `compose-smoke`,
+`desktop-resilience`, about 24.4 job-minutes), with a nightly full matrix on `main` to catch base drift.
 
-`migration-head` is the newest member and costs about a second: it fails a merge when the migration
-history has more than one alembic head, which is a state where `alembic upgrade head` refuses and a
-deploy stops at the migration step even though every test on the branch passed.
+Reversed the same night, deliberately. The smoke set skipped `backend`, `frontend`, `frontend-tests` and
+`desktop` on a push to `main`, and those four are the required status checks. Two consequences, and the
+second is the one that decides it:
 
-What that buys and costs, stated plainly: a merged commit no longer gets a full reading at merge
-time. A base-drift break is found the same night by the nightly run instead of within minutes, and
-the queue stops paying 55.8 job-minutes for every merge. The nightly run is one full suite a day,
-about 56 job-minutes, against the roughly 9,150 the merge path costs today.
+1. A merge-path run reported those four as `completed skipped`, so `main` could read green while the
+   backend and frontend tests had not run.
+2. A job-level `if:` is evaluated before the matrix expands. The backend job therefore never expanded:
+   it reported one skipped check under its literal, unexpanded name `backend (py${{ matrix.python }})`,
+   and the required context `backend (py3.12)` did not exist on that commit at all.
 
-Not adopted: a merge queue, for now. It serialises merges, and the merge model is not worth changing
-in the middle of a multi-day run.
+A merge gate that asks whether `main`'s head has a green CI run is worth nothing if the head can be green
+with its required checks absent. The smoke set came off the merge path, the full matrix runs on every
+push to `main` again, and Actions minutes are free on a public repository, so the price is queue time.
+That is the correct price for a `main` whose green means something.
+
+What stayed, because it adds detection instead of replacing it: the nightly full matrix at 00:00 UTC with
+its `ci-nightly` issue, the `migration-head` job, and the CodeQL narrowing (CodeQL is not a required
+check, so a skipped scan there costs no reading).
 
 ## Next step: merge queue
 
