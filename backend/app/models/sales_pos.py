@@ -154,6 +154,10 @@ class SaleItem(Base):
     batch_number = Column(String(80), default="")
     quantity = Column(Integer, nullable=False)
     unit = Column(String(10), default="box")   # box, or tablet when sold by strip/tablet (quantity is then in tablets)
+    # The pack this line was sold under, recorded at the sale so a later pack correction cannot reprice it:
+    # the money side of a return is a share of the tablets the line stands for. 0 = sold before this was recorded.
+    tablets_per_box = Column(Integer, nullable=False, default=0, server_default="0")
+    tablets_per_strip = Column(Integer, nullable=False, default=0, server_default="0")
     unit_price = Column(Price, nullable=False)
     unit_cost = Column(Price, default=0.0)
     discount_amount = Column(Money, default=0.0)

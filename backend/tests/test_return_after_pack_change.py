@@ -110,5 +110,52 @@ class ReturnAfterPackChange(unittest.TestCase):
         self.assertEqual(float(r.json()["refund_amount"]), 30.00, "the whole box back is the whole 30.00")
 
 
+    def test_a_smaller_pack_correction_still_closes_the_invoice(self):
+        """One box of five strips, 50.00, later corrected to three strips. The whole box back must refund 50.00
+        and close the invoice: the line was fifty tablets, not thirty."""
+        med_id = self._med("PACK-C", 50, 5, 10)
+        sale = self._sell_box(med_id)
+        line = sale["items"][0]
+        self.assertEqual(float(line["line_total"]), 50.0)
+
+        self._repackage(med_id, 3, 10)  # corrected downwards
+
+        # the customer hands back what is left of the box, in tablets
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": line["id"], "quantity": 50, "unit": "tablet"}],
+                              "reason": "customer"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(float(r.json()["refund_amount"]), 50.00,
+                         "the box that was sold held fifty tablets, so all fifty back is the whole 50.00")
+        db = SessionLocal()
+        try:
+            from app.models import Sale
+            refreshed = db.get(Sale, sale["id"])
+            self.assertEqual(refreshed.status, "refunded", "the invoice is fully back and must say so")
+        finally:
+            db.close()
+
+    def test_a_line_sold_before_the_pack_was_recorded_falls_back_to_the_medicine(self):
+        """Rows written before 0066 carry 0, which means "not recorded": they behave exactly as they did before."""
+        med_id = self._med("PACK-D", 30, 3, 10)
+        sale = self._sell_box(med_id)
+        line = sale["items"][0]
+        db = SessionLocal()
+        try:
+            from app.models import SaleItem
+            row = db.get(SaleItem, line["id"])
+            row.tablets_per_box = 0
+            row.tablets_per_strip = 0
+            db.commit()
+        finally:
+            db.close()
+
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": line["id"], "quantity": 1, "unit": "strip"}],
+                              "reason": "customer"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(float(r.json()["refund_amount"]), 10.00, "one of three strips of a 30.00 box")
+
+
 if __name__ == "__main__":
     unittest.main()
