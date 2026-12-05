@@ -297,7 +297,7 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
                       f"{current_user.username} tried to close a drawer they do not hold.",
                       user=current_user, severity="warning")
             db.commit()
-            raise ApiError(403, "shift_not_your_drawer", "Only the person holding this drawer can count it closed.")
+            raise ApiError(403, "shift_not_your_drawer", "Only the opener, a member of this shift, or the owner with a reason can count this drawer closed.")
         close_reason = (payload.close_reason or "").strip()
         if owner_outside and len(close_reason) < 5:
             # its own code: the page has to tell "this is someone else's drawer" apart from "the count does not
