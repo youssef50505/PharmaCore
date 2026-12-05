@@ -52,6 +52,7 @@ from app.shared.services import (
     movement_cost,
 )
 from app.core.errors import ApiError, clean_idempotency_key
+from app.modules.platform.alerts import rule_enabled
 from app.modules.eptts import service as eptts_service
 from app.modules.pos import insurance_service, returns_service
 
@@ -689,7 +690,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 .scalar()
                 or 0
             )
-            if is_low_stock(med, rem_tablets):
+            # the owner's alert_low_stock switch governs this bell too: the alert scan honours it, and a rule the
+            # owner turned off must not keep ringing from the till
+            if is_low_stock(med, rem_tablets) and rule_enabled(settings, "low_stock"):
                 alert_title_en = f"Low Stock: {med.name_en}"
                 existing_unread = (
                     db.query(Notification)

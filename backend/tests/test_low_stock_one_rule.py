@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_purchases_hunt as _hunt  # noqa: E402
 from test_purchases_hunt import SessionLocal, Medicine, MedicineBatch, clock  # noqa: E402
-from app.models import Branch, Notification  # noqa: E402
+from app.models import Branch, Notification, SystemSetting  # noqa: E402
 
 _Base = _hunt.PurchaseHuntTests
 _INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
@@ -67,6 +67,25 @@ class LowStockOneRuleTests(_Base):
         self.assertFalse(self.flagged_in_list(med))
         self.sell(br, med, "tablet", 1)   # 54 tablets left, still above the minimum
         self.assertEqual(self.alerts(med, tag), [])
+
+    def test_the_owner_switch_turns_the_sale_alert_off(self):
+        db = SessionLocal()
+        try:
+            db.add(SystemSetting(key="alert_low_stock", value="0"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            med, br, tag = self.med("LS4", 1, 0)  # at the minimum; selling it out would normally alert
+            self.sell(br, med, "box", 1)
+            self.assertEqual(self.alerts(med, tag), [])
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "alert_low_stock").delete()
+                db.commit()
+            finally:
+                db.close()
 
     def test_the_alert_names_its_units_in_the_right_number(self):
         med, br, tag = self.med("LS3", 2, 0, min_stock=2)  # two boxes against a minimum of two
