@@ -396,7 +396,9 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
     The shift's expected/counted/difference figures are never rewritten; the correction is an extra line so the
     books can be explained later without reopening the shift (a reopen unlocks the drawer and clears the count).
     """
-    if not can_see_expected_cash(current_user):
+    # the owner, not the grantable "see expected cash" capability: a correction rewrites what a closed shift's books
+    # say, which is as strong as reopening the drawer (#1218 follow-up)
+    if not is_owner(current_user):
         raise ApiError(403, "shift_owner_only", "Only the owner can record corrections on a closed shift.")
     kind = (payload.correction_type or "cash_adjustment").strip()
     if kind not in CORRECTION_TYPES:
