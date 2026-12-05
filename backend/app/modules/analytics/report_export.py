@@ -618,6 +618,12 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
         # the sheet listed the expenses and stopped, so the owner had to add the column by hand to compare with the P&L;
         # every other list export ends with a TOTAL row
         rows.append([req.total_label(), "", "", "", "", _money(_sum(D(e.amount) for e in expenses))])
+        # The P&L deducts payroll that is expected but not recorded as an expense yet, and this sheet cannot: the two
+        # totals differ by design. Said under the total, so the owner comparing them does not read one as wrong.
+        # Only with a total to sit under: an empty period keeps its "no records" row and nothing else.
+        rows.append([req.pick("Recorded expenses only: the profit and loss report also deducts estimated payroll that is not recorded as an expense yet.",
+                              "مصروفات مسجلة فقط: تقرير الأرباح والخسائر بيحسم كمان مرتبات تقديرية لم تسجل كمصروف بعد."),
+                     "", "", "", "", ""])
     return Sheet(["Date", "Branch", "Category", "Description", "Method", "Amount (EGP)"], rows, money_cols=[5], text_cols=[0], period=period)
 
 
