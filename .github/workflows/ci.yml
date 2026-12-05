@@ -3,16 +3,22 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 0 * * *" # 02:00 Cairo (EET), the nightly full matrix on main
 
 # What runs where:
 #   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes.
-#   push to main  the same every job below, keyed by the commit, so a merged commit always gets its own complete
-#                 run. Keying by ref alone let a second merge land while the first run was still queued and GitHub
-#                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is green"
-#                 could be true only because nothing had run.
+#   push to main  the integration smoke set only: secret-scan, dependency-audit, postgres-smoke, e2e,
+#                 compose-smoke, desktop-resilience. Keyed by the commit, so a merged commit always gets its own
+#                 run. Keying by ref alone let a second merge land while the first run was still queued and
+#                 GitHub cancelled the queued one with zero jobs, so that commit had no checks at all and
+#                 "main is green" could be true only because nothing had run.
+#   schedule      02:00 Cairo (00:00 UTC): the full matrix below on main, once a night. A merge no longer pays for
+#                 a full suite, so this run is what catches a base-drift break, within a day rather than at merge.
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
 # commits): codeql.yml's analyze jobs (CodeQL scans the PR diff and a weekly schedule) and image-scan.yml. A job
-# added below without an event condition runs on both, and test_deploy_files.py enforces that.
+# added below without an event condition runs on every event including merges, and test_deploy_files.py pins the
+# merge set to exactly the smoke set above.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -62,6 +68,8 @@ jobs:
         run: npm audit --audit-level=high
   backend:
     name: backend (py${{ matrix.python }})
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays in the matrix as the
@@ -118,6 +126,8 @@ jobs:
           COVERAGE_FILE=/tmp/.coverage python -m coverage report 2>&1 | tail -3 || true
           exit $rc
   frontend:
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -136,6 +146,8 @@ jobs:
       - name: Enforce frontend bundle size budget (limits live in scripts/check-bundle-budget.mjs)
         run: node scripts/check-bundle-budget.mjs
   frontend-tests:
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -150,6 +162,8 @@ jobs:
       - run: npm run test
         working-directory: frontend
   desktop:
+    # Not on a merge to main: the pull request already ran it on the diff, and the nightly matrix runs it on main.
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

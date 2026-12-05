@@ -64,21 +64,51 @@ class CiWorkflow(unittest.TestCase):
         for name, job in self.jobs().items():
             self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
 
-    def test_every_ci_job_runs_on_a_pull_request_and_on_a_push_to_main(self):
-        """Main's push has to run the same jobs a PR runs, or "main is green" means nothing.
+    # The jobs a merge to main runs. They are the integration checks: the real database, the real
+    # browser and the real compose stack against the merged tree. Everything else runs on the pull
+    # request, where the change was reviewed and its diff tested, and on the nightly full matrix.
+    MAIN_MERGE_SMOKE_JOBS = {
+        "secret-scan",
+        "dependency-audit",
+        "postgres-smoke",
+        "e2e",
+        "compose-smoke",
+        "desktop-resilience",
+    }
 
-        A job that names an event in its own `if:` silently narrows the set, and a hardcoded-head test then sits on
-        main while every PR turns red. Only the job-level condition is checked: a step may still be conditional.
+    def test_ci_runs_the_full_matrix_on_a_pull_request_and_the_smoke_set_on_a_merge(self):
+        """A merge to main runs the smoke set; the full matrix runs on the PR and nightly on main.
+
+        The set is pinned so a new job cannot silently join the merge path (and start costing a full
+        suite per merge again) or silently leave it (and stop being checked on main at all). A job that
+        narrows itself with an event condition is exactly what this test exists to catch.
         """
-        self.assertIn("pull_request:", CI.split("\njobs:", 1)[0])
-        self.assertRegex(CI.split("\njobs:", 1)[0], r"push:\s*\n\s*branches:\s*\[main\]")
-        for name, job in self.jobs().items():
-            job_level_if = re.search(r"(?m)^    if:\s*(.+)$", job)
-            if job_level_if:
-                condition = job_level_if.group(1)
-                self.assertNotRegex(
-                    condition, r"github\.event_name|pull_request|refs/heads/main",
-                    f"CI job '{name}' only runs for one event ({condition}), so a push to main skips it")
+        head = CI.split("\njobs:", 1)[0]
+        self.assertIn("pull_request:", head)
+        self.assertRegex(head, r"push:\s*\n\s*branches:\s*\[main\]")
+        self.assertRegex(
+            head,
+            r'schedule:\s*\n\s*- cron: "0 0 \* \* \*"',
+            "the nightly full matrix on main is missing, or is not at 00:00 UTC (02:00 Cairo)",
+        )
+        jobs = self.jobs()
+        merge_jobs = {
+            name for name, job in jobs.items() if re.search(r"(?m)^    if:\s*(.+)$", job) is None
+        }
+        self.assertEqual(
+            merge_jobs,
+            self.MAIN_MERGE_SMOKE_JOBS,
+            "the set of jobs that run on a merge to main changed; change this pinned set deliberately, "
+            "with the cost of a full suite per merge in mind",
+        )
+        for name, job in jobs.items():
+            condition = re.search(r"(?m)^    if:\s*(.+)$", job)
+            if condition:
+                self.assertIn(
+                    "github.event_name != 'push'",
+                    condition.group(1),
+                    f"CI job '{name}' must run on pull requests and the nightly run, and skip a merge to main",
+                )
 
     def test_a_push_to_main_gets_its_own_run_and_is_not_cancelled_by_the_next_merge(self):
         """Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all."""
