@@ -19,6 +19,14 @@ def net_pay(e: dict) -> float:
                  - float(e.get("insurance_employee", 0)) - float(e.get("income_tax", 0)), 2)
 
 
+def unpaid_note(e: dict, ar: bool) -> str:
+    """A net of zero or less is never paid by the payroll run and is not carried into the next month. The payslip says so."""
+    if net_pay(e) > 0:
+        return ""
+    return ("صافي المرتب أقل من أو يساوي صفر: لن يُصرف هذا الشهر ولا يُرحَّل للشهر التالي، ويحتاج تسوية يدوية من المالك."
+            if ar else "Net pay is zero or below: it is not paid this month and is not carried into the next one. The owner settles it by hand.")
+
+
 def _money(v: float, ar: bool) -> str:
     return f"{v:,.2f} " + ("ج.م" if ar else "EGP")
 
@@ -100,7 +108,10 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
                                  ("TOPPADDING", (0, 0), (-1, -1), 9), ("BOTTOMPADDING", (0, 0), (-1, -1), 9)]))
         for c in net._cellvalues[0]:
             c.style = ParagraphStyle("nw", parent=c.style, textColor=colors.white)
-        story += [net, Spacer(1, 42)]
+        note = unpaid_note(e, ar)
+        story += [net, Spacer(1, 6 if note else 42)]
+        if note:
+            story += [P(note, ParagraphStyle("un", parent=small, fontSize=9.5, textColor=colors.HexColor("#b91c1c"))), Spacer(1, 30)]
         sig = Table([[P("توقيع الموظف" if ar else "Employee signature", small), P("توقيع المالك" if ar else "Owner signature", small)][::-1 if ar else 1]],
                     colWidths=[257, 257])
         sig.setStyle(TableStyle([("LINEABOVE", (0, 0), (-1, 0), 0.6, colors.HexColor("#94a3b8")), ("TOPPADDING", (0, 0), (-1, -1), 4)]))

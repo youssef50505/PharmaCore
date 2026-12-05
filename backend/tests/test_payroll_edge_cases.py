@@ -154,6 +154,37 @@ class PayrollEdges(unittest.TestCase):
                  income_tax=398.40,                # (5600.00 - 616.00 - 1000) x 10%
                  net_pay=4585.60)
 
+    def test_g_a_net_below_zero_says_it_is_not_paid_and_next_month_starts_from_zero(self):
+        from app.modules.hr.payslip import build_payslips_pdf, unpaid_note
+        e = self.row("negative")
+        self.assertEqual(e["net_pay"], -1439.68)
+        self.assertIn("not paid", unpaid_note(e, False))
+        self.assertIn("settles it by hand", unpaid_note(e, False))
+        self.assertIn("لن يُصرف", unpaid_note(e, True))
+        self.assertEqual(unpaid_note(self.row("dayoff"), False), "")          # a positive net carries no such line
+        longer = len(build_payslips_pdf([e], MONTH, {}, "en"))
+        self.assertGreater(longer, 1000)                                      # the page is built with the note
+        # April: one 8 h day, 160.00. Nothing from March's -1439.68 comes with it.
+        db = SessionLocal()
+        try:
+            u = db.query(User).filter(User.id == self.ids["negative"]).one()
+            start = datetime(2026, 4, 6, 9, 0)
+            db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=date(2026, 4, 6), check_in=start,
+                              check_out=start + timedelta(hours=8), shift_name="x", status="present", source="manual"))
+            db.commit()
+        finally:
+            db.close()
+        r = self.c.get("/api/attendance/report?month=2026-04", headers=self.h)
+        a = [x for x in r.json()["employees"] if x["user_id"] == self.ids["negative"]][0]
+        self.pin(a, hours=8.0, total_pay=160.0, advance_deduction=0.0, bonus_amount=0.0,
+                 insurance_employee=17.60,         # 11% of 160.00
+                 income_tax=0.0, net_pay=142.40)   # 160.00 - 17.60
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(PayrollPayment).filter(PayrollPayment.month == "2026-04").count(), 0)
+        finally:
+            db.close()
+
 
 if __name__ == "__main__":
     unittest.main()
