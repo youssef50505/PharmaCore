@@ -359,6 +359,9 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             raise ApiError(400, "po_status_invalid", f"Cannot receive purchase order with status '{po.status}'.")
         if po.approval_status == "awaiting_approval":
             raise ApiError(400, "po_awaiting_approval", f"Purchase order {po.po_number} is above the approval limit and must be approved by the owner before goods are received.")
+        from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+        # the ledger books the whole order on its first receipt day, so a later receipt would change that day
+        assert_expense_day_open(db, po.received_date, "The accounting month of this order's first receipt is closed. The owner can reopen it to record this receipt.")
 
         # Re-read the item rows under their own locks AFTER the PO lock is held: a receipt another worker
         # committed while this transaction waited on the PO lock is invisible to the join's snapshot (and to a
@@ -541,6 +544,10 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
         require_own_branch(current_user, po.branch_id)
         if po.status == "cancelled":
             raise ApiError(400, "po_already_cancelled", "Purchase order is already cancelled.")
+        from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+        if po.status in ("received", "partial"):
+            # its goods-received entry sits on that day in the ledger: cancelling would take it out of a closed month
+            assert_expense_day_open(db, po.received_date or po.order_date, "The accounting month this order was received in is closed. The owner can reopen it to cancel this order.")
         if D(po.paid_amount) > Decimal("0"):
             raise ApiError(409, "po_has_payments", f"Cannot cancel PO {po.po_number}: {po.paid_amount:.2f} EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.")
 

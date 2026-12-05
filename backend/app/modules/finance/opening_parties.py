@@ -18,6 +18,7 @@ from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import Customer, OpeningBalance, PartyOpeningBalance, Supplier, User
 from app.modules.finance import ledger
+from app.modules.finance.period_close import assert_expense_day_open
 from app.shared.services import money_float
 
 D = lambda v: Decimal(str(v or 0))  # noqa: E731
@@ -57,6 +58,9 @@ def post_party_openings(db: Session, user: User, as_of: date, suppliers: list, c
     card). The balance is then left as it is and only the opening record and ledger totals are added; the amount may not be
     more than the balance now."""
     cur = ledger.current_opening(db)
+    assert_expense_day_open(db, as_of)  # the opening is a dated ledger row: not into a month the owner closed
+    if cur:
+        assert_expense_day_open(db, cur["as_of"])
     if cur and cur["as_of"] != as_of:
         raise ApiError(409, "opening_as_of_mismatch",
                        f"Opening balances are already dated {cur['as_of'].isoformat()}; use that date.")
@@ -117,6 +121,7 @@ def correct_party_opening(db: Session, user: User, kind: str, party_id: int, amo
     party = db.query(model).filter(model.id == party_id).first()
     if not row or not party:
         raise ApiError(404, "opening_not_recorded", "No opening balance is recorded for this party.")
+    assert_expense_day_open(db, row.as_of)  # the correction rewrites the opening on its date
     old = D(row.amount)
     delta = amount - old
     new_balance = D(getattr(party, field)) + delta

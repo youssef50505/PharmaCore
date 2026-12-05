@@ -592,7 +592,7 @@
 | `opening_balance_negative` | The correction would take the balance below zero (409). |
 | `opening_exceeds_balance` | The opening is more than the balance the supplier or customer has now (409). |
 | `opening_duplicate_party` | The same supplier or customer is listed twice (422). |
-| `period_closed` | The accounting month is closed; expenses dated in it cannot change (409). |
+| `period_closed` | The accounting month is closed; expenses dated in it, opening balances, a drawer counted in it, and the cancel or later receipt of an order first received in it cannot change (409). |
 | `expense_shift_closed` | A cash expense of a closed shift cannot be edited or deleted (409). |
 | `payroll_expense_locked` | Editing or deleting the expense a payroll run recorded for an employee (409). |
 | `period_already_closed` | The month is already closed (409). |
