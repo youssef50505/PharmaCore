@@ -14,7 +14,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0071_return_approval_requests"
-down_revision = "0069_user_allowance"
+down_revision = "0070_po_line_unit"
 branch_labels = None
 depends_on = None
 
