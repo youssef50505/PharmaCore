@@ -187,7 +187,9 @@ export const InsurancePage: React.FC = () => {
             <div className="rounded-xl bg-slate-50 p-3">{pick('Claimed', 'المطالبات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.claimed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Reversed by returns', 'مرتجعات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.reversed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Received', 'المستلم')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.settled)}</div></div>
-            <div className="rounded-xl bg-amber-50 p-3">{pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{money(stmt.totals.outstanding)}</div></div>
+            <div className="rounded-xl bg-amber-50 p-3">{stmt.totals.outstanding < -0.005
+              ? pick('In credit', 'رصيد دائن') : pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{stmt.totals.outstanding < -0.005
+              ? money(-stmt.totals.outstanding) : money(stmt.totals.outstanding)}</div></div>
           </div>
           {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'مفيش مطالبات لسه.')}</p> : (
             <div className="overflow-x-auto"><table className="w-full">

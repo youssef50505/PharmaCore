@@ -90,6 +90,24 @@ describe('InsurancePage', () => {
     expect(row.textContent).not.toMatch(/-\s?34\.00/);
   });
 
+  it('reads a net the company overpaid as a credit in the header instead of a minus still owed', async () => {
+    const credit = { ...STMT, lines: [{ ...STMT.lines[0], claim_id: 2, invoice_number: 'INV-8', company_share: 68, reversed: 34, settled: 68, outstanding: -34, credit: 34 }],
+      totals: { claimed: 68, reversed: 34, settled: 68, outstanding: -34 } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/statement')) return Promise.resolve(json(200, credit));
+      if (url.includes('/api/insurance/companies')) return Promise.resolve(json(200, [CO]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><InsurancePage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));
+    await screen.findByText('INV-8');
+    expect(screen.getByText('In credit')).toBeInTheDocument();
+    expect(screen.queryByText('Still owed')).toBeNull();
+    expect(screen.queryByText(/-\s?34\.00/)).toBeNull();
+    expect(screen.getAllByText(/34\.00/).length).toBeGreaterThan(0);
+  });
+
   it('keeps the safe as the default for company cash and names the drawer when the money went into one', async () => {
     const writes: { body: any }[] = [];
     vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
