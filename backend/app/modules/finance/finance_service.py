@@ -5,7 +5,7 @@ from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.modules.pos.shift_lifecycle import open_drawer_or_none
+from app.modules.pos.shift_lifecycle import open_drawer_or_none, user_holds_drawer
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.finance.payroll_paid import paid_payroll
 from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
@@ -302,6 +302,9 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
                                                 Shift.status == "open").first()
                 if drawer is None:
                     raise ApiError(400, "shift_not_open", "That drawer has no open shift in this branch.")
+                if not user_holds_drawer(db, drawer, current_user):
+                    raise ApiError(403, "expense_not_your_drawer",
+                                   "That drawer belongs to someone else. Open a shift on your own drawer, or choose your own drawer.")
             else:
                 drawer = open_drawer_or_none(db, payload.branch_id, current_user)
         exp = Expense(
