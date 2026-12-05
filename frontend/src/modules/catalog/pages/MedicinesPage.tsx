@@ -17,6 +17,7 @@ import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
+import { availabilityQty, availabilityTone } from '@/shared/lib/availability';
 import { MedicineItem } from '@/shared/types';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -492,15 +493,16 @@ export const MedicinesPage: React.FC = () => {
                   </td>
                   <td className="px-4 py-3 text-center">
                     <span
+                      data-testid={`availability-${m.id}`}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
-                        m.available_quantity === 0
+                        availabilityTone(m) === 'out'
                           ? 'bg-rose-100 text-rose-700'
-                          : m.is_low_stock
+                          : availabilityTone(m) === 'low'
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-emerald-100 text-emerald-800'
                       }`}
                     >
-                      {formatNum(m.available_quantity, lang)}
+                      {availabilityQty(m, lang, (n) => formatNum(n, lang))}
                     </span>
                     {m.expired_quantity > 0 && (
                       <div className="text-[10px] text-rose-600 font-semibold mt-0.5">
