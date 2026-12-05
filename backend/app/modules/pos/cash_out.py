@@ -142,7 +142,8 @@ def list_cash_out_requests(db: Session, current_user: User, shift_id: int):
 
 
 def approve_cash_out(db: Session, current_user: User, request_id: int, payload: Optional[CashOutDecision]):
-    if not can_see_expected_cash(current_user):
+    # the owner, not the grantable "see expected cash" capability: this decides money leaving the drawer
+    if not is_owner(current_user):
         raise ApiError(403, "cash_out_decide_forbidden", "Only the owner approves drawer payments.")
     with WRITE_LOCK:
         req = load_cash_out_request(db, request_id)
@@ -165,7 +166,7 @@ def approve_cash_out(db: Session, current_user: User, request_id: int, payload: 
 
 
 def reject_cash_out(db: Session, current_user: User, request_id: int, payload: CashOutReject):
-    if not can_see_expected_cash(current_user):
+    if not is_owner(current_user):
         raise ApiError(403, "cash_out_decide_forbidden", "Only the owner decides on drawer payments.")
     with WRITE_LOCK:
         req = load_cash_out_request(db, request_id)
