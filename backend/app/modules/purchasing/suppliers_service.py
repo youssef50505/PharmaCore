@@ -25,7 +25,8 @@ from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
 from app.shared.services import (
-    D, build_pdf_report, ledger_row, money_float, money_round, movement_cost, next_sequence_number, unit_qty,
+    D, build_pdf_report, count_en, ledger_row, money_float, money_round, movement_cost, next_sequence_number,
+    tablets_per_box, unit_qty,
 )
 from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
@@ -253,12 +254,33 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             raise ApiError(400, "batch_wrong_supplier", "This batch was not supplied by this supplier.")
         if batch.status not in ("active", "recalled"):  # a recalled lot is exactly what goes back to the supplier
             raise ApiError(400, "batch_not_returnable", f"Batch is {batch.status}; only active or recalled batches can be returned.")
-        if payload.quantity > batch.quantity:
-            raise ApiError(400, "batch_quantity_insufficient", f"Only {batch.quantity} units are in stock for this batch.")
-        amount = money_round(D(payload.quantity) * D(batch.purchase_price))
+        # A lot can go back as whole boxes or as the loose tablets of an opened box: both are stock the supplier
+        # owns, and a lot whose boxes are all opened would otherwise be unreturnable and become a write-off.
+        pack = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
+        returned_tablets = payload.quantity * pack if payload.unit == "box" else payload.quantity
+        in_stock_tablets = batch.quantity * pack + (batch.loose_units or 0)
+        if returned_tablets > in_stock_tablets:
+            raise ApiError(
+                400, "batch_quantity_insufficient",
+                f"Only {count_en(batch.quantity, 'box', 'boxes')} and "
+                f"{count_en(batch.loose_units or 0, 'tablet', 'tablets')} are in stock for this batch.",
+            )
+        # one tablet is worth a pack's share of the box it came in, so the credit follows the box price either way
+        if payload.unit == "box":
+            amount = money_round(D(payload.quantity) * D(batch.purchase_price))
+            batch.quantity -= payload.quantity
+        else:
+            amount = money_round(D(returned_tablets) * D(batch.purchase_price) / D(pack))
+            loose = batch.loose_units or 0
+            taken_loose = min(loose, returned_tablets)
+            batch.loose_units = loose - taken_loose
+            rest = returned_tablets - taken_loose
+            if rest:  # the lot's whole boxes go next, and the box that is broken leaves its remainder loose
+                boxes = -(-rest // pack)
+                batch.quantity -= boxes
+                batch.loose_units = boxes * pack - rest
         bal = D(sup.balance_due)
         applied = min(amount, bal) if bal > Decimal("0") else Decimal("0")
-        batch.quantity -= payload.quantity
         # 'returned' only when NOTHING sellable is left: an opened box's loose tablets stay with the
         # pharmacy, and marking the batch returned would hide them from FEFO, sales and valuation
         if batch.quantity == 0 and (batch.loose_units or 0) == 0:
@@ -271,6 +293,7 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             purchase_order_id=batch.purchase_order_id,
             medicine_id=batch.medicine_id,
             quantity=payload.quantity,
+            unit=payload.unit,
             amount=money_float(amount),
             applied_amount=money_float(applied),
             reason=payload.reason.strip(),
@@ -283,7 +306,9 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
                 batch_id=batch.id,
                 branch_id=batch.branch_id,
                 movement_type="return_supplier",
-                **ledger_row(batch.medicine, -payload.quantity),
+                # the ledger counts tablets whatever unit went back, so the row is not ledger_row(boxes)
+                quantity_change=-returned_tablets,
+                units_per_box=pack,
                 **movement_cost(batch.purchase_price, batch.medicine),
                 reference_type="SUPPLIER_RETURN",
                 reference_id=sup.id,
@@ -297,7 +322,8 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             "SUPPLIER_RETURN",
             "supplier",
             str(sup.id),
-            f"{cn.credit_number}: {payload.quantity} units of batch {batch.batch_number}, credit {float(amount):.2f} EGP",
+            f"{cn.credit_number}: {count_en(payload.quantity, payload.unit, payload.unit + 's')} of batch "
+            f"{batch.batch_number}, credit {float(amount):.2f} EGP",
             user=current_user,
             severity="warning",
         )
@@ -394,7 +420,9 @@ def returnable_batches(supplier_id: int, db: Session, current_user: User):
     batches = (
         db.query(MedicineBatch)
         .options(joinedload(MedicineBatch.medicine), joinedload(MedicineBatch.branch))
-        .filter(MedicineBatch.supplier_id == supplier_id, MedicineBatch.status.in_(["active", "recalled"]), MedicineBatch.quantity > 0)
+        # a batch whose boxes are all opened still holds tablets the supplier owns: quantity alone would hide it
+        .filter(MedicineBatch.supplier_id == supplier_id, MedicineBatch.status.in_(["active", "recalled"]),
+                or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
         .order_by(MedicineBatch.expiry_date.asc())
         .all()
     )
@@ -410,6 +438,8 @@ def returnable_batches(supplier_id: int, db: Session, current_user: User):
             "unit": "box",
             "loose_units": b.loose_units or 0,
             "loose_unit": "tablet",
+            "available_tablets": b.quantity * (tablets_per_box(b.medicine) if b.medicine is not None else 1)
+            + (b.loose_units or 0),
             "expiry_date": b.expiry_date.isoformat(),
             "unit_cost": money_float(D(b.purchase_price)),
         }
@@ -434,6 +464,7 @@ def list_credit_notes(supplier_id: int, db: Session, current_user: User):
             "id": n.id,
             "credit_number": n.credit_number,
             "quantity": n.quantity,
+            "unit": n.unit or "box",
             "amount": money_float(D(n.amount)),
             "applied_amount": money_float(D(n.applied_amount)),
             "unapplied_credit": money_float(D(n.amount) - D(n.applied_amount)),

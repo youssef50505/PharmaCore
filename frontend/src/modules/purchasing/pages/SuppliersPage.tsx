@@ -49,7 +49,7 @@ export const SuppliersPage: React.FC = () => {
   const [statement, setStatement] = useState<any>(null);
   const [printing, setPrinting] = useState(false);
   const [aging, setAging] = useState<any>(null);
-  const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: '1', reason: '' });
+  const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: '1', unit: 'box' as 'box' | 'tablet', reason: '' });
   const canManage = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
@@ -189,7 +189,7 @@ export const SuppliersPage: React.FC = () => {
         : [[], []];
       setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
       setPrinting(false);
-      setReturnForm({ batch_id: '', quantity: '1', reason: '' });
+      setReturnForm({ batch_id: '', quantity: '1', unit: 'box', reason: '' });
     } catch (err: any) { notify(err.message, 'error'); }
   };
 
@@ -199,7 +199,7 @@ export const SuppliersPage: React.FC = () => {
       try {
         const q = parseCount(returnForm.quantity);
         if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity.', 'اكتب الكمية.'), 'error'); return; }
-        const body = JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: q.value, reason: returnForm.reason });
+        const body = JSON.stringify({ batch_id: Number(returnForm.batch_id), quantity: q.value, unit: returnForm.unit, reason: returnForm.reason });
         const sig = `ret:${statement.supplier_id}:${body}`;
         const r: any = await apiRequest(`/api/suppliers/${statement.supplier_id}/returns`, { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(writeKeys.current, sig) }, body });
         delete writeKeys.current[sig];
@@ -1187,13 +1187,19 @@ export const SuppliersPage: React.FC = () => {
                       <option value="">{lang === 'ar' ? '-- اختر التشغيلة --' : '-- Select batch --'}</option>
                       {statement.batches.map((b: any) => (
                         <option key={b.batch_id} value={b.batch_id}>
-                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} • {formatNum(b.quantity, lang)} {b.unit === 'box' ? pick('boxes', 'علب') : (b.unit || '')}
-                          {Number(b.loose_units) > 0 ? ` + ${formatNum(b.loose_units, lang)} ${pick('tablets', 'أقراص')}` : ''}
+                          {pick(b.medicine_name_en, b.medicine_name_ar)} • {b.batch_number} •{' '}
+                          {Number(b.quantity) > 0 ? `${formatNum(b.quantity, lang)} ${pick('boxes', 'علب')}` : ''}
+                          {Number(b.quantity) > 0 && Number(b.loose_units) > 0 ? ' + ' : ''}
+                          {Number(b.loose_units) > 0 ? `${formatNum(b.loose_units, lang)} ${pick('tablets', 'أقراص')}` : ''}
                         </option>
                       ))}
                     </select>
-                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} type="text" inputMode="numeric" required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: e.target.value })} className="col-span-4 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
-                    <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-8 sm:col-span-3 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <input aria-label={lang === 'ar' ? 'الكمية' : 'Quantity'} type="text" inputMode="numeric" required value={returnForm.quantity} onChange={(e) => setReturnForm({ ...returnForm, quantity: e.target.value })} className="col-span-3 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
+                    <select aria-label={lang === 'ar' ? 'الوحدة' : 'Unit'} value={returnForm.unit} onChange={(e) => setReturnForm({ ...returnForm, unit: e.target.value === 'tablet' ? 'tablet' : 'box' })} className="col-span-3 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200 bg-white">
+                      <option value="box">{pick('boxes', 'علب')}</option>
+                      <option value="tablet">{pick('tablets', 'أقراص')}</option>
+                    </select>
+                    <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-6 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
                     <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
                   </form>
                 ) : (
@@ -1204,7 +1210,10 @@ export const SuppliersPage: React.FC = () => {
                     {statement.credit_notes.map((n: any) => (
                       <div key={n.id} className="flex flex-wrap justify-between items-center gap-2 p-2.5 rounded-xl bg-rose-50/60 text-xs">
                         <span className="font-mono font-bold text-rose-700">{n.credit_number}</span>
-                        <span className="font-semibold">{pick(n.medicine_name_en, n.medicine_name_ar)} × {formatNum(n.quantity, lang)}</span>
+                        <span className="font-semibold">
+                          {pick(n.medicine_name_en, n.medicine_name_ar)} × {formatNum(n.quantity, lang)}{' '}
+                          {n.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('boxes', 'علب')}
+                        </span>
                         <span className="text-slate-500">{n.reason}</span>
                         <span className="font-bold">{money(n.amount)}</span>
                       </div>
