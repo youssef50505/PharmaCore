@@ -15,7 +15,7 @@ from pathlib import Path
 import sqlalchemy as sa
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.core import clock  # noqa: E402
+from tests.support import app_now  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = ROOT / "scripts" / "seed_pilot.py"
@@ -56,7 +56,7 @@ class SeedPilotTimestampTests(unittest.TestCase):
             # The database stores wall-clock time in the pharmacy's timezone (app.core.clock), not the host's, so the
             # upper bound has to be the same clock the seed used: on a UTC runner datetime.now() is two hours behind
             # Cairo and every seeded row would look like it came from the future.
-            finished = clock.now()
+            finished = app_now()
 
             engine = sa.create_engine(url)
             checked = []

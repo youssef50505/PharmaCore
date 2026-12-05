@@ -2,6 +2,21 @@
 
 While GitHub Actions is unavailable (billing), these are the local gates a PR must pass before merging. Run them on the PR branch after merging current `main` into it.
 
+## Timestamps in tests: use the app clock, never the host clock
+
+The database stores naive wall-clock time in the pharmacy's timezone, produced by `app.core.clock` (`Africa/Cairo`
+by default, `PHARMACORE_TZ` overrides it). CI runners are UTC, so `datetime.now()` on the runner is two hours
+behind what the app writes and every seeded or app-created row looks like it came from the future. A test that
+bounds such timestamps must take its "now" from the same clock:
+
+```python
+from tests.support import app_now
+assert row.created_at <= app_now()
+```
+
+This is not cosmetic: it is how a real observation ("a sale stamped 15:35 while the clock said 12:32") turned out
+to be a timezone difference rather than data from the future.
+
 ## One command: scripts/verify.sh
 
 ```bash
