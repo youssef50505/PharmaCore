@@ -50,43 +50,38 @@ def recent_customers(db: Session, current_user: User, limit: int = 8) -> list:
     ]
 
 
-def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
-    if not has_role(current_user, "admin", "pharmacist", "cashier"):
-        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+def _customer_search_conditions(term: str) -> list:
+    """SQL conditions matching `term` on name in either spelling, phone in any spelling, address, and customer code."""
+    like = f"%{escape_like(term)}%"
+    like_ar = f"%{escape_like(fold_arabic(term))}%"  # Arabic spellings are compared folded (أ/ا, ة/ه, ى/ي, tashkeel)
+    conds = [Customer.name_en.ilike(like, escape="\\"), Customer.phone.ilike(like, escape="\\"),
+             fold_arabic_column(Customer.name_ar).ilike(like_ar, escape="\\"), fold_arabic_column(Customer.address).ilike(like_ar, escape="\\")]
+    # The same number typed any other way: without the spaces it was saved with, with +20, without the
+    # leading zero, or on an Arabic keyboard. Without this the pharmacist searching "01005551234" sees
+    # no customers and then cannot add the person either (the number is already on file).
+    phone_patterns = phone_like_patterns(term)
+    if phone_patterns:
+        digits_col = phone_digits_column(Customer.phone)
+        conds += [digits_col.like(p, escape="\\") for p in phone_patterns]
+    # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
+    m_code = re.match(r"^\s*#?0*(\d+)\s*$", term, re.I)
+    if m_code and len(m_code.group(1)) <= 9:
+        conds.append(Customer.id == int(m_code.group(1)))
+    return conds
 
-    """limit=None returns the whole list, which the POS picker filters client side."""
-    # A request with no limit must not return the entire catalogue: it would OOM the server
-    # and the client. Default to DEFAULT_LIMIT; the caller can pass limit up to the documented cap of MAX_LIMIT.
-    if limit is None:
-        limit = DEFAULT_LIMIT
-    if limit < 1 or limit > MAX_LIMIT:
-        raise ApiError(400, "limit_out_of_range", f"limit must be between 1 and {MAX_LIMIT}.")
+
+def _customer_page(db: Session, search: str, limit: int, offset: int) -> list:
+    """One page of active customers matching `search`, name order with the id as tie-breaker."""
     q = db.query(Customer).filter(Customer.is_active == True)
     term = normalize_query(search)
     if term:
-        like = f"%{escape_like(term)}%"
-        like_ar = f"%{escape_like(fold_arabic(term))}%"  # Arabic spellings are compared folded (أ/ا, ة/ه, ى/ي, tashkeel)
-        conds = [Customer.name_en.ilike(like, escape="\\"), Customer.phone.ilike(like, escape="\\"),
-                 fold_arabic_column(Customer.name_ar).ilike(like_ar, escape="\\"), fold_arabic_column(Customer.address).ilike(like_ar, escape="\\")]
-        # The same number typed any other way: without the spaces it was saved with, with +20, without the
-        # leading zero, or on an Arabic keyboard. Without this the pharmacist searching "01005551234" sees
-        # no customers and then cannot add the person either (the number is already on file).
-        phone_patterns = phone_like_patterns(term)
-        if phone_patterns:
-            digits_col = phone_digits_column(Customer.phone)
-            conds += [digits_col.like(p, escape="\\") for p in phone_patterns]
-        # Customer code = sequential number (the id: 1, 2, 3...): searching "7" finds customer #7 exactly
-        m_code = re.match(r"^\s*#?0*(\d+)\s*$", term, re.I)
-        if m_code and len(m_code.group(1)) <= 9:
-            conds.append(Customer.id == int(m_code.group(1)))
-        q = q.filter(or_(*conds))
+        q = q.filter(or_(*_customer_search_conditions(term)))
     # id as the tie-breaker keeps pages stable when two customers share a name
-    customers = q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset)
-    customers = customers.limit(limit).all()
-    can_view_clinical = has_role(current_user, "admin", "pharmacist")
+    return q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset).limit(limit).all()
 
-    # one grouped query for the whole page instead of a count+sum per customer
-    ids = [c.id for c in customers]
+
+def _customer_sale_stats(db: Session, ids: list) -> tuple[dict, dict]:
+    """Orders and spend per customer id, one grouped query per chunk instead of a count+sum per customer."""
     totals = {}
     refunds = {}
     for i in range(0, len(ids), 500):  # chunks keep the IN list under SQLite's bind-variable limit
@@ -108,32 +103,47 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
             .all()
         ):
             refunds[cid] = r
+    return totals, refunds
 
-    out = []
-    for c in customers:
-        stats = totals.get(c.id, (0, 0))
-        out.append(
-            {
-                "id": c.id,
-                "etag": customer_etag(c),
-                "code": str(c.id),
-                "name_en": c.name_en,
-                "name_ar": c.name_ar,
-                "phone": c.phone,
-                "email": c.email,
-                "address": c.address,
-                "allergies": c.allergies if can_view_clinical else "Restricted (Pharmacist/Admin)",
-                "chronic_conditions": c.chronic_conditions if can_view_clinical else "Restricted (Pharmacist/Admin)",
-                "notes": c.notes if can_view_clinical else "",
-                "loyalty_points": c.loyalty_points,
-                "debt_balance": money_float(D(c.debt_balance)),
-                "credit_limit": money_float(D(c.credit_limit)) if c.credit_limit is not None else None,
-                "next_refill_date": c.next_refill_date.isoformat() if c.next_refill_date else None,
-                "total_orders": int(stats[0] or 0),
-                "total_spent": money_float(max(Decimal("0"), D(stats[1] or 0) - D(refunds.get(c.id, 0) or 0))),
-            }
-        )
-    return out
+
+def _customer_row(c, stats, refunded, can_view_clinical: bool) -> dict:
+    """One customer as the list shows them: clinical fields hidden for a role that may not read them."""
+    return {
+        "id": c.id,
+        "etag": customer_etag(c),
+        "code": str(c.id),
+        "name_en": c.name_en,
+        "name_ar": c.name_ar,
+        "phone": c.phone,
+        "email": c.email,
+        "address": c.address,
+        "allergies": c.allergies if can_view_clinical else "Restricted (Pharmacist/Admin)",
+        "chronic_conditions": c.chronic_conditions if can_view_clinical else "Restricted (Pharmacist/Admin)",
+        "notes": c.notes if can_view_clinical else "",
+        "loyalty_points": c.loyalty_points,
+        "debt_balance": money_float(D(c.debt_balance)),
+        "credit_limit": money_float(D(c.credit_limit)) if c.credit_limit is not None else None,
+        "next_refill_date": c.next_refill_date.isoformat() if c.next_refill_date else None,
+        "total_orders": int(stats[0] or 0),
+        "total_spent": money_float(max(Decimal("0"), D(stats[1] or 0) - D(refunded or 0))),
+    }
+
+
+def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
+    """limit=None returns the whole list, which the POS picker filters client side."""
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+
+    # A request with no limit must not return the entire catalogue: it would OOM the server
+    # and the client. Default to DEFAULT_LIMIT; the caller can pass limit up to the documented cap of MAX_LIMIT.
+    if limit is None:
+        limit = DEFAULT_LIMIT
+    if limit < 1 or limit > MAX_LIMIT:
+        raise ApiError(400, "limit_out_of_range", f"limit must be between 1 and {MAX_LIMIT}.")
+    customers = _customer_page(db, search, limit, offset)
+    can_view_clinical = has_role(current_user, "admin", "pharmacist")
+    totals, refunds = _customer_sale_stats(db, [c.id for c in customers])
+    return [_customer_row(c, totals.get(c.id, (0, 0)), refunds.get(c.id, 0), can_view_clinical) for c in customers]
 
 
 _PHONE_RE = re.compile(r"[\d+\-\s()]{4,40}")
