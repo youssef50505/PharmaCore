@@ -25,6 +25,7 @@ from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, HeldInvoice, Medicine, User
+from app.models.insurance import CustomerPolicy, InsuranceCompany
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.shared.services import (
@@ -294,6 +295,41 @@ def _load(db: Session, held_id: int, user: User) -> HeldInvoice:
     return row
 
 
+def _resume_notices(db: Session, payload) -> list[dict]:
+    """What changed around this cart while it waited, in the till's two languages.
+
+    A cart is parked with the customer and the insurance it had at the time, and either can be gone by the time it
+    comes back. A dead policy is dropped from the cart here, so the sale that follows cannot ask for it, and the drop
+    is named: the till has to acknowledge it before it can submit, or a pharmacist who misses a toast charges an
+    insured patient the full price without meaning to.
+    """
+    notices: list[dict] = []
+    policy_id = getattr(payload, "insurance_policy_id", None)
+    if policy_id:
+        policy = db.get(CustomerPolicy, policy_id)
+        company = db.get(InsuranceCompany, policy.company_id) if policy is not None else None
+        if policy is None or not policy.is_active or company is None or not company.is_active:
+            name_en = (company.name_en if company is not None else "") or ""
+            name_ar = (company.name_ar if company is not None else "") or ""
+            payload.insurance_policy_id = None  # full price, and the sale must not carry a policy that is not active
+            notices.append({
+                "code": "held_insurance_inactive", "company_name_en": name_en, "company_name_ar": name_ar,
+                "message_ar": f"التأمين مش سارٍ ({name_ar or name_en}): الفاتورة هتتحسب بالسعر الكامل. اختار بوليصة تانية أو أكّد السعر الكامل.",
+                "message_en": f"The insurance is not active ({name_en}): this invoice is charged at full price. "
+                              f"Pick another policy or confirm the full price.",
+            })
+    customer_id = getattr(payload, "customer_id", None)
+    customer = db.get(Customer, customer_id) if customer_id else None
+    if customer is not None and not customer.is_active:
+        notices.append({
+            "code": "held_customer_inactive", "customer_name_en": customer.name_en or "", "customer_name_ar": customer.name_ar or "",
+            "message_ar": f"العميل {customer.name_ar or customer.name_en} موقوف. أكّد إنك عايز تكمّل عليه أو اختار عميل تاني.",
+            "message_en": f"The customer {customer.name_en} is deactivated. Confirm that you want to sell to them, "
+                          f"or pick another customer.",
+        })
+    return notices
+
+
 def resume(db: Session, held_id: int, user: User) -> dict:
     """Hand the cart back to the till at today's prices, with the lines that moved named."""
     _require_staff(user)
@@ -308,6 +344,7 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     from app.schemas import SaleCreate  # local: the schema package imports models at module load
 
     payload = SaleCreate(**stored)
+    notices = _resume_notices(db, payload)  # a dead policy is dropped here, before the cart is priced
     cart = _price_cart(db, row.branch_id, payload, settings.get("pricing_policy", "default_price"))
     gone = [line for line in cart["lines"] if line.get("missing")]
     if gone:
@@ -336,6 +373,18 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     else:
         payload.amount_paid = cart["customer_share"]  # what the customer owes after the insurer's share
     payload.payments = None
+    # a credit cart whose bill no longer fits the customer's limit: the sale will refuse it, so the till is told now
+    customer = db.get(Customer, payload.customer_id) if getattr(payload, "customer_id", None) else None
+    if (customer is not None and (payload.payment_method or "").lower() == "credit" and customer.credit_limit is not None):
+        unpaid = D(cart["customer_share"]) - D(payload.amount_paid or 0)
+        if unpaid > 0 and D(customer.debt_balance) + unpaid > D(customer.credit_limit):
+            notices.append({
+                "code": "held_credit_limit_exceeded",
+                "message_ar": f"البيع الآجل ده هيعدّي حد الائتمان بتاع العميل (الحد {money_float(D(customer.credit_limit)):.2f} جنيه؛ "
+                              f"الدين الحالي {money_float(D(customer.debt_balance)):.2f} جنيه). اختار طريقة دفع تانية أو أكّد.",
+                "message_en": f"This credit sale exceeds the customer's credit limit ({money_float(D(customer.credit_limit)):.2f} EGP; "
+                              f"current debt {money_float(D(customer.debt_balance)):.2f} EGP). Pick another payment method or confirm.",
+            })
 
     with WRITE_LOCK:
         # Conditional UPDATE: this session read the row as 'held' before pricing, but another till may have
@@ -352,11 +401,14 @@ def resume(db: Session, held_id: int, user: User) -> dict:
                          "هذه الفاتورة المعلقة لم تعد معلقة. (This held invoice was already decided by another till.)")
         log_audit(db, "HELD_INVOICE_RESUMED", "held_invoice", str(row.id),
                   f"{row.item_count} items resumed at {cart['total']:.2f} EGP"
-                  + (f", {len(price_changes)} line(s) re-priced" if price_changes else ""), user=user)
+                  + (f", {len(price_changes)} line(s) re-priced" if price_changes else "")
+                  + (", " + ", ".join(n["code"] for n in notices) if notices else ""), user=user)
         db.commit()
         db.refresh(row)
     return {"held_invoice": held_out(db, row, cart), "sale_payload": payload.model_dump(mode="json"),
-            "estimate": cart, "price_changes": price_changes, "stock": cart["stock"]}
+            "estimate": cart, "price_changes": price_changes, "stock": cart["stock"],
+            # anything that moved under the cart: the till shows each one and will not submit until it is acknowledged
+            "notices": notices, "needs_ack": bool(notices)}
 
 
 def discard(db: Session, held_id: int, reason: str, user: User) -> dict:
