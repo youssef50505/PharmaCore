@@ -115,6 +115,20 @@ def list_suppliers(include_inactive: bool, db: Session, current_user: User,
     return out, total
 
 
+def payables_summary(db: Session) -> dict:
+    """How many suppliers owe money and how much, over the whole book rather than one page of it.
+
+    The suppliers page shows a total payables figure; summing the rows it happened to load made that figure
+    shrink as soon as the list was paged. One aggregate query answers both numbers.
+    """
+    count, total = (
+        db.query(func.count(Supplier.id), func.coalesce(func.sum(Supplier.balance_due), 0))
+        .filter(Supplier.is_active == True, Supplier.balance_due > 0)  # noqa: E712
+        .one()
+    )
+    return {"suppliers_with_balance": int(count or 0), "total_payables": money_float(D(total or 0))}
+
+
 def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:
     """A supplier with the same English AND Arabic name (trimmed, case-insensitive) already exists.
     Names are compared without case, same rule as the cash-drawer names: 'Al-Nil' and 'AL-NIL' read as

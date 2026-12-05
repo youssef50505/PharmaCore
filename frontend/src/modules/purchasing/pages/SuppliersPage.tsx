@@ -31,6 +31,7 @@ export const SuppliersPage: React.FC = () => {
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging' | 'prices'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [suppliersTotal, setSuppliersTotal] = useState(0);
+  const [payables, setPayables] = useState<{ suppliers_with_balance: number; total_payables: number } | null>(null);
   const [supQuery, setSupQuery] = useState('');
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
@@ -68,6 +69,7 @@ export const SuppliersPage: React.FC = () => {
   const load = async () => {
     const poMeta: { total?: number } = {};
     const supMeta: { total?: number } = {};
+    apiRequest<any>('/api/suppliers/payables-summary').then(setPayables).catch(() => setPayables(null));
     const supQs = supQuery.trim() ? `&q=${encodeURIComponent(supQuery.trim())}` : '';
     const [sups, pos, open, meds, agingData] = await Promise.all([
       // one page, and the server says how many suppliers match so the page can say when it is not showing all of them
@@ -404,7 +406,10 @@ export const SuppliersPage: React.FC = () => {
     const [a, b] = k.split('-').map(Number);
     return `${formatNum(a, lang)}-${formatNum(b, lang)}`;
   };
-  const totalPayables = suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
+  // The payables figure covers every supplier, not the page that happens to be loaded: it comes from the server's
+  // aggregate, and the fallback (summing the page) only applies while that request is still in flight.
+  const totalPayables = payables ? payables.total_payables : suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
+  const suppliersWithBalance = payables ? payables.suppliers_with_balance : suppliers.filter((s) => Number(s.balance_due || 0) > 0).length;
   const pendingOrdersCount = openOrders.length;
   const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
 
@@ -420,7 +425,7 @@ export const SuppliersPage: React.FC = () => {
             {money(totalPayables)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            {lang === 'ar' ? `على ${formatNum(suppliers.filter((s) => Number(s.balance_due || 0) > 0).length, lang)} مورد` : `Across ${formatNum(suppliers.filter((s) => Number(s.balance_due || 0) > 0).length, lang)} suppliers`}
+            {lang === 'ar' ? `على ${formatNum(suppliersWithBalance, lang)} مورد عليهم مديونية` : `Across ${formatNum(suppliersWithBalance, lang)} suppliers with a balance`}
           </div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">

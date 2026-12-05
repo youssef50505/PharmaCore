@@ -36,8 +36,10 @@ class SuppliersListCapTests(unittest.TestCase):
         try:
             seed_database(db)
             db.execute(insert(Supplier), [
+                # every third supplier owes money, so the summary has something to count over the whole book
                 dict(name_en=f"Vendor {i:04d}", name_ar=f"مورد {i:04d}", phone=f"010000{i:04d}", email="",
-                     address="", tax_id="", payment_terms="30 days", balance_due=0.0, is_active=True)
+                     address="", tax_id="", payment_terms="30 days", balance_due=(500.0 if i % 3 == 0 else 0.0),
+                     is_active=True)
                 for i in range(SEEDED)
             ])
             db.commit()
@@ -50,6 +52,20 @@ class SuppliersListCapTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         engine.dispose()
+
+    def get_page(self, path):
+        calls = {"n": 0}
+
+        def cnt(*a, **k):
+            calls["n"] += 1
+
+        event.listen(engine, "before_cursor_execute", cnt)
+        try:
+            r = self.c.get(path, headers=self.h)
+        finally:
+            event.remove(engine, "before_cursor_execute", cnt)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r, calls["n"]
 
     def get(self, qs=""):
         calls = {"n": 0}
@@ -85,6 +101,14 @@ class SuppliersListCapTests(unittest.TestCase):
         ids = [s["id"] for s in first.json()] + [s["id"] for s in second.json()]
         self.assertEqual(len(ids), len(set(ids)))
         self.assertEqual(self.total(first), self.total(second))
+
+    def test_payables_summary_counts_the_whole_book_not_one_page(self):
+        owing = [i for i in range(SEEDED) if i % 3 == 0]
+        r, queries = self.get_page("/api/suppliers/payables-summary")
+        body = r.json()
+        self.assertGreaterEqual(body["suppliers_with_balance"], len(owing))
+        self.assertGreater(body["total_payables"], 500.0 * len(owing) - 1)
+        self.assertLessEqual(queries, 5, f"{queries} queries for the payables summary")
 
     def test_search_matches_arabic_and_english_names(self):
         r, _ = self.get("?q=مورد 0042")
