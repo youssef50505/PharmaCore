@@ -43,7 +43,7 @@ class AlertsLargeCatalog(unittest.TestCase):
             msg = db.query(Notification).filter(Notification.category == "low_stock", Notification.branch_id == branch,
                                                       Notification.message_en.like("%medicines at or below minimum stock%")).first()
         self.assertIsNotNone(msg)
-        self.assertIn("Big 0 (2)", msg.message_en)  # the seven low test medicines are listed
+        self.assertIn("Big 0 (2 boxes)", msg.message_en)  # the seven low test medicines are listed, in the unit counted
 
 
 if __name__ == "__main__":
