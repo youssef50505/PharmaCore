@@ -409,18 +409,9 @@ def _alert(*, level: str, code: str, rule_id: str, title_en: str, title_ar: str,
     }
 
 
-def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = None) -> list[dict]:
-    """Run clinical safety checks over cart medicines and optional patient profile."""
-    meds = _unique_medicines(medicines)
-    if not meds:
-        return []
-
+def _duplicate_ingredient_alerts(meds: list[Medicine], med_ings: dict[int, set[str]]) -> list[dict]:
+    """One alert per active ingredient that two or more distinct products in the cart share."""
     alerts: list[dict] = []
-    med_ings: dict[int, set[str]] = {
-        m.id: set(split_ingredients(m.active_ingredient))
-        for m in meds
-    }
-
     # 1. Duplicate active ingredients across 2+ distinct medicines
     by_ing: dict[str, list[Medicine]] = {}
     for m in meds:
@@ -444,6 +435,12 @@ def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = 
             medicine_ids=[m.id for m in group],
         ))
 
+    return alerts
+
+
+def _interaction_alerts(meds: list[Medicine], med_ings: dict[int, set[str]]) -> list[dict]:
+    """Sourced drug-drug interactions and look-alike/sound-alike pairs, one alert per rule and medicine pair."""
+    alerts: list[dict] = []
     # 2. Sourced drug-drug interactions and LASA pairs between distinct medicine pairs
     seen_pairs: set[tuple[str, tuple[int, int]]] = set()
     for i in range(len(meds)):
@@ -491,6 +488,12 @@ def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = 
                     source_ids=ds.LASA_SOURCE_IDS,
                 ))
 
+    return alerts
+
+
+def _patient_alerts(meds: list[Medicine], med_ings: dict[int, set[str]], customer: Optional[Customer]) -> list[dict]:
+    """What the patient's own profile flags: allergies, cross-reactivity and chronic conditions."""
+    alerts: list[dict] = []
     # 3. Customer allergies & chronic conditions
     if customer is not None:
         allergy_tokens = [t for t in _split_free_text((customer.allergies or "").lower()) if not _is_negated(t)]
@@ -569,6 +572,12 @@ def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = 
                             source_ids=rule.source_ids,
                         ))
 
+    return alerts
+
+
+def _rx_required_alerts(meds: list[Medicine]) -> list[dict]:
+    """One alert naming the prescription-only products in the cart."""
+    alerts: list[dict] = []
     # 4. Prescription required items
     rx_meds = [m for m in meds if bool(m.requires_prescription)]
     if rx_meds:
@@ -583,6 +592,25 @@ def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = 
             medicine_ids=[m.id for m in rx_meds],
         ))
 
+    return alerts
+
+
+def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = None) -> list[dict]:
+    """Run clinical safety checks over cart medicines and optional patient profile."""
+    meds = _unique_medicines(medicines)
+    if not meds:
+        return []
+
+    med_ings: dict[int, set[str]] = {
+        m.id: set(split_ingredients(m.active_ingredient))
+        for m in meds
+    }
+
+    alerts: list[dict] = []
+    alerts += _duplicate_ingredient_alerts(meds, med_ings)
+    alerts += _interaction_alerts(meds, med_ings)
+    alerts += _patient_alerts(meds, med_ings, customer)
+    alerts += _rx_required_alerts(meds)
     alerts.sort(key=lambda a: (_SEVERITY_RANK.get(a["severity"], 9), _LEVEL_RANK.get(a["level"], 9)))
     return alerts
 
