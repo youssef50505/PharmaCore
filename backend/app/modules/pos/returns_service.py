@@ -101,10 +101,12 @@ def returned_so_far(db: Session, sale_item_id: int) -> tuple:
         return sum(r[0] for r in rows), amount
     med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
     line_size = _unit_tablets(med, item.unit or "box")
-    qty = Decimal("0")
+    # tablets first, one division at the end: adding 1/3 of a box three times in decimal lands a hair under the
+    # line (0.999...), so a box of three strips returned one strip at a time never counted as fully back.
+    tabs = 0
     for quantity, unit, _amount in rows:
-        size = _unit_tablets(med, unit or item.unit or "box")
-        qty += Decimal(int(quantity)) * Decimal(size) / Decimal(line_size)
+        tabs += int(quantity) * _unit_tablets(med, unit or item.unit or "box")
+    qty = Decimal(tabs) / Decimal(line_size)
     return qty, amount
 
 
