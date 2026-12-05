@@ -615,19 +615,17 @@ def check_cart_safety(medicines: list[Medicine], customer: Optional[Customer] = 
     return alerts
 
 
-def render_review_markdown() -> str:
-    """The pharmacist review document, generated from the dataset so it cannot drift from it.
+def _review_names(group: frozenset[str]) -> str:
+    """A drug group as the review document writes it: sorted, comma separated."""
+    return ", ".join(sorted(group))
 
-    Regenerate with:  python -c "from app.modules.catalog.clinical import render_review_markdown as r; print(r())"
-    """
-    def names(group: frozenset[str]) -> str:
-        return ", ".join(sorted(group))
 
-    def cites(ids: Iterable[str]) -> str:
-        return ", ".join(f"`{i}`" for i in ids)
+def _review_cites(ids: Iterable[str]) -> str:
+    """Source ids as inline code, comma separated."""
+    return ", ".join(f"`{i}`" for i in ids)
 
-    out: list[str] = []
-    w = out.append
+
+def _review_intro(w) -> None:
     w("# Clinical dataset: pharmacist review")
     w("")
     w(f"Dataset version: `{ds.DATASET_VERSION}`. Status: **{ds.REVIEW_STATUS}**.")
@@ -659,6 +657,9 @@ def render_review_markdown() -> str:
     w("| moderate | warning (amber) | Monitor, adjust the dose or separate the doses. |")
     w("| minor | info (blue) | Awareness only. |")
     w("")
+
+
+def _review_sources(w) -> None:
     w("## Sources")
     w("")
     w("`text checked` means the source text was fetched and searched for the interacting drug names. "
@@ -670,6 +671,9 @@ def render_review_markdown() -> str:
         status = "text checked" if src.source_id in ds.TEXT_CHECKED_SOURCE_IDS else "not text-checked"
         w(f"| `{src.source_id}` | {src.title} | {src.publisher} | {status} | {src.url} |")
     w("")
+
+
+def _review_ddi(w) -> None:
     w(f"## Drug-drug interactions ({len(ds.DDI_RULES)} rules)")
     w("")
     w("A rule fires when one cart item contains a drug from group A and another cart item contains a different drug from group B.")
@@ -677,17 +681,20 @@ def render_review_markdown() -> str:
     for r in ds.DDI_RULES:
         w(f"### `{r.rule_id}`: {r.level}")
         w("")
-        w(f"- Group A: {names(r.group_a)}")
-        w(f"- Group B: {names(r.group_b)}")
+        w(f"- Group A: {_review_names(r.group_a)}")
+        w(f"- Group B: {_review_names(r.group_b)}")
         w(f"- Message (EN): {r.detail_en}")
         w(f"- Message (AR): {r.detail_ar}")
-        w(f"- Sources: {cites(r.source_ids)}")
+        w(f"- Sources: {_review_cites(r.source_ids)}")
         w("- Pharmacist: OK / CHANGE / REMOVE  ________")
         w("")
+
+
+def _review_lasa(w) -> None:
     w(f"## Look-alike / sound-alike pairs ({len(ds.LASA_PAIRS)} pairs)")
     w("")
     w("Generic-name pairs copied from the FDA and ISMP Tall Man lists "
-      f"({cites(ds.LASA_SOURCE_IDS)}). A pair alerts only when both drugs are in the same cart. "
+      f"({_review_cites(ds.LASA_SOURCE_IDS)}). A pair alerts only when both drugs are in the same cart. "
       "Brand-name pairs for the Egyptian market are not covered: the public lists are US brands. "
       "Please add local brand pairs you know are confused at your counter.")
     w("")
@@ -696,27 +703,36 @@ def render_review_markdown() -> str:
     for a, b in ds.LASA_PAIRS:
         w(f"| {a} / {b} |")
     w("")
+
+
+def _review_allergy(w) -> None:
     w("## Allergy classes")
     w("")
     for c in ds.ALLERGY_CLASSES:
-        w(f"- **{c.label_en}** ({c.label_ar}). Drugs: {names(c.drugs)}. Sources: {cites(c.source_ids)}")
+        w(f"- **{c.label_en}** ({c.label_ar}). Drugs: {_review_names(c.drugs)}. Sources: {_review_cites(c.source_ids)}")
     for x in ds.ALLERGY_CROSS_RULES:
-        w(f"- **{x.title_en}** ({x.level}). Drugs: {names(x.drugs)}. Sources: {cites(x.source_ids)}")
+        w(f"- **{x.title_en}** ({x.level}). Drugs: {_review_names(x.drugs)}. Sources: {_review_cites(x.source_ids)}")
     w("")
     w("Allergy text such as \"no known allergies\", \"NKDA\", \"no penicillin allergy\" or \"لا يوجد\" is ignored by the matcher.")
     w("")
+
+
+def _review_chronic(w) -> None:
     w("## Chronic conditions and pregnancy")
     w("")
     for r in ds.CHRONIC_RULES:
         w(f"### `{r.rule_id}`: {r.level}")
         w("")
         w(f"- Keywords: {', '.join(r.keywords)}")
-        w(f"- Drugs: {names(r.drugs)}")
+        w(f"- Drugs: {_review_names(r.drugs)}")
         w(f"- Message (EN): {r.detail_en}")
         w(f"- Message (AR): {r.detail_ar}")
-        w(f"- Sources: {cites(r.source_ids)}")
+        w(f"- Sources: {_review_cites(r.source_ids)}")
         w("- Pharmacist: OK / CHANGE / REMOVE  ________")
         w("")
+
+
+def _review_changes(w) -> None:
     w("## Changes from the first dataset")
     w("")
     w("- Statins in pregnancy: was critical, now warning. In 2021 the FDA removed the contraindication but still advises most pregnant patients to stop.")
@@ -728,6 +744,9 @@ def render_review_markdown() -> str:
     w("- Salt words such as hyclate and hydrobromide are now stripped, so \"Doxycycline Hyclate\" matches doxycycline.")
     w("- Egyptian and British names map to the dataset name: rifampin, frusemide, glyburide, adrenaline, lignocaine, ciclosporin.")
     w("")
+
+
+def _review_open_questions(w) -> None:
     w("## Open questions for the pharmacist")
     w("")
     w("1. Which interactions are too noisy for a busy counter and should be demoted or hidden?")
@@ -737,10 +756,31 @@ def render_review_markdown() -> str:
     w("5. Which local brand-name look-alike pairs should be added?")
     w("6. Which allergy and condition words do customers actually have written on their profiles (Arabic spellings, dialect)?")
     w("")
+
+
+def _review_signoff(w) -> None:
     w("## Sign-off")
     w("")
     w("| Reviewer (name, license number) | Date | Dataset version | Result |")
     w("| --- | --- | --- | --- |")
     w(f"| | | `{ds.DATASET_VERSION}` | |")
     w("")
+
+
+def render_review_markdown() -> str:
+    """The pharmacist review document, generated from the dataset so it cannot drift from it.
+
+    Regenerate with:  python -c "from app.modules.catalog.clinical import render_review_markdown as r; print(r())"
+    """
+    out: list[str] = []
+    w = out.append
+    _review_intro(w)
+    _review_sources(w)
+    _review_ddi(w)
+    _review_lasa(w)
+    _review_allergy(w)
+    _review_chronic(w)
+    _review_changes(w)
+    _review_open_questions(w)
+    _review_signoff(w)
     return "\n".join(out)
