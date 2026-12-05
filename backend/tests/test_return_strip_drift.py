@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale  # noqa: E402
+from app.models import Medicine, MedicineBatch, Sale, Shift  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 STRIPS = 3        # strips per box: one third does not terminate in decimal
@@ -90,6 +90,21 @@ class ReturnStripDrift(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self._sale(sale["id"]), "refunded")
 
+    def _roll_shift(self):
+        """Close the open drawer and open the next one: the returns before and after are in different sessions."""
+        db = SessionLocal()
+        try:
+            sh = (db.query(Shift).filter(Shift.branch_id == 1, Shift.status == "open")
+                  .order_by(Shift.id.desc()).first())
+            shift_id = sh.id
+        finally:
+            db.close()
+        r = self.c.post(f"/api/shifts/{shift_id}/close", headers=self.h,
+                        json={"counted_cash": 0, "difference_reason": "test roll"})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.c.post("/api/shifts/open", headers=self.h, json={"branch_id": 1, "opening_cash": 0})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def test_a_box_back_strip_by_strip_is_fully_returned_too(self):
         med_id, _b = self._new_med("DRIFT-THREE", 30, 10)
         sale = self._sell(med_id)
@@ -99,3 +114,17 @@ class ReturnStripDrift(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self._sale(sale["id"]), "refunded",
                          "every strip of the box came back, so the invoice is fully returned")
+
+    def test_the_same_split_across_a_shift_boundary_is_fully_returned(self):
+        """The verdict cannot depend on one drawer session: a strip before the close, two after."""
+        med_id, _b = self._new_med("DRIFT-SHIFT", 30, 10)
+        sale = self._sell(med_id)
+        line_id = sale["items"][0]["id"]
+        r = self._return(sale["id"], line_id, 1)
+        self.assertEqual(r.status_code, 200, r.text)
+        self._roll_shift()
+        for _ in range(STRIPS - 1):
+            r = self._return(sale["id"], line_id, 1)
+            self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self._sale(sale["id"]), "refunded",
+                         "the box came back across two drawers, so the invoice is still fully returned")
