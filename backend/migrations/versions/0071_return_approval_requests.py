@@ -4,7 +4,7 @@ Returns above `cash_out_approval_threshold` are the owner's alone (#1249), which
 legitimate return no way to escalate. This table is that escalation: the till records the return as a pending
 request, and the owner approves or rejects it. Nothing pending touches stock, cash or the day's figures.
 
-Revision ID: 0070_return_approval_requests
+Revision ID: 0071_return_approval_requests
 Revises: 0069_user_allowance
 Create Date: 2026-12-05
 
@@ -13,7 +13,7 @@ Rollback: `alembic downgrade 0069_user_allowance` drops the table; no existing r
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0070_return_approval_requests"
+revision = "0071_return_approval_requests"
 down_revision = "0069_user_allowance"
 branch_labels = None
 depends_on = None
