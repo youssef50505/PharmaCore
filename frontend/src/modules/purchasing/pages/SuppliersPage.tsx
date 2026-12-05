@@ -30,6 +30,8 @@ export const SuppliersPage: React.FC = () => {
   const writeKeys = useRef<Record<string, string>>({}); // Idempotency-Key per distinct money write, kept until the server confirms it
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging' | 'prices'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [suppliersTotal, setSuppliersTotal] = useState(0);
+  const [supQuery, setSupQuery] = useState('');
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
   const [openOrders, setOpenOrders] = useState<any[]>([]);
@@ -65,8 +67,11 @@ export const SuppliersPage: React.FC = () => {
   const branchQs = selectedBranchId ? `branch_id=${selectedBranchId}&` : '';
   const load = async () => {
     const poMeta: { total?: number } = {};
+    const supMeta: { total?: number } = {};
+    const supQs = supQuery.trim() ? `&q=${encodeURIComponent(supQuery.trim())}` : '';
     const [sups, pos, open, meds, agingData] = await Promise.all([
-      apiRequest<any[]>('/api/suppliers?include_inactive=true&limit=1000'),
+      // one page, and the server says how many suppliers match so the page can say when it is not showing all of them
+      apiRequest<any[]>(`/api/suppliers?include_inactive=true&limit=1000${supQs}`, {}, supMeta),
       // newest orders, one page at a time; "load more" below the list fetches the rest
       apiRequest<any[]>(`/api/purchases?${branchQs}limit=200`, {}, poMeta),
       // every order that is still open, so the pending KPI is exact even when the list is paged
@@ -75,6 +80,7 @@ export const SuppliersPage: React.FC = () => {
       canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
     ]);
     setSuppliers(sups);
+    setSuppliersTotal(supMeta.total ?? sups.length);
     setOrders(pos);
     setOrdersTotal(poMeta.total ?? pos.length);
     setOpenOrders(open);
@@ -100,6 +106,15 @@ export const SuppliersPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [selectedBranchId]);
+
+  // The search asks the server, so it is how a pharmacy with more suppliers than one page reaches the rest;
+  // the short pause keeps it to one request per word.
+  const firstSupQuery = useRef(true);
+  useEffect(() => {
+    if (firstSupQuery.current) { firstSupQuery.current = false; return; }
+    const t = setTimeout(() => { load(); }, 300);
+    return () => clearTimeout(t);
+  }, [supQuery]);
 
   const blankSupForm = { name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' };
 
@@ -651,6 +666,24 @@ export const SuppliersPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center gap-3">
+            <input
+              value={supQuery}
+              onChange={(e) => setSupQuery(e.target.value)}
+              placeholder={pick('Search suppliers by name or phone', 'ابحث عن مورد بالاسم أو التليفون')}
+              aria-label={pick('Search suppliers', 'بحث في الموردين')}
+              className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+              dir="auto"
+            />
+            {suppliersTotal > suppliers.length && (
+              <span className="text-xs font-bold text-amber-700" data-testid="suppliers-cap-note">
+                {pick(
+                  `Showing ${formatNum(suppliers.length, lang)} of ${formatNum(suppliersTotal, lang)} — search to reach the rest`,
+                  `المعروض ${formatNum(suppliers.length, lang)} من ${formatNum(suppliersTotal, lang)} — استخدم البحث للوصول للباقي`,
+                )}
+              </span>
+            )}
+          </div>
           {suppliers.length === 0 && (
             <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">
               {lang === 'ar' ? 'لا يوجد موردون بعد' : 'No suppliers yet'}

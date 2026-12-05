@@ -13,6 +13,7 @@ export const PartyOpeningPanel: React.FC<{ asOf: string; onSaved?: () => void }>
   const { lang } = useApp();
   const pick = (en: string, ar: string) => (lang === 'ar' ? ar : en);
   const [suppliers, setSuppliers] = useState<Party[]>([]);
+  const [suppliersTotal, setSuppliersTotal] = useState(0);
   const [customers, setCustomers] = useState<Party[]>([]);
   const [recorded, setRecorded] = useState<Recorded[]>([]);
   const [vals, setVals] = useState<Record<string, string>>({});
@@ -22,10 +23,12 @@ export const PartyOpeningPanel: React.FC<{ asOf: string; onSaved?: () => void }>
 
   const load = useCallback(async () => {
     try {
+      const supMeta: { total?: number } = {};
       const [s, c, r] = await Promise.all([
-        apiRequest<any[]>('/api/suppliers?limit=1000'), apiRequest<any[]>('/api/customers'), apiRequest<any>('/api/ledger/opening-balances/parties'),
+        apiRequest<any[]>('/api/suppliers?limit=1000', {}, supMeta), apiRequest<any[]>('/api/customers'), apiRequest<any>('/api/ledger/opening-balances/parties'),
       ]);
       setSuppliers((Array.isArray(s) ? s : []).map((x) => ({ id: x.id, name_en: x.name_en, name_ar: x.name_ar, balance: Number(x.balance_due || 0) })));
+      setSuppliersTotal(supMeta.total ?? (Array.isArray(s) ? s.length : 0));
       setCustomers((Array.isArray(c) ? c : []).map((x) => ({ id: x.id, name_en: x.name_en, name_ar: x.name_ar, balance: Number(x.debt_balance || 0) })));
       setRecorded(Array.isArray(r?.parties) ? r.parties : []);
     } catch { /* the tab still works without the list */ }
@@ -104,6 +107,14 @@ export const PartyOpeningPanel: React.FC<{ asOf: string; onSaved?: () => void }>
         <p className="text-xs text-slate-600">{pick(`As of ${asOf}. Each one is saved once. Saving twice never doubles it; changing a saved amount needs a reason.`, `بتاريخ ${asOf}. كل واحد بيتسجل مرة واحدة. الحفظ مرتين مش بيضاعفه، وتغيير مبلغ متسجل محتاج سبب.`)}</p>
       </div>
       {block('supplier', suppliers, pick('What we owe each supplier', 'اللي علينا لكل مورد'))}
+      {suppliersTotal > suppliers.length && (
+        <p className="text-xs font-bold text-amber-700" data-testid="party-opening-supplier-cap">
+          {pick(
+            `Showing ${formatNum(suppliers.length, lang)} of ${formatNum(suppliersTotal, lang)} — search on the Suppliers page to reach the rest`,
+            `المعروض ${formatNum(suppliers.length, lang)} من ${formatNum(suppliersTotal, lang)} — استخدم البحث في صفحة الموردين للوصول للباقي`,
+          )}
+        </p>
+      )}
       {block('customer', customers, pick('What each customer owes us', 'اللي على كل عميل لينا'))}
       <label className="flex items-start gap-2 text-xs text-slate-600">
         <input type="checkbox" checked={already} onChange={(e) => setAlready(e.target.checked)} className="mt-0.5" />

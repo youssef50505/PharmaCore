@@ -41,6 +41,23 @@ describe('PartyOpeningPanel', () => {
     expect(screen.getByRole('button', { name: 'Correct' })).toBeInTheDocument();
   });
 
+  it('says how many suppliers are shown when the page is not the whole list', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/suppliers')) {
+        return Promise.resolve(new Response(JSON.stringify([{ id: 7, name_en: 'Nile Pharma', name_ar: 'النيل', balance_due: 0 }]), {
+          status: 200, headers: { 'content-type': 'application/json', 'X-Total-Count': '1800' },
+        }));
+      }
+      if (url.includes('/api/customers')) return Promise.resolve(json(200, [{ id: 9, name_en: 'Mona', name_ar: 'منى', debt_balance: 0 }]));
+      return Promise.resolve(json(200, { parties: [] }));
+    }));
+    render(<AppProvider><PartyOpeningPanel asOf="2026-12-01" /></AppProvider>);
+    const note = await screen.findByTestId('party-opening-supplier-cap');
+    expect(note).toHaveTextContent('Showing 1 of 1,800');
+    expect(note).toHaveTextContent('search on the Suppliers page');
+  });
+
   it('refuses to save with nothing typed', async () => {
     const posts = setup();
     await screen.findByLabelText('Nile Pharma');
