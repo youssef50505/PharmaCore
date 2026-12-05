@@ -94,7 +94,7 @@ class RestoreOldSchemaTests(unittest.TestCase):
         r = self.client.post("/api/security/backup", headers=headers)
         self.assertEqual(r.status_code, 200, r.text)
         name = r.json()["filename"]
-        with mock.patch("app.modules.platform.api.backup_api._schema_behind", return_value=True), \
+        with mock.patch("app.modules.platform.restore_service._schema_behind", return_value=True), \
                 mock.patch("app.modules.platform.safe_upgrade.run",
                            side_effect=RuntimeError("boom /etc/pharmacore/secret.db sql=select * from users")):
             r = self.client.post(f"/api/security/restore/{name}", json={"confirm": name}, headers=headers)
