@@ -22,6 +22,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog, Medicine, MedicineBatch, Shift  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.pos.shift_read_model import shift_figures  # noqa: E402
 
 
 class ShiftCloseAuthorizationTests(unittest.TestCase):
@@ -58,12 +59,15 @@ class ShiftCloseAuthorizationTests(unittest.TestCase):
 
     def setUp(self):
         """A case that fails before closing leaves the cashier in an open drawer and locks every later case out."""
-        rows = self.c.get("/api/shifts?limit=10", headers=self.h["admin"]).json()
-        for row in rows if isinstance(rows, list) else []:
-            if row.get("status") == "open":
-                self.c.post(f"/api/shifts/{row['id']}/close", headers=self.h["admin"],
-                            json={"counted_cash": row.get("expected_cash") or 0, "difference_reason": "", "notes": "",
+        db = SessionLocal()
+        try:
+            for shift in db.query(Shift).filter(Shift.status == "open").all():
+                expected = float(shift_figures(db, shift)["expected_cash"])
+                self.c.post(f"/api/shifts/{shift.id}/close", headers=self.h["admin"],
+                            json={"counted_cash": expected, "difference_reason": "", "notes": "",
                                   "close_reason": "cleanup between cases"})
+        finally:
+            db.close()
 
     def _open(self, name, member_ids=None):
         reg = self.c.post("/api/registers", headers=self.h["admin"], json={"branch_id": 1, "name": name})

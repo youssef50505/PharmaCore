@@ -362,6 +362,7 @@
 | `register_name_taken` | A cash drawer with that name already exists in this branch (409). |
 | `shift_open_forbidden` | The role may not open a shift (403). |
 | `shift_close_forbidden` | The user may not close the shift (403). |
+| `shift_not_your_drawer` | Only the opener, a member of that shift, or the owner closing it deliberately with a reason may close the drawer; anyone else is refused and the attempt is audited (403). |
 | `shift_owner_only` | Only the owner may do this on a shift (403). |
 | `shift_corrections_forbidden` | The user may not see shift corrections (403). |
 | `correction_type_invalid` | Unknown correction type (400). |

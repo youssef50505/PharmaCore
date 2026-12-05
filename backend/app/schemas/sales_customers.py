@@ -116,6 +116,8 @@ class ShiftClose(_Base):
     counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     notes: str = Field(default="", max_length=255)
     difference_reason: str = Field(default="", max_length=255)
+    # an owner counting somebody else's drawer closed writes why; it is audited with the close
+    close_reason: str = Field(default="", max_length=255)
 
 
 class ShiftHandoverIn(_Base):
