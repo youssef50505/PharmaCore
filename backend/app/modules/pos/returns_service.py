@@ -78,14 +78,37 @@ def refuse_while_with_driver(order_type: Optional[str], delivery_status: Optiona
                        "The goods are out with the driver. Mark the delivery delivered or failed before returning them.")
 
 
-def _unit_tablets(med, unit: str) -> int:
-    """Tablets in one selling unit. A catalogue that changed under an old row falls back to a whole box."""
+def _line_pack(line) -> tuple:
+    """The pack the line was sold under: (tablets per box, tablets per strip), (0, 0) when it was not recorded.
+
+    A pharmacy corrects a pack size (a supplier changes the pack, or a wrong one is fixed), and every invoice
+    already closed under the old pack must keep its own arithmetic: the money side of a return is a share of the
+    tablets that line stands for, so the divisor has to come from the line, not from the medicine as it is today."""
+    if line is None:
+        return 0, 0
+    return int(getattr(line, "tablets_per_box", 0) or 0), int(getattr(line, "tablets_per_strip", 0) or 0)
+
+
+def _unit_tablets(med, unit: str, line=None) -> int:
+    """Tablets in one selling unit. The line's own pack wins; a catalogue that changed under an old row falls back
+    to a whole box."""
+    unit = unit or "box"
+    tpb, tps = _line_pack(line)
+    if tpb > 0:
+        strips = tpb // max(1, tps or 1)
+        if unit == "box":
+            return tpb
+        if unit == "strip" and strips > 1:
+            return max(1, tps)
+        if unit == "tablet" and tpb > 1:
+            return 1
+        # a unit that pack was not sold in: the live medicine decides, so it can refuse
     if med is None:
         return 1
     try:
-        return unit_size(med, unit or "box")
+        return unit_size(med, unit)
     except ValueError:
-        return max(1, tablets_per_box(med))
+        return max(1, tpb or tablets_per_box(med))
 
 
 def _sold_units(med) -> str:
@@ -98,9 +121,22 @@ def _sold_units(med) -> str:
     return " or ".join(units)
 
 
-def _requested_unit_tablets(med, unit: str, name: str) -> int:
+def _requested_unit_tablets(med, unit: str, name: str, line=None) -> int:
     """Tablets in one unit the customer is handing back. A unit this medicine is not sold in is refused: reading
-    one strip of a box-only medicine as a whole box would refund the whole pack and take a box back into stock."""
+    one strip of a box-only medicine as a whole box would refund the whole pack and take a box back into stock.
+    The pack the line was sold under decides, so a later pack correction cannot shrink or grow what comes back."""
+    tpb, tps = _line_pack(line)
+    if tpb > 0:
+        strips = tpb // max(1, tps or 1)
+        if unit == "box":
+            return tpb
+        if unit == "strip":
+            if strips > 1:
+                return max(1, tps)
+            raise ApiError(400, "return_unit_invalid",
+                           f"{name}: this line was sold by the box, not by the strip. Hand it back in box or tablet.")
+        if unit == "tablet":
+            return 1
     if med is None:
         return 1
     try:
@@ -122,12 +158,12 @@ def returned_so_far(db: Session, sale_item_id: int) -> tuple:
     if item is None:
         return sum(r[0] for r in rows), amount
     med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
-    line_size = _unit_tablets(med, item.unit or "box")
+    line_size = _unit_tablets(med, item.unit or "box", item)
     # tablets first, one division at the end: adding 1/3 of a box three times in decimal lands a hair under the
     # line (0.999...), so a box of three strips returned one strip at a time never counted as fully back.
     tabs = 0
     for quantity, unit, _amount in rows:
-        tabs += int(quantity) * _unit_tablets(med, unit or item.unit or "box")
+        tabs += int(quantity) * _unit_tablets(med, unit or item.unit or "box", item)
     qty = Decimal(tabs) / Decimal(line_size)
     return qty, amount
 
@@ -188,7 +224,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
 
     def size_of(it, unit: str) -> int:
         med = med_of(it)
-        return 1 if med is None else _unit_tablets(med, unit or (getattr(it, "unit", None) or "box"))
+        return 1 if med is None else _unit_tablets(med, unit or (getattr(it, "unit", None) or "box"), it)
 
     def requests_of(value) -> list:
         if isinstance(value, (int, Decimal)):
@@ -225,7 +261,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
             unit = unit or line_unit
             if unit not in ("box", "strip", "tablet"):
                 raise ApiError(400, "return_unit_invalid", f"{it.medicine_name_en}: a return is in boxes, strips or tablets.")
-            tabs = qty * _requested_unit_tablets(med_of(it), unit, it.medicine_name_en)
+            tabs = qty * _requested_unit_tablets(med_of(it), unit, it.medicine_name_en, it)
             left_tabs = line_tabs - done_tabs
             if tabs > left_tabs:
                 raise ApiError(400, "return_quantity_exceeds",
@@ -339,7 +375,7 @@ def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[i
     line_unit = it.unit or "box"
     unit = unit or line_unit
     rm = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
-    tablets = qty * _unit_tablets(rm, unit)
+    tablets = qty * _unit_tablets(rm, unit, it)
     # lock + repopulate: restore_tablets computes the absolute quantity/loose_units from this read, so a
     # concurrent sale or receipt committed since the transaction's snapshot must be seen, not overwritten
     rb = db.query(MedicineBatch).filter(MedicineBatch.id == it.batch_id).with_for_update().populate_existing().first()
@@ -349,7 +385,8 @@ def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[i
     target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(
         db, rb, 0 if partial else qty, loose=tablets if partial else 0)
     if partial or line_unit == "tablet":
-        restore_tablets(target, tablets, max(1, tablets_per_box(rm)) if rm else 1, db=db)
+        pack = _line_pack(it)[0] or (tablets_per_box(rm) if rm else 1)
+        restore_tablets(target, tablets, max(1, pack), db=db)
     else:
         db.execute(update(MedicineBatch).where(MedicineBatch.id == target.id).values(quantity=MedicineBatch.quantity + qty))
     return target.id
@@ -460,7 +497,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                                   unit=unit, unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
             receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
             # a whole unit moves as sold; part of a box moves the tablets that actually came back
-            moved = qty if unit == (it.unit or "box") else qty * _unit_tablets(_med_of(it), unit)
+            moved = qty if unit == (it.unit or "box") else qty * _unit_tablets(_med_of(it), unit, it)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
