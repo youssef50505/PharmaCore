@@ -8,12 +8,15 @@ MAX_ROUTER_LINES = 500
 # Routers that still hold logic. Each entry is a debt with an owner; the list may only shrink.
 KNOWN_FAT_ROUTERS = set()
 THIN_ROUTERS = [
-    "catalog/api/medicines_api.py", "catalog/api/clinical_api.py",
+    "catalog/api/medicines_api.py",
     "pos/api/shifts.py", "pos/api/pos_sales_api.py", "purchasing/api/purchases_api.py", "purchasing/api/suppliers_api.py",
-    "inventory/api/inventory_api.py", "pos/api/returns.py", "inventory/api/branches.py", "customers/api/customers_api.py", "finance/api/finance_api.py", "inventory/api/shortages.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py", "analytics/api/report_extras.py",
+    "inventory/api/inventory_api.py", "pos/api/returns.py", "inventory/api/branches.py", "customers/api/customers_api.py", "finance/api/finance_api.py", "inventory/api/shortages.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py",
     "hr/api/attendance.py", "hr/api/attendance_report.py", "hr/api/rota.py", "hr/api/users.py",
     "hr/api/advances.py",
     "hr/api/leaves.py",
+    "catalog/api/clinical_api.py",
+    "analytics/api/report_extras.py",
+    "analytics/api/owner_kpi.py",
 ]
 # Service -> router imports that still exist. The list may only shrink; it is empty now.
 KNOWN_SERVICE_TO_ROUTER: set[tuple[str, str]] = set()
