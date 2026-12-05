@@ -413,10 +413,10 @@ export const SuppliersPage: React.FC = () => {
     const [a, b] = k.split('-').map(Number);
     return `${formatNum(a, lang)}-${formatNum(b, lang)}`;
   };
-  // The payables figure covers every supplier, not the page that happens to be loaded: it comes from the server's
-  // aggregate, and the fallback (summing the page) only applies while that request is still in flight.
-  const totalPayables = payables ? payables.total_outstanding : suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
-  const suppliersWithBalance = payables ? payables.suppliers_with_balance : suppliers.filter((s) => Number(s.balance_due || 0) > 0).length;
+  // The payables figure covers every supplier, not the page that happens to be loaded. A non-owner gets no figure at
+  // all rather than a page sum that is knowingly short: a wrong money number is worse than none.
+  const totalPayables = payables ? payables.total_outstanding : null;
+  const suppliersWithBalance = payables ? payables.suppliers_with_balance : null;
   const pendingOrdersCount = openOrders.length;
   const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
 
@@ -428,11 +428,18 @@ export const SuppliersPage: React.FC = () => {
           <div className="text-xs font-semibold text-slate-500">
             {lang === 'ar' ? 'إجمالي مديونية الموردين' : 'Total Supplier Payables'}
           </div>
-          <div className={`text-xl xl:text-2xl font-extrabold mt-1 tabular-nums whitespace-nowrap ${totalPayables > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-            {money(totalPayables)}
+          <div
+            data-testid="total-payables"
+            className={`text-xl xl:text-2xl font-extrabold mt-1 tabular-nums whitespace-nowrap ${totalPayables && totalPayables > 0 ? 'text-rose-600' : 'text-emerald-700'}`}
+          >
+            {totalPayables === null ? '—' : money(totalPayables)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            {lang === 'ar' ? `على ${formatNum(suppliersWithBalance, lang)} مورد عليهم مديونية` : `Across ${formatNum(suppliersWithBalance, lang)} suppliers with a balance`}
+            {suppliersWithBalance === null
+              ? ''
+              : lang === 'ar'
+                ? `على ${formatNum(suppliersWithBalance, lang)} مورد عليهم مديونية`
+                : `Across ${formatNum(suppliersWithBalance, lang)} suppliers with a balance`}
           </div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
