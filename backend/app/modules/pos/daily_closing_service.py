@@ -127,8 +127,12 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         shq = shq.filter(Shift.branch_id == branch_id)
     shifts = shq.order_by(Shift.opened_at).all()
     rows, exp_sum, cnt_sum, var_sum, open_count = [], Decimal("0"), Decimal("0"), Decimal("0"), 0
+    reopened_open = 0
     for sh in shifts:
         closed = sh.status == "closed"
+        # a drawer that was counted and then opened again: the figures it was counted at stay on the row, but the
+        # day has no settled variance for it until it is closed again
+        reopened = not closed and sh.reopened_at is not None
         expected = D(sh.expected_cash) if closed and sh.expected_cash is not None else D(_figures(db, sh)["expected_cash"])
         row = {
             "id": sh.id, "branch_id": sh.branch_id, "branch_name_en": sh.branch.name_en if sh.branch else "",
@@ -138,7 +142,11 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "opened_by": _name(sh.opener), "closed_by": _name(sh.closer),
             "opening_cash": money_float(D(sh.opening_cash)), "expected_cash": money_float(expected),
             "counted_cash": None, "difference": None, "reason": sh.difference_reason or "",
+            "reopened": reopened,
+            "reopened_at": sh.reopened_at.isoformat() if sh.reopened_at else None,
         }
+        if reopened:
+            reopened_open += 1
         if closed and sh.counted_cash is not None:
             counted = D(sh.counted_cash)
             diff = money_round(counted - expected)
@@ -244,6 +252,8 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
         "shifts": rows,
         "reconciliation": {
             "closed_shifts": len(rows) - open_count, "open_shifts": open_count,
+            # open again after being counted: the day cannot read settled while one of these is open
+            "reopened_open_count": reopened_open,
             "expected_cash": money_float(exp_sum), "counted_cash": money_float(cnt_sum), "variance": money_float(var_sum),
             "corrections": {
                 "count": len(corr_rows),
@@ -261,7 +271,7 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "cash_supplier_payments_outside_shifts": money_float(supplier_cash_out),
             # a day balances when every drawer was counted, nothing was recorded outside a shift, and the variance
             # the shifts left behind is fully explained by the corrections recorded on them
-            "balanced": (open_count == 0 and abs(unexplained) < Decimal("0.005") and cash_sales_out == 0
+            "balanced": (open_count == 0 and reopened_open == 0 and abs(unexplained) < Decimal("0.005") and cash_sales_out == 0
                          and cash_exp_out == 0 and supplier_cash_out == 0 and bool(rows)),
         },
     }
