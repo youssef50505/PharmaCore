@@ -35,7 +35,9 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
     # change `ahead` for an in-window batch either - so the cutoff belongs in SQL. On a big inventory the
     # unbounded scan loaded every live batch as an ORM object (~45k objects at 50k batches, ~1 s) per call.
     flt = [
-        MedicineBatch.status == "active", MedicineBatch.quantity > 0,
+        # an opened box holds no whole boxes but still holds tablets, and those tablets expire with the batch
+        MedicineBatch.status == "active",
+        (MedicineBatch.quantity > 0) | (MedicineBatch.loose_units > 0),
         MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= cutoff,
         Medicine.is_active == True,  # noqa: E712  (a deleted medicine is not offered a discount)
     ]
@@ -45,8 +47,9 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
     q = (
         db.query(
             MedicineBatch.id, MedicineBatch.branch_id, MedicineBatch.medicine_id, MedicineBatch.batch_number,
-            MedicineBatch.expiry_date, MedicineBatch.quantity, MedicineBatch.purchase_price,
+            MedicineBatch.expiry_date, MedicineBatch.quantity, MedicineBatch.loose_units, MedicineBatch.purchase_price,
             MedicineBatch.selling_price, Medicine.name_en, Medicine.name_ar, Medicine.selling_price,
+            Medicine.strips_per_box, Medicine.tablets_per_strip,
         )
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
         .filter(*flt)
@@ -60,15 +63,18 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
     for mid, batches in by_med.items():
         per_day = rate.get(mid, Decimal("0"))
         ahead = 0  # units that expire no later than this batch and are sold first (FEFO)
-        for (bid, br, _mid, bno, expiry, qty, purchase, batch_sell, med_en, med_ar, med_sell) in batches:
+        for (bid, br, _mid, bno, expiry, qty, loose, purchase, batch_sell, med_en, med_ar, med_sell, spb, tps) in batches:
             days_left = (expiry - today).days
+            # the batch's stock in boxes equivalent: whole boxes plus the opened box's tablets as their share of one
+            pack = max(1, spb or 1) * max(1, tps or 1)
+            stock = D(qty) + D(loose or 0) / D(pack)
             clearable = per_day * D(days_left)
-            overflow = D(ahead + qty) - clearable
-            at_risk = int(max(Decimal("0"), min(D(qty), overflow)).to_integral_value(rounding="ROUND_CEILING"))
-            ahead += qty
+            overflow = D(ahead + stock) - clearable
+            at_risk = max(Decimal("0"), min(stock, overflow))
+            ahead += stock
             if at_risk <= 0:
                 continue
-            share = D(at_risk) / D(qty)
+            share = at_risk / stock
             # the batch's own selling price, falling back to the medicine's default (batch_sell_price)
             price = D(batch_sell if batch_sell is not None else (med_sell or 0))
             cost = D(purchase)
@@ -80,8 +86,11 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
                 "batch_id": bid, "branch_id": br, "medicine_id": mid,
                 "medicine_name_en": med_en or "", "medicine_name_ar": med_ar or "",
                 "batch_number": bno, "expiry_date": expiry.isoformat(), "days_left": days_left,
-                "quantity": qty, "avg_daily_sales": float(round(per_day, 2)), "sales_window_days": VELOCITY_DAYS,
-                "units_at_risk": at_risk, "selling_price": money_float(price),
+                "quantity": qty, "unit": "box", "loose_units": loose or 0, "loose_unit": "tablet",
+                "avg_daily_sales": float(round(per_day, 2)), "sales_window_days": VELOCITY_DAYS,
+                # whole boxes plus the fraction of an opened box, so a batch with only loose tablets is at risk too
+                "units_at_risk": float(round(at_risk, 3)), "units_at_risk_unit": "box_equivalent",
+                "selling_price": money_float(price),
                 "suggested_discount_pct": pct, "suggested_price": money_float(money_round(price * (Decimal(100) - pct) / 100)),
             }
             if show_cost:

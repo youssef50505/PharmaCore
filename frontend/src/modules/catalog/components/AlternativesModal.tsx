@@ -9,6 +9,7 @@ export interface AlternativeBranchStock {
   branch_name_en: string;
   branch_name_ar: string;
   available_boxes: number;
+  available_loose_units?: number;  // the loose tablets of opened boxes: 0 boxes with 5 tablets is stock, not nothing
 }
 
 export interface AlternativeMedicine {
@@ -25,6 +26,7 @@ export interface AlternativeMedicine {
   selling_price: number;
   requires_prescription?: boolean;
   available_boxes: number;
+  available_loose_units?: number;
   nearest_expiry: string | null;
   other_branches: AlternativeBranchStock[];
 }
@@ -92,7 +94,8 @@ export const AlternativesModal: React.FC<AlternativesModalProps> = ({
   if (medicineId === null) return null;
 
   const renderCard = (alt: AlternativeMedicine, isExact: boolean) => {
-    const inStock = alt.available_boxes > 0;
+    const loose = alt.available_loose_units ?? 0;
+    const inStock = alt.available_boxes > 0 || loose > 0;
     const sourcePrice = data?.source?.selling_price ?? 0;
     const priceDiff = sourcePrice > 0 ? alt.selling_price - sourcePrice : 0;
 
@@ -136,9 +139,12 @@ export const AlternativesModal: React.FC<AlternativesModalProps> = ({
                 }`}
               >
                 <PackageCheck className="w-3 h-3" />
-                {inStock
+                {alt.available_boxes > 0
                   ? `${L('متاح', 'In stock')}: ${formatNum(alt.available_boxes, lang)} ${L('علبة', 'boxes')}`
-                  : L('غير متوفر بالفرع', 'Out of stock here')}
+                    + (loose > 0 ? ` + ${formatNum(loose, lang)} ${L('قرص', 'tablets')}` : '')
+                  : loose > 0
+                    ? `${L('علبة مفتوحة', 'Opened box')}: ${formatNum(loose, lang)} ${L('قرص', 'tablets')}`
+                    : L('غير متوفر بالفرع', 'Out of stock here')}
               </span>
               {alt.nearest_expiry && (
                 <span className="text-[11px] text-slate-500 px-2 py-0.5 rounded-lg bg-slate-100">
@@ -152,6 +158,7 @@ export const AlternativesModal: React.FC<AlternativesModalProps> = ({
                 >
                   <Building2 className="w-3 h-3" />
                   {pick(br.branch_name_en, br.branch_name_ar)}: {formatNum(br.available_boxes, lang)}
+                  {(br.available_loose_units ?? 0) > 0 ? ` + ${formatNum(br.available_loose_units ?? 0, lang)} ${L('قرص', 'tablets')}` : ''}
                 </span>
               ))}
             </div>

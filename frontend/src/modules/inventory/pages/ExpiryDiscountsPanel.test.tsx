@@ -21,6 +21,23 @@ describe('ExpiryDiscountsPanel', () => {
     }));
   });
 
+  it('shows a loose-only batch with both numbers and their unit', async () => {
+    const LOOSE = { batch_id: 2, medicine_name_en: 'Aspirin', medicine_name_ar: 'أسبرين', batch_number: 'LOT9', expiry_date: '2027-01-10', days_left: 40,
+      quantity: 0, unit: 'box', loose_units: 5, loose_unit: 'tablet', avg_daily_sales: 0, units_at_risk: 0.167, units_at_risk_unit: 'box_equivalent',
+      selling_price: 100, suggested_discount_pct: 20, suggested_price: 80 };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, USER));
+      if (url.includes('expiry-discounts')) return Promise.resolve(json(200, { rows: [LOOSE] }));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><ExpiryDiscountsPanel /></AppProvider>);
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    expect(screen.getByText('Qty (boxes + tablets)')).toBeInTheDocument();
+    expect(screen.getByText('At risk (boxes equivalent)')).toBeInTheDocument();
+    expect(screen.getByText(/0\s*boxes/)).toBeInTheDocument();
+    expect(screen.getByText(/\+\s*5\s*tablets/)).toBeInTheDocument();
+  });
+
   it('shows the suggested discount and reloads when the window changes', async () => {
     render(<AppProvider><ExpiryDiscountsPanel /></AppProvider>);
     expect(await screen.findByText('LOT5')).toBeInTheDocument();
