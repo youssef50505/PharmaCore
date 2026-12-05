@@ -126,6 +126,20 @@ def list_credit_notes(
     return suppliers_service.list_credit_notes(supplier_id=supplier_id, db=db, current_user=current_user)
 
 
+@router.get("/api/suppliers/{supplier_id}/credit-notes/{credit_id}/pdf")
+def credit_note_pdf(
+    supplier_id: int,
+    credit_id: int,
+    lang: str = Query(default="en"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin"])),  # supplier money stays owner-only (owner decision)
+):
+    """The credit note the supplier receives for stock sent back."""
+    return suppliers_service.download_credit_note_pdf(
+        supplier_id=supplier_id, credit_id=credit_id, lang=lang, db=db, current_user=current_user
+    )
+
+
 @router.get("/api/suppliers/{supplier_id}/statement")
 def supplier_statement(
     supplier_id: int,

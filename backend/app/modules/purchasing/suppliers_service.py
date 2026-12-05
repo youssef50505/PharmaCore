@@ -24,10 +24,11 @@ from app.models import (
 from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
-from app.shared.services import D, ledger_row, money_float, money_round, next_sequence_number
+from app.shared.services import D, build_pdf_report, ledger_row, money_float, money_round, next_sequence_number, unit_qty
 from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
+from fastapi import Response
 
 
 SUPPLIER_EDITABLE = ("name_en", "name_ar", "contact_person", "phone", "email", "address", "tax_id", "payment_terms")
@@ -307,6 +308,82 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             "new_balance_due": sup.balance_due,
             "credit_available": money_float(unapplied_credit(db, sup.id)),
         }
+
+
+_CN_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
+_ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def _cn_text(value, lang: str) -> str:
+    text = f"{D(value):.2f}" if isinstance(value, Decimal) else str(value)
+    return text.translate(_ARABIC_DIGITS) if lang == "ar" else text
+
+
+def credit_note_document_rows(note, lang: str = "en"):
+    """The printed credit note's table rows (the PDF and the tests share them).
+
+    `quantity` is whole boxes and `amount` is money, and they are not the same statement: a note can carry 0 boxes
+    with money on it for loose tablets that went back, so the amount is printed on its own and never derived from the
+    count.
+    """
+    name = ""
+    med = getattr(note, "medicine", None)
+    if med is not None:
+        name = (med.name_ar or med.name_en) if lang == "ar" else med.name_en
+    quantity = int(note.quantity or 0)
+    qty_cell = (f"{_cn_text(quantity, lang)} {_CN_UNIT_WORD_AR['box']}" if lang == "ar" else unit_qty(quantity, "box"))
+    applied = D(note.applied_amount or 0)
+    # 0 applied is not the same statement as "nothing was deducted": a note against a supplier with no balance due
+    # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled
+    applied_cell = _cn_text(applied, lang) if applied > 0 else ("لسه ما اتخصمش" if lang == "ar" else "not applied yet")
+    return [[
+        name,
+        (getattr(note, "batch", None).batch_number if getattr(note, "batch", None) is not None else "-"),
+        qty_cell,
+        _cn_text(D(note.amount), lang),
+        applied_cell,
+    ]]
+
+
+def credit_note_document_headers(lang: str = "en"):
+    if lang == "ar":
+        return ["الدواء", "التشغيلة", "الكمية", "قيمة الإشعار", "المخصوم من الرصيد"]
+    return ["Medicine", "Batch", "Quantity", "Credit", "Applied to balance"]
+
+
+def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Session, current_user: User):
+    """The note the supplier receives for stock sent back: its boxes, and the money owed for them."""
+    note = (
+        db.query(SupplierCreditNote)
+        .options(joinedload(SupplierCreditNote.supplier))
+        .filter(SupplierCreditNote.id == credit_id)
+        .first()
+    )
+    if note is None or note.supplier_id != supplier_id:
+        raise ApiError(404, "credit_note_not_found", "Credit note not found.")
+    # the note carries medicine_id only; the printed line needs the name in the document's language
+    note.medicine = db.get(Medicine, note.medicine_id) if note.medicine_id else None
+    note.batch = db.get(MedicineBatch, note.batch_id) if note.batch_id else None
+    supplier = note.supplier
+    sup_name = ""
+    if supplier is not None:
+        sup_name = (supplier.name_ar or supplier.name_en) if lang == "ar" else supplier.name_en
+    created = note.created_at.strftime("%Y-%m-%d") if note.created_at else ""
+    # the date stays Latin and last: Arabic-Indic digits inside a hyphenated date flip around the reason beside them
+    subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
+    title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
+    pdf_bytes = build_pdf_report(
+        title,
+        subtitle,
+        credit_note_document_headers(lang),
+        credit_note_document_rows(note, lang),
+        lang=lang,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{note.credit_number}.pdf"'},
+    )
 
 
 def returnable_batches(supplier_id: int, db: Session, current_user: User):

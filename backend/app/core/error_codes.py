@@ -110,6 +110,7 @@ SPECIFIC_CODES: dict[str, str] = {
     # purchasing and suppliers
     "purchasing_forbidden": "The user may not create or receive purchase orders (403).",
     "purchase_order_not_found": "No such purchase order (404).",
+    "credit_note_not_found": "No such supplier credit note (404).",
     "po_empty": "A purchase order needs at least one item (400).",
     "po_receive_empty": "Receiving needs at least one item (400).",
     "po_status_invalid": "The order status does not allow receiving (400).",
