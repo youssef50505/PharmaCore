@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, waitFor, within } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { CATEGORY_AR, ReportsPage } from '@/modules/reports/pages/ReportsPage';
 import { json } from '@/test/helpers';
@@ -49,7 +49,9 @@ describe('ReportsPage date range, categories and financial export', () => {
     fireEvent.change(from, { target: { value: '2999-01-01' } });
     expect(await findByTestId('an-range-error')).toHaveTextContent('تاريخ البداية لازم يكون قبل تاريخ النهاية');
     const before = seen.length;
-    fireEvent.click(getAllByText('PDF')[7]); // financial export (attendance first, then the three sales cards)
+    // find the card by its title: a positional index broke every time the grid gained a report
+    const financialCard = getAllByText('التقرير المالي والمصروفات')[0].closest('div.rounded-2xl') as HTMLElement;
+    fireEvent.click(within(financialCard).getByText('PDF'));
     await new Promise((r) => setTimeout(r, 50));
     expect(seen.slice(before).some((u) => u.includes('/api/reports/export'))).toBe(false);
   });
@@ -60,7 +62,8 @@ describe('ReportsPage date range, categories and financial export', () => {
     const { findAllByLabelText, getAllByText } = render(<AppProvider><ReportsPage /></AppProvider>);
     await findAllByLabelText('من تاريخ');
     // attendance card comes first for the owner, then sales, sales by medicine, inventory, low stock, expired, financial
-    fireEvent.click(getAllByText('PDF')[7]);
+    const financialCard = getAllByText('التقرير المالي والمصروفات')[0].closest('div.rounded-2xl') as HTMLElement;
+    fireEvent.click(within(financialCard).getByText('PDF'));
     await waitFor(() => expect(seen.some((u) => u.includes('report_type=financial'))).toBe(true));
     const url = seen.find((u) => u.includes('report_type=financial'))!;
     expect(url).toMatch(/date_from=\d{4}-\d{2}-\d{2}/);

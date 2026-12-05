@@ -290,7 +290,7 @@ ANALYTICS_DEFAULT_DAYS = 90
 
 
 _PAGE = "reports"
-_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "sales_by_customer", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
+_REPORTS_PAGE_EXPORTS = {"sales", "sales_by_medicine", "sales_by_customer", "expiry_action", "inventory", "low_stock", "financial", "suppliers", "purchases", "daily_profit", "payables_aging"}
 
 
 def check_export_access(report_type: str, user: User) -> None:
@@ -663,11 +663,7 @@ def expiry_by_branch(db: Session, current_user: User):
     if not effective_roles(current_user) & {"admin", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
     today = clock.today()
-    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
-    try:
-        near_days = max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
-    except (TypeError, ValueError):
-        near_days = 60
+    near_days = _near_expiry_days(db)
     zero = lambda: {"expired_value": Decimal("0"), "near_value": Decimal("0"), "expired_batches": 0, "near_batches": 0}  # noqa: E731
     per: dict[int, dict] = {}
     # loose tablets of an opened box are stock at risk too (same rule as _expiry_cost): pro-rata share of a box
@@ -711,6 +707,86 @@ def expiry_by_branch(db: Session, current_user: User):
             "total_at_risk": money_float(sum((D(r["total_at_risk"]) for r in rows), Decimal("0"))),
         },
     }
+
+
+def _near_expiry_days(db: Session) -> int:
+    """The owner's near_expiry_days setting (default 60): the window the alerts and both expiry reports use."""
+    row = db.query(SystemSetting).filter(SystemSetting.key == "near_expiry_days").first()
+    try:
+        return max(1, int(float(row.value))) if row and row.value not in (None, "") else 60
+    except (TypeError, ValueError):
+        return 60
+
+
+def expiry_action_report(db: Session, current_user: User, branch_id: Optional[int] = None):
+    """Every batch a pharmacist has to do something about, in a branch he is allowed to see.
+
+    The per-branch expiry totals answer "how much is at risk"; this answers "which batch, on which shelf, and
+    what do I do with it": the quantity in sellable units (boxes plus the loose tablets of an opened box), what
+    it would still sell for, the supplier and whether the batch came in on a purchase order (so a return is
+    possible), and a bucket. Cost and margin never appear here - that stays with the owner and the stock
+    manager in expiry_by_branch, which keeps its own permissions.
+    """
+    if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
+        raise ApiError(403, "report_forbidden", "Permission denied.")
+    check_branch(db, branch_id)
+    today = clock.today()
+    near_days = _near_expiry_days(db)
+    q = (
+        db.query(MedicineBatch, Medicine, Branch)
+        .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+        .join(Branch, Branch.id == MedicineBatch.branch_id)
+        .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
+                MedicineBatch.expiry_date <= today + timedelta(days=near_days))
+    )
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    rows = []
+    for batch, medicine, branch in q.order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc()).all():
+        if not in_own_branch(current_user, branch.id):
+            continue  # a pharmacist sees his own branch only; the owner sees every branch
+        tpb = max(1, medicine.strips_per_box or 1) * max(1, medicine.tablets_per_strip or 1)
+        loose = int(batch.loose_units or 0)
+        boxes = int(batch.quantity or 0)
+        # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
+        sell_price = D(medicine.selling_price or 0)
+        sale_value = D(boxes) * sell_price + (D(loose) / D(tpb)) * sell_price
+        days_left = (batch.expiry_date - today).days
+        bucket = "expired" if days_left <= 0 else ("within_30" if days_left <= 30 else "within_window")
+        rows.append({
+            "batch_id": batch.id,
+            "medicine_id": medicine.id,
+            "name_en": medicine.name_en,
+            "name_ar": medicine.name_ar,
+            "branch_id": branch.id,
+            "branch_name_en": branch.name_en,
+            "branch_name_ar": branch.name_ar,
+            "batch_number": batch.batch_number,
+            "expiry_date": batch.expiry_date.isoformat(),
+            "days_left": days_left,
+            "quantity": boxes,
+            "loose_units": loose,
+            "tablets_per_box": tpb,
+            "sale_value": money_float(sale_value),
+            "supplier_name_en": batch.supplier.name_en if getattr(batch, "supplier", None) else None,
+            "supplier_name_ar": batch.supplier.name_ar if getattr(batch, "supplier", None) else None,
+            "purchase_order_id": batch.purchase_order_id,
+            "returnable": batch.purchase_order_id is not None,
+            "bucket": bucket,
+        })
+    totals = {
+        "batches": len(rows),
+        "sale_value": money_float(sum((D(r["sale_value"]) for r in rows), Decimal("0"))),
+        "by_bucket": [
+            {
+                "bucket": key,
+                "batches": sum(1 for r in rows if r["bucket"] == key),
+                "sale_value": money_float(sum((D(r["sale_value"]) for r in rows if r["bucket"] == key), Decimal("0"))),
+            }
+            for key in ("expired", "within_30", "within_window")
+        ],
+    }
+    return {"today": today.isoformat(), "near_expiry_days": near_days, "rows": rows, "totals": totals}
 
 
 def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: Optional[str], date_from: Optional[date], date_to: Optional[date], lang: str, db: Session, current_user: User, _guard: None):
