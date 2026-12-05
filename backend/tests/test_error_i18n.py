@@ -53,9 +53,7 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # suppliers and purchase orders
                    "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py",
                    "settings_service.py",
-
                    "sessions_service.py",
-
                    "quick_switch_service.py",
 ]
 
