@@ -34,6 +34,12 @@ export const CATEGORY_AR: Record<string, string> = {
 };
 
 // Plain HTML legend: recharts' own Legend costs ~3 KB gzip for what two coloured dots do.
+/** The report counts each medicine in its smallest sellable unit: tablets when it can be split, boxes otherwise. */
+function unitWord(unit: string, lang: string): string {
+  if (lang !== 'ar') return unit === 'tablet' ? 'tablets' : 'boxes';
+  return unit === 'tablet' ? 'قرص' : 'علبة';
+}
+
 function ChartLegend({ items }: { items: { label: string; color: string }[] }) {
   return (
     <div className="flex justify-center gap-4 pt-2 text-xs text-slate-600" data-testid="chart-legend">
@@ -89,6 +95,18 @@ export const ReportsPage: React.FC = () => {
       .finally(() => { if (!ctl.signal.aborted) setLoading(false); });
     return () => ctl.abort();
   }, [selectedBranchId, anFrom, anTo, tick]);
+
+  const [medData, setMedData] = useState<any>(null);
+  useEffect(() => {
+    if (!anFrom || !anTo || anFrom > anTo) return;
+    const qs = new URLSearchParams({ date_from: anFrom, date_to: anTo });
+    if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    const ctl = new AbortController();
+    apiRequest(`/api/reports/sales-by-medicine?${qs.toString()}`, { signal: ctl.signal })
+      .then(setMedData)
+      .catch((e: any) => { if (e?.name !== 'AbortError') setMedData(null); });
+    return () => ctl.abort();
+  }, [selectedBranchId, anFrom, anTo]);
 
   useEffect(() => {
     if (!isOwner || !anFrom || !anTo || anFrom > anTo) return;
@@ -293,6 +311,65 @@ export const ReportsPage: React.FC = () => {
           </ResponsiveContainer>
         </div>
         <ChartLegend items={[{ label: lang === 'ar' ? 'المبيعات' : 'Sales', color: '#0d9488' }, ...(sum.total_profit !== undefined ? [{ label: lang === 'ar' ? 'الربح' : 'Profit', color: '#4f46e5' }] : [])]} />
+      </div>
+
+      {/* Every medicine sold in the period: the same rows and totals the exported sheet carries */}
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="p-5 pb-3 flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'المبيعات لكل صنف في الفترة' : 'Sales by Medicine (period)'}</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {lang === 'ar'
+                ? 'كل صنف اتباع في الفترة، صافي بعد المرتجعات، وبنفس أرقام الدفتر وشيت التصدير'
+                : 'Every medicine sold in the period, net of refunds, the same numbers as the ledger and the exported sheet'}
+            </p>
+          </div>
+          {medData?.totals && (
+            <div className="text-xs text-slate-600">
+              <bdi className="font-bold text-slate-900">{formatNum(medData.totals.medicines, lang)}</bdi>{' '}
+              {lang === 'ar' ? 'صنف' : 'medicines'}
+            </div>
+          )}
+        </div>
+        <div className="overflow-auto max-h-96">
+          <table className="w-full text-xs" data-testid="sales-by-medicine-table">
+            <thead className="bg-slate-50 text-slate-500">
+              <tr>
+                <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الصنف' : 'Medicine'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الكمية' : 'Qty sold'}</th>
+                <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد' : 'Revenue'}</th>
+                {canSeeProfit && <th scope="col" className="px-4 py-3 text-end hidden sm:table-cell">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(medData?.rows || []).map((m: any) => (
+                <tr key={m.medicine_id} className="hover:bg-slate-50/70">
+                  <td className="px-4 py-2.5 font-semibold text-slate-800">{pick(m.name_en, m.name_ar)}</td>
+                  <td className="px-4 py-2.5 text-end text-slate-700 whitespace-nowrap">
+                    <bdi>{formatNum(m.units_sold, lang)}</bdi> {unitWord(m.unit, lang)}
+                  </td>
+                  <td className="px-4 py-2.5 text-end font-bold text-teal-700 whitespace-nowrap">{money(m.revenue)}</td>
+                  {canSeeProfit && <td className="px-4 py-2.5 text-end font-semibold text-indigo-700 whitespace-nowrap hidden sm:table-cell">{money(m.profit)}</td>}
+                </tr>
+              ))}
+              {(!medData?.rows || medData.rows.length === 0) && (
+                <tr><td colSpan={canSeeProfit ? 4 : 3} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+              )}
+            </tbody>
+            {(medData?.rows?.length ?? 0) > 0 && (
+              <tfoot className="bg-slate-50 text-xs font-bold">
+                <tr>
+                  <td className="px-4 py-3">{lang === 'ar' ? 'الإجمالي' : 'Total'}</td>
+                  <td className="px-4 py-3 text-end text-slate-700">
+                    {(medData.totals.units_by_unit || []).map((u: any) => `${formatNum(u.units_sold, lang)} ${unitWord(u.unit, lang)}`).join(' · ')}
+                  </td>
+                  <td className="px-4 py-3 text-end text-teal-800 whitespace-nowrap">{money(medData.totals.revenue)}</td>
+                  {canSeeProfit && <td className="px-4 py-3 text-end text-indigo-800 whitespace-nowrap hidden sm:table-cell">{money(medData.totals.profit)}</td>}
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
       </div>
 
       {/* Branch comparison (owner) */}
