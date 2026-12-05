@@ -247,11 +247,43 @@ def message_date(value) -> str:
     return f"{value.day}/{value.month}/{value.year}".translate(_ARABIC_DIGITS)
 
 
+# The counted noun after a quantity, as Arabic changes its form: 1, 2, 3-10, 11+ (same rule as the
+# frontend's arCountPhrase). A reminder that names the medicine without its pack cannot be prepared
+# from the message, and «أموكسيل: 2» is a database row, not Arabic.
+_UNIT_FORMS = {
+    "box": {"one": "علبة", "two": "علبتين", "few": "علب", "many": "علبة"},
+    "tablet": {"one": "قرص", "two": "قرصين", "few": "أقراص", "many": "قرص"},
+}
+
+
+def quantity_phrase(quantity, unit) -> str:
+    """The pack a patient reads: علبة، علبتين، ٥ علب، ١٢ قرص. Empty when the line has no usable count."""
+    try:
+        n = int(quantity or 0)
+    except (TypeError, ValueError):
+        return ""
+    if n <= 0:
+        return ""
+    forms = _UNIT_FORMS.get((unit or "box").strip().lower(), _UNIT_FORMS["box"])
+    if n == 1:
+        return forms["one"]
+    if n == 2:
+        return forms["two"]
+    word = forms["few"] if n <= 10 else forms["many"]
+    return f"{str(n).translate(_ARABIC_DIGITS)} {word}"
+
+
 def _refill_reminder_message(cust: Customer, medicines: list[dict], today: Optional[date] = None) -> str:
     name = (cust.name_ar or cust.name_en or "").strip()
     due_str = message_date(cust.next_refill_date)
-    med_names = [m["medicine_name_ar"] or m["medicine_name_en"] for m in medicines[:3] if (m.get("medicine_name_ar") or m.get("medicine_name_en"))]
-    meds_part = f" ({'، '.join(med_names)})" if med_names else ""
+    med_lines = []
+    for m in medicines[:3]:
+        med_name = m.get("medicine_name_ar") or m.get("medicine_name_en")
+        if not med_name:
+            continue
+        qty = quantity_phrase(m.get("quantity"), m.get("unit"))
+        med_lines.append(f"{med_name} — {qty}" if qty else med_name)
+    meds_part = f" ({'، '.join(med_lines)})" if med_lines else ""
     if cust.next_refill_date is not None and cust.next_refill_date < (today or clock.today()):
         # the date has already gone by: a "reminder of the appointment" for a past day reads as if the
         # pharmacy lost track of the patient, so the message says the refill is late instead
