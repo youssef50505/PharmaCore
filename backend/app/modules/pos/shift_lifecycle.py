@@ -24,6 +24,7 @@ from app.models import (
     ShiftMember, User, WorkSession,
 )
 from app.modules.auth.sessions import close_session, shared_mode_on
+from app.modules.finance.period_close import assert_expense_day_open
 from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
@@ -420,6 +421,7 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "Corrections apply to closed shifts only. Close the shift first.")
+        assert_expense_day_open(db, shift.opened_at.date() if shift.opened_at else None)  # a frozen month's drawer stays as counted
         pg_serialize(db, f"shift-correction:{shift.id}")
         dup = (db.query(ShiftCorrection)
                .filter(ShiftCorrection.shift_id == shift.id, ShiftCorrection.created_by == current_user.id,
@@ -481,6 +483,7 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
         pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "This shift is not closed.")
+        assert_expense_day_open(db, shift.opened_at.date() if shift.opened_at else None)  # reopening wipes the count of a month the owner froze
         busy_drawer = db.query(Shift.id).filter(Shift.status == "open", Shift.id != shift.id)
         busy_drawer = busy_drawer.filter(Shift.register_id == shift.register_id) if shift.register_id \
             else busy_drawer.filter(Shift.branch_id == shift.branch_id)

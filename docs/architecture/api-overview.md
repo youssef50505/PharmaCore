@@ -118,7 +118,7 @@
 | `POST /api/shifts/open` | فتح | admin, shift_manager, pharmacist |
 | `POST /api/shifts/{id}/close` | قفل (blind) | admin, shift_manager, pharmacist |
 | `GET /api/shifts` | السجل | أي مستخدم |
-| `POST /api/shifts/{id}/reopen` | إعادة فتح بسبب مكتوب | admin بس |
+| `POST /api/shifts/{id}/reopen` | إعادة فتح بسبب مكتوب. 409 `period_closed` لو الوردية اتفتحت في شهر مقفول في الدفاتر (والتصحيح على وردية الشهر ده بيترفض بنفس الكود) | admin بس |
 | `GET /api/registers` | دروج الكاش في الفرع، وكل درج والشيفت المفتوح عليه | أي مستخدم |
 | `POST /api/registers` | إضافة درج كاش للفرع (اسم) | admin بس |
 
