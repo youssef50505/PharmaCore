@@ -62,7 +62,9 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
         # The limit counts what this person already took out in this shift (paid or waiting), so a big payout
         # cannot be split into small ones. Voided cash-outs and cancelled or rejected requests no longer count.
         already = Decimal("0")
-        if limit > 0 and not can_see_expected_cash(current_user):
+        # the limit is the owner's approval line for cash leaving the drawer: only the owner is above it. The
+        # grantable "see expected cash" capability used to exempt its holder, which meant unlimited drawer cash
+        if limit > 0 and not is_owner(current_user):
             already = sum((D(e.amount) for e in db.query(Expense).filter(
                 drawer_condition(Expense, shift, shift.opened_at, shift.closed_at or clock.now()),
                 Expense.recorded_by == current_user.id, Expense.payment_method == "cash",
@@ -70,7 +72,7 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
             already += sum((D(r.amount) for r in db.query(CashOutRequest).filter(
                 CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id,
                 CashOutRequest.status == "pending").all()), Decimal("0"))
-        if limit > 0 and not can_see_expected_cash(current_user) and already + amount > limit:
+        if limit > 0 and not is_owner(current_user) and already + amount > limit:
             dup_req = (db.query(CashOutRequest)
                        .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",
                                CashOutRequest.category == payload.category, CashOutRequest.description == payload.description.strip(),
