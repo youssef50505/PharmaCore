@@ -20,7 +20,7 @@ from app.modules.analytics.report_export import (
 )
 from app.core.monthcheck import check_year_month
 from app.core.security import in_own_branch
-from app.shared.services import D, build_excel_report, build_pdf_report, money_float
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float, unit_cost_share
 from app.core.errors import ApiError
 
 from app.modules.analytics.reports_schemas import _Scope
@@ -74,7 +74,7 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
                     "revenue": D(line or 0), "cost": D(cost or 0) * D(qty or 0)})
     rq = (
         db.query(SaleReturnItem.medicine_id, SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount,
-                 SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar)
+                 SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar, SaleItem.unit)
         .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
         .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
@@ -86,15 +86,14 @@ def _refund_adjustments(db: Session, scope: _Scope) -> list[dict]:
     meds: dict = {}
     for i in range(0, len(ret_ids), 500):  # only the refunded medicines, not the whole catalog
         meds.update({m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ret_ids[i:i + 500])).all()})
-    for mid, unit, qty, amount, unit_cost, en, ar in ret_rows:
+    for mid, unit, qty, amount, unit_cost, en, ar, line_unit in ret_rows:
         med = meds.get(mid)
-        if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price
-            per = D(med.purchase_price or 0) if med else Decimal("0")
-            if med and (unit or "box") == "tablet":
-                per = per / D(max(1, (med.strips_per_box or 1) * (med.tablets_per_strip or 1)))
+        if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price per box
+            per = unit_cost_share(med.purchase_price or 0, "box", med, unit) if med else Decimal("0")
             cost = per * D(qty or 0)
         else:
-            cost = D(unit_cost) * D(qty or 0)
+            # a strip or tablet off a box line costs its share of the box, not the whole box
+            cost = unit_cost_share(unit_cost, line_unit, med, unit) * D(qty or 0)
         out.append({"medicine_id": mid, "name_en": en or (med.name_en if med else ""), "name_ar": ar or (med.name_ar if med else ""),
                     "unit": unit or "box", "qty": int(qty or 0), "revenue": D(amount or 0), "cost": cost})
     return out

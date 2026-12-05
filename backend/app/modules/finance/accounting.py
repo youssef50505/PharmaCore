@@ -14,7 +14,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
-from app.shared.services import D
+from app.shared.services import D, unit_cost_share
 
 ZERO = Decimal("0")
 
@@ -125,7 +125,8 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {}
     items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
     sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
-    meds_in = {ri.medicine_id for r in returns for ri in r.items if not ri.sale_item_id and ri.medicine_id}
+    # every returned medicine, tied to an invoice line or not: a strip off a box line is priced against its box
+    meds_in = {ri.medicine_id for r in returns for ri in r.items if ri.medicine_id}
     meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(meds_in)).all()} if meds_in else {}
     from app.modules.pos.shift_read_model import credit_debt_part, return_rails  # local import: pos imports finance
 
@@ -165,12 +166,13 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
         for ri in ret.items:
             if ri.sale_item_id:
                 it = sale_items.get(ri.sale_item_id)
-                cost += D(str(it.unit_cost if it else 0)) * D(ri.quantity)
+                med = meds.get(ri.medicine_id or (it.medicine_id if it else None))
+                # a strip or tablet off a box line costs its share of the box, not the whole box
+                per_unit = unit_cost_share(it.unit_cost if it else 0, getattr(it, "unit", None), med, ri.unit)
+                cost += per_unit * D(ri.quantity)
             else:
                 med = meds.get(ri.medicine_id)
-                per_unit = D(str(med.purchase_price or 0)) if med else ZERO
-                if med and (ri.unit or "box") == "tablet":
-                    per_unit = per_unit / D(max(1, (med.strips_per_box or 1) * (med.tablets_per_strip or 1)))
+                per_unit = unit_cost_share(med.purchase_price or 0, "box", med, ri.unit) if med else ZERO
                 cost += per_unit * D(ri.quantity)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None

@@ -238,6 +238,26 @@ def unit_size(med, unit: str) -> int:
     raise ValueError("Unknown unit.")
 
 
+def unit_cost_share(line_cost, line_unit: str, med, unit: str):
+    """What one returned unit costs against a line that was sold in `line_unit`.
+
+    A line sold by the box carries the box cost, so strips or tablets handed back off it are a fraction of that
+    box, never a whole box. A line sold by the tablet already carries the per-tablet cost. An unknown unit (a
+    catalogue that changed under an old row) keeps the line's own cost, which is what the code did before."""
+    base = line_unit or "box"
+    want = unit or base
+    if med is None:
+        return D(line_cost)
+    try:
+        line_size = unit_size(med, base)
+        unit_s = unit_size(med, want)
+    except ValueError:
+        return D(line_cost)
+    if not line_size or line_size == unit_s:
+        return D(line_cost)
+    return D(line_cost) * D(unit_s) / D(line_size)
+
+
 def allocate_fefo_tablets(
     db: Session, med, branch_id: int, tablets_needed: int
 ) -> List[Tuple[MedicineBatch, int]]:
