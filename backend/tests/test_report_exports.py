@@ -78,10 +78,10 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             ws = load_workbook(io.BytesIO(r.content)).active
             heads = [c.value for c in ws[1]]
-            self.assertEqual(len(heads), 7)  # profit hidden, net-of-returns still shown
+            self.assertEqual(len(heads), 7)  # both profit columns hidden, net-of-returns still shown
             self.assertFalse(any("Profit" in str(h) or "الربح" in str(h) for h in heads))
         r = self.get("admin", "/api/reports/export?report_type=sales&fmt=xlsx")
-        self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 8)
+        self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 9)
 
     def test_inventory_export_counts_the_loose_tablets_of_an_opened_box(self):
         # An opened box leaves quantity 0 with loose tablets: still stock on hand and still worth money
