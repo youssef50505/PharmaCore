@@ -85,8 +85,9 @@ class ExportUnitLabels(unittest.TestCase):
         for row in grid[start + 1:]:
             if not row or len(row) <= col:
                 continue
-            label = str(row[0] or "")
-            if label.startswith("TOTAL") or label.startswith("الإجمالي"):
+            label = str(row[0] or "").strip()
+            # the total row and the per-unit breakdown rows #1171 puts under it carry no medicine name
+            if not label or label.startswith("TOTAL") or label.startswith("الإجمالي"):
                 continue
             out.append(row[col])
         return out
