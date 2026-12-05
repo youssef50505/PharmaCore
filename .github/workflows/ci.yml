@@ -99,6 +99,14 @@ jobs:
             COVERAGE_FILE=/tmp/.coverage python -m coverage report --skip-covered 2>&1 | tail -25 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # Structure-review hot spots: per-file lines and the exact missing line ranges for the files
+          # that hold the longest functions on the sale, return, stock and closing paths. Report only.
+          {
+            echo "### Coverage of the structure-review hot spots (${{ matrix.python }}) - reported, not enforced"
+            echo '```'
+            COVERAGE_FILE=/tmp/.coverage python -m coverage report -m --include='*/modules/pos/sales_service.py,*/modules/pos/returns_service.py,*/modules/pos/api/daily_closing.py,*/modules/pos/shift_read_model.py,*/modules/inventory/stock_service.py,*/modules/purchasing/purchases_service.py,*/modules/catalog/clinical.py,*/modules/catalog/medicines_service.py,*/modules/finance/ledger.py,*/modules/finance/accounting.py,*/shared/services.py' 2>&1 | tail -20 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           COVERAGE_FILE=/tmp/.coverage python -m coverage report 2>&1 | tail -3 || true
           exit $rc
   frontend:
