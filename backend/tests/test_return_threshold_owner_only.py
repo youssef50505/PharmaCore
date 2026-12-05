@@ -1,9 +1,10 @@
 """A refund above the approval limit leaves the drawer only with the owner.
 
-`create_return_invoice` refuses with `return_owner_approval_required` and "Returns above X EGP must be completed by
+`create_return_invoice` refused with `return_owner_approval_required` and "Returns above X EGP must be completed by
 the owner." but the guard was `can_see_expected_cash` - the grantable capability the owner hands a shift manager. A
-grant holder could therefore refund any amount out of the drawer. The guard is `is_owner` now, matching the message.
-Isolated temporary SQLite database."""
+grant holder could therefore refund any amount out of the drawer. The guard is `is_owner` now, and since the approval
+request exists (#1256) an over-limit return by a non-owner is recorded as a pending request instead of executing:
+nothing leaves the drawer until the owner approves. Isolated temporary SQLite database."""
 import os
 import sys
 import tempfile
@@ -75,13 +76,14 @@ class ReturnThresholdIsTheOwnersTests(unittest.TestCase):
         self.assertTrue(me.json()["permissions"].get("see_expected_cash"), me.json()["permissions"])
 
     def test_a_granted_manager_cannot_refund_above_the_limit(self):
+        # since the approval request exists, "cannot" means the return waits for the owner instead of executing
         quantity = max(2, int(200 / max(self.price, 1)) + 1)
         r = self._return("granted", quantity)
-        self.assertEqual(r.status_code, 403, r.text)
-        self.assertEqual(r.json().get("code"), "return_owner_approval_required", r.json())
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json().get("pending"), r.json())
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(SaleReturn).count(), 0, "a refused return leaves no return invoice")
+            self.assertEqual(db.query(SaleReturn).count(), 0, "nothing leaves the drawer before the owner decides")
         finally:
             db.close()
 
