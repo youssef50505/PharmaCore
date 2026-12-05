@@ -195,6 +195,26 @@ describe('POS held invoices', () => {
     expect(bar.textContent).toMatch(/أكّد/);
   });
 
+  it('TC-POS-HELD-14 a coverage change is named on the cart but does not block the sale', async () => {
+    const server = await openHeldAndResume({
+      available: 200, boxes: 1,
+      notices: [{ code: 'held_coverage_changed', blocking: false, message_en: "The coverage changed from 100 to 50: the customer's share is now 15.00 EGP.", message_ar: 'التغطية اتغيرت من 100 لـ50: نصيب العميل بقى 15.00 جنيه.' }],
+    });
+    const bar = await waitFor(() => {
+      const el = document.querySelector('[data-held-notice]');
+      if (!el) throw new Error('the resumed cart carries no notice');
+      return el as HTMLElement;
+    });
+    expect(bar.textContent).toMatch(/coverage changed from 100 to 50/);
+    expect(bar.textContent).toMatch(/15\.00 EGP/);
+    // there is nothing to confirm: the sale is valid, so the bar offers no confirm button and F9 goes through
+    expect(screen.queryByRole('button', { name: /Confirm: continue at this price/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Got it/ }));
+    await waitFor(() => expect(document.querySelector('[data-held-notice]')).toBeNull());
+    fireEvent.keyDown(window, { key: 'F9' });
+    await waitFor(() => expect(server.sales).toHaveLength(1));
+  });
+
   it('TC-POS-HELD-04 a resumed cart keeps the delivery details, the points and the walk-in name it was parked with', async () => {
     const server = await openHeldAndResume({
       available: 200, boxes: 1,
