@@ -365,7 +365,8 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     if supplier is not None:
         sup_name = (supplier.name_ar or supplier.name_en) if lang == "ar" else supplier.name_en
     created = note.created_at.strftime("%Y-%m-%d") if note.created_at else ""
-    subtitle = " · ".join([x for x in (sup_name, note.reason or "", _cn_text(created, lang) if lang == "ar" else created) if x])
+    # the date stays Latin and last: Arabic-Indic digits inside a hyphenated date flip around the reason beside them
+    subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
     pdf_bytes = build_pdf_report(
         title,
