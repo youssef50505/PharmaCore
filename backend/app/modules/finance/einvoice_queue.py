@@ -296,21 +296,35 @@ def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str
 
 
 # --- retry blocked receipts -----------------------------------------------------
-def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
-    """Rebuild blocked sale and return receipts after the owner fixed settings or item codes. Returns how many
-    became queued."""
-    from app.shared.services import get_settings_dict
+def _sale_for_receipt(db: Session, sale_id: Optional[int]) -> Optional[Sale]:
+    """The sale a receipt is built from, with the rows the builder reads already loaded."""
+    return (
+        db.query(Sale)
+        .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
+        .filter(Sale.id == sale_id).first()
+    )
 
-    now = now or clock.now()
-    settings = get_settings_dict(db)
+
+def _replace_blocked_row(db: Session, row: EtaOutbox, new: EtaOutbox, now: datetime) -> bool:
+    """Swap a blocked row for its rebuilt copy. True when the copy queued and the old row is gone; otherwise the
+    old row stays and carries the fresh reason."""
+    if new.status == "queued":
+        db.delete(db.get(EtaOutbox, row.id))
+        db.commit()
+        return True
+    db.delete(db.get(EtaOutbox, new.id))  # still blocked: keep the old row, with the fresh reason
+    row.last_error = new.last_error
+    row.updated_at = now
+    db.commit()
+    return False
+
+
+def _retry_blocked_sales(db: Session, settings: dict, now: datetime) -> int:
+    """Rebuild every blocked sale receipt. Returns how many became queued."""
     fixed = 0
     rows = db.query(EtaOutbox).filter(EtaOutbox.status == "blocked", EtaOutbox.doc_kind == "sale").order_by(EtaOutbox.id).all()
     for row in rows:
-        sale = (
-            db.query(Sale)
-            .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
-            .filter(Sale.id == row.sale_id).first()
-        )
+        sale = _sale_for_receipt(db, row.sale_id)
         if sale is None:
             continue
         cfg = load_config(settings, sale.branch)
@@ -320,19 +334,19 @@ def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
             build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
             now=now,
         )
-        if new.status == "queued":
-            db.delete(db.get(EtaOutbox, row.id))
-            db.commit()
+        if _replace_blocked_row(db, row, new, now):
             fixed += 1
-        else:
-            db.delete(db.get(EtaOutbox, new.id))  # still blocked: keep the old row, with the fresh reason
-            row.last_error = new.last_error
-            row.updated_at = now
-            db.commit()
+    return fixed
 
-    # Blocked return receipts, once their sale finally has a receipt to reference. A return blocked because the
-    # sale was made before e-receipts started used to stay blocked forever: retry only looked at sales, and a
-    # return is never ingested twice. Moving eta_start_at earlier (or a fixed sale receipt) now brings it back.
+
+def _retry_blocked_returns(db: Session, settings: dict, now: datetime) -> int:
+    """Rebuild every blocked return receipt whose sale finally has a receipt to reference. Returns how many became
+    queued.
+
+    A return blocked because the sale was made before e-receipts started used to stay blocked forever: retry only
+    looked at sales, and a return is never ingested twice. Moving eta_start_at earlier (or a fixed sale receipt)
+    now brings it back."""
+    fixed = 0
     returns = (
         db.query(EtaOutbox)
         .filter(EtaOutbox.status == "blocked", EtaOutbox.doc_kind == "return")
@@ -342,11 +356,7 @@ def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
     for row in returns:
         if not row.sale_id:
             continue  # a return with no invoice can never reference a sale receipt
-        sale = (
-            db.query(Sale)
-            .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
-            .filter(Sale.id == row.sale_id).first()
-        )
+        sale = _sale_for_receipt(db, row.sale_id)
         if sale is None:
             continue
         ref = _sale_receipt_uuid(db, sale.id)
@@ -368,16 +378,19 @@ def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
             db, cfg=cfg, branch_id=row.branch_id, kind="return", sale_id=sale.id, return_id=row.return_id,
             receipt_number=receipt_number, build=build, now=now,
         )
-        if new.status == "queued":
-            db.delete(db.get(EtaOutbox, row.id))
-            db.commit()
+        if _replace_blocked_row(db, row, new, now):
             fixed += 1
-        else:
-            db.delete(db.get(EtaOutbox, new.id))  # still blocked: keep the old row, with the fresh reason
-            row.last_error = new.last_error
-            row.updated_at = now
-            db.commit()
     return fixed
+
+
+def retry_blocked(db: Session, now: Optional[datetime] = None) -> int:
+    """Rebuild blocked sale and return receipts after the owner fixed settings or item codes. Returns how many
+    became queued."""
+    from app.shared.services import get_settings_dict
+
+    now = now or clock.now()
+    settings = get_settings_dict(db)
+    return _retry_blocked_sales(db, settings, now) + _retry_blocked_returns(db, settings, now)
 
 
 # --- reissue -------------------------------------------------------------------
