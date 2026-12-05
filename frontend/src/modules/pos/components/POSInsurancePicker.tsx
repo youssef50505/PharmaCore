@@ -16,13 +16,19 @@ export const estimateShare = (total: number, p: { pct: number; limit: number | n
   return Math.min(s, total);
 };
 
-/** Active, in-date policies of the chosen customer. Empty for walk-in customers. */
-export function useEligiblePolicies(customerId: number | ''): EligiblePolicy[] {
+/** Active, in-date policies of the chosen customer. Empty for walk-in customers.
+ *
+ * `ready` says the list for this customer has finished loading. Until it does, an empty list only means "not asked
+ * yet": a cart resumed with an insurer must not lose it to the empty first render.
+ */
+export function useEligiblePolicies(customerId: number | ''): { policies: EligiblePolicy[]; ready: boolean } {
   const { pick } = useApp();
   const [rows, setRows] = useState<EligiblePolicy[]>([]);
+  const [readyFor, setReadyFor] = useState<number | ''>('');
   useEffect(() => {
-    if (!customerId) { setRows([]); return; }
+    if (!customerId) { setRows([]); setReadyFor(''); return; }
     let alive = true;
+    setRows([]);  // the previous customer's policies are not this customer's
     Promise.all([apiRequest<Pol[]>(`/api/customers/${customerId}/policies`), apiRequest<Co[]>('/api/insurance/companies')])
       .then(([pols, cos]) => {
         if (!alive) return;
@@ -35,12 +41,14 @@ export function useEligiblePolicies(customerId: number | ''): EligiblePolicy[] {
           pct: p.coverage_pct ?? cos.find((c) => c.id === p.company_id)?.default_coverage_pct ?? 0,
           label: pick(p.company_name_en, p.company_name_ar || p.company_name_en),
         })));
+        setReadyFor(customerId);
       })
-      .catch(() => { if (alive) setRows([]); });
+      // a read that failed is a finished read: nothing to choose, and the till says so rather than holding a policy
+      .catch(() => { if (alive) { setRows([]); setReadyFor(customerId); } });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId]);
-  return rows;
+  return { policies: rows, ready: customerId !== '' && readyFor === customerId };
 }
 
 export const POSInsurancePicker: React.FC<{ policies: EligiblePolicy[]; value: number | ''; onChange: (id: number | '') => void; total: number; selectRef?: React.RefObject<HTMLSelectElement | null> }> = ({ policies, value, onChange, total, selectRef }) => {

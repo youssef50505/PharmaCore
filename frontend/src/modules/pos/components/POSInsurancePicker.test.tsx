@@ -12,7 +12,7 @@ const USER = { id: 1, username: 'p', full_name_en: 'P', full_name_ar: 'ص', role
 const P = (over: object) => ({ id: 1, company_id: 5, company_name_en: 'MedLife', company_name_ar: 'ميدلايف', member_no: 'M1', coverage_pct: null, per_invoice_limit: null, valid_from: null, valid_to: null, is_active: true, ...over });
 
 const Host: React.FC<{ customerId: number | '' }> = ({ customerId }) => {
-  const pols = useEligiblePolicies(customerId);
+  const { policies: pols } = useEligiblePolicies(customerId);
   const [v, setV] = React.useState<number | ''>('');
   return <POSInsurancePicker policies={pols} value={v} onChange={setV} total={200} />;
 };
