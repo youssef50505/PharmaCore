@@ -77,8 +77,13 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
         med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
         unit = (item.unit or "box").lower()
         if med is None or not med.is_active:
-            lines.append({"medicine_id": item.medicine_id, "name_en": "", "name_ar": "", "unit": unit,
-                          "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0, "missing": True})
+            # keep the name when the medicine still exists but was switched off: the refusal has to be able to
+            # tell the pharmacist which line to re-ring, and the held payload only stores the id
+            lines.append({"medicine_id": item.medicine_id,
+                          "name_en": (med.name_en or "") if med is not None else "",
+                          "name_ar": (med.name_ar or "") if med is not None else "",
+                          "unit": unit, "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0,
+                          "missing": True})
             continue
         try:
             if unit == "box":
@@ -294,9 +299,16 @@ def resume(db: Session, held_id: int, user: User) -> dict:
 
     payload = SaleCreate(**stored)
     cart = _price_cart(db, row.branch_id, payload, settings.get("pricing_policy", "default_price"))
-    if any(line.get("missing") for line in cart["lines"]):
+    gone = [line for line in cart["lines"] if line.get("missing")]
+    if gone:
+        # name the line and say what to do with the cart: the held invoice can never resume while that medicine is
+        # off the catalogue, and a pharmacist staring at the error has no way to know the drawer has to be cleared
+        named = ", ".join((line.get("name_en") or line.get("name_ar") or "").strip() or f"#{line.get('medicine_id')}"
+                          for line in gone)
         raise ApiError(409, "held_invoice_line_gone",
-                       "أحد الأدوية في الفاتورة المعلقة لم يعد متاحًا. (A medicine on this held invoice is no longer sold.)")
+                       f"أحد الأدوية في الفاتورة المعلقة لم يعد متاحًا: {named}. احذف الفاتورة المعلقة وأعد تسجيلها بالصنف اللي بتصرفه. "
+                       f"(A medicine on this held invoice is no longer sold: {named}. "
+                       f"Discard the held invoice and ring it again with what you are dispensing.)")
 
     price_changes = []
     for line, stored_item in zip(cart["lines"], stored.get("items") or []):
