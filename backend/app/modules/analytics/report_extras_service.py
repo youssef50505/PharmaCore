@@ -22,7 +22,7 @@ from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, User
 from app.core.permissions import can_see_profit, effective_roles
-from app.shared.services import D, build_excel_report, build_pdf_report, money_float
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float, tablets_per_box_expr
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
@@ -272,8 +272,7 @@ def _stock_on_hand(db: Session, branch_id: Optional[int]) -> dict:
     """Whole boxes plus loose tablets per medicine, with its cost value."""
     # stock is whole boxes PLUS loose tablets (the serialize_medicine rule): a medicine holding only the
     # loose tablets of opened boxes is still slow-moving stock, and its value includes the loose share
-    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
     bq = db.query(MedicineBatch.medicine_id,
                   func.coalesce(func.sum(MedicineBatch.quantity), 0),

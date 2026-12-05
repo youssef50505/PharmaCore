@@ -18,7 +18,7 @@ from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
-from app.shared.services import D, money_float
+from app.shared.services import D, money_float, tablets_per_box_expr
 
 SALES_EXPORT_CAP = 5000
 
@@ -503,8 +503,7 @@ def _low_stock_sheet(req: ExportRequest) -> Sheet:
     # Sellable quantity per medicine decided in SQL (same rule as serialize_medicine and the medicines list:
     # active, unexpired batches, whole tablets on both sides so the loose tablets of opened boxes count and
     # no float division can flip a boundary), so the export no longer loads every medicine and batch row.
-    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     sellable = req.db.query(
         MedicineBatch.medicine_id.label("mid"),
         func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0).label("tablets"),

@@ -17,7 +17,7 @@ from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
     D, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
-    next_sequence_number, sellable_tablets, tablets_per_box,
+    next_sequence_number, sellable_tablets, tablets_per_box, tablets_per_box_expr,
 )
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
@@ -39,8 +39,7 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
     conditions.append(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
     if branch_id:
         conditions.append(MedicineBatch.branch_id == branch_id)
-    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
     units, loose_share, batches, cost, retail = (
         db.query(

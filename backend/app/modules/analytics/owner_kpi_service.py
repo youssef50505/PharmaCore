@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.models import Branch, CashOutRequest, Medicine, MedicineBatch, Sale, Shift, StockMovement, User
-from app.shared.services import get_settings_dict
+from app.shared.services import get_settings_dict, tablets_per_box_expr
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, sale_effects, totals
 
@@ -110,8 +110,7 @@ def _low_stock_count(db: Session, branch_id: Optional[int], today) -> int:
     # batches does not count (the digest reports those separately).
     # whole tablets on both sides, same rule as the dashboard card and serialize_medicine: the loose tablets
     # of an opened box count, and no float division can flip a boundary
-    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     tablets = func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units)
     q = (
         db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, tablets, Medicine.min_stock)
