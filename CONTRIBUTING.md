@@ -42,6 +42,23 @@ Backend tests run in one pytest process, like CI. `backend/tests/conftest.py` bi
 
 Say what changed, why, how you tested it, and attach an Arabic screenshot for UI changes. The template pre-fills this.
 
+## Moving code between modules
+
+A pure move keeps behaviour identical: the function bodies move unchanged, and the old module re-exports every public
+name (`# noqa: F401`) so callers keep importing from where they always did.
+
+Before pushing a move, grep for every string that names the old module, not only its imports:
+
+```bash
+grep -rn "app\.shared\.services\." backend/tests backend/app
+```
+
+A test that does `mock.patch("app.shared.services.IS_SQLITE", False)`, or that replaces a class on the module
+(`services.RtlParagraph = Probe`), reaches the old module only. Once the moved code reads that name from its new
+module, the patch silently misses, and the test either fails or passes while testing nothing. Repoint exactly those
+strings at the new module, leave every assertion as it is, and list each one in the PR body so a reviewer can see the
+move prove itself.
+
 ## Security
 
 Do not open public issues for vulnerabilities and never commit secrets, `.env` files or database files. See [docs/security-production.md](docs/security-production.md).
