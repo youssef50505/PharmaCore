@@ -70,8 +70,9 @@ test('admin can create a purchase order', async ({ page }) => {
   const medicineSelect = modal.locator('select').filter({ hasText: '-- Medicine --' }).first();
   await medicineSelect.selectOption({ index: 1 });
 
-  await modal.locator('input[placeholder="Qty"]').first().fill('5');
-  await modal.locator('input[placeholder="Cost"]').first().fill('12.5');
+  // by accessible name, not by placeholder: the quantity field's placeholder now names the unit ("Qty (boxes)")
+  await modal.getByLabel('Quantity').first().fill('5');
+  await modal.getByLabel('Unit cost').first().fill('12.5');
 
   await modal.getByRole('button', { name: 'Create Order' }).click();
 
