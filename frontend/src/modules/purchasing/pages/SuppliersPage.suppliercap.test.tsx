@@ -16,7 +16,7 @@ const SUPPLIERS = [
 
 /** The supplier list is one page; when the pharmacy has more suppliers than the page holds the page must say
  *  so and the search must be how the rest is reached, not a silent cut. */
-function setup(opts: { lang?: string; total?: number; withBalance?: number; payables?: number; role?: string } = {}) {
+function setup(opts: { lang?: string; total?: number; withBalance?: number; payables?: number; role?: string; emptyOnSearch?: boolean } = {}) {
   localStorage.clear();
   localStorage.setItem('pharmacore_token', 'tok');
   localStorage.setItem('pharmacore_lang', opts.lang || 'en');
@@ -26,7 +26,10 @@ function setup(opts: { lang?: string; total?: number; withBalance?: number; paya
     if (url.includes('/api/auth/me')) return Promise.resolve(res(200, mkUser(opts.role || 'admin')));
     if (url.includes('/api/branches')) return Promise.resolve(res(200, [BRANCH]));
     if (url.includes('/api/suppliers/payables-summary')) return Promise.resolve(res(200, { suppliers_with_balance: opts.withBalance ?? SUPPLIERS.length, total_outstanding: opts.payables ?? 0 }));
-    if (url.includes('/api/suppliers')) return Promise.resolve(res(200, SUPPLIERS, { 'X-Total-Count': String(opts.total ?? SUPPLIERS.length) }));
+    if (url.includes('/api/suppliers')) {
+      const rows = opts.emptyOnSearch && url.includes('q=') ? [] : SUPPLIERS;
+      return Promise.resolve(res(200, rows, { 'X-Total-Count': String(rows.length ? (opts.total ?? SUPPLIERS.length) : 0) }));
+    }
     if (url.includes('/payables-aging')) return Promise.resolve(res(200, { as_of: '2026-12-01', overdue_total: 0, suppliers: [] }));
     return Promise.resolve(res(200, []));
   }));
@@ -70,6 +73,18 @@ describe('SuppliersPage supplier list cap', () => {
     expect(screen.queryByText(/1,966,340/)).not.toBeInTheDocument();
     expect(await screen.findByText('Ibnsina')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Search suppliers' })).toBeInTheDocument();
+  });
+
+  it('says the search found nothing instead of claiming there are no suppliers, and clears it', async () => {
+    setup({ emptyOnSearch: true });
+    await userEvent.click(await screen.findByRole('button', { name: /Suppliers & Payables/ }));
+    const box = await screen.findByRole('textbox', { name: 'Search suppliers' });
+    await userEvent.type(box, 'zzz');
+    const empty = await screen.findByTestId('suppliers-search-empty');
+    expect(empty).toHaveTextContent('No suppliers match "zzz"');
+    expect(screen.queryByText('No suppliers yet')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    await vi.waitFor(() => expect(screen.getByRole('textbox', { name: 'Search suppliers' })).toHaveValue(''));
   });
 
   it('reads the cap note in Arabic', async () => {

@@ -39,6 +39,8 @@ def parse_args():
     p.add_argument("--months", type=int, default=12)
     p.add_argument("--seed", type=int, default=20261205)
     p.add_argument("--reset", action="store_true", help="drop every table first")
+    p.add_argument("--i-know-this-drops-everything", action="store_true", dest="drops_everything",
+                   help="required with --reset: confirms the target really is a scratch database")
     return p.parse_args()
 
 
@@ -56,10 +58,39 @@ SUPPLIERS = ["شركة النيل للأدوية", "ابن سينا فارما",
              "الأهرام للمستحضرات", "دلتا فارما", "الشرق للتوريدات الطبية", "سيف للأدوية", "أوباري فارما"]
 
 
+SCRATCH_HINTS = ("pilot", "dev", "test", "scratch", "local", "tmp")
+
+
+def looks_scratch(database: str) -> bool:
+    """True when the target is obviously a throwaway database: its name says so, or it is a sqlite file inside
+    the repo. Anything else - a server URL, a shared database - is treated as real and refused."""
+    url = database.lower()
+    if any(hint in url for hint in SCRATCH_HINTS):
+        return True
+    if url.startswith("sqlite"):
+        path = url.split("sqlite:///")[-1].split("?")[0]
+        try:
+            Path(path).resolve().relative_to(ROOT)
+            return True
+        except ValueError:
+            return False
+    return False
+
+
 def main():
     args = parse_args()
     if not args.database:
         raise SystemExit("give --database (or set DATABASE_URL): generated data must not land in the repo")
+    if not looks_scratch(args.database):
+        raise SystemExit(
+            f"refusing to write pilot data into {args.database!r}: it does not look like a scratch database. "
+            "Point it at a throwaway file (a name with pilot/dev/test/scratch in it, or a sqlite file inside the repo)."
+        )
+    if args.reset and not args.drops_everything:
+        raise SystemExit(
+            "--reset drops every table in that database. Re-run with --i-know-this-drops-everything once you are "
+            "sure the target is scratch."
+        )
     os.environ["DATABASE_URL"] = args.database
     os.environ.setdefault("PHARMACORE_BACKUP_DIR", "/tmp/pilot/backups")
 
@@ -183,7 +214,7 @@ def main():
             item_plan.append(lines)
         # a chronic patient buys every month for years: 20 of them carry hundreds of invoices, which is what
         # the statement has to stay fast on (and what the demo data never has)
-        for k in range(20):
+        for k in range(min(20, len(customers))):
             chronic = customers[k]
             for j in range(300):
                 when = window_start + timedelta(seconds=int(random.random() * (now - window_start).total_seconds()))
