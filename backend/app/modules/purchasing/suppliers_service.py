@@ -350,16 +350,22 @@ def _cn_text(value, lang: str) -> str:
 def credit_note_document_rows(note, lang: str = "en"):
     """The printed credit note's table rows (the PDF and the tests share them).
 
-    `quantity` is whole boxes and `amount` is money, and they are not the same statement: a note can carry 0 boxes
-    with money on it for loose tablets that went back, so the amount is printed on its own and never derived from the
-    count.
+    `quantity` counts whatever `unit` says - whole boxes, or the tablets of a lot left as an opened box - and `amount`
+    is money; the two are not the same statement. A note can carry 0 boxes with money on it for loose tablets that
+    went back, so the amount is printed on its own and never derived from the count, and the count always says what
+    it counts: "25 boxes" against 125.00 for 25 tablets is a wrong number on the copy that reaches the supplier.
     """
     name = ""
     med = getattr(note, "medicine", None)
     if med is not None:
         name = (med.name_ar or med.name_en) if lang == "ar" else med.name_en
     quantity = int(note.quantity or 0)
-    qty_cell = (f"{_cn_text(quantity, lang)} {_CN_UNIT_WORD_AR['box']}" if lang == "ar" else unit_qty(quantity, "box"))
+    # the note says what it counted; every note written before the unit column existed counted boxes
+    unit = (getattr(note, "unit", None) or "box").strip().lower()
+    if lang == "ar":
+        qty_cell = f"{_cn_text(quantity, lang)} {_CN_UNIT_WORD_AR.get(unit, _CN_UNIT_WORD_AR['box'])}"
+    else:
+        qty_cell = unit_qty(quantity, unit)
     applied = D(note.applied_amount or 0)
     # 0 applied is not the same statement as "nothing was deducted": a note against a supplier with no balance due
     # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled
