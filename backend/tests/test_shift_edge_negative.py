@@ -70,12 +70,14 @@ class ShiftEdgeNegativeTests(unittest.TestCase):
     def call(self, role, method, path, body=None):
         return self.c.request(method, path, json=body, headers=self.h[role])
 
-    def open_shift(self, role="admin", opening=100, register_id=None, branch_id=None):
+    def open_shift(self, role="admin", opening=100, register_id=None, branch_id=None, member_ids=None):
         body = {"opening_cash": opening}
         if register_id:
             body["register_id"] = register_id
         if branch_id:
             body["branch_id"] = branch_id
+        if member_ids:
+            body["member_ids"] = member_ids
         r = self.call(role, "POST", "/api/shifts/open", body)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["id"]
@@ -141,7 +143,9 @@ class ShiftEdgeNegativeTests(unittest.TestCase):
 
     # -- concurrent close -------------------------------------------------------
     def test_concurrent_close_leaves_one_winner(self):
-        sid = self.open_shift("admin", 100)
+        # both closers hold the drawer, so the race is between two legitimate closes and not an authorization refusal
+        other = self.call("shift", "GET", "/api/auth/me").json()["id"]
+        sid = self.open_shift("admin", 100, member_ids=[other])
         results = {}
 
         def close_as(role, counted):
