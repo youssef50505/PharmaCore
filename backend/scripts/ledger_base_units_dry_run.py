@@ -1,4 +1,4 @@
-"""Read-only dry run of migration 0068_ledger_base_units on the database in DATABASE_URL. Changes nothing.
+"""Read-only dry run of migration 0067_ledger_base_units on the database in DATABASE_URL. Changes nothing.
 
 Run it on a database that is still on revision 0066 (or any copy of it) before upgrading. It uses the very rule the
 migration uses and prints, per batch, the ledger sum in tablets after conversion against what the shelf holds
@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.core.database import engine  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("ledger_base_units", ROOT / "migrations" / "versions" / "0068_ledger_base_units.py")
+spec = importlib.util.spec_from_file_location("ledger_base_units", ROOT / "migrations" / "versions" / "0067_ledger_base_units.py")
 mig = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mig)
 

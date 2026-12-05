@@ -26,7 +26,7 @@ from app.models import Medicine, MedicineBatch  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("ledger_base_units", ROOT / "migrations" / "versions" / "0068_ledger_base_units.py")
+_spec = importlib.util.spec_from_file_location("ledger_base_units", ROOT / "migrations" / "versions" / "0067_ledger_base_units.py")
 mig = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mig)
 
@@ -92,7 +92,7 @@ class BackfillRule(unittest.TestCase):
         self.e = sa.create_engine("sqlite://")
         with self.e.begin() as c:
             c.execute(sa.text("CREATE TABLE medicines (id INTEGER PRIMARY KEY, strips_per_box INTEGER, tablets_per_strip INTEGER)"))
-            c.execute(sa.text("CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, medicine_id INTEGER, unit TEXT)"))
+            c.execute(sa.text("CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, medicine_id INTEGER, unit TEXT, tablets_per_box INTEGER)"))
             c.execute(sa.text("CREATE TABLE sale_return_items (id INTEGER PRIMARY KEY, return_id INTEGER, sale_item_id INTEGER, medicine_id INTEGER, unit TEXT)"))
             c.execute(sa.text("CREATE TABLE stock_movements (id INTEGER PRIMARY KEY, medicine_id INTEGER, batch_id INTEGER, movement_type TEXT, "
                               "quantity_change INTEGER, reason TEXT, reference_type TEXT, reference_id INTEGER, units_per_box INTEGER)"))
@@ -104,7 +104,7 @@ class BackfillRule(unittest.TestCase):
 
     def test_rules(self):
         with self.e.begin() as c:
-            c.execute(sa.text("INSERT INTO sale_items VALUES (1, 10, 1, 'tablet'), (2, 11, 1, 'box'), (3, 12, 1, 'tablet'), (4, 12, 1, 'box')"))
+            c.execute(sa.text("INSERT INTO sale_items VALUES (1, 10, 1, 'tablet', 0), (2, 11, 1, 'box', 0), (3, 12, 1, 'tablet', 0), (4, 12, 1, 'box', 0), (5, 13, 1, 'box', 20)"))
             c.execute(sa.text("INSERT INTO sale_return_items VALUES (1, 20, 2, 1, 'box'), (2, 21, 2, 1, 'tablet'), (3, 22, NULL, 1, 'box'), (4, 23, 1, 1, 'tablet')"))
             self._row(c, 1, 1, "refund", 5, "Authorized refund of INV-1", "REFUND", 10)       # tablet sale: already tablets
             self._row(c, 2, 1, "refund", 2, "Authorized refund of INV-2", "REFUND", 11)       # box sale: boxes
@@ -121,10 +121,12 @@ class BackfillRule(unittest.TestCase):
             self._row(c, 13, 1, "purchase", 6, "Received PO")
             self._row(c, 14, 2, "purchase", 6, "Received PO")                                  # one unit per box: nothing to convert
             self._row(c, 15, 1, "mystery", 6, "")
+            self._row(c, 16, 1, "refund", 2, "Authorized refund of INV-13", "REFUND", 13)       # sold when a box was 20 tablets
+
             got = {m: (f, rule) for m, f, rule, _u in mig.classify(c)}
         factors = {m: f for m, (f, _r) in got.items()}
         self.assertEqual(factors, {1: 1, 2: 30, 3: None, 4: 30, 5: 1, 6: 30, 7: 1, 8: 1, 9: 30, 10: 30, 11: 1, 12: None,
-                                   13: 30, 14: 1, 15: None})
+                                   13: 30, 14: 1, 15: None, 16: 20})
 
 
 if __name__ == "__main__":

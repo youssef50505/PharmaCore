@@ -1,7 +1,7 @@
 """The stock ledger counts in the smallest sellable unit.
 
-Revision ID: 0068_ledger_base_units
-Revises: 0067_user_allowance
+Revision ID: 0067_ledger_base_units
+Revises: 0066_sale_item_pack_snapshot
 
 `stock_movements.quantity_change` had no unit: a box sale wrote boxes and a strip or tablet sale wrote tablets into
 the same column of the same batch, so for any medicine ever sold by strip or tablet the ledger sum was in no unit at
@@ -23,15 +23,16 @@ Every existing row is classified by `classify()` below, which the read-only dry 
 * a row the rule cannot classify keeps its stored number and keeps units_per_box NULL, which means "legacy, not
   converted". The upgrade logs their ids; the dry run lists them before anything is written.
 
-A medicine with one unit per box needs no conversion and is stamped 1. Downgrade divides the converted rows back.
+A box counts as many tablets as the pack the sale line was sold under (recorded by 0066), else the medicine's current
+pack. A medicine with one unit per box needs no conversion and is stamped 1. Downgrade divides the converted rows back.
 """
 import logging
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0068_ledger_base_units"
-down_revision = "0067_user_allowance"
+revision = "0067_ledger_base_units"
+down_revision = "0066_sale_item_pack_snapshot"
 branch_labels = None
 depends_on = None
 
@@ -64,6 +65,10 @@ def classify(bind, only_unstamped: bool = True):
                                 "ELSE 'tablet' END "
                                 "FROM sale_return_items r LEFT JOIN sale_items s ON s.id = r.sale_item_id")
     stamped = "units_per_box" in _columns(bind, "stock_movements")  # the dry run reads a database still on 0066
+    # what a box meant on the sale line (0066 records it); 0 = not recorded, the medicine's current pack stands
+    line_pack = _unit_map(bind, "SELECT sale_id, medicine_id, tablets_per_box FROM sale_items WHERE tablets_per_box > 0")
+    ret_pack = _unit_map(bind, "SELECT r.return_id, r.medicine_id, s.tablets_per_box FROM sale_return_items r "
+                               "JOIN sale_items s ON s.id = r.sale_item_id WHERE s.tablets_per_box > 0")
     where = "WHERE m.units_per_box IS NULL" if (only_unstamped and stamped) else ""
     stamp = "m.units_per_box" if stamped else "NULL"
     rows = bind.execute(sa.text(
@@ -75,6 +80,14 @@ def classify(bind, only_unstamped: bool = True):
     for mid, mtype, reason, rtype, rid, med_id, upb in rows:
         r = reason.lower()
         upb = int(upb or 1)
+        if rtype in ("SALE", "REFUND"):
+            packs = line_pack.get((rid, med_id), set())
+        elif rtype == "RETURN":
+            packs = ret_pack.get((rid, med_id), set())
+        else:
+            packs = set()
+        if len(packs) == 1:  # the pack the line was sold under beats today's catalogue
+            upb = int(next(iter(packs)))
         if upb <= 1:
             out.append((mid, 1, "single unit per box", upb))
         elif mtype in BOX_TYPES:
