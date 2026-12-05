@@ -1,5 +1,6 @@
 import { formatChartLabel } from '@/modules/dashboard/lib/chartLabel';
 import React, { useEffect, useState } from 'react';
+import { availabilityQty } from '@/shared/lib/availability';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { formatHoursMin, formatTime } from '@/shared/i18n/dateFormat';
 import {
@@ -485,7 +486,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-900 truncate">{pick(m.name_en, m.name_ar)}</div>
                   <div className="text-[11px] text-amber-800">
-                    {lang === 'ar' ? 'المتاح' : 'Stock'}: {formatNum(m.available_quantity, lang)} / {lang === 'ar' ? 'الحد الأدنى' : 'Min'}: {formatNum(m.min_stock, lang)}
+                    {lang === 'ar' ? 'المتاح' : 'Stock'}: {availabilityQty(m, lang, (n) => formatNum(n, lang))} / {lang === 'ar' ? 'الحد الأدنى' : 'Min'}: {formatNum(m.min_stock, lang)}
                   </div>
                 </div>
                 <span className="px-2 py-1 rounded-lg bg-amber-200/80 text-amber-900 text-[11px] font-bold shrink-0">
