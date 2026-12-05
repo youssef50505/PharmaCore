@@ -135,15 +135,20 @@ def _split_rail_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     return entries
 
 
-def journal(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> list[dict]:
-    """Balanced entries for the days first..last (both included), oldest first."""
-    lo = datetime.combine(first, datetime.min.time())
-    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+def _opening_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
+    """The opening-balance entry, when the opening was taken inside the window."""
+    out: list[dict] = []
     out: list[Optional[dict]] = []
     op = current_opening(db) if not branch_id else None  # the opening balances belong to the whole shop
     if op and first <= op["as_of"] <= last:
         out.append(_opening_entry(op))
 
+    return out
+
+
+def _sale_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """The day's sales and refunds, net of tax, with the cash, door, debt and insurance legs."""
+    out: list[dict] = []
     for r in sale_effects(db, lo, hi, branch_id, by_day=True):
         total, tax, cost = _dec(r["total"]), _dec(r["tax"]), _dec(r["cost"])
         debt = _dec(r.get("debt"))  # credit sales: the unpaid part is owed by the customer (1100), not money received
@@ -160,11 +165,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
             out.append(_entry(r["day"], "refunds", f"Refunds ({r['payment_method']}) x{r['count']}",
                               [("4900", net, ZERO), ("2100", tax, ZERO), (cash, ZERO, paid - _dec(r.get("door_out"))), ("1050", ZERO, _dec(r.get("door_out"))), ("1100", ZERO, debt), ("1110", ZERO, insured), ("1200", cost, ZERO), ("5000", ZERO, cost)]))
 
-    # A split-tender sale is stored with payment_method "cash", so the sales entry above books all of it to cash.
-    # Move what the non-cash legs really brought in (net of change and wallet fee, the same helper the drawer uses)
-    # from cash to the bank and card account, on the sale day.
-    out.extend(_split_rail_entries(db, lo, hi, branch_id))
+    return out
 
+
+def _remittance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Driver remittances: the cash leaves the driver and reaches the drawer."""
+    out: list[dict] = []
     rem = db.query(DeliveryRemittance).filter(DeliveryRemittance.created_at >= lo, DeliveryRemittance.created_at < hi)
     if branch_id:
         rem = rem.filter(DeliveryRemittance.branch_id == branch_id)
@@ -172,6 +178,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         a = _dec(m.amount)
         out.append(_entry(m.created_at.date(), "delivery_remittances", f"Driver remittance #{m.id}", [("1000", a, ZERO), ("1050", ZERO, a)]))
 
+    return out
+
+
+def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
+    """Goods received, with the supplier's input VAT when the order carries it."""
+    out: list[dict] = []
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
         PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
@@ -189,6 +201,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
                               [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
                               [("1200", v, ZERO), ("2000", ZERO, v)]))
 
+    return out
+
+
+def _supplier_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Money paid to suppliers, out of the account the payment left."""
+    out: list[dict] = []
     payq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
     if branch_id:
         payq = payq.filter(SupplierPayment.branch_id == branch_id)
@@ -197,12 +215,24 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         out.append(_entry(p.paid_at.date(), "supplier_payments", f"Supplier payment #{p.id}",
                           [("2000", a, ZERO), (money_account(p.payment_method), ZERO, a)]))
 
+    return out
+
+
+def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Supplier credit notes, which carry no branch."""
+    out: list[dict] = []
     if not branch_id:  # credit notes carry no branch
         for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
             a = _dec(n.amount)
             out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
                               [("2000", a, ZERO), ("1200", ZERO, a)]))
 
+    return out
+
+
+def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Money received from customers against their debt."""
+    out: list[dict] = []
     cq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
     if branch_id:
         cq = cq.filter(CustomerPayment.branch_id == branch_id)
@@ -211,6 +241,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         out.append(_entry(p.created_at.date(), "customer_payments", f"Customer payment #{p.id}",
                           [(money_account(p.method), a, ZERO), ("1100", ZERO, a)]))
 
+    return out
+
+
+def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Insurance company settlements, in the account the money arrived in."""
+    out: list[dict] = []
     sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
     if branch_id:
         # a settlement names a branch only when the cash went into that branch's drawer: that branch's cash account has
@@ -222,6 +258,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
                           [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
 
+    return out
+
+
+def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
+    """Expenses, each to its category account and out of the account it was paid from."""
+    out: list[dict] = []
     eq = db.query(Expense).filter(Expense.expense_date >= first, Expense.expense_date <= last)
     if branch_id:
         eq = eq.filter(Expense.branch_id == branch_id)
@@ -230,6 +272,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
         out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
                           [(EXPENSE_ACCOUNT.get(e.category, "6900"), a, ZERO), (money_account(e.payment_method), ZERO, a)]))
 
+    return out
+
+
+def _shift_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """A closed shift's drawer shortage or overage against cash."""
+    out: list[dict] = []
     # a closed shift's drawer variance reconciles the book cash with what was counted: a shortage is an
     # expense against cash, an overage is income. Only closed shifts post (an open one's figures still move);
     # a reopened shift is open again, so its stored difference posts nothing until it is closed once more.
@@ -246,6 +294,12 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
                           [("6600", a, ZERO), ("1000", ZERO, a)] if v < 0 else
                           [("1000", a, ZERO), ("4700", ZERO, a)]))
 
+    return out
+
+
+def _handover_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """A drawer counted at a handover, posted on the day it was counted."""
+    out: list[dict] = []
     # a drawer counted at a handover reconciles the books the same way a closing count does. The shift's expected
     # cash restarts from the handover's counted amount, so a shortage or overage at that moment is never in the
     # shift's own closing difference: without this entry the cash account keeps money the drawer does not hold.
@@ -266,6 +320,30 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
                           [("6600", a, ZERO), ("1000", ZERO, a)] if v < 0 else
                           [("1000", a, ZERO), ("4700", ZERO, a)]))
 
+    return out
+
+
+def journal(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> list[dict]:
+    """Balanced entries for the days first..last (both included), oldest first."""
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    out: list[dict] = []
+    out.extend(_opening_entries(db, first, last, branch_id))
+    out.extend(_sale_entries(db, lo, hi, branch_id))
+    # A split-tender sale is stored with payment_method "cash", so the sales entry above books all of it to cash.
+    # Move what the non-cash legs really brought in (net of change and wallet fee, the same helper the drawer uses)
+    # from cash to the bank and card account, on the sale day.
+    out.extend(_split_rail_entries(db, lo, hi, branch_id))
+
+    out.extend(_remittance_entries(db, lo, hi, branch_id))
+    out.extend(_purchase_entries(db, first, last, branch_id))
+    out.extend(_supplier_payment_entries(db, lo, hi, branch_id))
+    out.extend(_supplier_credit_entries(db, lo, hi, branch_id))
+    out.extend(_customer_payment_entries(db, lo, hi, branch_id))
+    out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
+    out.extend(_expense_entries(db, first, last, branch_id))
+    out.extend(_shift_variance_entries(db, lo, hi, branch_id))
+    out.extend(_handover_variance_entries(db, lo, hi, branch_id))
     entries = [e for e in out if e]
     entries.sort(key=lambda e: (e["date"], e["source"], e["memo"]))
     return entries
