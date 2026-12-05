@@ -107,22 +107,10 @@ def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message
     return True
 
 
-def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
-    created = 0
-    near_days = _int(settings, "near_expiry_days", 60)
-    want_low = rule_enabled(settings, "low_stock")
-    want_exp = rule_enabled(settings, "expiry")
-    if not (want_low or want_exp):
-        return 0
-    # a closed branch holds no stock (deactivation refuses otherwise) but keeps its emptied batch rows: no alerts for it
-    branches = {b.id: b for b in db.query(Branch).filter(Branch.is_active == True).all()}  # noqa: E712
-    # #188 (kept): medicines with no batch rows never alert. A catalog import of tens of thousands of
-    # items must not flood the bell, and batches are never hard-deleted, so a medicine that ever had
-    # stock keeps its emptied rows and still alerts at zero. Reversal: also scan batch-less medicines
-    # behind a had_stock marker (e.g. StockMovement history).
-    # Columns of active medicines' batches in one joined query: no Medicine/batch objects and no IN list of
-    # medicine ids (SQLite refuses more than 32,766 bound values; the scan used to fail at 100k medicines).
-    rows = (
+def _stock_rows(db: Session) -> list:
+    """Columns of active medicines' batches in one joined query: no Medicine/batch objects and no IN list of
+    medicine ids (SQLite refuses more than 32,766 bound values; the scan used to fail at 100k medicines)."""
+    return (
         db.query(MedicineBatch.branch_id, MedicineBatch.medicine_id, MedicineBatch.quantity, MedicineBatch.status,
                  MedicineBatch.expiry_date, MedicineBatch.purchase_price, Medicine.min_stock, MedicineBatch.loose_units,
                  Medicine.strips_per_box, Medicine.tablets_per_strip)
@@ -131,6 +119,10 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
         .all()
     )
 
+
+def _stock_index(rows: list, today: date, near_days: int):
+    """Per (branch, medicine) the sellable tablets and minimum stock, and the expired and near-expiry batches per
+    branch with the value share each carries. Loose tablets of an opened box are stock too, a pro-rata share of a box."""
     avail: dict[tuple[int, int], int] = {}  # sellable tablets, the same rule as serialize_medicine
     min_stock: dict[int, int] = {}
     tpb_of: dict[int, int] = {}
@@ -153,52 +145,89 @@ def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
                 avail[key] += qty * tpb + (loose or 0)
             if expiry <= today + timedelta(days=near_days):
                 near.setdefault(bid_, []).append((share, cost))
+    return avail, min_stock, tpb_of, expired, near
 
-    # names only for the medicines that are actually low (the alert lists five and counts the rest)
+
+def _low_stock_names(db: Session, avail: dict, min_stock: dict, tpb_of: dict) -> dict:
+    """Names only for the medicines that are actually low (the alert lists five and counts the rest)."""
     low_ids = sorted({mid for (_b, mid), q in avail.items() if q <= min_stock[mid] * tpb_of[mid]})
     meds: dict[int, tuple] = {}
     for i in range(0, len(low_ids), 500):
         for mid, ne, na in db.query(Medicine.id, Medicine.name_en, Medicine.name_ar).filter(Medicine.id.in_(low_ids[i:i + 500])).all():
             meds[mid] = (ne, na)
+    return meds
 
-    for bid, br in branches.items():
-        bn_en, bn_ar = br.name_en, (br.name_ar or br.name_en)
-        if want_low:
-            low = sorted(
-                # the message shows whole boxes down, like available_quantity on the medicines page
-                ((meds[mid], q // tpb_of[mid]) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid] * tpb_of[mid]),
-                key=lambda t: (t[1], t[0][0]),
-            )
-            if low:
-                names_en = ", ".join(f"{m[0]} ({q})" for m, q in low[:5])
-                names_ar = "، ".join(f"{m[1]} ({q})" for m, q in low[:5])
-                more = len(low) - 5
-                created += _upsert(
-                    db, category="low_stock", branch_id=bid, severity="warning",
-                    title_en=f"Low stock alert: {bn_en}", title_ar=f"تنبيه نواقص: {bn_ar}",
-                    message_en=f"{len(low)} medicines at or below minimum stock: {names_en}" + (f" and {more} more." if more > 0 else "."),
-                    message_ar=f"{len(low)} صنف وصل للحد الأدنى أو أقل: {names_ar}" + (f" و{more} أصناف أخرى." if more > 0 else "."),
-                )
-        if want_exp:
-            exp = expired.get(bid, [])
-            if exp:
-                value = sum((D(qty) * D(cost) for qty, cost in exp), Decimal("0"))
-                created += _upsert(
-                    db, category="expiry", branch_id=bid, severity="critical",
-                    title_en=f"Expired stock: {bn_en}", title_ar=f"مخزون منتهي الصلاحية: {bn_ar}",
-                    message_en=f"{len(exp)} batches are expired and still in stock, cost value {money_float(value):,.2f} EGP. Remove them from sale and dispose or return.",
-                    message_ar=f"{len(exp)} تشغيلة منتهية الصلاحية ولسه في المخزون، قيمتها بالتكلفة {money_float(value):,.2f} ج.م. اسحبها من البيع وتخلص منها أو رجّعها.",
-                )
-            nr = near.get(bid, [])
-            if nr:
-                value = sum((D(qty) * D(cost) for qty, cost in nr), Decimal("0"))
-                created += _upsert(
-                    db, category="expiry", branch_id=bid, severity="warning",
-                    title_en=f"Expiring within {near_days} days: {bn_en}", title_ar=f"قرب انتهاء الصلاحية خلال {near_days} يوم: {bn_ar}",
-                    message_en=f"{len(nr)} batches expire within {near_days} days, cost value {money_float(value):,.2f} EGP.",
-                    message_ar=f"{len(nr)} تشغيلة تنتهي خلال {near_days} يوم، قيمتها بالتكلفة {money_float(value):,.2f} ج.م.",
-                )
+
+def _low_stock_alert(db: Session, bid: int, br, avail: dict, min_stock: dict, tpb_of: dict, meds: dict) -> int:
+    """One branch's low-stock notification, or nothing when no medicine in it is low."""
+    bn_en, bn_ar = br.name_en, (br.name_ar or br.name_en)
+    low = sorted(
+        # the message shows whole boxes down, like available_quantity on the medicines page
+        ((meds[mid], q // tpb_of[mid]) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid] * tpb_of[mid]),
+        key=lambda t: (t[1], t[0][0]),
+    )
+    if not low:
+        return 0
+    names_en = ", ".join(f"{m[0]} ({q})" for m, q in low[:5])
+    names_ar = "، ".join(f"{m[1]} ({q})" for m, q in low[:5])
+    more = len(low) - 5
+    return _upsert(
+        db, category="low_stock", branch_id=bid, severity="warning",
+        title_en=f"Low stock alert: {bn_en}", title_ar=f"تنبيه نواقص: {bn_ar}",
+        message_en=f"{len(low)} medicines at or below minimum stock: {names_en}" + (f" and {more} more." if more > 0 else "."),
+        message_ar=f"{len(low)} صنف وصل للحد الأدنى أو أقل: {names_ar}" + (f" و{more} أصناف أخرى." if more > 0 else "."),
+    )
+
+
+def _expiry_alerts(db: Session, bid: int, br, expired: dict, near: dict, near_days: int) -> int:
+    """One branch's expired-stock and near-expiry notifications, each only when that branch has such batches."""
+    created = 0
+    bn_en, bn_ar = br.name_en, (br.name_ar or br.name_en)
+    exp = expired.get(bid, [])
+    if exp:
+        value = sum((D(qty) * D(cost) for qty, cost in exp), Decimal("0"))
+        created += _upsert(
+            db, category="expiry", branch_id=bid, severity="critical",
+            title_en=f"Expired stock: {bn_en}", title_ar=f"مخزون منتهي الصلاحية: {bn_ar}",
+            message_en=f"{len(exp)} batches are expired and still in stock, cost value {money_float(value):,.2f} EGP. Remove them from sale and dispose or return.",
+            message_ar=f"{len(exp)} تشغيلة منتهية الصلاحية ولسه في المخزون، قيمتها بالتكلفة {money_float(value):,.2f} ج.م. اسحبها من البيع وتخلص منها أو رجّعها.",
+        )
+    nr = near.get(bid, [])
+    if nr:
+        value = sum((D(qty) * D(cost) for qty, cost in nr), Decimal("0"))
+        created += _upsert(
+            db, category="expiry", branch_id=bid, severity="warning",
+            title_en=f"Expiring within {near_days} days: {bn_en}", title_ar=f"قرب انتهاء الصلاحية خلال {near_days} يوم: {bn_ar}",
+            message_en=f"{len(nr)} batches expire within {near_days} days, cost value {money_float(value):,.2f} EGP.",
+            message_ar=f"{len(nr)} تشغيلة تنتهي خلال {near_days} يوم، قيمتها بالتكلفة {money_float(value):,.2f} ج.م.",
+        )
     return created
+
+
+def _stock_and_expiry(db: Session, settings: dict, today: date) -> int:
+    near_days = _int(settings, "near_expiry_days", 60)
+    want_low = rule_enabled(settings, "low_stock")
+    want_exp = rule_enabled(settings, "expiry")
+    if not (want_low or want_exp):
+        return 0
+    # a closed branch holds no stock (deactivation refuses otherwise) but keeps its emptied batch rows: no alerts for it
+    branches = {b.id: b for b in db.query(Branch).filter(Branch.is_active == True).all()}  # noqa: E712
+    # #188 (kept): medicines with no batch rows never alert. A catalog import of tens of thousands of
+    # items must not flood the bell, and batches are never hard-deleted, so a medicine that ever had
+    # stock keeps its emptied rows and still alerts at zero. Reversal: also scan batch-less medicines
+    # behind a had_stock marker (e.g. StockMovement history).
+    avail, min_stock, tpb_of, expired, near = _stock_index(_stock_rows(db), today, near_days)
+    meds = _low_stock_names(db, avail, min_stock, tpb_of)
+
+    created = 0
+    for bid, br in branches.items():
+        if want_low:
+            created += _low_stock_alert(db, bid, br, avail, min_stock, tpb_of, meds)
+        if want_exp:
+            created += _expiry_alerts(db, bid, br, expired, near, near_days)
+    return created
+
+
 
 
 def _payables(db: Session) -> int:
