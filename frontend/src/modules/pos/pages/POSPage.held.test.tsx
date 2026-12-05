@@ -24,7 +24,7 @@ const heldRow = (boxes: number) => ({
 });
 
 /** The server the till talks to: one held cart, resumable once, optionally failing to list. */
-function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; resumeStatus?: number }) {
+function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; resumeStatus?: number; stock?: any[] }) {
   const server: { rows: any[]; held: any[]; medicineReads: number } = {
     rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0,
   };
@@ -56,7 +56,7 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
           },
           estimate: { total: row.estimated_total },
           price_changes: opts.priceChanges || [],
-          stock: {},
+          stock: opts.stock || {},
         }));
       }
       if (method === 'POST') {
@@ -71,13 +71,14 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
   return server;
 }
 
-async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number }) {
+async function openHeldAndResume(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; stock?: any[]; ar?: boolean }) {
   const server = stubServer(opts);
   const user = userEvent.setup();
   render(<AppProvider><POSPage /></AppProvider>);
   // a failed list read leaves the toggle at zero: the panel still has to say why it is empty
-  await user.click(await screen.findByRole('button', { name: opts.listStatus ? /Held \(0\)/ : /Held \(1\)/ }));
-  if (!opts.listStatus) await user.click(await screen.findByRole('button', { name: 'Resume' }));
+  const toggle = opts.ar ? /فواتير معلّقة/ : (opts.listStatus ? /Held \(0\)/ : /Held \(1\)/);
+  await user.click(await screen.findByRole('button', { name: toggle }));
+  if (!opts.listStatus) await user.click(await screen.findByRole('button', { name: opts.ar ? 'استكمال' : 'Resume' }));
   return server;
 }
 
@@ -101,6 +102,54 @@ describe('POS held invoices', () => {
   it('TC-POS-HELD-02 keeps a line whose stock dropped below the held quantity so the cashier sees it', async () => {
     await openHeldAndResume({ available: 5, boxes: 3 });
     expect(await screen.findByText(/Heldol 400/)).toBeInTheDocument();
+  });
+
+  it('TC-POS-HELD-08 a resumed line short of stock says so on the line, with the numbers', async () => {
+    await openHeldAndResume({
+      available: 5, boxes: 3,
+      // the server re-checked the cart when it was resumed: 3 boxes need 60 tablets, the branch has 5
+      stock: [{ medicine_id: 10, name_en: 'Heldol 400', name_ar: 'هيلدول', available_tablets: 5, needed_tablets: 60, ok: false }],
+    });
+    const flag = await waitFor(() => {
+      const el = document.querySelector('[data-held-short]');
+      if (!el) throw new Error('the short line carries no flag');
+      return el as HTMLElement;
+    });
+    expect(flag.textContent).toMatch(/Not enough stock: 5 of 60/);
+  });
+
+  it('TC-POS-HELD-09 the short-stock flag reads in Arabic as well', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    await openHeldAndResume({
+      available: 5, boxes: 3, ar: true,
+      stock: [{ medicine_id: 10, name_en: 'Heldol 400', name_ar: 'هيلدول', available_tablets: 5, needed_tablets: 60, ok: false }],
+    });
+    const flag = await waitFor(() => {
+      const el = document.querySelector('[data-held-short]');
+      if (!el) throw new Error('the short line carries no flag');
+      return el as HTMLElement;
+    });
+    expect(flag.textContent).toMatch(/المخزون لا يكفي: متاح .* من /);
+  });
+
+  it('TC-POS-HELD-10 a resumed line with enough stock carries no short flag', async () => {
+    await openHeldAndResume({
+      available: 200, boxes: 1,
+      stock: [{ medicine_id: 10, name_en: 'Heldol 400', name_ar: 'هيلدول', available_tablets: 200, needed_tablets: 20, ok: true }],
+    });
+    await screen.findByText(/Heldol 400/);
+    expect(document.querySelector('[data-held-short]')).toBeNull();
+  });
+
+  it('TC-POS-HELD-11 dropping the quantity clears the short flag, so a fixed line is not left looking short', async () => {
+    await openHeldAndResume({
+      available: 5, boxes: 3,
+      stock: [{ medicine_id: 10, name_en: 'Heldol 400', name_ar: 'هيلدول', available_tablets: 5, needed_tablets: 60, ok: false }],
+    });
+    await waitFor(() => expect(document.querySelector('[data-held-short]')).not.toBeNull());
+    const box = await screen.findByLabelText(/Heldol 400 - boxes/);
+    fireEvent.change(box, { target: { value: '0' } });
+    await waitFor(() => expect(document.querySelector('[data-held-short]')).toBeNull());
   });
 
   it('TC-POS-HELD-04 a resumed cart keeps the delivery details, the points and the walk-in name it was parked with', async () => {

@@ -451,7 +451,8 @@ export const POSPage: React.FC = () => {
           next = { ...l, [part]: v } as CartLine;
         }
         const maxDisc = lineGross(next);
-        return { ...next, discount: Math.min(next.discount, maxDisc) };
+        // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
+        return { ...next, discount: Math.min(next.discount, maxDisc), short: undefined };
       })
     );
   };
@@ -894,13 +895,26 @@ export const POSPage: React.FC = () => {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[] }>(
+    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[] }>(
       `/api/held-invoices/${row.id}/resume`,
       { method: 'POST' }
     )
       .then((res) => {
         const payload = res?.sale_payload || {};
-        setCart(cartFromPayload(payload.items));
+        // the server re-checks the cart's stock when it resumes it: a line that no longer fits is marked on the line
+        // (and said out loud), because otherwise the cashier parks it again thinking it is safe and only learns at F9
+        const shortStock = (Array.isArray(res?.stock) ? res.stock : []).filter((s) => s && s.ok === false);
+        const shortById = new Map(shortStock.map((s) => [s.medicine_id, s]));
+        setCart(cartFromPayload(payload.items).map((l) => {
+          const s = shortById.get(l.medicine.id);
+          return s ? { ...l, short: { available: Number(s.available_tablets) || 0, needed: Number(s.needed_tablets) || 0 } } : l;
+        }));
+        if (shortStock.length) {
+          const list = shortStock
+            .map((s) => `${pick(s.name_en || '', s.name_ar || '') || `#${s.medicine_id}`} ${N(Number(s.available_tablets) || 0)}/${N(Number(s.needed_tablets) || 0)}`)
+            .join(' • ');
+          notify(L(`المخزون لا يكفي: ${list}`, `Not enough stock: ${list}`), 'error');
+        }
         setCustomerId(payload.customer_id ?? '');
         setInvoiceDiscount(Number(payload.discount_amount) || 0);
         setNotes(payload.notes || '');
