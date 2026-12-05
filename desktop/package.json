@@ -42,7 +42,9 @@
     "@electron/universal": {
       "minimatch": "^11.0.1"
     },
-    "tar": "^8.0.0"
+    "tar": "^8.0.0",
+    "@electron/asar": "^4.3.4",
+    "rimraf": "^6.1.4"
   },
   "license": "GPL-3.0-only"
 }
