@@ -69,13 +69,23 @@ def compute_payables_aging(db: Session) -> list:
     if owing:
         for po in (
             db.query(PurchaseOrder)
-            .options(joinedload(PurchaseOrder.items))
             .filter(PurchaseOrder.supplier_id.in_([s.id for s in owing]), PurchaseOrder.status.in_(["received", "partial"]))
             .order_by(PurchaseOrder.order_date.asc(), PurchaseOrder.id.asc())
             .all()
         ):
             pos_by_supplier.setdefault(po.supplier_id, []).append(po)
     all_po_ids = [p.id for lst in pos_by_supplier.values() for p in lst]
+    # What each order is worth, line by line, without hydrating a line object per item: the aging only needs
+    # received quantity x unit cost, and a pharmacy with a few thousand orders carries tens of thousands of
+    # lines, which is what made this page crawl. Same per-line rounding as po_received_value.
+    received_value: dict[int, Decimal] = {}
+    if all_po_ids:
+        for po_id, qty, cost in (
+            db.query(PurchaseOrderItem.purchase_order_id, PurchaseOrderItem.quantity_received, PurchaseOrderItem.unit_cost)
+            .filter(PurchaseOrderItem.purchase_order_id.in_(all_po_ids))
+            .all()
+        ):
+            received_value[po_id] = received_value.get(po_id, Decimal("0")) + money_round(D(qty) * D(cost))
     first_receipt_all = {}
     if all_po_ids:
         # a partly received PO has no received_date yet: its payment term runs from the first receipt, not from the order date
@@ -99,7 +109,8 @@ def compute_payables_aging(db: Session) -> list:
         owed_by_po = {}
         remaining = bal
         for p in sorted(pos, key=lambda x: (x.order_date or today, x.id), reverse=True):
-            po_outstanding = max(po_owed_value(p) - D(p.paid_amount), Decimal("0"))
+            po_tax = D(p.tax_amount) if p.tax_amount else Decimal("0")
+            po_outstanding = max(received_value.get(p.id, Decimal("0")) + po_tax - D(p.paid_amount), Decimal("0"))
             owed = min(po_outstanding, remaining) if remaining > Decimal("0") else Decimal("0")
             owed_by_po[p.id] = owed
             remaining -= owed
