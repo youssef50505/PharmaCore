@@ -14,6 +14,7 @@ export interface CartLine {
   strips: number;
   tabs: number;
   discount: number; // EGP on the whole line
+  short?: { available: number; needed: number }; // tablets: the branch stock the server had when this cart was resumed
 }
 
 interface Props {
@@ -66,7 +67,7 @@ const CartRow = React.memo(function CartRow({
     <tr
       onClick={() => setSelRow(idx)}
       onFocus={() => setSelRow(idx)}
-      className={`${isSel ? 'bg-teal-50' : 'hover:bg-slate-50'} cursor-pointer`}
+      className={`${isSel ? 'bg-teal-50' : line.short ? 'bg-rose-50' : 'hover:bg-slate-50'} cursor-pointer`}
     >
       <td className="px-2 py-1.5 text-center text-slate-400">{idx + 1}</td>
       <td className="px-2 py-1.5 font-mono text-[11px] text-slate-500">{line.medicine.barcode}</td>
@@ -155,7 +156,21 @@ const CartRow = React.memo(function CartRow({
           <span className="ms-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>
         )}
       </td>
-      <td className="px-2 py-1.5 text-center text-slate-600">{formatNum(Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine)), lang)} {L('علبة', 'Box')}{tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${formatNum((poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine), lang)} ${L('قرص', 'tab')}` : ''}</td>
+      <td className="px-2 py-1.5 text-center text-slate-600">
+        {line.short ? (
+          // the server re-checked this cart's stock when it was resumed: the line cannot be sold as it stands, so it
+          // says so on the line instead of leaving a negative remainder the cashier reads as stock on hand
+          <span data-held-short className="inline-block px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-700 font-bold text-[10px] leading-tight">
+            {L(`المخزون لا يكفي: متاح ${formatNum(line.short.available, lang)} من ${formatNum(line.short.needed, lang)}`,
+              `Not enough stock: ${formatNum(line.short.available, lang)} of ${formatNum(line.short.needed, lang)}`)}
+          </span>
+        ) : (
+          <>
+            {formatNum(Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine)), lang)} {L('علبة', 'Box')}
+            {tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${formatNum((poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine), lang)} ${L('قرص', 'tab')}` : ''}
+          </>
+        )}
+      </td>
       <td className="px-2 py-1.5 text-center">
         <div className="inline-flex items-center gap-1">
           <button
