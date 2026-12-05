@@ -65,6 +65,23 @@ describe('ReportsPage on-screen sales by medicine table', () => {
     expect(foot).toContain('٣ علبة');
   });
 
+  it('hides the profit column below 640px so a phone never scrolls sideways', async () => {
+    mockApi(OWNER, true);
+    renderPage();
+    const table = await screen.findByTestId('sales-by-medicine-table');
+    const profitHead = Array.from(table.querySelectorAll('thead th')).find((th) => th.textContent === 'الربح');
+    expect(profitHead).toBeTruthy();
+    // the same rule in both languages: present on a wide window, gone under sm (640px)
+    expect(profitHead!.className).toContain('hidden');
+    expect(profitHead!.className).toContain('sm:table-cell');
+    const firstRow = table.querySelectorAll('tbody tr')[0];
+    const cells = firstRow.querySelectorAll('td');
+    expect(cells[cells.length - 1].className).toContain('sm:table-cell');
+    // quantity and revenue stay visible at every width
+    expect(table.querySelectorAll('thead th')[1].className).not.toContain('hidden');
+    expect(table.querySelectorAll('thead th')[2].className).not.toContain('hidden');
+  });
+
   it('does not offer a profit column to a reader the server does not send profit to', async () => {
     mockApi(PHARMACIST, false);
     renderPage();

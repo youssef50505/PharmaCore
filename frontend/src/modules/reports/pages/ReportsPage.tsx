@@ -338,7 +338,7 @@ export const ReportsPage: React.FC = () => {
                 <th scope="col" className="px-4 py-3 text-start">{lang === 'ar' ? 'الصنف' : 'Medicine'}</th>
                 <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الكمية' : 'Qty sold'}</th>
                 <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الإيراد' : 'Revenue'}</th>
-                {canSeeProfit && <th scope="col" className="px-4 py-3 text-end">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
+                {canSeeProfit && <th scope="col" className="px-4 py-3 text-end hidden sm:table-cell">{lang === 'ar' ? 'الربح' : 'Profit'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -349,7 +349,7 @@ export const ReportsPage: React.FC = () => {
                     <bdi>{formatNum(m.units_sold, lang)}</bdi> {unitWord(m.unit, lang)}
                   </td>
                   <td className="px-4 py-2.5 text-end font-bold text-teal-700 whitespace-nowrap">{money(m.revenue)}</td>
-                  {canSeeProfit && <td className="px-4 py-2.5 text-end font-semibold text-indigo-700 whitespace-nowrap">{money(m.profit)}</td>}
+                  {canSeeProfit && <td className="px-4 py-2.5 text-end font-semibold text-indigo-700 whitespace-nowrap hidden sm:table-cell">{money(m.profit)}</td>}
                 </tr>
               ))}
               {(!medData?.rows || medData.rows.length === 0) && (
@@ -364,7 +364,7 @@ export const ReportsPage: React.FC = () => {
                     {(medData.totals.units_by_unit || []).map((u: any) => `${formatNum(u.units_sold, lang)} ${unitWord(u.unit, lang)}`).join(' · ')}
                   </td>
                   <td className="px-4 py-3 text-end text-teal-800 whitespace-nowrap">{money(medData.totals.revenue)}</td>
-                  {canSeeProfit && <td className="px-4 py-3 text-end text-indigo-800 whitespace-nowrap">{money(medData.totals.profit)}</td>}
+                  {canSeeProfit && <td className="px-4 py-3 text-end text-indigo-800 whitespace-nowrap hidden sm:table-cell">{money(medData.totals.profit)}</td>}
                 </tr>
               </tfoot>
             )}
