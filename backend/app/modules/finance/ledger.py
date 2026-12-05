@@ -17,6 +17,7 @@ from sqlalchemy import func
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
 from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, SupplierCreditNote, SupplierPayment, StockMovement
 from app.modules.finance.accounting import ZERO, sale_effects
+from app.modules.finance.payroll_paid import withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
 from app.shared.services import D, money_float, money_round
 
@@ -27,8 +28,11 @@ ACCOUNTS = {
     "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
     "1110": ("Insurance and company receivables", "مستحقات شركات التأمين والشركات", "asset"),
     "1200": ("Inventory", "المخزون", "asset"),
+    "1300": ("Employee advances", "سلف الموظفين", "asset"),
     "2000": ("Accounts payable (suppliers)", "الموردين (دائنون)", "liability"),
     "2100": ("VAT payable", "ضريبة القيمة المضافة المستحقة", "liability"),
+    "2200": ("Insurance payable", "تأمينات مستحقة للموظفين", "liability"),
+    "2210": ("Income tax payable", "ضرائب كسب العمل المستحقة", "liability"),
     "3000": ("Owner equity (opening balance)", "حقوق الملكية (رصيد افتتاحي)", "equity"),
     "4000": ("Sales", "المبيعات", "income"),
     "4700": ("Cash drawer overage", "زيادة الصندوق", "income"),
@@ -267,10 +271,23 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     eq = db.query(Expense).filter(Expense.expense_date >= first, Expense.expense_date <= last)
     if branch_id:
         eq = eq.filter(Expense.branch_id == branch_id)
+    # A payroll run books its expense at the net it paid out, but the whole gross is the salary expense: what the
+    # employee never received (his insurance, his income tax, the advance installment deducted from him) is spent on
+    # his behalf, owed to the insurance and tax accounts or taken off his advance balance. The net stays the only
+    # credit to the money account. A payment from before migration 0073 carries nothing withheld and books as before.
+    parts = withheld_parts(db, first, last, branch_id)
     for e in eq.all():
         a = _dec(e.amount)
-        out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
-                          [(EXPENSE_ACCOUNT.get(e.category, "6900"), a, ZERO), (money_account(e.payment_method), ZERO, a)]))
+        account = EXPENSE_ACCOUNT.get(e.category, "6900")
+        p = parts.get(e.id)
+        if not p:
+            out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
+                              [(account, a, ZERO), (money_account(e.payment_method), ZERO, a)]))
+            continue
+        out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category} (gross pay)",
+                          [(account, a + p["insurance"] + p["tax"] + p["advance"], ZERO),
+                           (money_account(e.payment_method), ZERO, a),
+                           ("2200", ZERO, p["insurance"]), ("2210", ZERO, p["tax"]), ("1300", ZERO, p["advance"])]))
 
     return out
 
@@ -379,8 +396,8 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     entries = journal(db, start, as_of) if start <= as_of else []
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
-    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1050", "1100", "1110", "1200")}
-    liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100")}
+    assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1050", "1100", "1110", "1200", "1300")}
+    liabilities = {k: -bal.get(k, ZERO) for k in ("2000", "2100", "2200", "2210")}
     equity_opening = -bal.get("3000", ZERO)
     profit = D(str(tb["net_income"]))
     total_assets, total_liab = sum(assets.values(), ZERO), sum(liabilities.values(), ZERO)

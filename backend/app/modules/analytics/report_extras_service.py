@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
-from app.modules.finance.payroll_paid import paid_payroll
+from app.modules.finance.payroll_paid import paid_payroll, withheld_parts, withheld_total
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, User
@@ -63,6 +63,12 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     invoices, revenue, cogs, tax = t["invoices"], t["revenue"], t["cogs"], t["tax"]
     refunded_count, refunded_total = t["refunded_count"], t["refund_total"] - t["refund_tax"]
     by_cat: dict[str, Decimal] = {cat: D(str(amt)) for cat, amt in eq.group_by(Expense.category).all()}
+    salaries_net = by_cat.get("salaries", Decimal("0"))
+    # A run's expense row is the net it paid out; the whole gross is the salary expense, because what the employee
+    # never received (his insurance, his income tax, the advance installment deducted from him) was spent on his
+    # behalf. The ledger books it the same way (finance/ledger.py), so both read the same gross for the month.
+    withheld = withheld_total(withheld_parts(db, first, last, branch_id))
+    by_cat["salaries"] = salaries_net + withheld
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
     users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)
@@ -72,7 +78,8 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     # employees a payroll run already paid for this month are settled (see finance/payroll_paid.py)
     paid_rows, run_salaries = paid_payroll(db, first, last, branch_id)
     payroll_estimate = max(payroll_monthly - sum((sal for sal, _f, _l in paid_rows), Decimal("0")), Decimal("0"))
-    payroll_unrecorded = max(payroll_estimate - max(by_cat.get("salaries", Decimal("0")) - run_salaries, Decimal("0")), Decimal("0"))
+    # the estimate is compared with what was recorded as pay itself, not with the withheld liabilities on top of it
+    payroll_unrecorded = max(payroll_estimate - max(salaries_net - run_salaries, Decimal("0")), Decimal("0"))
     return {
         "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
         "net_before_estimate": gross - opex,
