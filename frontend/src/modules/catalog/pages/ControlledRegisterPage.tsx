@@ -8,7 +8,7 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Entry {
   movement_id: number; at: string | null; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; controlled_class: string;
-  branch_id: number | null; kind: string; quantity_change: number; balance_after: number; reference_type: string | null; reason: string | null;
+  branch_id: number | null; kind: string; quantity_change: number; unit?: string; balance_after: number; reference_type: string | null; reason: string | null;
   prescription_no: string | null; patient_name: string | null; patient_national_id: string | null; prescriber_name: string | null;
   prescriber_license: string | null; missing_prescription: boolean;
 }
@@ -115,7 +115,7 @@ export const ControlledRegisterPage: React.FC = () => {
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Class', 'الجدول')}</th>
-              <th className={th}>{pick('Movement', 'الحركة')}</th><th className={th}>{pick('Qty', 'الكمية')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th>
+              <th className={th}>{pick('Movement', 'الحركة')}</th><th className={th}>{pick('Qty', 'الكمية')} ({shown[0]?.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('units', 'وحدات')})</th><th className={th}>{pick('Balance', 'الرصيد')} ({shown[0]?.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('units', 'وحدات')})</th>
               <th className={th}>{pick('Prescription', 'الروشتة')}</th><th className={th}>{pick('Patient', 'المريض')}</th><th className={th}>{pick('Prescriber', 'الطبيب')}</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">

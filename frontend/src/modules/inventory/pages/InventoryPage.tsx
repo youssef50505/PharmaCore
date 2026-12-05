@@ -164,7 +164,7 @@ export const InventoryPage: React.FC = () => {
     const zeroed = countChanges.filter((r: any) => r.p.value === 0 && r.b.quantity > 0).length;
     const sign = netUnits > 0 ? `+${netUnits}` : String(netUnits);
     const ok = window.confirm(
-      pick(`Apply ${items.length} stock change(s)? Net ${sign} units.`, `تطبيق ${items.length} تعديل في المخزون؟ الصافي ${sign} وحدة.`) +
+      pick(`Apply ${items.length} stock change(s)? Net ${sign} boxes.`, `تطبيق ${items.length} تعديل في المخزون؟ الصافي ${sign} علبة.`) +
       (zeroed ? pick(` ${zeroed} batch(es) will be set to zero.`, ` ${zeroed} تشغيلة هتتصفّر.`) : ''));
     if (!ok) return;
     return guard(async () => {
@@ -521,7 +521,7 @@ export const InventoryPage: React.FC = () => {
             <div data-testid="count-summary" className="px-4 py-2 border-b border-slate-100 text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
               <span>{pick('Counted', 'اتعد')}: <b className="tabular-nums">{formatNum(countEntered, lang)}</b></span>
               <span>{pick('With a difference', 'فيها فرق')}: <b className="tabular-nums">{formatNum(countChanges.length, lang)}</b></span>
-              <span>{pick('Net units', 'صافي الوحدات')}: <b className="tabular-nums"><bdi dir="ltr">{netUnits > 0 ? `+${formatNum(netUnits, lang)}` : formatNum(netUnits, lang)}</bdi></b></span>
+              <span>{pick('Net boxes', 'صافي العلب')}: <b className="tabular-nums"><bdi dir="ltr">{netUnits > 0 ? `+${formatNum(netUnits, lang)}` : formatNum(netUnits, lang)}</bdi></b></span>
               {countErrors.length > 0 && <span className="text-rose-700 font-bold">{pick('Needs fixing', 'محتاج تصحيح')}: {formatNum(countErrors.length, lang)}</span>}
             </div>
           )}
@@ -610,7 +610,7 @@ export const InventoryPage: React.FC = () => {
                 <th className="px-4 py-3 text-start">{pick('Date', 'التاريخ')}</th>
                 <th className="px-4 py-3 text-start">{pick('Medicine / Batch', 'الدواء / التشغيلة')}</th>
                 <th className="px-4 py-3 text-start">{pick('Type', 'النوع')}</th>
-                <th className="px-4 py-3 text-center">{pick('Change', 'التغيير')}</th>
+                <th className="px-4 py-3 text-center">{pick('Change', 'التغيير')} ({data?.movements?.[0]?.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('units', 'وحدات')})</th>
                 <th className="px-4 py-3 text-start">{pick('Reason', 'السبب')}</th>
                 <th className="px-4 py-3 text-start">{pick('User', 'المستخدم')}</th>
               </tr>

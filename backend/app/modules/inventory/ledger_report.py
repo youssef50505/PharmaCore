@@ -102,6 +102,8 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         if entry["opening"] or entry["closing"] or any(entry[k] for k in list(KINDS) + ["other"]) or entry.get("on_hand_now"):
             out.append(entry)
     return {
+        # every quantity here counts tablets, the smallest sellable unit: the screen labels its columns from this
+        "unit": "tablet",
         "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
         "total": len(out), "rows": out[offset:offset + limit],
         "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]}

@@ -19,7 +19,7 @@ const KINDS: [string, string, string][] = [
 ];
 
 interface Row { medicine_id: number | null; medicine_name_en: string; medicine_name_ar: string; barcode?: string; opening: number; closing: number; on_hand_now?: number; difference?: number; [k: string]: any }
-interface Report { date_from: string; date_to: string; total: number; rows: Row[]; totals: Record<string, number> }
+interface Report { unit?: string; date_from: string; date_to: string; total: number; rows: Row[]; totals: Record<string, number> }
 
 const PAGE = 50;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -55,9 +55,14 @@ export const StockLedgerPage: React.FC = () => {
   const fmt = (n: number) => (n > 0 ? `+${formatNum(n, lang)}` : formatNum(n, lang));
   const num = (n: number | undefined | null) => (n == null ? '' : <bdi dir="ltr">{formatNum(n, lang)}</bdi>);
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
+  // The ledger counts the smallest sellable unit, which the API names in `unit`: label the columns from that, never
+  // from a guess, so a pharmacist reading "12" knows it is 12 tablets and not 12 boxes.
+  const unit = data?.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('units', 'وحدات');
+  const withUnit = (label: string) => `${label} (${unit})`;
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Stock ledger', 'كارت الصنف')}</h1>
+      <p className="text-xs text-slate-600">{pick(`Every quantity on this page is in ${unit}, the smallest sellable unit.`, `كل الكميات في الصفحة دي ${unit}، أصغر وحدة بيع.`)}</p>
       <div className="flex flex-wrap items-end gap-3 bg-white rounded-2xl border border-slate-200 p-3">
         <label className="text-xs text-slate-600 block">{pick('From', 'من')}<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
@@ -73,10 +78,10 @@ export const StockLedgerPage: React.FC = () => {
               <table className="w-full">
                 <thead className="bg-slate-50"><tr>
                   <th className={`${th} text-start`}>{pick('Medicine', 'الدواء')}</th>
-                  <th className={th}>{pick('Opening', 'أول المدة')}</th>
+                  <th className={th}>{withUnit(pick('Opening', 'أول المدة'))}</th>
                   {KINDS.map(([k, en, ar]) => <th key={k} className={th}>{pick(en, ar)}</th>)}
-                  <th className={th}>{pick('Closing', 'آخر المدة')}</th>
-                  <th className={th}>{pick('On hand now', 'الموجود الآن')}</th>
+                  <th className={th}>{withUnit(pick('Closing', 'آخر المدة'))}</th>
+                  <th className={th}>{withUnit(pick('On hand now', 'الموجود الآن'))}</th>
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {data.rows.map((r, i) => (

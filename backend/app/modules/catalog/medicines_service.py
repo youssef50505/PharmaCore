@@ -700,6 +700,7 @@ def medicine_history(db: Session, current_user: User, medicine_id: int) -> list:
             "id": movement.id,
             "movement_type": movement.movement_type,
             "quantity_change": movement.quantity_change,  # tablets, the smallest sellable unit
+            "unit": "tablet",
             "units_per_box": movement.units_per_box,
             **({"unit_cost": movement.unit_cost} if can_see_cost(current_user) else {}),
             "batch_number": movement.batch.batch_number if movement.batch else "",

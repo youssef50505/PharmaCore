@@ -93,7 +93,7 @@ export const TransfersPage: React.FC = () => {
           <select value={fromId} onChange={(e) => setFrom(Number(e.target.value))} className={sel}>{active.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}</select></label>
         <label className="text-xs text-slate-600">{pick('To branch', 'إلى فرع')}
           <select value={toId} onChange={(e) => setTo(Number(e.target.value))} className={sel}>{active.filter((b) => b.id !== fromId).map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}</select></label>
-        <label className="text-xs text-slate-600">{pick('Quantity (units)', 'الكمية (وحدات)')}
+        <label className="text-xs text-slate-600">{pick('Quantity (boxes)', 'الكمية (علب)')}
           <input type="text" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} className={sel} /></label>
         <label className="text-xs text-slate-600">{pick('Find medicine', 'ابحث عن الدواء')}
           <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} className={sel} /></label>

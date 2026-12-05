@@ -56,7 +56,7 @@ describe('InventoryPage (Arabic)', () => {
     await userEvent.type(screen.getByLabelText(/الجرد الفعلي: بنادول B1/), '٧');
     expect(screen.getByTestId('count-summary')).toHaveTextContent('اتعد');
     await userEvent.click(screen.getByRole('button', { name: 'اعتماد فروقات الجرد' }));
-    expect(confirm).toHaveBeenCalledWith('تطبيق 1 تعديل في المخزون؟ الصافي -3 وحدة.');
+    expect(confirm).toHaveBeenCalledWith('تطبيق 1 تعديل في المخزون؟ الصافي -3 علبة.');
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].body[0]).toMatchObject({ batch_id: 1, physical_quantity: 7, expected_quantity: 10 });
     expect(await screen.findByText(/تم اعتماد الجرد/)).toBeInTheDocument();

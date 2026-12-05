@@ -13,7 +13,7 @@ function setup(rows: unknown[], total = rows.length) {
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     urls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
-    if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total, rows, totals: { opening: 10, received: 20, sold: -8, closing: 22, on_hand_now: 20 } }));
+    if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { unit: 'tablet', date_from: '2026-11-01', date_to: '2026-11-30', total, rows, totals: { opening: 10, received: 20, sold: -8, closing: 22, on_hand_now: 20 } }));
     return Promise.resolve(res(200, []));
   }));
   render(<AppProvider><StockLedgerPage /></AppProvider>);
@@ -32,7 +32,7 @@ describe('StockLedgerPage (Arabic)', () => {
     setup([row]);
     expect(await screen.findByText('كارت الصنف')).toBeInTheDocument();
     expect(await screen.findByText('بنادول')).toBeInTheDocument();
-    for (const h of ['الدواء', 'أول المدة', 'آخر المدة', 'الموجود الآن']) expect(screen.getByText(h)).toBeInTheDocument();
+    for (const h of ['الدواء', 'أول المدة (أقراص)', 'آخر المدة (أقراص)', 'الموجود الآن (أقراص)']) expect(screen.getByText(h)).toBeInTheDocument();
     expect(screen.getByText('الإجمالي')).toBeInTheDocument();
   });
 

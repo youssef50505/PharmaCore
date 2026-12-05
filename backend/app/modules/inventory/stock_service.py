@@ -222,6 +222,7 @@ def movement_row(mv: StockMovement) -> dict:
         "branch_name_ar": mv.branch.name_ar if mv.branch else "",
         "movement_type": mv.movement_type,
         "quantity_change": mv.quantity_change,  # tablets, the smallest sellable unit
+        "unit": "tablet",
         "units_per_box": mv.units_per_box,
         "unit_cost": mv.unit_cost,
         "reason": mv.reason,
