@@ -15,6 +15,7 @@ import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
   { id: 'sales_by_medicine', en: 'Sales by Medicine (period)', ar: 'المبيعات لكل صنف (للفترة)' },
+  { id: 'sales_by_customer', en: 'Sales by Customer (period)', ar: 'المبيعات لكل عميل (للفترة)' },
   { id: 'inventory', en: 'Inventory Valuation', ar: 'تقييم المخزون' },
   { id: 'low_stock', en: 'Low-Stock Medicines', ar: 'تقرير النواقص' },
   { id: 'expired', en: 'Expired & Near-Expiry', ar: 'المنتهي وقريب الصلاحية' },
@@ -156,7 +157,7 @@ export const ReportsPage: React.FC = () => {
     try {
       const qs = new URLSearchParams({ report_type: type, fmt, lang });
       if (type === 'attendance') qs.set('month', attMonth);
-      if (type === 'daily_profit' || type === 'sales' || type === 'sales_by_medicine' || type === 'purchases' || type === 'financial') {
+      if (type === 'daily_profit' || type === 'sales' || type === 'sales_by_medicine' || type === 'sales_by_customer' || type === 'purchases' || type === 'financial') {
         if (anRangeBad) { notify(rangeMsg, 'error'); return; }
         qs.set('date_from', anFrom);
         qs.set('date_to', anTo);

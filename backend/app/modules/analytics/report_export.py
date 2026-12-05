@@ -56,6 +56,7 @@ _AR_HEADERS = {
     "Invoice": "الفاتورة", "Date": "التاريخ", "Cashier": "الكاشير", "Payment": "الدفع",
     "Total (EGP)": "الإجمالي (ج.م)", "Profit (EGP)": "الربح (ج.م)", "Status": "الحالة",
     "Net of returns (EGP)": "صافي بعد المرتجعات (ج.م)",
+    "Customer": "العميل", "Phone": "التليفون", "Invoices": "الفواتير", "Debt (EGP)": "المديونية (ج.م)", "Last Purchase": "آخر شراء",
     "Unit": "الوحدة", "Units Sold": "الوحدات المباعة", "Revenue (EGP)": "الإيراد (ج.م)",
     "Medicine": "الدواء", "Branch": "الفرع", "Batch": "التشغيلة", "Expiry": "الصلاحية",
     "Qty": "الكمية", "Loose Tablets": "أقراص سائبة", "Cost (EGP)": "التكلفة (ج.م)", "Total Cost (EGP)": "إجمالي التكلفة (ج.م)",
@@ -79,7 +80,7 @@ _AR_HEADERS = {
 _AR_TITLES = {
     "sales": "تقرير المبيعات والأرباح", "inventory": "تقييم المخزون", "low_stock": "تقرير النواقص",
     "expired": "المنتهي وقريب الصلاحية", "financial": "التقرير المالي والمصروفات",
-    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
+    "suppliers": "تقرير الموردين", "purchases": "تقرير أوامر الشراء", "attendance": "تقرير الحضور للرواتب", "daily_profit": "المبيعات والربح يوم بيوم", "sales_by_medicine": "تقرير المبيعات لكل صنف", "sales_by_customer": "تقرير المبيعات لكل عميل", "payables_aging": "أعمار مستحقات الموردين", "notifications": "سجل التنبيهات",
 }
 _AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
@@ -420,6 +421,23 @@ def _sales_by_medicine_sheet(req: ExportRequest) -> Sheet:
             body.append(line)
     sheet = Sheet(headers, body, money_cols=[3] + ([4] if show_profit else []), text_cols=[0, 1], period=req.range_title(start, end))
     return sheet
+def _sales_by_customer_sheet(req: ExportRequest) -> Sheet:
+    """Every customer who bought in the period, with the totals that tie to the ledger for the same window."""
+    from app.modules.analytics.reports_service import sales_by_customer_report
+    # the report owns the default window (last 90 days) and the date checks, so the sheet asks it rather than
+    # opening the range here: _open_range would default to year 1 and the export guard refuses that
+    data = sales_by_customer_report(req.branch_id, req.date_from, req.date_to, req.db, req.user)
+    start, end = date.fromisoformat(data["period"]["from"]), date.fromisoformat(data["period"]["to"])
+    headers = ["Customer", "Phone", "Invoices", "Revenue (EGP)", "Debt (EGP)", "Last Purchase"]
+    body = []
+    for r in data["rows"]:
+        name = (r["name_ar"] or r["name_en"]) if req.ar else (r["name_en"] or r["name_ar"])
+        body.append([name, r["phone"] or "", str(r["invoices"]), _money(r["revenue"]), _money(r["debt_balance"]),
+                     (r["last_purchase"] or "")[:10]])
+    t = data["totals"]
+    body.append([req.total_label(), "", str(t["invoices"]), _money(t["revenue"]),
+                 _money(sum((D(r["debt_balance"]) for r in data["rows"]), Decimal("0"))), ""])
+    return Sheet(headers, body, money_cols=[3, 4], text_cols=[0, 1, 5], period=req.range_title(start, end))
 
 
 def _inventory_sheet(req: ExportRequest) -> Sheet:
@@ -595,6 +613,7 @@ SHEET_BUILDERS: dict[str, Callable[[ExportRequest], Sheet]] = {
     "payables_aging": _payables_aging_sheet,
     "sales": _sales_sheet,
     "sales_by_medicine": _sales_by_medicine_sheet,
+    "sales_by_customer": _sales_by_customer_sheet,
     "inventory": _inventory_sheet,
     "low_stock": _low_stock_sheet,
     "expired": _expired_sheet,
