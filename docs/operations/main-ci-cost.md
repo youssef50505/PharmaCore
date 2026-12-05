@@ -1,0 +1,99 @@
+# What the CI suite costs per merge
+
+Measured on 2026-12-05 from 00:00Z to 19:57Z (21:57 Cairo) on this repository, which is public.
+
+## The numbers
+
+| Measure | Value |
+| --- | --- |
+| CI runs created | 509 |
+| CI runs on `main` (one per merged commit) | 164, of them 125 green |
+| CI runs on PR branches | 345 |
+| Runs cancelled | 121 |
+| Jobs per run | 11 |
+| Job-minutes for one green `main` run | 55.8 on average |
+| Wall clock for one green `main` run | 44.5 minutes on average, mostly queue wait today |
+| Estimated CI spend for the day | about 28,400 job-minutes (473 job-hours) |
+| Share spent on `main` | about 9,150 job-minutes, 32% |
+| CodeQL runs created | 500 |
+
+`main` took 164 merges in 20 hours, so it queued a full 11-job suite every 7 minutes.
+
+## Where one merge's 55.8 minutes go
+
+Averages over the 28 green `main` runs that were sampled with per-job timings.
+
+| Job | Minutes | Share |
+| --- | --- | --- |
+| backend (py3.12) | 15.5 | 28% |
+| postgres-smoke | 14.2 | 25% |
+| backend (py3.13) | 13.5 | 24% |
+| e2e | 6.2 | 11% |
+| frontend-tests | 2.2 | 4% |
+| desktop-resilience | 2.0 | 4% |
+| compose-smoke | 1.1 | 2% |
+| dependency-audit | 0.4 | 1% |
+| desktop | 0.3 | 1% |
+| frontend | 0.3 | 1% |
+| secret-scan | 0.1 | 0% |
+
+Three jobs, the two backend versions and `postgres-smoke`, are 77% of every merge's cost.
+
+## What running the suite on `main` actually buys
+
+PR checks attach to the pull request's head sha, the last commit on the branch. A squash merge
+creates a new commit on `main` whose tree is the pull request's changes applied to whatever `main`
+was at merge time. Nothing has run on that commit. When `main` has moved since the pull request
+was last updated, and today it moved 164 times, the tree that lands is a combination that has never
+been tested as a whole.
+
+So the pinned green reading on a pull request does **not** cover the merged commit. It covers the
+pull request's head only. What `main`-only CI buys is the interaction between two changes that were
+each green on their own, plus the few things that only mean something on `main` (`secret-scan` over
+the real history, `pages build`). That is the whole justification for the 32% of the day it spends.
+
+## Options
+
+**A. Leave it.** 55.8 job-minutes per merge, about 9,150 job-minutes a day at today's rate. Every
+merge costs a full suite, and the queue backs up whenever more than about four merges land within
+one suite duration.
+
+**B. Full matrix on pull requests, smoke suite on `main`.** `main` runs `secret-scan`,
+`dependency-audit`, `postgres-smoke`, `e2e`, `compose-smoke`, `desktop-resilience`: 24.0
+job-minutes per merge, 57% less, about 5,200 job-minutes saved a day. What is lost: the backend
+unit suites and the frontend tests stop running on the merged tree. A base-drift break inside
+backend unit tests would be found by the next pull request that touches that code, not at merge.
+
+**C. One Python version on `main`.** `main` runs `backend (py3.12)`, `postgres-smoke`, `e2e`,
+`secret-scan`: 36.0 job-minutes per merge, 35% less. Keeps the Python suite on the merged tree,
+drops the py3.13 leg and the small jobs from `main`.
+
+**D. Merge queue, then a smoke suite on `main`.** This repository is public, so GitHub's merge
+queue is available at no cost. Pull requests enter the queue, the queue builds the merge commit on
+the current base and runs the full suite against it, and only that commit merges. The landed sha
+then has a green reading, which is the only arrangement where it does. `main` can drop to
+`postgres-smoke`, `e2e`, `secret-scan`: 20.5 job-minutes, 63% less. The cost is serialisation: a
+merge waits for a full suite, so throughput becomes roughly one merge per suite duration per queue
+rather than 164 a day. Today's merge rate is not compatible with a merge queue unless the suite
+gets shorter first.
+
+## Where the pool pressure really comes from
+
+`main` is 32% of the day. The other 68% is 345 CI runs on PR branches and 500 CodeQL runs, all
+triggered by pushes to pull request branches. PR CI already cancels the run a new push supersedes,
+so the remaining volume is the number of pushes times the size of the suite. Any real reduction in
+queue pressure has to touch PR-push volume or CodeQL scope; shortening the `main` suite alone
+removes at most a third.
+
+## Recommendation
+
+Start with **B** as the immediate measure, because it needs only a job-level condition in
+`ci.yml` and cuts the merge cost by more than half without losing the integration checks that
+`main`-only CI exists for. Pursue **D** afterwards, together with a shorter suite, if the merge
+rate stays above about ten a day: it is the only option that gives a green reading on the exact
+merged commit, and once it is in place `main`-only CI can shrink to a smoke suite with nothing
+lost.
+
+Not recommended: `cancel-in-progress` on `main` pushes. `ci.yml` records the incident that keying
+`main` by ref caused, where a queued run was cancelled with zero jobs and a merged commit ended up
+with no checks at all.
