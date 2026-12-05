@@ -2,6 +2,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -52,3 +53,38 @@ def list_returns(
     current_user: User = Depends(require_roles(RETURN_ROLES)),
 ):
     return returns_service.list_returns(db, current_user, sale_id, limit)
+
+
+class ReturnRequestDecision(BaseModel):
+    note: str = ""
+
+
+@router.get("/api/return-approval-requests")
+def list_return_approval_requests(
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=60, ge=1, le=200),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(RETURN_ROLES)),
+):
+    """Returns above the owner's limit waiting for a decision. The owner sees them all; anyone else, their own."""
+    return returns_service.list_return_approval_requests(db, current_user, status, limit)
+
+
+@router.post("/api/return-approval-requests/{request_id}/approve")
+def approve_return_approval_request(
+    request_id: int,
+    payload: Optional[ReturnRequestDecision] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(RETURN_ROLES)),
+):
+    return returns_service.approve_return_approval_request(db, current_user, request_id, (payload.note if payload else ""))
+
+
+@router.post("/api/return-approval-requests/{request_id}/reject")
+def reject_return_approval_request(
+    request_id: int,
+    payload: ReturnRequestDecision,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(RETURN_ROLES)),
+):
+    return returns_service.reject_return_approval_request(db, current_user, request_id, payload.note)

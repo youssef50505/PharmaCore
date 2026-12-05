@@ -228,6 +228,28 @@ class SaleReturn(Base):
     items = relationship("SaleReturnItem", back_populates="sale_return", cascade="all, delete-orphan")
 
 
+class ReturnApprovalRequest(Base):
+    """A stand-alone return above the owner's approval limit, waiting for the owner.
+
+    It becomes a SaleReturn only when the owner approves it, so nothing pending moves stock or money. The lines are
+    kept as the JSON the till sent, so the approval executes exactly the return the pharmacist asked for."""
+    __tablename__ = "return_approval_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    refund_method = Column(String(40), default="cash")
+    reason = Column(String(255), default="")
+    lines = Column(Text, nullable=False)  # JSON list of the return lines as the till sent them
+    total = Column(Money, nullable=False)
+    requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    status = Column(String(20), default="pending", index=True)  # pending, approved, rejected
+    decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    decision_note = Column(String(255), default="")
+    sale_return_id = Column(Integer, ForeignKey("sale_returns.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+
 class SaleReturnItem(Base):
     __tablename__ = "sale_return_items"
 
