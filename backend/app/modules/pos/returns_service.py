@@ -495,6 +495,19 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
     return remaining_quantity, remaining_value
 
 
+def _allowance_words(med, tablets: int) -> tuple[str, str]:
+    """A quantity of tablets in the till's own words: the unit this medicine is actually sold in, Arabic and English.
+
+    A medicine sold by the box only must never be counted in tablets on the screen (one tablet is one box for those,
+    and one tablet is one strip for a medicine sold by the strip), so the figure stays exact in every case.
+    """
+    if int(med.tablets_per_strip or 1) > 1:
+        return f"{tablets} قرص", f"{tablets} tablets"
+    if int(med.strips_per_box or 1) > 1:
+        return f"{tablets} شريط", f"{tablets} strips"
+    return f"{tablets} علبة", f"{tablets} boxes"
+
+
 def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
     Stock goes back into a batch, the money goes back by the chosen method."""
@@ -603,11 +616,13 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if request["quantity"] > available_quantity:
                 # the cashier has to know what the allowance actually is, in tablets like the rest of the till,
                 # or the only way forward is to guess a smaller number and try again
+                ar_asked, en_asked = _allowance_words(med, request["quantity"])
+                ar_left, en_left = _allowance_words(med, available_quantity)
                 raise ApiError(
                     409,
                     "return_quantity_exceeds_sales",
-                    f"{med.name_en}: مينفعش ترجّع {request['quantity']} قرص. اللي اتباع في الفرع ده ولسه ما رجعش {available_quantity} قرص. "
-                    f"({med.name_en}: cannot return {request['quantity']} tablets; only {available_quantity} are still returnable, "
+                    f"{med.name_en}: مينفعش ترجّع {ar_asked}. اللي اتباع في الفرع ده ولسه ما رجعش {ar_left}. "
+                    f"({med.name_en}: cannot return {en_asked}; only {en_left} are still returnable, "
                     f"the rest was already returned or never sold in this branch.)",
                 )
             if money_round(request["amount"]) > available_value:
