@@ -28,7 +28,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import can_see_expected_cash, has_role, is_owner
+from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import D, money_float, money_round, restore_tablets, tablets_per_box, unit_size
@@ -800,7 +800,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
 
         total = sum((money_round(p * q) for _, _, _, q, p, _, _ in plan), Decimal("0"))
         approval_threshold = cash_out_threshold(db)
-        if approval_threshold > 0 and total > approval_threshold and not can_see_expected_cash(current_user):
+        # the owner, not whoever holds the grantable "see expected cash" capability: this is money leaving the drawer
+        # above the limit the owner set for approving it
+        if approval_threshold > 0 and total > approval_threshold and not is_owner(current_user):
             raise ApiError(
                 403,
                 "return_owner_approval_required",
