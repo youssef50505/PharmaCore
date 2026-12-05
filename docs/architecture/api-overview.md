@@ -395,6 +395,7 @@
 | `po_item_not_found` | No such purchase order item (404). |
 | `po_receive_exceeds_remaining` | Received quantity is more than what is still on order (400). |
 | `po_tax_exceeds_total` | The purchase order tax cannot exceed the order total (400). |
+| `po_unit_unsupported` | A purchase order is placed in boxes; receiving books a batch in boxes (400). |
 | `po_awaiting_approval` | The order is above the approval limit and must be approved by the owner before receiving (400). |
 | `po_not_awaiting_approval` | The order is not waiting for approval (400). |
 | `price_list_duplicate_medicine` | The same medicine appears twice in the price list (400). |

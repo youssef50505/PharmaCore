@@ -116,6 +116,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "po_item_not_found": "No such purchase order item (404).",
     "po_receive_exceeds_remaining": "Received quantity is more than what is still on order (400).",
     "po_tax_exceeds_total": "The purchase order tax cannot exceed the order total (400).",
+    "po_unit_unsupported": "A purchase order is placed in boxes; receiving books a batch in boxes (400).",
     "transfer_not_found": "Transfer not found (404).",
     "transfer_not_in_transit": "The transfer is not in transit, so it cannot be received or cancelled (400).",
     "po_awaiting_approval": "The order is above the approval limit and must be approved by the owner before receiving (400).",

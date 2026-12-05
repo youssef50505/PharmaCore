@@ -232,6 +232,7 @@ def list_purchase_orders(
                     "medicine_name_en": it.medicine.name_en if it.medicine else "",
                     "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
                     "quantity_ordered": it.quantity_ordered,
+                    "unit": it.unit or "box",
                     "quantity_received": it.quantity_received,
                     "quantity_remaining": max(0, it.quantity_ordered - it.quantity_received),
                     "unit_cost": it.unit_cost,
@@ -276,6 +277,13 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         tax = money_round(D(payload.tax_amount)) if payload.tax_amount is not None else None
         if tax is not None and tax > D(total):
             raise ApiError(400, "po_tax_exceeds_total", "الضريبة لا يمكن أن تكون أكبر من إجمالي أمر الشراء. (Tax cannot exceed the order total.)")
+        units = {(i.unit or "box").strip().lower() for i in payload.items}
+        if units - {"box"}:
+            # receiving adds quantity_received to the batch's box count and the credit note prices boxes: an order
+            # written in strips would be received as that many boxes, so it is refused rather than mis-booked
+            raise ApiError(400, "po_unit_unsupported",
+                           "أوامر الشراء بتتكتب بالعلبة، والاستلام بيسجّل التشغيلة بالعلبة. اطلب الشرايط كعلب. "
+                           "(Purchase orders are placed in boxes and receiving books a batch in boxes; order strips as boxes.)")
         needs = approval_needed(db, total, current_user)
 
         po = PurchaseOrder(
@@ -295,6 +303,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
                 PurchaseOrderItem(
                     medicine_id=i.medicine_id,
                     quantity_ordered=i.quantity_ordered,
+                    unit="box",
                     unit_cost=money_float(D(i.unit_cost)),
                 )
                 for i in payload.items
