@@ -29,7 +29,7 @@ from app.models import (
     SupplierPayment,
     User,
 )
-from app.core.permissions import can_see_expected_cash
+from app.core.permissions import is_owner
 from app.modules.analytics.report_export import report_period
 from app.schemas import ExpenseCreate
 from app.core.security import in_own_branch, log_audit, log_denied
@@ -235,9 +235,10 @@ def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exc
     """Staff with the finance capability follow the same cash-out approval limit as the shift drawer.
 
     Cash above the limit (this person's cash expenses on that date plus this one) must go through the shift
-    cash-out request so the owner approves it. The owner, who sees the expected cash, is never limited.
+    cash-out request so the owner approves it. The owner is never limited; the grantable "see expected cash"
+    capability is not the owner and does not lift the limit.
     """
-    if payload.payment_method != "cash" or payload.category == "supplier_payment" or can_see_expected_cash(user):
+    if payload.payment_method != "cash" or payload.category == "supplier_payment" or is_owner(user):
         return
     limit = _cash_out_threshold(db)
     if limit <= 0:
