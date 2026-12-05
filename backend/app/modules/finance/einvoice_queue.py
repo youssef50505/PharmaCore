@@ -166,18 +166,8 @@ def _sale_receipt_uuid(db: Session, sale_id: int) -> str:
     return row.uuid if row else ""
 
 
-def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dict[str, int]:
-    """Queue receipts for sales and returns made since eta_start_at. Returns counts by what happened."""
-    from app.shared.services import get_settings_dict
-
-    now = now or clock.now()
-    settings = get_settings_dict(db)
-    result = {"sales": 0, "returns": 0, "skipped": 0}
-    cfg0 = load_config(settings)
-    start = parse_start(settings)
-    if not cfg0.enabled or start is None:
-        return result
-
+def _ingest_sales(db: Session, settings: dict, start: datetime, limit: int, now: datetime) -> int:
+    """Queue a sale receipt for every sale since start that has none yet. Returns how many were queued."""
     have_sale = db.query(EtaOutbox.sale_id).filter(EtaOutbox.doc_kind == "sale", EtaOutbox.sale_id.isnot(None))
     sales = (
         db.query(Sale)
@@ -195,9 +185,13 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
             build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
             now=now,
         )
-        result["sales"] += 1
+    return len(sales)
 
-    # Returns of sales that have a receipt.
+
+def _ingest_returns(db: Session, settings: dict, start: datetime, limit: int, now: datetime) -> tuple[int, int]:
+    """Queue a return receipt for every return since start that has none, against its sale's receipt.
+    Returns (queued, skipped)."""
+    queued = skipped = 0
     have_return = db.query(EtaOutbox.return_id).filter(EtaOutbox.doc_kind == "return", EtaOutbox.return_id.isnot(None))
     returns = (
         db.query(SaleReturn)
@@ -210,7 +204,7 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
     )
     for ret in returns:
         if not ret.sale_id:
-            result["skipped"] += 1  # a return with no invoice has no receipt to reference
+            skipped += 1  # a return with no invoice has no receipt to reference
             _store_blocked_return(db, ret, load_config(settings, db.get(Branch, ret.branch_id)),
                                   "return without an invoice cannot reference a sale receipt", now)
             continue
@@ -224,10 +218,10 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
         if not ref:
             # The sale was made before e-receipts started, or its receipt is blocked. Wait for the sale receipt.
             if db.query(EtaOutbox.id).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").first():
-                result["skipped"] += 1
+                skipped += 1
                 continue
             _store_blocked_return(db, ret, cfg, "the original sale has no ETA receipt (sold before e-receipts started)", now)
-            result["skipped"] += 1
+            skipped += 1
             continue
         _store(
             db, cfg=cfg, branch_id=ret.branch_id, kind="return", sale_id=sale.id, return_id=ret.id,
@@ -235,9 +229,13 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
             build=lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u),
             now=now,
         )
-        result["returns"] += 1
+        queued += 1
+    return queued, skipped
 
-    # Whole-invoice refunds (status refunded, no SaleReturn rows).
+
+def _ingest_full_refunds(db: Session, settings: dict, start: datetime, limit: int, now: datetime) -> int:
+    """Queue a credit note for whole-invoice refunds (status refunded, no SaleReturn rows). Returns how many."""
+    queued = 0
     refunded = (
         db.query(Sale)
         .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
@@ -263,8 +261,31 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
                 f, s, c, settings, prev, u, return_items=_full_refund_rows(s), receipt_number=f"REF-{s.id}"),
             now=now,
         )
-        result["returns"] += 1
+        queued += 1
+    return queued
+
+
+def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dict[str, int]:
+    """Queue receipts for sales and returns made since eta_start_at. Returns counts by what happened."""
+    from app.shared.services import get_settings_dict
+
+    now = now or clock.now()
+    settings = get_settings_dict(db)
+    result = {"sales": 0, "returns": 0, "skipped": 0}
+    cfg0 = load_config(settings)
+    start = parse_start(settings)
+    if not cfg0.enabled or start is None:
+        return result
+
+    result["sales"] = _ingest_sales(db, settings, start, limit, now)
+    returns, skipped = _ingest_returns(db, settings, start, limit, now)
+    result["returns"] += returns
+    result["skipped"] += skipped
+    # whole-invoice refunds come last, so a return receipt queued above wins over the credit note
+    result["returns"] += _ingest_full_refunds(db, settings, start, limit, now)
     return result
+
+
 
 
 def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str, now: datetime) -> None:
