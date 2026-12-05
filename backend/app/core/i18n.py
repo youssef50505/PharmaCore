@@ -143,6 +143,9 @@ EXACT: dict[str, str] = {
     "A month that has not started yet cannot be settled.": "مينفعش تقفل سلف شهر لسه ماجاش.",
     "Payroll for this month is not finalized yet. Lock the month, then settle the advance.": "مرتب الشهر ده لسه ما اتقفلش. اقفل الشهر الأول وبعدين سجل سداد السلفة.",
     "That month is already skipped.": "الشهر ده متأجل بالفعل.",
+    # first-run setup and the restore that replaces an empty database
+    "Upload a PharmaCore backup file (.db or .dump, optionally encrypted .enc).": "ارفع ملف نسخة احتياطية من PharmaCore (بصيغة .db أو .dump، وممكن يكون مشفّر .enc).",
+    "The backup file is larger than 2 GB.": "ملف النسخة الاحتياطية أكبر من ٢ جيجابايت.",
     # leaves
     "Leave not found.": "الإجازة غير موجودة.",
     "Employee not found.": "الموظف غير موجود.",

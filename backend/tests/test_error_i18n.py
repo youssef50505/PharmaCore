@@ -34,6 +34,9 @@ SKIP_STRINGS = {
     # protocol tokens the client keys off; the same text comes back in Arabic (test_auth_error_i18n pins them)
     "no_session",
     "session_closed",
+    # protocol tokens the client keys off (test_auth_error_i18n pins setup_already_done)
+    "setup_already_done",
+    "demo_reset_unavailable",
 }
 COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # admin.py was split into these; together they are the old admin.py surface
@@ -57,6 +60,8 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "quick_switch_service.py",
 
                    "auth_service.py",
+
+                   "setup_service.py",
 ]
 
 
