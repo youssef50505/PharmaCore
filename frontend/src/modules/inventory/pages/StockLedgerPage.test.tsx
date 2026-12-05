@@ -13,7 +13,7 @@ function setup(rows: any[]) {
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     urls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
-    if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: rows.length, rows, totals: { opening: 10, received: 20, sold: -8, closing: 22, on_hand_now: 20 } }));
+    if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { unit: 'tablet', date_from: '2026-11-01', date_to: '2026-11-30', total: rows.length, rows, totals: { opening: 10, received: 20, sold: -8, closing: 22, on_hand_now: 20 } }));
     return Promise.resolve(res(200, []));
   }));
   render(<AppProvider><StockLedgerPage /></AppProvider>);
@@ -35,6 +35,26 @@ describe('StockLedgerPage', () => {
     expect(screen.getByRole('img', { name: 'Does not match the ledger' })).toBeInTheDocument();
   });
 
+  it('labels every column with the unit the API says the ledger counts in', async () => {
+    setup([row]);
+    await screen.findByText('Panadol');
+    // the API says tablets, so the screen must say tablets: a number read as boxes is a box counted wrong
+    for (const h of ['Opening (tablets)', 'Closing (tablets)', 'On hand now (tablets)']) expect(screen.getByText(h)).toBeInTheDocument();
+    expect(screen.getByText('Every quantity on this page is in tablets, the smallest sellable unit.')).toBeInTheDocument();
+  });
+
+  it('does not claim tablets when the API does not say so', async () => {
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
+      if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: 1, rows: [row], totals: {} }));
+      return Promise.resolve(res(200, []));
+    }));
+    render(<AppProvider><StockLedgerPage /></AppProvider>);
+    await screen.findByText('Panadol');
+    expect(screen.getByText('Opening (units)')).toBeInTheDocument();
+    expect(screen.queryByText('Opening (tablets)')).toBeNull();
+  });
+
   it('shows an empty state', async () => {
     setup([]);
     expect(await screen.findByText('No stock movements in this period.')).toBeInTheDocument();
@@ -53,7 +73,7 @@ describe('StockLedgerPage', () => {
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       urls.push(url);
       if (url.includes('/api/auth/me')) return Promise.resolve(res(200, user));
-      if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { date_from: '2026-11-01', date_to: '2026-11-30', total: 120, rows: [row], totals: {} }));
+      if (url.includes('/api/inventory/stock-ledger')) return Promise.resolve(res(200, { unit: 'tablet', date_from: '2026-11-01', date_to: '2026-11-30', total: 120, rows: [row], totals: {} }));
       return Promise.resolve(res(200, []));
     }));
     render(<AppProvider><StockLedgerPage /></AppProvider>);
