@@ -10,7 +10,7 @@ KNOWN_FAT_ROUTERS = set()
 THIN_ROUTERS = [
     "catalog/api/medicines_api.py",
     "pos/api/shifts.py", "pos/api/pos_sales_api.py", "purchasing/api/purchases_api.py", "purchasing/api/suppliers_api.py",
-    "inventory/api/inventory_api.py", "pos/api/returns.py", "inventory/api/branches.py", "customers/api/customers_api.py", "finance/api/finance_api.py", "inventory/api/shortages.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py",
+    "inventory/api/inventory_api.py", "pos/api/returns.py", "inventory/api/branches.py", "customers/api/customers_api.py", "finance/api/finance_api.py", "inventory/api/shortages.py", "analytics/api/dashboard_api.py", "analytics/api/reports.py", "analytics/api/report_extras.py",
     "hr/api/attendance.py", "hr/api/attendance_report.py", "hr/api/rota.py", "hr/api/users.py",
 ]
 # Service -> router imports that still exist. The list may only shrink; it is empty now.
