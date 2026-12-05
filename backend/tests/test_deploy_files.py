@@ -65,25 +65,17 @@ class CiWorkflow(unittest.TestCase):
         for name, job in self.jobs().items():
             self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
 
-    # The jobs a merge to main runs. They are the integration checks: the real database, the real
-    # browser and the real compose stack against the merged tree. Everything else runs on the pull
-    # request, where the change was reviewed and its diff tested, and on the nightly full matrix.
-    MAIN_MERGE_SMOKE_JOBS = {
-        "secret-scan",
-        "migration-head",
-        "dependency-audit",
-        "postgres-smoke",
-        "e2e",
-        "compose-smoke",
-        "desktop-resilience",
-    }
+    # The only job allowed to narrow itself to an event: the nightly reporter runs after the matrix on the
+    # scheduled run, and has nothing to do on a pull request or a merge.
+    NIGHTLY_ONLY_JOBS = {"nightly-report"}
 
-    def test_ci_runs_the_full_matrix_on_a_pull_request_and_the_smoke_set_on_a_merge(self):
-        """A merge to main runs the smoke set; the full matrix runs on the PR and nightly on main.
+    def test_every_ci_job_runs_on_a_pull_request_and_on_a_push_to_main(self):
+        """Main's push has to run the same jobs a PR runs, or "main is green" means nothing.
 
-        The set is pinned so a new job cannot silently join the merge path (and start costing a full
-        suite per merge again) or silently leave it (and stop being checked on main at all). A job that
-        narrows itself with an event condition is exactly what this test exists to catch.
+        A job that names an event in its own `if:` silently narrows the set. It is worse than it looks:
+        the condition is evaluated before the matrix expands, so the job reports a single skipped check
+        under its unexpanded name and the required context "backend (py3.12)" never appears on that
+        commit. Main could then read green on a commit where the required checks never ran.
         """
         head = CI.split("\njobs:", 1)[0]
         self.assertIn("pull_request:", head)
@@ -94,24 +86,19 @@ class CiWorkflow(unittest.TestCase):
             "the nightly full matrix on main is missing, or is not at 00:00 UTC (02:00 Cairo)",
         )
         jobs = self.jobs()
-        merge_jobs = {
-            name for name, job in jobs.items() if re.search(r"(?m)^    if:\s*(.+)$", job) is None
-        }
-        self.assertEqual(
-            merge_jobs,
-            self.MAIN_MERGE_SMOKE_JOBS,
-            "the set of jobs that run on a merge to main changed; change this pinned set deliberately, "
-            "with the cost of a full suite per merge in mind",
-        )
+        for required in ("backend", "frontend", "frontend-tests", "desktop"):
+            self.assertIn(required, jobs, f"required check job '{required}' is missing from ci.yml")
         for name, job in jobs.items():
             condition = re.search(r"(?m)^    if:\s*(.+)$", job)
-            if condition:
-                self.assertTrue(
-                    "github.event_name != 'push'" in condition.group(1)
-                    or "github.event_name == 'schedule'" in condition.group(1),
-                    f"CI job '{name}' narrows itself to an event this test does not know about: "
-                    f"{condition.group(1)}",
-                )
+            if name in self.NIGHTLY_ONLY_JOBS:
+                self.assertIsNotNone(condition, f"'{name}' should run only on the schedule")
+                self.assertIn("github.event_name == 'schedule'", condition.group(1))
+                continue
+            self.assertIsNone(
+                condition,
+                f"CI job '{name}' narrows itself ({condition.group(1) if condition else ''}), so a push to "
+                "main skips it and its matrix never expands",
+            )
 
     def test_a_failing_nightly_opens_an_issue_and_a_passing_one_closes_it(self):
         """A red scheduled run is too quiet to be the only trace of a drift break on main."""
