@@ -459,8 +459,10 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
                                   unit=unit, unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
             receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
-            # a whole unit moves as sold; part of a box moves the tablets that actually came back
-            moved = qty if unit == (it.unit or "box") else qty * _unit_tablets(_med_of(it), unit)
+            # a whole unit moves as sold; part of a box moves the tablets that actually came back. The ledger counts
+            # tablets, so a whole unit is converted by its own size.
+            moved = (qty * unit_size(_med_of(it), unit) if unit == (it.unit or "box")
+                     else qty * _unit_tablets(_med_of(it), unit))
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
@@ -468,6 +470,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     branch_id=sale.branch_id,
                     movement_type="refund",
                     quantity_change=moved,
+                    units_per_box=tablets_per_box(_med_of(it)),
                     unit_cost=it.unit_cost,
                     reference_type="RETURN",
                     reference_id=ret.id,
@@ -823,7 +826,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             db.add(
                 StockMovement(
                     medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
-                    quantity_change=qty, unit_cost=med.purchase_price or 0.0, reference_type="RETURN",
+                    quantity_change=qty * unit_size(med, unit), units_per_box=tablets_per_box(med),
+                    unit_cost=med.purchase_price or 0.0, reference_type="RETURN",
                     reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
                 )
             )
