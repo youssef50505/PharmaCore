@@ -42,6 +42,8 @@ THIN_ROUTERS = [
     "catalog/api/controlled_api.py",
 
     "eptts/api/eptts_api.py",
+
+    "hr/api/session_hours_router.py",
 ]
 # Service -> router imports that still exist. The list may only shrink; it is empty now.
 KNOWN_SERVICE_TO_ROUTER: set[tuple[str, str]] = set()
