@@ -202,6 +202,9 @@ EXACT: dict[str, str] = {
     "Permission denied. Required permission: view_staff": "مش مسموح. الصلاحية المطلوبة: view_staff",
     "Permission denied. No access to the expirations page.": "مش مسموح. مفيش وصول لصفحة تواريخ الصلاحية.",
     "Permission denied. No access to the suppliers page.": "مش مسموح. مفيش وصول لصفحة الموردين.",
+    "Only the owner, or a shift manager with the expected-cash permission, can see this report.":
+        "التقرير ده للمالك، أو لمدير الشفت اللي عنده صلاحية شوف النقد المتوقع.",
+    # still raised by the analytics owner-only reports (profit, daily profit)
     "This report is for the owner only.": "التقرير ده للمالك بس.",
     "This accounting month is closed. Reopen it (with a reason) before changing it.": "الشهر ده مقفول محاسبيًا. افتحه من جديد (مع السبب) قبل ما تغيّر فيه.",
     "Lock the payroll month first, so the amounts are fixed.": "اقفل شهر المرتبات الأول عشان المبالغ تتثبت.",

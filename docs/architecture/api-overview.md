@@ -604,7 +604,7 @@
 | `month_invalid` | Month is not YYYY-MM (422, or 400 on the report extras). |
 | `permission_required` | A named permission is required (403). |
 | `report_forbidden` | The role may not view this report (403). |
-| `report_owner_only` | Owner-only report (403). |
+| `report_owner_only` | The owner, or a shift manager holding the expected-cash grant (403). |
 | `expense_category_invalid` | Unknown expense category (400). |
 | `expense_date_future` | Expense date is in the future (400). |
 | `expense_not_found` | No such expense (404). |
