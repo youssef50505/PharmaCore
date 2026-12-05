@@ -162,7 +162,7 @@ class FefoAllocationRaceTests(unittest.TestCase):
                 other.commit()
             finally:
                 other.close()
-            with mock.patch("app.shared.services.IS_SQLITE", False):
+            with mock.patch("app.shared.stock.IS_SQLITE", False):
                 box_alloc = allocate_fefo_batches(db, med_id, self.branch_id, 1)
                 tab_alloc = allocate_fefo_tablets(db, med, self.branch_id, 1)
             fresh_boxes = box_alloc[0][0].quantity
