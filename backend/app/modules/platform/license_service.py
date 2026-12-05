@@ -15,12 +15,18 @@ import logging
 import os
 import threading
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.core import clock
 from app.core.database import DATA_DIR
 from app.core.envvars import env_int
 from app.modules.platform import licensing as L
 from app.modules.platform.license_public_key import LICENSE_PUBLIC_KEY
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from app.models import User
 
 logger = logging.getLogger("pharmacore")
 
@@ -114,6 +120,23 @@ def install_license(text: str) -> L.LicenseStatus:
         raise L.LicenseError((candidate.message or "This license cannot be used on this computer.") + _clock_hint(real_today, today))
     L.write_license_file(license_path(), doc)
     return get_status(refresh=True)
+
+
+def activate(db: "Session", text: str, user: "User") -> dict:
+    """Install a license file the owner uploaded: validate it, leave an audit line, answer with the new status.
+
+    A refused file raises ApiError(422, "license_rejected") carrying the checker's own message."""
+    from app.core.errors import ApiError
+    from app.core.security import log_audit
+
+    try:
+        status = install_license(text)
+    except L.LicenseError as exc:
+        raise ApiError(422, "license_rejected", str(exc))
+    log_audit(db, "LICENSE_ACTIVATED", "system", status.license_id,
+              f"license {status.license_id} for {status.customer}, expires {status.expires_at or 'never'}", user=user)
+    db.commit()
+    return status.as_dict()
 
 
 def reset_cache() -> None:
