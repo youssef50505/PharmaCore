@@ -4,6 +4,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
+import { unitQty } from '@/shared/i18n/units';
 
 export interface RefillMedicineItem {
   medicine_id: number;
@@ -197,7 +198,7 @@ export const RefillRadarPanel: React.FC<RefillRadarPanelProps> = ({
                           key={`${row.customer_id}-${m.medicine_id}-${idx}`}
                           className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-medium"
                         >
-                          {pick(m.medicine_name_en, m.medicine_name_ar)} ×{formatNum(m.quantity, lang)}
+                          {pick(m.medicine_name_en, m.medicine_name_ar)} · {unitQty(m.quantity, m.unit, lang, (n) => formatNum(n, lang))}
                         </span>
                       ))}
                     </div>
