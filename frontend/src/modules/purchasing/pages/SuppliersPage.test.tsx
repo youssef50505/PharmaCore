@@ -136,7 +136,7 @@ describe('SuppliersPage purchase order form reset', () => {
         <SuppliersPage />
       </AppProvider>
     );
-    const label = await screen.findByText('Active Suppliers');
+    const label = await screen.findByText('Suppliers');
     const value = label.nextElementSibling as HTMLElement;
     expect(value.textContent).toBe('1');
 

@@ -31,6 +31,8 @@ export const SuppliersPage: React.FC = () => {
   const [tab, setTab] = useState<'orders' | 'suppliers' | 'aging' | 'prices'>('orders');
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [suppliersTotal, setSuppliersTotal] = useState(0);
+  const [payables, setPayables] = useState<{ suppliers_with_balance: number; total_outstanding: number } | null>(null);
+  const canSeeBookPayables = hasAnyRole(user?.role, ['admin']);
   const [supQuery, setSupQuery] = useState('');
   const [orders, setOrders] = useState<any[]>([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
@@ -106,6 +108,13 @@ export const SuppliersPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [selectedBranchId]);
+
+  // Supplier money is owner-only, so only an owner asks for the book-wide payables figure; everyone else keeps
+  // summing the page, as before.
+  useEffect(() => {
+    if (!canSeeBookPayables) { setPayables(null); return; }
+    apiRequest<any>('/api/suppliers/payables-summary').then(setPayables).catch(() => setPayables(null));
+  }, [canSeeBookPayables]);
 
   // The search asks the server, so it is how a pharmacy with more suppliers than one page reaches the rest;
   // the short pause keeps it to one request per word.
@@ -404,7 +413,10 @@ export const SuppliersPage: React.FC = () => {
     const [a, b] = k.split('-').map(Number);
     return `${formatNum(a, lang)}-${formatNum(b, lang)}`;
   };
-  const totalPayables = suppliers.reduce((sum, s) => sum + Number(s.balance_due || 0), 0);
+  // The payables figure covers every supplier, not the page that happens to be loaded. A non-owner gets no figure at
+  // all rather than a page sum that is knowingly short: a wrong money number is worse than none.
+  const totalPayables = payables ? payables.total_outstanding : null;
+  const suppliersWithBalance = payables ? payables.suppliers_with_balance : null;
   const pendingOrdersCount = openOrders.length;
   const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
 
@@ -416,11 +428,18 @@ export const SuppliersPage: React.FC = () => {
           <div className="text-xs font-semibold text-slate-500">
             {lang === 'ar' ? 'إجمالي مديونية الموردين' : 'Total Supplier Payables'}
           </div>
-          <div className={`text-xl xl:text-2xl font-extrabold mt-1 tabular-nums whitespace-nowrap ${totalPayables > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-            {money(totalPayables)}
+          <div
+            data-testid="total-payables"
+            className={`text-xl xl:text-2xl font-extrabold mt-1 tabular-nums whitespace-nowrap ${totalPayables && totalPayables > 0 ? 'text-rose-600' : 'text-emerald-700'}`}
+          >
+            {totalPayables === null ? '—' : money(totalPayables)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
-            {lang === 'ar' ? `على ${formatNum(suppliers.filter((s) => Number(s.balance_due || 0) > 0).length, lang)} مورد` : `Across ${formatNum(suppliers.filter((s) => Number(s.balance_due || 0) > 0).length, lang)} suppliers`}
+            {suppliersWithBalance === null
+              ? ''
+              : lang === 'ar'
+                ? `على ${formatNum(suppliersWithBalance, lang)} مورد عليهم مديونية`
+                : `Across ${formatNum(suppliersWithBalance, lang)} suppliers with a balance`}
           </div>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
@@ -436,10 +455,10 @@ export const SuppliersPage: React.FC = () => {
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
           <div className="text-xs font-semibold text-slate-500">
-            {lang === 'ar' ? 'الموردون النشطون' : 'Active Suppliers'}
+            {lang === 'ar' ? 'الموردون' : 'Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(suppliers.filter((s) => s.is_active !== false).length, lang)}
+            {formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
@@ -459,7 +478,7 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(suppliers.length, lang)})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
           </button>
           <button
             onClick={() => setTab('prices')}

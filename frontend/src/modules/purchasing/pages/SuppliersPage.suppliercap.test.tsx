@@ -16,15 +16,16 @@ const SUPPLIERS = [
 
 /** The supplier list is one page; when the pharmacy has more suppliers than the page holds the page must say
  *  so and the search must be how the rest is reached, not a silent cut. */
-function setup(opts: { lang?: string; total?: number } = {}) {
+function setup(opts: { lang?: string; total?: number; withBalance?: number; payables?: number; role?: string } = {}) {
   localStorage.clear();
   localStorage.setItem('pharmacore_token', 'tok');
   localStorage.setItem('pharmacore_lang', opts.lang || 'en');
   const calls: { url: string; init?: any }[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     calls.push({ url, init });
-    if (url.includes('/api/auth/me')) return Promise.resolve(res(200, mkUser('admin')));
+    if (url.includes('/api/auth/me')) return Promise.resolve(res(200, mkUser(opts.role || 'admin')));
     if (url.includes('/api/branches')) return Promise.resolve(res(200, [BRANCH]));
+    if (url.includes('/api/suppliers/payables-summary')) return Promise.resolve(res(200, { suppliers_with_balance: opts.withBalance ?? SUPPLIERS.length, total_outstanding: opts.payables ?? 0 }));
     if (url.includes('/api/suppliers')) return Promise.resolve(res(200, SUPPLIERS, { 'X-Total-Count': String(opts.total ?? SUPPLIERS.length) }));
     if (url.includes('/payables-aging')) return Promise.resolve(res(200, { as_of: '2026-12-01', overdue_total: 0, suppliers: [] }));
     return Promise.resolve(res(200, []));
@@ -54,6 +55,21 @@ describe('SuppliersPage supplier list cap', () => {
     const box = await screen.findByRole('textbox', { name: 'Search suppliers' });
     await userEvent.type(box, 'Ibnsina');
     await vi.waitFor(() => expect(calls.some((c) => c.url.includes('/api/suppliers') && c.url.includes('q=Ibnsina'))).toBe(true));
+  });
+
+  it('takes the payables total and its supplier count from the server, not from the loaded page', async () => {
+    setup({ total: 2400, withBalance: 1500, payables: 1966340.82 });
+    expect(await screen.findByText('Across 1,500 suppliers with a balance')).toBeInTheDocument();
+    expect(await screen.findByText(/1,966,340/)).toBeInTheDocument();
+  });
+
+  it('shows a dash instead of a page-summed total to someone who is not an owner', async () => {
+    setup({ role: 'pharmacist', total: 2400, withBalance: 1500, payables: 1966340.82 });
+    await userEvent.click(await screen.findByRole('button', { name: /Suppliers & Payables/ }));
+    expect(await screen.findByTestId('total-payables')).toHaveTextContent('—');
+    expect(screen.queryByText(/1,966,340/)).not.toBeInTheDocument();
+    expect(await screen.findByText('Ibnsina')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Search suppliers' })).toBeInTheDocument();
   });
 
   it('reads the cap note in Arabic', async () => {
