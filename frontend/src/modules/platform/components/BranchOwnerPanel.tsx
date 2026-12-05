@@ -12,10 +12,17 @@ interface Overview {
   sales_30d: { total: number; invoices: number };
   stock: {
     medicines: number;
-    units: number;
+    units: number;                 // whole boxes
+    unit?: string;
+    loose_units?: number;          // the opened boxes' loose tablets
+    loose_unit?: string;
+    tablets?: number;              // boxes x pack + loose tablets: the stock measure the rest of the app uses
+    tablet_unit?: string;
     below_min: number;
     expiring_60d_units: number;
-    lowest: { medicine_id: number; name_en: string; name_ar: string; units: number; min_stock: number }[];
+    expiring_60d_loose_units?: number;
+    expiring_60d_tablets?: number;
+    lowest: { medicine_id: number; name_en: string; name_ar: string; units: number; loose_units?: number; tablets?: number; min_stock: number; min_stock_tablets?: number }[];
   };
   staff: { active: number; on_now: { user_id: number; name_en: string; name_ar: string }[] };
 }
@@ -82,10 +89,12 @@ export const BranchOwnerPanel: React.FC<{ branch: BranchItem; onClose: () => voi
               {stat(ar ? 'مبيعات ٣٠ يوم' : 'Sales 30 days', money(data.sales_30d.total), 'text-teal-700')}
               {stat(ar ? 'فواتير ٣٠ يوم' : 'Invoices 30 days', n(data.sales_30d.invoices))}
               {stat(ar ? 'الموظفون' : 'Staff', n(data.staff.active))}
-              {stat(ar ? 'المخزون (عبوة)' : 'Stock (units)', n(data.stock.units))}
+              {stat(ar ? 'المخزون (علب)' : 'Stock (boxes)', n(data.stock.units))}
+              {stat(ar ? 'المخزون (أقراص)' : 'Stock (tablets)', n(data.stock.tablets ?? 0))}
               {stat(ar ? 'أصناف' : 'Medicines', n(data.stock.medicines))}
               {stat(ar ? 'تحت الحد الأدنى' : 'Below minimum', n(data.stock.below_min), data.stock.below_min ? 'text-red-600' : 'text-slate-900')}
-              {stat(ar ? 'ينتهي خلال ٦٠ يوم' : 'Expiring in 60 days', n(data.stock.expiring_60d_units), data.stock.expiring_60d_units ? 'text-amber-600' : 'text-slate-900')}
+              {stat(ar ? 'ينتهي خلال ٦٠ يوم (علب)' : 'Expiring in 60 days (boxes)', n(data.stock.expiring_60d_units), data.stock.expiring_60d_units ? 'text-amber-600' : 'text-slate-900')}
+              {stat(ar ? 'ينتهي خلال ٦٠ يوم (أقراص)' : 'Expiring in 60 days (tablets)', n(data.stock.expiring_60d_tablets ?? 0), (data.stock.expiring_60d_tablets || data.stock.expiring_60d_loose_units) ? 'text-amber-600' : 'text-slate-900')}
             </div>
 
             <div>
@@ -95,7 +104,8 @@ export const BranchOwnerPanel: React.FC<{ branch: BranchItem; onClose: () => voi
                   {data.stock.lowest.map((m) => (
                     <tr key={m.medicine_id}>
                       <td className="py-1.5 font-semibold">{pick(m.name_en, m.name_ar)}</td>
-                      <td className="py-1.5 text-end">{n(m.units)} / {n(m.min_stock)}</td>
+                      <td className="py-1.5 text-end">{n(m.tablets ?? m.units)} / {n(m.min_stock_tablets ?? m.min_stock)} <span className="text-slate-400">{ar ? 'قرص' : 'tablets'}</span></td>
+                      <td className="py-1.5 text-end text-slate-500">{n(m.units)} {ar ? 'علبة' : 'boxes'}{(m.loose_units || 0) > 0 ? ` + ${n(m.loose_units || 0)} ${ar ? 'قرص' : 'tablets'}` : ''}</td>
                     </tr>
                   ))}
                   {data.stock.lowest.length === 0 && <tr><td className="py-3 text-slate-400">{ar ? 'لا يوجد مخزون.' : 'No stock.'}</td></tr>}

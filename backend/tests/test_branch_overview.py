@@ -45,7 +45,8 @@ class BranchOverviewTests(unittest.TestCase):
     def test_lowest_is_sorted_and_below_min_listed_first(self):
         for b in self.branches:
             low = self.c.get(f"/api/branches/{b['id']}/overview", headers=self.h["admin"]).json()["stock"]["lowest"]
-            self.assertEqual([r["units"] for r in low], sorted(r["units"] for r in low))
+            # lowest real stock first: the tablets, since a box of 30 and a box of 100 are not the same amount of stock
+            self.assertEqual([r["tablets"] for r in low], sorted(r["tablets"] for r in low))
 
     def test_staff_forbidden_even_for_own_branch(self):
         own = [b for b in self.branches if b["id"] != 1][0]["id"]
