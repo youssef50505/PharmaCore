@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { DailyClosing } from '@/modules/shifts/components/DailyClosing';
 
@@ -55,6 +55,23 @@ describe('DailyClosing', () => {
     expect(await screen.findByText('الدرج مطابق للمسجّل')).toBeInTheDocument();
     const line = screen.getByText(/تصحيحات مسجلة على الشيفتات/);
     expect(line).toHaveTextContent('لسه مش مفسر');
+  });
+
+  it('opens on the shop\'s own day, not on the device clock', async () => {
+    // a till whose clock is a day off used to open the closing on the wrong day and show an empty sheet
+    const urls = setup('admin');
+    expect(await screen.findByText('الإغلاق اليومي', { selector: 'h3' })).toBeInTheDocument();
+    const closing = urls.find((u) => u.includes('/api/finance/daily-closing'));
+    expect(closing).toBeTruthy();
+    expect(closing!).not.toMatch(/[?&]day=/);  // the server decides today, the browser does not
+    expect((screen.getByLabelText('اليوم') as HTMLInputElement).value).toBe('2026-11-27');
+  });
+
+  it('asks for the day the owner picks', async () => {
+    const urls = setup('admin');
+    const input = await screen.findByLabelText('اليوم');
+    fireEvent.change(input, { target: { value: '2026-11-26' } });
+    await waitFor(() => expect(urls.some((u) => u.includes('day=2026-11-26'))).toBe(true));
   });
 
   it('renders nothing and never calls the endpoint for a non-owner', async () => {

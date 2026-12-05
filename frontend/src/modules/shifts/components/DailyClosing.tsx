@@ -5,26 +5,24 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatNum, localizeDigits } from '@/shared/i18n/i18n';
 import { isOwnerRole } from '@/shared/lib/roles';
 
-const todayIso = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-
 const METHODS: Record<string, string> = { cash: 'نقدي', card: 'بطاقة', instapay: 'إنستاباي', credit: 'آجل', wallet: 'محفظة', insurance: 'تأمين', bank_transfer: 'تحويل بنكي' };
 
 /** End-of-day closing for the owner: sales, returns, expenses, every shift's drawer count and the reconciliation. */
 export const DailyClosing: React.FC = () => {
   const { user, lang, money, selectedBranchId, notify } = useApp();
   const ar = lang === 'ar';
-  const [day, setDay] = useState(todayIso());
+  // '' means "the shop's own today": the server answers with its day and the picker shows that. A device clock
+  // that is a day off (a till, a laptop in another timezone) used to open the closing on the wrong day.
+  const [day, setDay] = useState('');
   const [d, setD] = useState<any>(null);
 
   useEffect(() => {
     if (!isOwnerRole(user?.role)) return;
-    const qs = new URLSearchParams({ day });
+    const qs = new URLSearchParams();
+    if (day) qs.set('day', day);
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
     const ctl = new AbortController();
-    apiRequest(`/api/finance/daily-closing?${qs.toString()}`, { signal: ctl.signal })
+    apiRequest(`/api/finance/daily-closing${qs.toString() ? `?${qs.toString()}` : ''}`, { signal: ctl.signal })
       .then(setD)
       .catch((e) => { if (e?.name !== 'AbortError' && !ctl.signal.aborted) notify(e.message, 'error'); });
     return () => ctl.abort();
@@ -32,10 +30,11 @@ export const DailyClosing: React.FC = () => {
 
   if (!isOwnerRole(user?.role) || !d) return null;
   const r = d.reconciliation;
+  const shownDay = day || d.day || '';  // the day on screen: what the owner picked, else the server's own today
   const download = (fmt: 'pdf' | 'xlsx') => {
-    const qs = new URLSearchParams({ day, fmt, lang });
+    const qs = new URLSearchParams({ day: shownDay, fmt, lang });
     if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
-    apiDownload(`/api/finance/daily-closing/export?${qs.toString()}`, `pharmacore_daily_closing_${day}.${fmt}`).catch((e) => notify(e.message, 'error'));
+    apiDownload(`/api/finance/daily-closing/export?${qs.toString()}`, `pharmacore_daily_closing_${shownDay}.${fmt}`).catch((e) => notify(e.message, 'error'));
   };
   const tm = (t: string | null) => (t ? new Date(t).toLocaleTimeString(ar ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit' }) : '-');
   const nm = (n: any) => (ar ? n?.ar || n?.en : n?.en) || '-';
@@ -54,7 +53,7 @@ export const DailyClosing: React.FC = () => {
           <p className="text-xs text-slate-500">{ar ? 'مبيعات اليوم ومرتجعاته ومصروفاته وعدّ الدرج ومطابقته بالمسجّل في النظام' : 'The day sales, returns, expenses, drawer counts, and a check against what the system recorded'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="date" aria-label={ar ? 'اليوم' : 'Day'} value={day} onChange={(e) => e.target.value && setDay(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          <input type="date" aria-label={ar ? 'اليوم' : 'Day'} value={shownDay} onChange={(e) => e.target.value && setDay(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           {(['pdf', 'xlsx'] as const).map((f) => (
             <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
               <FileDown className="w-4 h-4 text-teal-700" />
