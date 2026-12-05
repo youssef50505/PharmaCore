@@ -52,16 +52,18 @@ def upgrade() -> None:
         cost = Decimal(str(unit_cost))
         pack = int(pack or 1)
         if pack <= 1:
-            updates.append({"i": row_id, "c": cost, "t": cost})
+            updates.append({"i": row_id, "c": float(cost), "t": float(cost)})
             continue
         if batch_price is None:  # nothing to compare against: keep the number, say the basis is unknown
             continue
         price = Decimal(str(batch_price))
         # the reading that lands closer to the batch's real box price is the one this row was written with
+        # bound as floats: SQLite refuses to bind a Decimal, and this UPDATE used to abort the whole upgrade there
         if abs(cost - price) <= abs(cost * pack - price):
-            updates.append({"i": row_id, "c": cost, "t": (cost / pack).quantize(Decimal("0.0001"))})
+            updates.append({"i": row_id, "c": float(cost), "t": float((cost / pack).quantize(Decimal("0.0001")))})
         else:  # it was written per tablet: lift the box price, keep the tablet cost
-            updates.append({"i": row_id, "c": (cost * pack).quantize(Decimal("0.0001")), "t": cost.quantize(Decimal("0.0001"))})
+            updates.append({"i": row_id, "c": float((cost * pack).quantize(Decimal("0.0001"))),
+                            "t": float(cost.quantize(Decimal("0.0001")))})
     if updates:
         bind.execute(sa.text("""
             UPDATE stock_movements

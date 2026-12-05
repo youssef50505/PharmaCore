@@ -394,8 +394,10 @@ def _refund_box_cost(db, it, batch_id):
     batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first() if batch_id else None
     if batch is not None and batch.purchase_price is not None:
         return batch.purchase_price
-    med = _med_of(it)
-    return med.purchase_price if med is not None else 0
+    # no batch to read it off (a seeded or legacy line): the medicine's own purchase price is the box price
+    mid = getattr(it, "medicine_id", None)
+    med = db.query(Medicine).filter(Medicine.id == mid).first() if mid is not None else None
+    return med.purchase_price if med is not None and med.purchase_price is not None else 0
 
 
 def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[int]:
