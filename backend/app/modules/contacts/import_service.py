@@ -27,6 +27,21 @@ class ApplyRefused(Exception):
         self.message = message
 
 
+def list_runs(db: Session, kind: Optional[str], limit: int) -> list[dict]:
+    """This module's import history, newest first, narrowed to one kind when one is given."""
+    q = db.query(CatalogImportRun).filter(CatalogImportRun.kind.in_(KINDS))
+    if kind:
+        q = q.filter(CatalogImportRun.kind == kind)
+    return [_run_dict(r) for r in q.order_by(CatalogImportRun.id.desc()).limit(limit).all()]
+
+
+def _run_dict(run: CatalogImportRun) -> dict:
+    return {"id": run.id, "kind": run.kind, "filename": run.filename, "file_sha256": run.file_sha256,
+            "rows_total": run.rows_total, "created": run.created_count, "skipped": run.skipped_count,
+            "existing": run.unchanged_count, "source_label": run.source_label, "username": run.username,
+            "created_at": run.created_at.isoformat() if run.created_at else None}
+
+
 def _existing(db: Session, kind: str) -> tuple[set[str], set[str]]:
     if kind == "customers":
         # keyed like the file's rows: the same number spelled with spaces, dashes or a +20 prefix is one customer
