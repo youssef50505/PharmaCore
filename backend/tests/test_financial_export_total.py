@@ -56,18 +56,22 @@ class FinancialExportTotalTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return load_workbook(io.BytesIO(r.content)).active
 
+    def row(self, ws, label):
+        i = next(i for i in range(1, ws.max_row + 1) if ws.cell(row=i, column=1).value == label)
+        return [c.value for c in ws[i]]
+
     def test_the_expense_sheet_ends_with_the_total(self):
         ws = self.sheet()
-        last = [c.value for c in ws[ws.max_row]]
-        self.assertEqual(last[0], "الإجمالي")
-        self.assertEqual(last[5], 43950.0)
+        total = self.row(ws, "الإجمالي")
+        self.assertEqual(total[5], 43950.0)
+        # and the one line under it says what the sheet contains, so it is not read against the P&L as an error
+        self.assertTrue(str(ws.cell(row=ws.max_row, column=1).value).startswith("مصروفات مسجلة فقط"))
 
     def test_the_total_row_is_a_number_so_excel_sums_it(self):
         ws = self.sheet("en")
-        last = [c.value for c in ws[ws.max_row]]
-        self.assertEqual(last[0], "TOTAL")
-        self.assertIsInstance(last[5], (int, float))
-        self.assertEqual(last[5], 43950.0)
+        total = self.row(ws, "TOTAL")
+        self.assertIsInstance(total[5], (int, float))
+        self.assertEqual(total[5], 43950.0)
 
 
 if __name__ == "__main__":
