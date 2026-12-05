@@ -735,6 +735,48 @@ def _as_number(x):
     return x
 
 
+def _excel_header(ws, headers: List[str]) -> None:
+    """The teal header row, centred and bold, with the sheet frozen under it."""
+    header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
+    header_font = Font(color="FFFFFF", bold=True)
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=1, column=col_idx)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center")
+    ws.freeze_panes = "A2"
+
+
+def _excel_rows(ws, rows: List[List], text_cols: List[int]) -> None:
+    """The data rows: numbers become numbers so Excel can sum them, text columns and codes stay text."""
+    for r in rows:
+        out = []
+        for i, x in enumerate(r):
+            if isinstance(x, str):
+                num = _as_number(x) if i not in text_cols else x
+                # a lone '-' is the 'nothing here' placeholder; it is not a formula, and quoting it showed a stray apostrophe in Excel
+                x = num if not isinstance(num, str) else (x if x.strip() == "-" else sanitize_csv_cell(x))
+            out.append(x)
+        ws.append(out)
+
+
+def _excel_money_columns(ws, money_cols: List[int]) -> None:
+    """#,##0.00 on the money columns, numbers only."""
+    for i in money_cols:
+        for row in ws.iter_rows(min_row=2, min_col=i + 1, max_col=i + 1):
+            for c in row:
+                if isinstance(c.value, (int, float)):
+                    c.number_format = "#,##0.00"
+
+
+def _excel_autosize(ws) -> None:
+    """Column widths from the widest cell, capped at 40 characters."""
+    for col in ws.columns:
+        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
+
+
 def build_excel_report(
     sheet_name: str,
     headers: List[str],
@@ -751,37 +793,12 @@ def build_excel_report(
     ws.title = sheet_name[:31]
     if lang == "ar":
         ws.sheet_view.rightToLeft = True
-
-    header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
-    header_font = Font(color="FFFFFF", bold=True)
-
-    ws.append(headers)
-    for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=1, column=col_idx)
-        cell.fill = header_fill
-        cell.font = header_font
-        cell.alignment = Alignment(horizontal="center")
-    ws.freeze_panes = "A2"
-
-    for r in rows:
-        out = []
-        for i, x in enumerate(r):
-            if isinstance(x, str):
-                num = _as_number(x) if i not in text_cols else x
-                # a lone '-' is the 'nothing here' placeholder; it is not a formula, and quoting it showed a stray apostrophe in Excel
-                x = num if not isinstance(num, str) else (x if x.strip() == "-" else sanitize_csv_cell(x))
-            out.append(x)
-        ws.append(out)
-    for i in money_cols:
-        for row in ws.iter_rows(min_row=2, min_col=i + 1, max_col=i + 1):
-            for c in row:
-                if isinstance(c.value, (int, float)):
-                    c.number_format = "#,##0.00"
-
-    for col in ws.columns:
-        max_len = max((len(str(c.value or "")) for c in col), default=10)
-        ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
-
+    _excel_header(ws, headers)
+    _excel_rows(ws, rows, text_cols)
+    _excel_money_columns(ws, money_cols)
+    _excel_autosize(ws)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
