@@ -6,7 +6,7 @@ import math
 import re
 from datetime import date, datetime, time, timedelta
 from typing import Optional
-from sqlalchemy import func, or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 from app.core.monthcheck import check_year_month
 from app.core.database import WRITE_LOCK
@@ -48,6 +48,16 @@ def parse_weekly_off(text: str) -> set[int]:
     """Employee's weekly day(s) off as Python weekday numbers; default Friday."""
     days = {DAY_NUMBERS[p.strip().lower()] for p in (text or "").split(",") if p.strip().lower() in DAY_NUMBERS}
     return days or DEFAULT_WEEKLY_OFF
+
+
+def _scheduled_days(start: date, end: date, weekly_off: set[int]) -> int:
+    """Days in the range the employee was on duty, his weekly day(s) off left out."""
+    n, d = 0, start
+    while d <= end:
+        if d.weekday() not in weekly_off:
+            n += 1
+        d += timedelta(days=1)
+    return n
 
 
 def parse_schedule(text: str) -> Optional[tuple[time, time]]:
@@ -152,7 +162,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     # Someone deactivated mid-month still gets paid for the hours he worked: include inactive staff who have
     # attendance in this month (they were dropped from the payroll the moment the account was switched off).
     worked_this_month = db.query(Attendance.user_id).filter(Attendance.work_date >= first, Attendance.work_date <= last)
-    uq = db.query(User).filter(or_(User.is_active == True, User.id.in_(worked_this_month)))  # noqa: E712
+    # A monthly-salaried leaver with no attendance rows is paid pro rata for the days he worked up to his last
+    # day, so his last month must list him even though nothing was recorded in it.
+    left_this_month = and_(User.termination_date.isnot(None), User.termination_date >= first, User.termination_date <= last)
+    uq = db.query(User).filter(or_(User.is_active == True, User.id.in_(worked_this_month), left_this_month))  # noqa: E712
     if not is_owner(current_user) and current_user.branch_id:
         uq = uq.filter(User.branch_id == current_user.branch_id)
     elif branch_id:
@@ -288,8 +301,26 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                         absent_days.append(d.isoformat())
                         absence_hours += (e - s).total_seconds() / 3600
                 d += timedelta(days=1)
+        # a monthly-salaried employee with no attendance rows at all is paid for the days he was employed: the month
+        # he leaves, or the month he starts. Anyone with rows keeps the hourly pay exactly as before.
+        pro_rata, pro_rata_days, pro_rata_scheduled, pro_rata_amount = False, 0, 0, 0.0
+        if sched and not days and (u.salary or 0) > 0:
+            started = bool(u.hire_date and first <= u.hire_date <= last)
+            left = bool(u.termination_date and first <= u.termination_date <= last)
+            if started or left:
+                employed_from = max(first, u.hire_date) if u.hire_date else first
+                employed_to = min(last, u.termination_date) if u.termination_date else last
+                if employed_from <= employed_to:
+                    pro_rata_scheduled = _scheduled_days(first, last, weekly_off)
+                    pro_rata_days = _scheduled_days(employed_from, employed_to, weekly_off)
+                    pro_rata_amount = round(float(u.salary or 0) * pro_rata_days / pro_rata_scheduled, 2)
+                    pro_rata = True
+                    absent_days, absence_hours = [], 0.0  # he is paid for the days he was employed: not listed as absent
         out.append({
             "user_id": u.id,
+            **({"pro_rata": pro_rata, "pro_rata_days": pro_rata_days,
+                "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount}
+               if is_owner(current_user) else {}),
             "name_en": u.full_name_en,
             "name_ar": u.full_name_ar,
             "role": u.role,
@@ -336,6 +367,10 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             e["advance_outstanding"] = float(d["outstanding"])
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
+                if e.get("pro_rata"):
+                    e["regular_pay"] = e["pro_rata_amount"]
+                    e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
+                    e["total_pay"] = e["pro_rata_amount"]
                 gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
                 st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]))
                 e["insurance_employee"] = money_float(st["insurance_employee"])
