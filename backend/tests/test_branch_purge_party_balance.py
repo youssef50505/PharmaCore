@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Customer, CustomerPayment, MedicineBatch, Sale, Shift, User  # noqa: E402
+from app.models import Branch, Customer, CustomerPayment, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Sale, Shift, Supplier, SupplierCreditNote, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -118,6 +118,62 @@ class BranchPurgePartyBalanceTests(unittest.TestCase):
         self.assertTrue(r.json()["deleted"])
         with SessionLocal() as db:
             self.assertEqual(db.query(Sale).filter(Sale.branch_id == bid).count(), 0)
+
+    def mk_supplier(self, name):
+        r = self.call("POST", "/api/suppliers", {"name_en": name, "name_ar": name})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["id"]
+
+    def receive_into_branch(self, bid, med_id, qty=10, cost=25.0):
+        """A purchase order received at the branch: it raises the supplier's balance_due and its batch sits there."""
+        sid = self.mk_supplier(f"Purge Supplier {bid}")
+        r = self.call("POST", "/api/purchases", {"supplier_id": sid, "branch_id": bid,
+                                                 "items": [{"medicine_id": med_id, "quantity_ordered": qty, "unit_cost": cost}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        po_id = r.json()["id"]
+        with SessionLocal() as db:
+            item_id = db.query(PurchaseOrderItem.id).filter(PurchaseOrderItem.purchase_order_id == po_id).first()[0]
+        expiry = (clock.today().replace(year=clock.today().year + 1)).isoformat()
+        r = self.call("POST", f"/api/purchases/{po_id}/receive",
+                      {"items": [{"item_id": item_id, "quantity_received": qty, "batch_number": f"PB{bid}", "expiry_date": expiry}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        with SessionLocal() as db:
+            batch_id = db.query(MedicineBatch).filter(MedicineBatch.batch_number == f"PB{bid}").first().id
+            balance = Decimal(str(db.query(Supplier).filter(Supplier.id == sid).first().balance_due))
+        return sid, batch_id, balance
+
+    def test_a_purge_that_would_strand_a_supplier_balance_is_refused(self):
+        """A received order is what explains balance_due, and the purge takes it: 250.00 would stay owing with no order."""
+        bid, med_id = self.make_branch("PB3")
+        sid, _batch_id, balance = self.receive_into_branch(bid, med_id)
+        self.assertEqual(balance, Decimal("250.00"))  # 10 boxes at 25.00, hand arithmetic, nothing else on the card
+
+        r = self.call("DELETE", f"/api/branches/{bid}?confirm={quote('Purge PB3')}")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "branch_has_party_balance")
+        self.assertIn("مورد", r.json()["detail"])
+        self.assertIn("250.00", r.json()["detail"])
+        with SessionLocal() as db:
+            self.assertEqual(db.query(PurchaseOrder).filter(PurchaseOrder.branch_id == bid).count(), 1)
+            self.assertEqual(Decimal(str(db.query(Supplier).filter(Supplier.id == sid).first().balance_due)), Decimal("250.00"))
+
+    def test_a_return_to_the_supplier_at_the_branch_blocks_it_too(self):
+        """The credit note hangs off the batch that the purge deletes, so the credit it applied goes with it."""
+        bid, med_id = self.make_branch("PB4")
+        sid, batch_id, _balance = self.receive_into_branch(bid, med_id)
+        r = self.call("POST", f"/api/suppliers/{sid}/returns",
+                      {"batch_id": batch_id, "quantity": 2, "unit": "box", "reason": "damaged"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(Decimal(str(r.json()["applied_to_balance"])), Decimal("50.00"))  # 2 x 25.00 off what we owe
+        self.assertEqual(Decimal(str(r.json()["new_balance_due"])), Decimal("200.00"))
+        with SessionLocal() as db:  # the note lives on the branch's batch
+            note = db.query(SupplierCreditNote).filter(SupplierCreditNote.supplier_id == sid).first()
+            self.assertEqual(note.batch_id, batch_id)
+
+        r = self.call("DELETE", f"/api/branches/{bid}?confirm={quote('Purge PB4')}")
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "branch_has_party_balance")
+        self.assertIn("مورد", r.json()["detail"])
 
 
 if __name__ == "__main__":

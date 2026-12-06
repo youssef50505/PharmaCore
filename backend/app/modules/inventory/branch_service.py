@@ -423,7 +423,6 @@ def _party_balances_losing_their_documents(db: Session, found: dict) -> list:
     unexplained before the purge does not turn every delete of an unrelated branch into a refusal."""
     from app.modules.customers.account_service import unexplained_part
     from app.modules.purchasing.purchases_service import po_owed_value
-    from app.modules.purchasing.suppliers_service import balance_gap
 
     blocked: list = []
     sale_ids = list(found.get("sales") or ())

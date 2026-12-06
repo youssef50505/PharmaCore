@@ -531,7 +531,12 @@ def balance_gap(db: Session, sup: Supplier) -> Decimal:
     typed by hand, or documents that were deleted while the balance stayed (issue #1449).
 
     The supplier statement reports the same remainder as `other_adjustments`, but keeps an applied credit note inside it
-    rather than subtracting it; here a note is a document, so it explains the balance it moved."""
+    rather than subtracting it; here a note is a document, so it explains the balance it moved.
+
+    A note is branch-scoped like everything else here: it hangs off the batch it took stock from (`batch_id`) and the
+    order it came with (`purchase_order_id`), so a branch purge deletes it. That is why the purge guard counts the
+    applied part of a purged note as a document it is taking away, and why this function, which counts it as an
+    explanation, is the number for a supplier whose documents are all still there."""
     pos = db.query(PurchaseOrder).filter(PurchaseOrder.supplier_id == sup.id).all()
     purchased = sum((_po_owed_value(p) for p in pos if p.status in ("received", "partial")), Decimal("0"))
     paid = sum((D(p.amount) for p in db.query(SupplierPayment).filter(SupplierPayment.supplier_id == sup.id).all()),
