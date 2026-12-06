@@ -176,6 +176,10 @@ def _isolate_module_state(request):
     yield
     _clear_throttle()
     _reset_export_guard()
+    # Every connection this module opened goes back to the pool or dies here. On PostgreSQL that is what
+    # releases the locks it was still holding, so the next module's DDL cannot queue behind a session that
+    # nobody is using any more.
+    _dispose_engine()
 
 
 # Modules that test SQLite-only behaviour (PRAGMA statements, SQLite snapshot files, the SQLite
@@ -198,3 +202,153 @@ def pytest_collection_modifyitems(config, items):
         reason = SQLITE_ONLY_MODULES.get(item.module.__name__.split(".")[-1])
         if reason:
             item.add_marker(pytest.mark.skip(reason=f"SQLite-only test ({reason})"))
+
+
+# --- A bounded lock wait on the per-module DDL, and no session left holding a lock --------------
+# Every module in this suite drops and recreates the whole schema in setUpClass. On PostgreSQL that is 82
+# rounds of DROP TABLE and CREATE TABLE, and each needs ACCESS EXCLUSIVE, which queues behind any lock at
+# all - including one held by a session another module left open, or left idle in transaction. That wait is
+# unbounded, writes no WAL, and is invisible to pytest-timeout, which is how a CI shard sat at its
+# 30-minute wall with an empty log and a silent database.
+#
+# Two things here, and they are the smallest honest version: every DDL statement now carries a bounded lock
+# wait and, when the bound is hit, fails naming the session that is holding the lock; and every module's
+# connections are disposed before the next module's DDL, so a finished module cannot leave a lock behind.
+import re as _re  # noqa: E402
+import time as _time  # noqa: E402
+
+from sqlalchemy import text as _text  # noqa: E402
+from sqlalchemy.exc import OperationalError as _OperationalError  # noqa: E402
+
+import app.core.database as _db  # noqa: E402
+
+LOCK_TIMEOUT = os.environ.get("PHARMACORE_TEST_LOCK_TIMEOUT", "15s")
+SCHEMA_STATS = {"drop_all": 0, "create_all": 0, "ddl_waits_failed": 0, "disposals": 0, "terminated_backends": 0}
+
+
+def _dispose_engine():
+    """Drop every pooled connection. On PostgreSQL this releases locks a finished module still held."""
+    try:
+        _db.engine.dispose()
+        SCHEMA_STATS["disposals"] += 1
+    except Exception:
+        pass
+
+
+
+# Bounding the wait makes a leak loud. Terminating the leak makes it harmless. Immediately before a module's
+# schema reset, every other backend that is merely sitting on this shard's own database is terminated, so a
+# connection leaked by any file - today's or one written next month - cannot block the next module's
+# drop_all at all. Three guards, any one of which would already keep this away from anything that matters:
+# PostgreSQL only, because nothing else has backends to terminate; a database name matching
+# pharmacore_suite_*, so a developer's own database or a real one can never be reached even if the
+# environment is pointed at it by mistake; and never our own backend, never a session that is doing work -
+# only sessions that are idle, idle in transaction included.
+_TERMINATE_STALE = os.environ.get("PHARMACORE_TEST_TERMINATE_STALE_BACKENDS", "1") != "0"
+SUITE_DATABASE = _re.compile(r"^pharmacore_suite_[A-Za-z0-9_]+$")
+
+
+def may_terminate_stale_backends(database) -> bool:
+    """Whether this database is one we are allowed to clean up. Pure, so it is provable without PostgreSQL."""
+    return bool(database) and bool(SUITE_DATABASE.match(str(database)))
+
+
+def terminate_stale_backends() -> int:
+    """Terminate every other idle session on this shard's own database. Returns how many were terminated."""
+    if not _PG_URL or not _TERMINATE_STALE:
+        return 0
+    try:
+        with _db.engine.connect() as conn:
+            database = conn.execute(_text("SELECT current_database()")).scalar()
+            if not may_terminate_stale_backends(database):
+                return 0
+            terminated = int(conn.execute(_text(
+                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity"
+                " WHERE datname = current_database()"
+                "   AND pid <> pg_backend_pid()"
+                "   AND backend_type = 'client backend'"
+                "   AND state LIKE 'idle%'"
+            )).scalar() or 0)
+            conn.commit()
+    except Exception:  # a cleanup that cannot run must never be the reason a test fails
+        return 0
+    if terminated:
+        SCHEMA_STATS["terminated_backends"] += terminated
+        _dispose_engine()  # the pool may still hold the dead sockets; let it reconnect lazily
+    return terminated
+
+
+def lock_blockers() -> str:
+    """Who is waiting on a lock and who is holding it, in one line. Empty-ish when nobody is blocked."""
+    if not _PG_URL:
+        return "not PostgreSQL, so there is no lock to read"
+    try:
+        with _db.engine.connect() as conn:
+            rows = conn.execute(_text(
+                "SELECT pid, datname, state, wait_event_type, wait_event, "
+                "       now() - state_change AS stuck_for, left(query, 160) AS query, "
+                "       pg_blocking_pids(pid) AS blocked_by "
+                "  FROM pg_stat_activity "
+                " WHERE cardinality(pg_blocking_pids(pid)) > 0 OR state = 'idle in transaction'"
+            )).all()
+    except Exception as exc:  # the database may itself be the thing that is stuck
+        return f"(could not read pg_stat_activity: {exc})"
+    if not rows:
+        return "(nothing blocked and nothing idle in transaction)"
+    return " | ".join(str(tuple(row)) for row in rows)
+
+
+def _bounded_ddl(fn, what: str):
+    """Run one DDL call with the bounded lock wait, and name the holder when the bound is hit."""
+    started = _time.time()
+    try:
+        return fn()
+    except _OperationalError as exc:
+        lowered = str(exc).lower()
+        if "lock timeout" in lowered or "canceling statement due to lock timeout" in lowered:
+            SCHEMA_STATS["ddl_waits_failed"] += 1
+            raise AssertionError(
+                f"{what} waited {_time.time() - started:.1f}s for a lock and gave up "
+                f"(lock_timeout={LOCK_TIMEOUT}). Blocked by: {lock_blockers()}"
+            ) from exc
+        raise
+
+
+def _bound_the_ddl(metadata) -> None:
+    """Every module's drop_all/create_all goes through the bounded wait and keeps a count."""
+    real_drop_all = metadata.drop_all
+    real_create_all = metadata.create_all
+
+    def drop_all(*args, **kwargs):
+        SCHEMA_STATS["drop_all"] += 1
+        # Clear a leaked session before asking for the exclusive lock, not after waiting for it (#1374).
+        terminate_stale_backends()
+        return _bounded_ddl(lambda: real_drop_all(*args, **kwargs), "metadata.drop_all")
+
+    def create_all(*args, **kwargs):
+        SCHEMA_STATS["create_all"] += 1
+        return _bounded_ddl(lambda: real_create_all(*args, **kwargs), "metadata.create_all")
+
+    metadata.drop_all = drop_all
+    metadata.create_all = create_all
+
+
+if _PG_URL:
+    from sqlalchemy import event as _event  # noqa: E402
+
+    @_event.listens_for(_db.engine, "connect")
+    def _bound_every_lock_wait(dbapi_connection, _record):  # pragma: no cover - needs PostgreSQL
+        cursor = dbapi_connection.cursor()
+        cursor.execute(f"SET lock_timeout = '{LOCK_TIMEOUT}'")
+        cursor.close()
+
+_bound_the_ddl(_db.Base.metadata)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if os.environ.get("PHARMACORE_TEST_SCHEMA_STATS"):
+        print(
+            "\nschema: drop_all_calls={drop_all} create_all_calls={create_all} "
+            "disposals={disposals} ddl_waits_failed={ddl_waits_failed} "
+            "terminated_backends={terminated_backends}".format(**SCHEMA_STATS)
+        )
