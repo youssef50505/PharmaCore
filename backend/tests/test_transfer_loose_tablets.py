@@ -145,6 +145,34 @@ class TransferLooseTabletsTests(_Base):
         r = self.ship(PACK, "tablet")
         self.assertEqual(r.status_code, 400, r.text)
 
+    def sell_boxes(self, qty):
+        r = self.call("cashier", "POST", "/api/sales", {"branch_id": self.src, "payment_method": "cash",
+                                                       "amount_paid": 200,
+                                                       "items": [{"medicine_id": self.med, "quantity": qty,
+                                                                  "unit": "box"}]})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_06_a_returned_pack_seals_into_a_box_again_and_that_box_sells(self):
+        """#1363: a box ships 5 tablets (lot reads 0 boxes + 25 loose), the cancel brings them back, and the lot has to
+        read one sealed box again - not 0 boxes and 30 loose, which leaves a box on the shelf that no sale can take."""
+        r = self.ship(5, "tablet")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.batch(self.batch_id), (0, PACK - 5))
+        r = self.call("admin", "POST", f"/api/transfers/{r.json()['id']}/cancel")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.batch(self.batch_id), (1, 0))
+        self.sell_boxes(1)  # the whole box sells; before the fix this is 400 'requested 1, available 0'
+        self.assertEqual(self.batch(self.batch_id), (0, 0))
+
+    def test_07_a_destination_lot_seals_into_a_box_when_the_received_tablets_fill_a_pack(self):
+        """#1363 receive side: a lot holding 25 loose that receives 25 lands at 1 box + 20 loose, not 0 boxes + 50."""
+        self.mk_batch(self.med, self.dst, self.tag + "-B1", boxes=0, loose=PACK - 5)
+        r = self.ship(PACK - 5, "tablet")
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.call("admin", "POST", f"/api/transfers/{r.json()['id']}/receive")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.dest_batch(self.tag + "-B1"), (1, PACK - 10))
+
     def test_05_whole_boxes_still_ship_as_before(self):
         r = self.ship(1)
         self.assertEqual(r.status_code, 200, r.text)

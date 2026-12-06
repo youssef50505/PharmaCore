@@ -1,7 +1,9 @@
 """Stock transfers that travel: the source branch ships (stock leaves its shelves at once), the destination confirms
 receipt (stock lands on its shelves), or the source cancels and the units go back. The older one-step transfer in
 `branch_service.create_stock_transfer` is unchanged."""
-from sqlalchemy import func, update
+from typing import Optional
+
+from sqlalchemy import Integer, cast, func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -21,7 +23,14 @@ from app.shared.services import (
 )
 
 
-def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine, qty: int, unit: str = "box") -> MedicineBatch:
+def _sealed(qty: int, pack: int) -> tuple:
+    """A tablet quantity split into whole boxes and the tablets left over. Full packs become boxes: a lot holding 25
+    loose tablets that receives 5 more is one sealed box, not 30 loose tablets that no box sale can take (#1363)."""
+    return qty // max(1, pack), qty % max(1, pack)
+
+
+def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine, qty: int, unit: str = "box",
+          pack: Optional[int] = None) -> MedicineBatch:
     """Add `qty` of a shipped batch to a branch: into the matching batch, or a new one with the same number and expiry.
     A lot under an open recall that was shipped before the recall opened lands quarantined ('recalled', and listed on the
     recall so closing it with 'release' frees it), never as sellable stock."""
@@ -39,23 +48,30 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
         MedicineBatch.expiry_date == line.expiry_date,
         MedicineBatch.status == status,  # never pour stock into a disposed or returned batch
     )
-    # tablets never seal a box again: they land as the destination's own loose tablets of that lot
+    # tablets land as the destination's own loose tablets of that lot, sealed back into boxes as the packs fill
     tablets = unit == "tablet"
+    if tablets and not pack:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+        pack = tablets_per_box(med) if med is not None else 1
     dest = db.query(MedicineBatch).filter(*same_lot).first()
     if dest:
         # add in SQL, not on the object: a stale read here (another worker's sale or receipt committed between
         # this transaction's read and its write) would otherwise overwrite that stock with an absolute number
         if tablets:
+            # both SET expressions read the row's own loose count, so a full pack folds into a box and the rest stays
+            # loose in one statement (integer division on both engines)
+            loose = func.coalesce(MedicineBatch.loose_units, 0) + qty
             db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                loose_units=func.coalesce(MedicineBatch.loose_units, 0) + qty))
+                quantity=MedicineBatch.quantity + cast(loose / pack, Integer), loose_units=loose % pack))
         else:
             db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
     else:
+        boxes, loose_units = _sealed(qty, pack) if tablets else (qty, 0)
         dest = MedicineBatch(
             medicine_id=medicine_id, branch_id=branch_id, supplier_id=line.supplier_id, batch_number=line.batch_number,
             manufacture_date=line.manufacture_date, expiry_date=line.expiry_date,
-            quantity=0 if tablets else qty, initial_quantity=0 if tablets else qty,
-            loose_units=qty if tablets else 0,
+            quantity=boxes, initial_quantity=boxes,
+            loose_units=loose_units,
             purchase_price=line.purchase_price, selling_price=line.selling_price, status=status,
         )
         db.add(dest)
@@ -68,20 +84,25 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             db.expunge(dest)  # the pending insert stays queued otherwise and re-fails at commit
             dest = db.query(MedicineBatch).filter(*same_lot).one()
             if tablets:
+                loose = func.coalesce(MedicineBatch.loose_units, 0) + qty
                 db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                    loose_units=func.coalesce(MedicineBatch.loose_units, 0) + qty))
+                    quantity=MedicineBatch.quantity + cast(loose / pack, Integer), loose_units=loose % pack))
             else:
                 db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == dest.id).first()
         if item:
             if tablets:
+                # the item counts the quarantined lot in the batch's own units, so it folds packs the same way
+                loose = func.coalesce(BatchRecallItem.loose_units, 0) + qty
                 db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(
-                    loose_units=func.coalesce(BatchRecallItem.loose_units, 0) + qty))
+                    quantity=BatchRecallItem.quantity + cast(loose / pack, Integer), loose_units=loose % pack))
             else:
                 db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
         elif tablets:
-            db.add(BatchRecallItem(recall_id=recall.id, batch_id=dest.id, branch_id=branch_id, quantity=0, loose_units=qty))
+            boxes, loose_units = _sealed(qty, pack)
+            db.add(BatchRecallItem(recall_id=recall.id, batch_id=dest.id, branch_id=branch_id, quantity=boxes,
+                                   loose_units=loose_units))
         else:
             db.add(BatchRecallItem(recall_id=recall.id, batch_id=dest.id, branch_id=branch_id, quantity=qty))
     return dest
@@ -186,7 +207,7 @@ def receive(db: Session, current_user: User, transfer_id: int) -> dict:
             raise ApiError(400, "transfer_not_in_transit", f"This transfer is '{t.status}', not in transit.")
         pack = tablets_per_box(t.medicine)
         for ln in t.lines:
-            dest = _pour(db, t.to_branch_id, t.medicine_id, ln, ln.quantity, t.unit)
+            dest = _pour(db, t.to_branch_id, t.medicine_id, ln, ln.quantity, t.unit, pack)
             db.add(StockMovement(
                 medicine_id=t.medicine_id, batch_id=dest.id, branch_id=t.to_branch_id, movement_type="transfer_in",
                 **(ledger_tablets(dest.medicine, ln.quantity) if t.unit == "tablet" else ledger_row(dest.medicine, ln.quantity)),
@@ -208,7 +229,7 @@ def cancel(db: Session, current_user: User, transfer_id: int) -> dict:
             raise ApiError(400, "transfer_not_in_transit", f"This transfer is '{t.status}', not in transit.")
         pack = tablets_per_box(t.medicine)
         for ln in t.lines:
-            back = _pour(db, t.from_branch_id, t.medicine_id, ln, ln.quantity, t.unit)
+            back = _pour(db, t.from_branch_id, t.medicine_id, ln, ln.quantity, t.unit, pack)
             db.add(StockMovement(
                 medicine_id=t.medicine_id, batch_id=back.id, branch_id=t.from_branch_id, movement_type="transfer_in",
                 **(ledger_tablets(back.medicine, ln.quantity) if t.unit == "tablet" else ledger_row(back.medicine, ln.quantity)),
