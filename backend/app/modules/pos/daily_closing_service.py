@@ -458,7 +458,7 @@ def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str
                     note = "; ".join(x for x in (note, f"{t('counted but not settled', 'معدود بس مش محسوب')} {m(sh['difference'])}") if x)
                 rows.append([line, "", note])
                 continue
-            rows.append([line, m(sh["difference"]), digit(sh["reason"])])
+            rows.append([line, m(sh["difference"]), sh["reason"]])
         else:
             rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('still open', 'لسه مفتوح')}", "", ""])
     r = d["reconciliation"]
@@ -485,6 +485,10 @@ def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str
         [t("Cash still with delivery drivers", "كاش لسه مع المناديب"), m(r.get("cash_with_drivers", 0)), ""],
         [t("Cash recorded for the day", "الكاش المسجل لليوم"), m(r.get("net_cash_recorded", 0)), ""],
     ]
+    if paper:
+        # the labels carry figures of their own (a shift's expected and counted cash) and the last column counts rows
+        # of invoices: on paper they read in the same digits as the amount column, or the sheet looks two products
+        rows = [[digit(row[0]), row[1], digit(row[2]) if len(row) > 2 else ""] for row in rows]
     return rows
 
 

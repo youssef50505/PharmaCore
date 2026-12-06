@@ -208,7 +208,8 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
     # paper is Arabic-Indic, data is data: the PDF prints Arabic-Indic money, the xlsx keeps numeric cells
     m = (lambda x: document_money(x, lang)) if fmt == "pdf" else (lambda x: f"{x:.2f}")
     # a percentage is a printed figure too: ٣٦٫٥ on paper, 36.5 in the spreadsheet
-    pct = (lambda x: document_digits(f"{x:.1f}", lang)) if fmt == "pdf" else (lambda x: f"{x:.1f}")
+    pct = ((lambda x: document_digits(f"{x:.1f}", lang).replace(".", "\u066b")) if fmt == "pdf"
+           else (lambda x: f"{x:.1f}"))  # ١٧٫٨ on paper, 17.8 in the spreadsheet
     rows = [
         [t("Revenue (net of tax, after refunds)", "الإيرادات (بدون الضريبة، بعد المرتجعات)"), m(d["revenue"])],
         [t("Cost of goods sold", "تكلفة البضاعة المباعة"), m(d["cogs"])],
