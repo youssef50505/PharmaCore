@@ -447,6 +447,25 @@ def approve_purchase_order(po_id: int, db: Session, current_user: User):
         return {"id": po.id, "po_number": po.po_number, "approval_status": po.approval_status}
 
 
+def _merge_into_batch(batch: MedicineBatch, received: int, unit_cost: Decimal) -> MedicineBatch:
+    """Pour a second delivery of the same lot into the batch already on the shelf.
+
+    Quantity and the received-so-far count add up, and the batch's purchase price becomes the weighted
+    average of what was already held and what just arrived, rounded to the piaster, so the batch is
+    valued at what it actually cost. Nothing already posted moves: the caller books a movement for the
+    delta with this delivery's own unit cost, so every earlier row keeps the cost it was stamped with.
+    The batch keeps the supplier and the order it was opened with, and its selling price.
+    """
+    held = D(batch.quantity)
+    arriving = D(received)
+    total = held + arriving
+    if total > Decimal("0"):
+        batch.purchase_price = money_float(money_round((held * D(batch.purchase_price) + arriving * unit_cost) / total))
+    batch.quantity = int(total)
+    batch.initial_quantity = int(batch.initial_quantity or 0) + received
+    return batch
+
+
 def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, current_user: User):
     today = clock.today()
     if not payload.items:
@@ -498,7 +517,11 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             from app.modules.inventory.recall_service import is_recalled
             if is_recalled(db, it.medicine_id, bn):
                 raise ApiError(400, "batch_recalled", f"Lot {bn} is under an open recall and cannot be received.")
-            dup = (
+            # The rest of a lot is the same lot: the supplier ships the remainder under the same printed
+            # number, so receiving it again pours into the batch already on the shelf instead of refusing
+            # it (#1468). A different expiry under the same number is a separate batch, because the
+            # unique active-lot index allows it and the packs expire on different days.
+            same_lot = (
                 db.query(MedicineBatch)
                 .filter(
                     MedicineBatch.medicine_id == it.medicine_id,
@@ -506,10 +529,11 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     func.lower(MedicineBatch.batch_number) == bn.lower(),  # 'zz1' is the lot 'ZZ1'
                     MedicineBatch.status == "active",
                 )
-                .first()
+                .order_by(MedicineBatch.id)
+                .with_for_update()
+                .all()
             )
-            if dup:
-                raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
+            merging = next((b for b in same_lot if b.expiry_date == rec.expiry_date), None)
 
             med = db.query(Medicine).filter(Medicine.id == it.medicine_id).first()
             old_purchase_price = D(med.purchase_price) if med else Decimal("0")
@@ -532,28 +556,31 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             it.manufacture_date = rec.manufacture_date
             it.expiry_date = rec.expiry_date
 
-            batch = MedicineBatch(
-                medicine_id=it.medicine_id,
-                branch_id=po.branch_id,
-                supplier_id=po.supplier_id,
-                purchase_order_id=po.id,
-                batch_number=bn,
-                manufacture_date=rec.manufacture_date,
-                expiry_date=rec.expiry_date,
-                quantity=rec.quantity_received,
-                initial_quantity=rec.quantity_received,
-                purchase_price=money_float(new_purchase_price),
-                selling_price=money_float(batch_sell),
-                status="active",
-            )
-            db.add(batch)
-            try:
-                with db.begin_nested():  # savepoint: the rest of this receive is unaffected by the answer below
-                    db.flush()
-            except IntegrityError:
-                # another worker received the same lot for a different PO at the same moment (the unique
-                # active-lot index fired): give the operator the same duplicate answer as the check above
-                raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
+            if merging is not None:
+                batch = _merge_into_batch(merging, rec.quantity_received, new_purchase_price)
+            else:
+                batch = MedicineBatch(
+                    medicine_id=it.medicine_id,
+                    branch_id=po.branch_id,
+                    supplier_id=po.supplier_id,
+                    purchase_order_id=po.id,
+                    batch_number=bn,
+                    manufacture_date=rec.manufacture_date,
+                    expiry_date=rec.expiry_date,
+                    quantity=rec.quantity_received,
+                    initial_quantity=rec.quantity_received,
+                    purchase_price=money_float(new_purchase_price),
+                    selling_price=money_float(batch_sell),
+                    status="active",
+                )
+                db.add(batch)
+                try:
+                    with db.begin_nested():  # savepoint: the rest of this receive is unaffected by the answer below
+                        db.flush()
+                except IntegrityError:
+                    # another worker received the same lot for a different PO at the same moment (the unique
+                    # active-lot index fired): give the operator the same duplicate answer as the check above
+                    raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
@@ -652,6 +679,21 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
         if D(po.paid_amount) > Decimal("0"):
             raise ApiError(409, "po_has_payments", f"Cannot cancel PO {po.po_number}: {po.paid_amount:.2f} EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.")
 
+        # A delivery of this order was poured into a batch another order opened: the two are one pile of
+        # stock now, so reversing this order would take the other order's units with it (#1468).
+        merged_elsewhere = (
+            db.query(StockMovement.id)
+            .join(MedicineBatch, MedicineBatch.id == StockMovement.batch_id)
+            .filter(
+                StockMovement.movement_type == "purchase",
+                StockMovement.reference_type == "PO",
+                StockMovement.reference_id == po.id,
+                MedicineBatch.purchase_order_id != po.id,
+            )
+            .first()
+        )
+        if merged_elsewhere:
+            raise ApiError(400, "po_stock_moved", f"Cannot cancel PO {po.po_number}: its delivery was poured into a batch another order opened, so the two cannot be separated.")
         linked_batches = db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id == po.id).all()
         for b in linked_batches:
             # a received batch starts with loose_units 0, so loose tablets mean stock moved (a customer
@@ -659,6 +701,20 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
             # zeroes loose_units, so cancelling here would silently destroy them
             if b.quantity < b.initial_quantity or (b.loose_units or 0) > 0:
                 raise ApiError(400, "po_stock_moved", f"Cannot cancel PO {po.po_number}: batch {b.batch_number} already has sold/moved stock.")
+            # The rest of this lot was poured into this batch by another delivery, so its units are no longer
+            # separable: reversing this order would take the other delivery's stock with it (#1468).
+            other_delivery = (
+                db.query(StockMovement.id)
+                .filter(
+                    StockMovement.batch_id == b.id,
+                    StockMovement.movement_type == "purchase",
+                    StockMovement.reference_type == "PO",
+                    StockMovement.reference_id != po.id,
+                )
+                .first()
+            )
+            if other_delivery:
+                raise ApiError(400, "po_stock_moved", f"Cannot cancel PO {po.po_number}: batch {b.batch_number} also holds stock from another delivery.")
         reversed_val = Decimal("0")
         for b in linked_batches:
             reversed_val += money_round(D(b.quantity) * D(b.purchase_price))
