@@ -26,6 +26,16 @@ def create_return(
     return returns_service.create_return(db, current_user, sale_id, payload, idempotency_key_header)
 
 
+@router.post("/api/sales/{sale_id}/return-preview")
+def preview_return(
+    sale_id: int,
+    payload: SaleReturnCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(RETURN_ROLES)),
+):
+    return returns_service.preview_return(db, current_user, sale_id, payload)
+
+
 @router.post("/api/returns")
 def create_return_invoice(
     payload: ReturnInvoiceCreate,

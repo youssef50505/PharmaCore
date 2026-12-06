@@ -22,6 +22,8 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   // the unit each line is being handed back in: a customer who bought a box often brings two strips of it
   const [returnUnit, setReturnUnit] = useState<Record<number, string>>({});
   const [returnReason, setReturnReason] = useState('');
+  // The money split the server will record, asked for as the quantities change (see the effect below).
+  const [serverSplit, setServerSplit] = useState<{ refund_amount: number; company_part: number; debt_part: number; net_to_customer: number } | null>(null);
   const returnGuard = useSubmitGuard();
   // One stable key per invoice being returned: a retry after a dropped
   // connection replays the SAME key so the backend dedupes instead of
@@ -34,6 +36,41 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     setReturnReason('');
     idemKeyRef.current = newIdempotencyKey();
   }, [sale?.id]);
+
+  // The split is the server's own: on an insured invoice the company's share of the returned line is not the
+  // customer's money, and debt the customer has already paid comes back as cash instead of cancelling debt. Asking
+  // the server as the quantity changes keeps the figure on screen the same one the return will record.
+  useEffect(() => {
+    if (!sale) {
+      setServerSplit(null);
+      return;
+    }
+    const lines = Object.entries(returnQty)
+      .filter(([, q]) => q > 0)
+      .map(([id, q]) => ({
+        sale_item_id: Number(id),
+        quantity: q,
+        unit: returnUnit[Number(id)] || sale.items.find((it) => it.id === Number(id))?.unit || 'box',
+      }));
+    if (lines.length === 0) {
+      setServerSplit(null);
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      apiRequest(`/api/sales/${sale.id}/return-preview`, { method: 'POST', body: JSON.stringify({ items: lines }) })
+        .then((r: any) => {
+          if (alive) setServerSplit(r && typeof r.refund_amount === 'number' ? r : null);
+        })
+        .catch(() => {
+          if (alive) setServerSplit(null); // no answer: the counter still sees its own working below
+        });
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [sale, returnQty, returnUnit]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -205,7 +242,26 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
         />
         <div className="mt-4 flex items-center justify-between">
           <div className="text-sm space-y-0.5" data-testid="return-preview">
-            {creditSale ? (
+            {serverSplit ? (
+              <>
+                <div>
+                  {L('المرتجع', 'Refund')}: <b data-testid="preview-refund">{money(serverSplit.refund_amount)}</b>
+                </div>
+                {serverSplit.company_part > 0 && (
+                  <div className="text-[11px] text-sky-800" data-testid="preview-insurer">
+                    {L('حصة التأمين', 'Insurer share')}: <b>-{money(serverSplit.company_part)}</b>
+                  </div>
+                )}
+                {serverSplit.debt_part > 0 && (
+                  <div className="text-[11px] text-slate-500" data-testid="preview-debt">
+                    {L('منها إلغاء مديونية', 'Of it debt cancelled')}: <b>{money(serverSplit.debt_part)}</b>
+                  </div>
+                )}
+                <div>
+                  {L('اللي بيطلع للعميل', 'Cash to customer')}: <b data-testid="preview-net">{money(serverSplit.net_to_customer)}</b>
+                </div>
+              </>
+            ) : creditSale ? (
               <>
                 <div>
                   {L('كاش للعميل', 'Cash back')}: <b data-testid="preview-cash">{money(cashBack)}</b>

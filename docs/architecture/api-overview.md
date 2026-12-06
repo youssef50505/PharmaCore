@@ -26,6 +26,7 @@
 | `GET /api/sales` | قائمة المبيعات | أي مستخدم |
 | `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) | admin, pharmacist |
 | `POST /api/sales/{sale_id}/returns` | مرتجع جزئي: كميات لكل بند مع معاينة المبلغ قبل التأكيد | admin, pharmacist, cashier |
+| `POST /api/sales/{sale_id}/return-preview` | تقسيم المرتجع قبل تسجيله بنفس حساب التسجيل (حصة التأمين، إلغاء المديونية، الصافي للعميل) — قراءة فقط، مفيش كتابة | admin, pharmacist, cashier |
 | `POST /api/returns` | مرتجع بدون ربط بفاتورة: الكمية والقيمة لا تتجاوزان صافي المبيعات السابقة لنفس الدواء والفرع؛ والمبالغ فوق حد اعتماد الدرج تتطلب تنفيذ المالك | admin, pharmacist, cashier |
 | `GET /api/returns` | قائمة المرتجعات | admin, pharmacist, cashier |
 | `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
