@@ -138,11 +138,14 @@ export const ShiftsPage: React.FC = () => {
       return res;
     } catch (e: any) {
       const msg = String(e.message);
-      if (msg.startsWith('close_reason_required')) {
+      // a refusal the api layer knows is said in Arabic, which drops the code prefix the server puts in front of
+      // its detail; the thrown error carries the code itself, so branch on that and keep the prefix as a fallback
+      const refusal = String(e?.code || msg);
+      if (refusal.startsWith('close_reason_required')) {
         // the owner is closing a drawer they did not hold: that asks why, not why the count is short
         setNeedCloseReason(true);
         notify(ar ? 'انت بتقفل درج حد تاني. اكتب السبب.' : 'You are closing someone else\'s drawer. Write why.', 'error');
-      } else if (msg.startsWith('reason_required')) {
+      } else if (refusal.startsWith('reason_required')) {
         setNeedReason(!onHand.current);
         setHandNeedReason(onHand.current);
         notify(ar ? 'الدرج مش مطابق. اكتب السبب.' : 'The drawer does not match. Write the reason.', 'error');
