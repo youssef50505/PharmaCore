@@ -76,3 +76,37 @@ class LockWaitIsBounded(unittest.TestCase):
         started = time.time()
         Base.metadata.create_all(bind=engine)
         self.assertLess(time.time() - started, 30)
+
+    def test_a_leaked_idle_transaction_cannot_block_the_schema_reset(self):
+        """The leak that caused the stall is cleared before the drop, not waited out after it (#1374).
+
+        A session left idle in transaction holds AccessShareLock on medicines. Before the fix that is enough
+        to make the next module's drop_all wait forever; now it is terminated first, so the reset proceeds.
+        """
+        leak = engine.connect()
+        try:
+            leak.execute(text("BEGIN"))
+            leak.execute(text("SELECT count(*) FROM medicines"))  # AccessShareLock, abandoned on purpose
+            started = time.time()
+            Base.metadata.drop_all(bind=engine)
+            Base.metadata.create_all(bind=engine)
+            elapsed = time.time() - started
+        finally:
+            try:
+                leak.close()
+            except Exception:  # it was terminated, so closing it is allowed to be noisy
+                pass
+        self.assertLess(elapsed, 30, f"the schema reset took {elapsed:.1f}s with a leaked idle session open")
+
+
+class StaleBackendGuard(unittest.TestCase):
+    """The cleanup may only ever touch this suite's own databases, and only sessions that are idle."""
+
+    def test_only_a_suite_database_may_be_cleaned(self):
+        import conftest  # the suite's own conftest, already loaded by pytest
+
+        self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_suite_5"))
+        self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_suite_ci_12"))
+        for name in ("pharmacore", "postgres", "template1", "", None, "pharmacore_suite",
+                     "pharmacore_suite_5; DROP TABLE medicines", "pharmacore_suite_5 "):
+            self.assertFalse(conftest.may_terminate_stale_backends(name), f"{name!r} must never be cleaned up")

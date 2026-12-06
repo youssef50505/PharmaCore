@@ -214,6 +214,7 @@ def pytest_collection_modifyitems(config, items):
 # Two things here, and they are the smallest honest version: every DDL statement now carries a bounded lock
 # wait and, when the bound is hit, fails naming the session that is holding the lock; and every module's
 # connections are disposed before the next module's DDL, so a finished module cannot leave a lock behind.
+import re as _re  # noqa: E402
 import time as _time  # noqa: E402
 
 from sqlalchemy import text as _text  # noqa: E402
@@ -222,7 +223,7 @@ from sqlalchemy.exc import OperationalError as _OperationalError  # noqa: E402
 import app.core.database as _db  # noqa: E402
 
 LOCK_TIMEOUT = os.environ.get("PHARMACORE_TEST_LOCK_TIMEOUT", "15s")
-SCHEMA_STATS = {"drop_all": 0, "create_all": 0, "ddl_waits_failed": 0, "disposals": 0}
+SCHEMA_STATS = {"drop_all": 0, "create_all": 0, "ddl_waits_failed": 0, "disposals": 0, "terminated_backends": 0}
 
 
 def _dispose_engine():
@@ -232,6 +233,49 @@ def _dispose_engine():
         SCHEMA_STATS["disposals"] += 1
     except Exception:
         pass
+
+
+
+# Bounding the wait makes a leak loud. Terminating the leak makes it harmless. Immediately before a module's
+# schema reset, every other backend that is merely sitting on this shard's own database is terminated, so a
+# connection leaked by any file - today's or one written next month - cannot block the next module's
+# drop_all at all. Three guards, any one of which would already keep this away from anything that matters:
+# PostgreSQL only, because nothing else has backends to terminate; a database name matching
+# pharmacore_suite_*, so a developer's own database or a real one can never be reached even if the
+# environment is pointed at it by mistake; and never our own backend, never a session that is doing work -
+# only sessions that are idle, idle in transaction included.
+_TERMINATE_STALE = os.environ.get("PHARMACORE_TEST_TERMINATE_STALE_BACKENDS", "1") != "0"
+SUITE_DATABASE = _re.compile(r"^pharmacore_suite_[A-Za-z0-9_]+$")
+
+
+def may_terminate_stale_backends(database) -> bool:
+    """Whether this database is one we are allowed to clean up. Pure, so it is provable without PostgreSQL."""
+    return bool(database) and bool(SUITE_DATABASE.match(str(database)))
+
+
+def terminate_stale_backends() -> int:
+    """Terminate every other idle session on this shard's own database. Returns how many were terminated."""
+    if not _PG_URL or not _TERMINATE_STALE:
+        return 0
+    try:
+        with _db.engine.connect() as conn:
+            database = conn.execute(_text("SELECT current_database()")).scalar()
+            if not may_terminate_stale_backends(database):
+                return 0
+            terminated = int(conn.execute(_text(
+                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity"
+                " WHERE datname = current_database()"
+                "   AND pid <> pg_backend_pid()"
+                "   AND backend_type = 'client backend'"
+                "   AND state LIKE 'idle%'"
+            )).scalar() or 0)
+            conn.commit()
+    except Exception:  # a cleanup that cannot run must never be the reason a test fails
+        return 0
+    if terminated:
+        SCHEMA_STATS["terminated_backends"] += terminated
+        _dispose_engine()  # the pool may still hold the dead sockets; let it reconnect lazily
+    return terminated
 
 
 def lock_blockers() -> str:
@@ -277,6 +321,8 @@ def _bound_the_ddl(metadata) -> None:
 
     def drop_all(*args, **kwargs):
         SCHEMA_STATS["drop_all"] += 1
+        # Clear a leaked session before asking for the exclusive lock, not after waiting for it (#1374).
+        terminate_stale_backends()
         return _bounded_ddl(lambda: real_drop_all(*args, **kwargs), "metadata.drop_all")
 
     def create_all(*args, **kwargs):
@@ -303,5 +349,6 @@ def pytest_sessionfinish(session, exitstatus):
     if os.environ.get("PHARMACORE_TEST_SCHEMA_STATS"):
         print(
             "\nschema: drop_all_calls={drop_all} create_all_calls={create_all} "
-            "disposals={disposals} ddl_waits_failed={ddl_waits_failed}".format(**SCHEMA_STATS)
+            "disposals={disposals} ddl_waits_failed={ddl_waits_failed} "
+            "terminated_backends={terminated_backends}".format(**SCHEMA_STATS)
         )
