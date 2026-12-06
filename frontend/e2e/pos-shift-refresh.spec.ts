@@ -9,7 +9,12 @@ async function closeOpenShifts(request: any) {
   const auth = { Authorization: `Bearer ${adm.access_token}` };
   const cur = await (await request.get('/api/shifts/current?branch_id=1', { headers: auth })).json();
   for (const s of cur.open_shifts || []) {
-    const r = await request.post(`/api/shifts/${s.id}/close`, { headers: auth, data: { counted_cash: 500 } });
+    // a leftover drawer has sales in it, so its expected cash is not the float: give the difference a reason,
+    // which is what the close asks for, instead of pretending the count matched
+    const r = await request.post(`/api/shifts/${s.id}/close`, {
+      headers: auth,
+      data: { counted_cash: 500, difference_reason: 'e2e setup', close_reason: 'e2e setup' },
+    });
     if (!r.ok()) throw new Error(`could not close shift ${s.id}: ${r.status()} ${await r.text()}`);
   }
   return auth;
