@@ -9,12 +9,21 @@ Language selection: the app sends its UI language in `X-UI-Lang` / `Accept-Langu
 passes through untouched, so machine codes the frontend pattern-matches
 ('session_locked', 'active_user_mismatch', 'reason_required: ...', ...) keep working.
 
-Scope: owner-owned routers (shifts, advances, leaves, rota, and the owner
-sections of admin: employees/branches/expenses/security/attendance) plus the customers
-module (customer list, debt account, insurance policies, drivers) and the controlled-drug
-register/dispensing service. The rest of the
-teammate-owned routers (medicines, stock, POS/sales) are not covered here yet; their
-strings simply never match the catalog.
+Scope: the areas whose refusals are in this catalog. tests/test_error_i18n.py scans the same modules, so the
+claim and the coverage cannot drift apart: shifts, cash-out, daily closing, advances, leaves, rota; the owner
+sections of admin (employees, branches, expenses, security, attendance, backups, settings, audit,
+notifications); customers and patients (list, debt account, insurance policies, drivers); suppliers, purchase
+orders and supplier price lists; stock transfers, lot recalls and the controlled-drug register; and the till
+itself - sales, returns, held invoices, delivery, insurance, drawer discounts, and the stock paths behind the
+count screen. A refusal is written to name the cause and the next step, so the sentence a person reads is the
+same one the server logged.
+
+Not covered: the medicines catalog router.
+
+English stays the default everywhere. A detail comes back in Arabic only when the request asks for it
+(`X-UI-Lang: ar` or `Accept-Language: ar`, which frontend api.ts always sends), so an English detail from a
+hand-written request is the documented default rather than a hole in this catalog - check the header before
+concluding a router is uncovered.
 """
 import re
 
@@ -357,6 +366,60 @@ EXACT: dict[str, str] = {
         "مفيش حاجة متبقية للتوريد: مستحقات التأمينات والضريبة وحصة الشركة كلها اتسددت.",
     "Another request is still holding this record. Nothing was changed; try again.":
         "طلب تاني لسه ماسك السجل ده. مفيش حاجة اتغيرت؛ جرّب تاني.",
+    # pos/sales: the till refuses the sale
+    "This Idempotency-Key was already used for a different request.": "مفتاح العملية ده اتستخدم قبل كده لطلب تاني. حدّث الصفحة (F5) وراجع الفواتير قبل ما تعيد البيع.",
+    "This Idempotency-Key was already used for a different cart.": "مفتاح العملية ده اتستخدم قبل كده لسلة تانية. حدّث الصفحة (F5) وراجع الفواتير قبل ما تعيد البيع.",
+    "Quantity must be greater than zero.": "الكمية لازم تكون أكبر من صفر.",
+    "Cart cannot be empty.": "الفاتورة فاضية. ضيف صنف واحد على الأقل قبل الحفظ.",
+    "Payment method must be cash, card, instapay, wallet or credit.": "طريقة الدفع لازم تكون كاش أو كارت أو إنستاباي أو محفظة أو آجل.",
+    "Split payment methods must be cash, card, instapay or wallet.": "الدفع المقسم مينفعش يكون آجل: اختار كاش أو كارت أو إنستاباي أو محفظة.",
+    "Cash collected at the door only applies to a delivery order.": "التحصيل عند التسليم للطلبات اللي بتتوصّل بس.",
+    "A delivery order paid at the door is cash only; send no payment legs.": "طلب التوصيل اللي بيتحصل عند التسليم كاش بس: مينفعش يتبعت معاه دفع كارت أو محفظة.",
+    "A credit sale needs a registered customer.": "البيع الآجل لازم يكون لعميل مسجّل. ضيف العميل الأول.",
+    "The user may only sell in their own branch.": "مينفعش تبيع غير في فرعك.",
+    "Invalid or inactive branch.": "الفرع مش صالح أو موقوف. اختار فرع مفتوح.",
+    "Each medicine can appear once per unit on the invoice. Add the quantities together.": "كل صنف بيظهر مرة واحدة لكل وحدة في الفاتورة. اجمع الكميات في سطر واحد.",
+    "Selected customer not found.": "العميل اللي اخترته مش موجود. اختار عميل تاني أو سجّله.",
+    "Insufficient customer loyalty points.": "نقاط العميل مش كفاية للاستبدال ده.",
+    "An insured sale cannot also be a credit sale.": "فاتورة التأمين مينفعش تكون آجل.",
+    "Amount paid is less than total amount.": "المبلغ المدفوع أقل من إجمالي الفاتورة. كمّل الباقي أو غيّر طريقة الدفع.",
+    "The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.": "الكاش لسه مع السائق. سجّل توريده في الدرج الأول وبعدها اعمل الاسترداد.",
+    "This invoice is billed to an insurer. Use a return so the company share is reversed too.": "الفاتورة دي على شركة تأمين. استخدم شاشة المرتجع عشان نصيب الشركة يترجع كمان.",
+    "This invoice already has returns. Use a return for the rest.": "الفاتورة دي عليها مرتجعات بالفعل. استخدم شاشة المرتجع للباقي.",
+    "Only completed sales can be refunded.": "مينفعش استرداد لفاتورة مش مكتملة. لو الفاتورة دي اترجعت بالكامل، شوف سجل المرتجعات.",
+    # pos/returns: refunds and returns
+    "Open a shift for this branch before recording a refund or return.": "افتح شفت للفرع ده قبل ما تسجل استرداد أو مرتجع.",
+    "The goods are out with the driver. Mark the delivery delivered or failed before returning them.": "البضاعة خرجت مع السائق. سجّل التوصيل اتسلّم أو فشل الأول وبعدها ارجعها.",
+    "Item does not belong to this invoice.": "الصنف ده مش في الفاتورة الأصلية.",
+    "This idempotency key was used for a different return.": "مفتاح العملية ده اتستخدم قبل كده لمرتجع تاني. حدّث الصفحة وراجع المرتجعات قبل ما تعيد.",
+    "A return line needs at least one unit.": "سطر المرتجع لازم يكون فيه وحدة واحدة على الأقل.",
+    "A return is in boxes, strips or tablets.": "المرتجع بيتسجل بالعلبة أو الشريط أو القرص بس.",
+    "Only completed sales can have returns.": "مينفعش مرتجع على فاتورة مش مكتملة. لو الفاتورة اترجعت بالكامل، شوف سجل المرتجعات.",
+    "Refund method must be cash, card, instapay or wallet.": "طريقة الاسترداد لازم تكون كاش أو كارت أو إنستاباي أو محفظة.",
+    "This is not your branch.": "ده مش فرعك. مينفعش تسجل عليه.",
+    "Unit must be box or tablet.": "الوحدة في المرتجع لازم تكون علبة أو قرص.",
+    "You cannot change the refund price. Ask the pharmacist or the owner.": "سعر الاسترداد بيتحدد من الفاتورة الأصلية ومينفعش يتكتب. كلم الصيدلي أو المالك.",
+    # pos/held: a parked invoice
+    "Your role cannot work the till.": "دورك مش بيشتغل على الكاشير.",
+    "A held invoice needs at least one line.": "الفاتورة المعلقة لازم يكون فيها سطر واحد على الأقل.",
+    "This held invoice is not here.": "الفاتورة المعلقة دي مش موجودة في الفرع ده.",
+    "This held invoice belongs to another branch.": "الفاتورة المعلقة دي تابعة لفرع تاني.",
+    "Open a shift for this branch before resuming a held invoice.": "افتح شفت للفرع ده قبل ما ترجع فاتورة معلقة.",
+    # pos/delivery: the driver's cash and the order state
+    "The user may only work in their own branch.": "مينفعش تشتغل غير في فرعك.",
+    "This invoice was refunded or returned, so there is nothing left to deliver. Cancel the delivery.": "الفاتورة دي اترجعت أو اتعمل عليها مرتجع، فمفيش حاجة تتوصل. الغي التوصيل.",
+    "The driver collected less than the bill and this order has no customer to carry the difference. Add a customer to the order or take the full amount.": "السائق حصّل أقل من الفاتورة والطلب ده مالوش عميل يتسجل عليه الفرق. ضيف عميل للطلب أو خد المبلغ كامل.",
+    "Only staff working a drawer can take a driver's cash.": "استلام كاش السائق للكاشير اللي شغال على درج بس.",
+    "This idempotency key was used for another delivery.": "مفتاح العملية ده اتستخدم قبل كده لتوصيل تاني. حدّث الصفحة وراجع التوصيلات.",
+    "This order's money was taken at the register; there is nothing to hand over.": "فلوس الطلب ده اتاخدت على الكاشير، فمفيش حاجة تتورّد.",
+    "The driver hands the cash over after the delivery is marked delivered.": "السائق بيورّد الكاش بعد ما التوصيل يتسجل اتسلّم.",
+    "The amount handed over must be at least 0.01 EGP.": "مبلغ التوريد لازم يكون 0.01 جنيه على الأقل.",
+    # pos/insurance: the settlement names the drawer it pays into (was a pattern; the coverage test reads the catalog)
+    "A drawer can only be named for a cash settlement.": "الصندوق بيتحدد للدفعة الكاش بس.",
+    "The named drawer is not open.": "الصندوق اللي اخترته مش مفتوح.",
+    # pos/discounts and inventory adjustments
+    "Total discount cannot exceed the invoice value.": "إجمالي الخصم مينفعش يزيد عن قيمة الفاتورة.",
+    "Return stock to a supplier from that supplier's page: it books the credit note against what you owe them. The stock adjustment screen only corrects the shelf.": "رجّع المخزون للمورد من صفحة المورد نفسه: كده يتسجل إشعار دائن على اللي عليك له. شاشة تسوية المخزون بتصحح الرف بس.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
@@ -401,8 +464,6 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^The customer owes ([\d.]+); cannot write off more\.$"), "العميل عليه {0}؛ مش ممكن تشطب أكتر من كده."),
     (re.compile(r"^This number is already on file for (.+)\.$"), "الرقم ده مسجل بالفعل للعميل {0}."),
     (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
-    (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
-    (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
     (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
     # suppliers, purchase orders (purchasing module); {st0} is a PO or batch status word in Arabic
@@ -436,6 +497,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Row (\d+): lot (.+) is under an open recall and cannot be added\. Nothing was imported\.$"), "السطر {0}: التشغيلة {1} عليها سحب من السوق مفتوح ومينفعش تتضاف. مفيش حاجة اتستوردت."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be added as opening stock\. Nothing was imported\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف كمخزون افتتاحي. مفيش حاجة اتستوردت."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be added\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف."),
+    # the prescription list a controlled sale names: the medicines stay in the sentence, in the order raised
+    (re.compile(r"^Prescription required for: (.+)$"), "لازم روشتة للأصناف دي: {0}"),
 ]
 
 

@@ -31,6 +31,8 @@ SKIP_STRINGS = {
     "attendance_managed_by_sessions",
     "session_row_use_sessions_correct",
     "muted must be a list of: ",
+    # a prefix the router completes with the medicine names: the whole sentence is a PATTERNS rule
+    "Prescription required for: ",
     # protocol tokens the client keys off; the same text comes back in Arabic (test_auth_error_i18n pins them)
     "no_session",
     "session_closed",
@@ -68,6 +70,14 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "session_hours_service.py",
 
                    "daily_closing_service.py",
+                   # the till: ringing up a sale, returning it, parking an invoice, delivery, insurance, discounts
+                   "sales_service.py", "returns_service.py", "held_service.py", "insurance_service.py",
+                   "delivery_service.py", "counter_refusals.py",
+                   # the stock paths behind the till and the count screen
+                   "stock_service.py", "count_service.py", "shortage_service.py",
+                   # the POS routers themselves, so a detail raised at the route is covered too
+                   "pos_sales_api.py", "returns.py", "held.py", "shifts.py", "insurance_api.py", "delivery.py",
+                   "daily_closing.py",
 ]
 
 
