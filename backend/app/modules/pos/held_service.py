@@ -27,6 +27,7 @@ from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, HeldInvoice, Medicine, User
 from app.models.insurance import CustomerPolicy, InsuranceCompany
 from app.modules.pos import insurance_service
+from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, open_shift_for
 from app.shared.services import (
     D,
@@ -313,6 +314,10 @@ def hold(db: Session, payload, user: User) -> dict:
     missing = [line["medicine_id"] for line in cart["lines"] if line.get("missing")]
     if missing:
         raise ApiError(404, "medicine_not_found", f"Medicine #{missing[0]} not found or no longer sold.")
+    # The parked slip is the price the customer was told, so the money rules answer to the same checks as the sale: a
+    # cart the person parking it could never ring must not become a slip in a customer's hand. Stock is not one of
+    # them - a short cart is an order waiting on a delivery, and the sale refuses it when it is rung.
+    enforce_discount_caps(user, D(cart["gross"]), D(cart["item_discounts"]) + D(cart["invoice_discount"]))
 
     with WRITE_LOCK:
         drawer = open_drawer_or_none(db, payload.branch_id, user)  # the drawer that parks it, when there is one
@@ -322,6 +327,9 @@ def hold(db: Session, payload, user: User) -> dict:
             if not customer:
                 raise ApiError(404, "customer_not_found", "Customer not found.")
             customer_name = (customer.name_en or customer.name_ar or "")[:140]
+            if (payload.payment_method or "").lower() == "credit":
+                # the debt this cart would add, on the figure the till is showing: the sale refuses the same way
+                refuse_over_credit_limit(customer, D(cart["customer_share"]) - D(payload.amount_paid or 0))
         now = clock.now()
         stored_payload = payload.model_dump(mode="json")
         snapshot = _insurance_snapshot(cart, payload.insurance_policy_id)
