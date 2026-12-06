@@ -52,7 +52,7 @@ All run from `.github/workflows/`. Open the **Actions** tab to see them.
 | --- | --- |
 | `ci.yml` secret-scan | No password or key was committed |
 | dependency-audit | No library with a known security hole |
-| backend (py3.12), backend (py3.13) | Server tests pass: the suite split across shards, one job per shard, fanning in on the required name |
+| backend (py3.12) | Server tests pass: the suite split across shards, one job per shard, fanning in on the required name. The py3.13 shards run on `main` and nightly and report themselves; nothing waits on a py3.13 summary |
 | frontend | The screens compile (type check) and build |
 | frontend-tests | Screen tests pass |
 | desktop, desktop-resilience | The Windows app code and its crash and restart behaviour |
