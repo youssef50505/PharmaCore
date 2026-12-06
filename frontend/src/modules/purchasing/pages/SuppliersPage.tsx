@@ -1093,16 +1093,34 @@ export const SuppliersPage: React.FC = () => {
                   <div className="text-center font-bold text-slate-600">{pick(statement.name_en, statement.name_ar)}</div>
                   <div className="text-center text-slate-500">{statement.payment_terms || ''}</div>
                   <div className="text-center text-slate-400">{lang === 'ar' ? 'طُبع' : 'Printed'}: {formatDate(new Date().toISOString(), lang)}</div>
-                  <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
-                    {Number(statement.opening_balance) > 0 && (
-                      <div className="flex justify-between"><span>{lang === 'ar' ? 'رصيد افتتاحي (قبل بداية الدفاتر)' : 'Opening balance (before the books start)'}</span><span className="tabular-nums">{money(statement.opening_balance)}</span></div>
-                    )}
-                    <div className="flex justify-between"><span>{lang === 'ar' ? 'إجمالي المشتريات المستلمة' : 'Received purchases'}</span><span className="tabular-nums">{money(statement.total_purchased)}</span></div>
-                    <div className="flex justify-between"><span>{lang === 'ar' ? 'إجمالي المدفوع' : 'Total paid'}</span><span className="tabular-nums">{money(statement.total_paid)}</span></div>
+                  {/* the route to the balance, line by line and in order: a supplier holding this sheet has to be able
+                      to add it up. Every figure printed here is one of the four that make the closing number. */}
+                  <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="statement-waterfall">
+                    <div className="flex justify-between"><span>{lang === 'ar' ? 'رصيد افتتاحي (الرصيد قبل أول مستند مطبوع تحت)' : 'Opening balance (before the first document below)'}</span><span className="tabular-nums" data-testid="statement-opening">{money(statement.opening_balance)}</span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? '+ مشتريات مستلمة (شاملة الضريبة)' : '+ Received purchases (VAT included)'}</span><span className="tabular-nums" data-testid="statement-purchases">{money(statement.total_purchased)}</span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? '- إشعارات دائن مطبقة' : '- Credit notes applied'}</span><span className="tabular-nums" data-testid="statement-credits">{money(Number(statement.credits_applied || 0))}</span></div>
+                    {(statement.credit_notes || []).map((c: any) => (
+                      <div key={c.id} className="flex justify-between text-slate-600 ps-4" data-testid={`statement-credit-${c.credit_number}`}>
+                        <span className="font-mono">{c.credit_number}{c.created_at ? ` • ${formatDate(c.created_at, lang)}` : ''}</span>
+                        <span className="tabular-nums">{money(c.applied_amount)}</span>
+                      </div>
+                    ))}
+                    <div className="flex justify-between"><span>{lang === 'ar' ? '- مدفوعات' : '- Payments'}</span><span className="tabular-nums" data-testid="statement-payments">{money(statement.total_paid)}</span></div>
                     {Math.abs(Number(statement.other_adjustments) || 0) > 0.004 && (
-                      <div className="flex justify-between"><span>{lang === 'ar' ? 'تسويات أخرى (مرتجعات أو رصيد مسجل يدويًا)' : 'Other adjustments (returns or a balance entered by hand)'}</span><span className="tabular-nums">{money(statement.other_adjustments)}</span></div>
+                      <div className="flex justify-between"><span>{lang === 'ar' ? '+/- رصيد مرحّل على حساب المورد (مش شراء ولا دفع)' : '+/- Balance carried on the supplier account (not a purchase or a payment)'}</span><span className="tabular-nums" data-testid="statement-adjustments">{money(statement.other_adjustments)}</span></div>
                     )}
-                    <div className="flex justify-between font-extrabold text-sm border-t border-dashed border-slate-300 pt-1"><span>{lang === 'ar' ? 'الرصيد المستحق' : 'Balance due'}</span><span className="tabular-nums">{money(statement.balance_due)}</span></div>
+                    <div className="flex justify-between font-extrabold text-sm border-t border-dashed border-slate-300 pt-1"><span>{lang === 'ar' ? '= الرصيد المستحق' : '= Balance due'}</span><span className="tabular-nums" data-testid="statement-due">{money(statement.balance_due)}</span></div>
+                    {/* the same five figures written as one sum, so the reader can check the sheet without a calculator:
+                        the numbers are the ones printed above, digits and sign, and nothing else is in them */}
+                    {/* dir="ltr" because the line is a sum, not a sentence: in an RTL paragraph bidi reorders the
+                        runs and the reader sees "19,720 = 8,200 + 500 - 410 - 12,430 + 0", the sum backwards */}
+                    <div className="text-slate-500 tabular-nums" dir="ltr" data-testid="statement-arith">
+                      {money(statement.opening_balance)} + {money(statement.total_purchased)} - {money(Number(statement.credits_applied || 0))} - {money(statement.total_paid)}
+                      {Math.abs(Number(statement.other_adjustments) || 0) > 0.004
+                        ? ` ${Number(statement.other_adjustments) < 0 ? '-' : '+'} ${money(Math.abs(Number(statement.other_adjustments)))}`
+                        : ''}
+                      {' = '}{money(statement.balance_due)}
+                    </div>
                   </div>
                   <table className="w-full border-t border-dashed border-slate-300">
                     <thead><tr>
@@ -1145,7 +1163,7 @@ export const SuppliersPage: React.FC = () => {
                     </table>
                   )}
                   <div className="text-slate-400 border-t border-dashed border-slate-300 pt-2">
-                    {lang === 'ar' ? 'المستحق = افتتاحي + مشتريات مستلمة − مدفوعات + تسويات' : 'Due = opening + received purchases - payments + adjustments'}
+                    {lang === 'ar' ? 'المستحق = افتتاحي + مشتريات مستلمة − إشعارات دائن − مدفوعات + رصيد مرحّل على الحساب' : 'Due = opening + received purchases - credit notes - payments + balance carried on the account'}
                   </div>
                   <div className="border-t border-dashed border-slate-300 pt-6 flex justify-between text-slate-500">
                     <span>{lang === 'ar' ? 'توقيع المورد' : 'Supplier signature'}: ................</span>
@@ -1178,12 +1196,12 @@ export const SuppliersPage: React.FC = () => {
                 )}
                 {Math.abs(Number(statement.other_adjustments) || 0) > 0.004 && (
                   <div className="flex flex-wrap justify-between gap-2">
-                    <span>{lang === 'ar' ? 'تسويات أخرى (مرتجعات أو رصيد مسجل يدويًا)' : 'Other adjustments (returns or a balance entered by hand)'}</span>
+                    <span>{lang === 'ar' ? 'رصيد مرحّل على حساب المورد (مش شراء ولا دفع)' : 'Balance carried on the supplier account (not a purchase or a payment)'}</span>
                     <span className="font-bold">{money(statement.other_adjustments)}</span>
                   </div>
                 )}
                 <div className="text-slate-400">
-                  {lang === 'ar' ? 'المستحق = افتتاحي + مشتريات مستلمة − مدفوعات + تسويات' : 'Due = opening + received purchases - payments + adjustments'}
+                  {lang === 'ar' ? 'المستحق = افتتاحي + مشتريات مستلمة − مدفوعات + رصيد مرحّل على الحساب' : 'Due = opening + received purchases - payments + balance carried on the account'}
                 </div>
               </div>
             )}
