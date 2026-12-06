@@ -19,6 +19,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   const { user, pick, money, selectedBranchId, notify, lang } = useApp();
   const guard = useSubmitGuard();
   const [st, setSt] = useState<Statement | null>(null);
+  const [failed, setFailed] = useState(false);
   const [tick, setTick] = useState(0);
   const [printing, setPrinting] = useState(false);
   const [amount, setAmount] = useState('');
@@ -28,9 +29,12 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
 
   useEffect(() => {
     let alive = true;
+    setFailed(false);
     apiRequest<Statement>(`/api/customers/${customer.id}/statement`)
       .then((s) => { if (alive) setSt(s); })
-      .catch((e: any) => { if (alive) notify(e.message, 'error'); });
+      // the toast goes away; the panel has to keep saying it, or the pharmacist is left with an empty account
+      // and no way to ask again
+      .catch((e: any) => { if (alive) { setFailed(true); notify(e.message, 'error'); } });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer.id, tick]);
@@ -85,6 +89,14 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
             <button type="button" onClick={onClose} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
           </div>
         </div>
+        {!st && failed && (
+          <div data-testid="statement-failed" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800 space-y-2">
+            <div>{pick('Could not load the account. Nothing was paid or changed.', 'مش قادرين نقرا حساب العميل. مفيش حاجة اتدفعت ولا اتغيرت.')}</div>
+            <button type="button" onClick={() => setTick((t) => t + 1)} className="px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-bold cursor-pointer">
+              {pick('Try again', 'جرّب تاني')}
+            </button>
+          </div>
+        )}
         {st && printing && (
           <div className="space-y-3" data-testid="statement-print-view">
             <div className="flex items-center justify-between">
