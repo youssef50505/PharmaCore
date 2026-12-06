@@ -496,15 +496,31 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
 def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     # Store barcodes as ASCII digits: scanners send ASCII, so an Arabic-Indic barcode would never scan.
     barcode = normalize_digits(payload.barcode).strip()
+    _check_create_payload(db, payload, barcode)
+    med = _medicine_from_payload(payload, barcode)
+    db.add(med)
+    db.flush()
+    if payload.initial_quantity > 0:
+        _add_initial_batch(db, med, payload, current_user)
+    log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id), f"Added {med.name_en} ({med.barcode})", user=current_user)
+    _commit_new_medicine(db)
+    db.refresh(med)
+    return _with_price_warning(med, serialize_medicine(med))
+
+
+def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) -> None:
+    """Everything that can refuse the create before a row is written."""
     if _barcode_taken(db, barcode):
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.")
     if payload.manufacture_date and payload.expiry_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
-
     if payload.initial_quantity > 0 and payload.branch_id and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise ApiError(404, "branch_not_found", "Branch not found.")
 
-    med = Medicine(
+
+def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
+    """The medicine row this payload describes, before it is added to the session."""
+    return Medicine(
         name_en=payload.name_en.strip(),
         name_ar=strip_invisible(payload.name_ar).strip(),
         brand_name=strip_invisible(payload.brand_name).strip(),
@@ -525,51 +541,51 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
         strips_per_box=payload.strips_per_box,
         tablets_per_strip=payload.tablets_per_strip,
     )
-    db.add(med)
+
+
+def _add_initial_batch(db: Session, med: Medicine, payload: MedicineCreate, current_user: User) -> None:
+    """The opening batch and its ledger movement, when the create comes with stock."""
+    branch_id = payload.branch_id or current_user.branch_id
+    if not branch_id:
+        main_branch = db.query(Branch).first()
+        branch_id = main_branch.id if main_branch else 1
+    expiry = payload.expiry_date or (clock.today() + timedelta(days=365))
+    batch_status = "expired" if expiry <= clock.today() else "active"
+    batch = MedicineBatch(
+        medicine_id=med.id,
+        branch_id=branch_id,
+        batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
+        manufacture_date=payload.manufacture_date or clock.today(),
+        expiry_date=expiry,
+        quantity=payload.initial_quantity,
+        initial_quantity=payload.initial_quantity,
+        purchase_price=med.purchase_price,
+        selling_price=med.selling_price,
+        status=batch_status,
+    )
+    db.add(batch)
     db.flush()
-
-    if payload.initial_quantity > 0:
-        branch_id = payload.branch_id or current_user.branch_id
-        if not branch_id:
-            main_branch = db.query(Branch).first()
-            branch_id = main_branch.id if main_branch else 1
-        expiry = payload.expiry_date or (clock.today() + timedelta(days=365))
-        batch_status = "expired" if expiry <= clock.today() else "active"
-        batch = MedicineBatch(
+    db.add(
+        StockMovement(
             medicine_id=med.id,
+            batch_id=batch.id,
             branch_id=branch_id,
-            batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
-            manufacture_date=payload.manufacture_date or clock.today(),
-            expiry_date=expiry,
-            quantity=payload.initial_quantity,
-            initial_quantity=payload.initial_quantity,
-            purchase_price=med.purchase_price,
-            selling_price=med.selling_price,
-            status=batch_status,
+            movement_type="adjustment_in",
+            **ledger_row(med, payload.initial_quantity),
+            **movement_cost(med.purchase_price, med),
+            reason="Initial stock on medicine creation",
+            user_id=current_user.id,
         )
-        db.add(batch)
-        db.flush()
-        db.add(
-            StockMovement(
-                medicine_id=med.id,
-                batch_id=batch.id,
-                branch_id=branch_id,
-                movement_type="adjustment_in",
-                **ledger_row(med, payload.initial_quantity),
-                **movement_cost(med.purchase_price, med),
-                reason="Initial stock on medicine creation",
-                user_id=current_user.id,
-            )
-        )
+    )
 
-    log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id), f"Added {med.name_en} ({med.barcode})", user=current_user)
+
+def _commit_new_medicine(db: Session) -> None:
+    """Commit, and turn the barcode index's own refusal into the same error the check above raises."""
     try:
         db.commit()
     except IntegrityError as exc:  # the barcode index is the real guard: two terminals, one winner
         db.rollback()
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.") from exc
-    db.refresh(med)
-    return _with_price_warning(med, serialize_medicine(med))
 
 
 def update_medicine(db: Session, current_user: User, medicine_id: int, payload: MedicineUpdate, if_match: Optional[str]) -> dict:
