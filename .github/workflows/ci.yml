@@ -18,7 +18,21 @@ on:
 # condition is evaluated before the matrix expands, so the job reports one skipped check under its
 # unexpanded name ("backend (py${{ matrix.python }})") and the required context "backend (py3.12)" never
 # appears on that commit. A green run on main would then be a statement about jobs that did not run.
-# Every job below therefore runs on all three events. test_deploy_files.py enforces it.
+# Every job below therefore runs on all three events, except the three that are main-only on purpose (see
+# below). test_deploy_files.py enforces both halves of that.
+#
+# Two lanes, because the queue - not the code - was the bottleneck: a pull request used to carry 26 jobs, and
+# with a dozen PRs open a push to main waited ~20 minutes before its first job even started. The pull request
+# lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
+# py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
+# context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
+# postgres-migration-drill and compose-smoke - 17 jobs instead of 26. The full matrix runs on every push to
+# main and nightly.
+#
+# Main-only, with the reason: backend-313 and its fan-in backend-py313 (the shipped interpreter's full suite,
+# minutes after the merge, and nightly - the pull request lane keeps the supported floor py3.12, which is the
+# required context) and postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else
+# is skipped on a pull request, and no required check is main-only.
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
 # commits): codeql.yml's analyze jobs (CodeQL scans the PR diff, nightly and weekly) and image-scan.yml.
 # stuck-run-watchdog.yml runs on its own 15-minute schedule instead: it cancels runs whose jobs have gone quiet,
@@ -143,6 +157,9 @@ jobs:
   backend-313:
     # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays as the supported floor
     # and must also pass. The suite runs 1.35x faster on 3.13, so it needs three shards, not four.
+    # Main-only: it runs on every push to main and nightly, minutes after the merge, and the pull request lane
+    # keeps the required py3.12 suite. Three shards plus the fan-in are a third of a PR's jobs.
+    if: github.event_name != 'pull_request'
     name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -190,6 +207,8 @@ jobs:
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - run: echo backend py3.12 shards passed, all four
   backend-py313:
+    # Main-only for the same reason as backend-313: it fans in over jobs that do not run on a pull request.
+    if: github.event_name != 'pull_request'
     name: backend (py3.13)
     needs: [backend-313]
     runs-on: ubuntu-latest
@@ -382,7 +401,7 @@ jobs:
     # streams competed for the same cores and the job's wall time was 20.5 minutes. Each stream now has its
     # own runner and its own postgres service, so nothing shares a database or a port and the wall time is
     # the slowest stream. Every test and every drill still runs.
-    name: postgres suite (shard ${{ matrix.shard }}/8)
+    name: postgres suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
     # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
@@ -391,7 +410,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Four shards on a pull request (each ~9 minutes instead of ~4.5), all eight on main: half the jobs
+        # per PR for the same coverage, and the whole suite still runs on the merge.
+        shard: ${{ github.event_name == 'pull_request' && fromJSON('[1, 2, 3, 4]') || fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]') }}
     services:
       postgres:
         image: postgres:16
@@ -432,7 +453,7 @@ jobs:
             -c "ALTER SYSTEM SET log_lock_waits = on" \
             -c "ALTER SYSTEM SET deadlock_timeout = '1s'" \
             -c "SELECT pg_reload_conf()"
-      - name: Suite shard ${{ matrix.shard }} of 8 on PostgreSQL
+      - name: Suite shard ${{ matrix.shard }} of ${{ strategy.job-total }} on PostgreSQL
         working-directory: backend
         # Straight into the job log: no pipe, no tee, no file. A shard that hangs has to show the test it
         # hung in while it is hung. A redirect keeps the log empty and its tail never runs, because the job
@@ -448,7 +469,7 @@ jobs:
         # healthy shard here takes three to six minutes, so a healthy run never reaches it; a stall that used
         # to run to the wall gets its stack ten minutes in, with six minutes still left on the job.
         run: |
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
+          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}')
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
@@ -510,6 +531,9 @@ jobs:
           python -m alembic upgrade head
           test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
   postgres-api-soak:
+    # Main-only: the POS load test is a soak (ten terminals for two minutes against a real PostgreSQL), not a
+    # per-commit check. It runs on every push to main and nightly.
+    if: github.event_name != 'pull_request'
     # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
     # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
     runs-on: ubuntu-latest
