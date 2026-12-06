@@ -110,18 +110,12 @@ export const POSTotalsCards: React.FC<Props> = ({
           </p>
         )}
         <div className={collectAtDoor ? 'hidden' : 'space-y-2.5'}>
-        {legs.length < 2 && <div className="grid grid-cols-2 gap-1.5">
-          {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
-            <button
-              key={pm}
-              type="button"
-              onClick={() => setPaymentMethod(pm)}
-              className={`py-2 px-2 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap truncate ${pm === 'credit' ? 'col-span-2' : ''} ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-            >
-              {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
-            </button>
-          ))}
-        </div>}
+        {legs.length < 2 && (
+          <p className="text-[11px] text-slate-600" data-testid="pos-method-summary">
+            {L('طريقة الدفع', 'Payment method')}: <b className="text-slate-800">{L(PAY_LABELS[paymentMethod].ar, PAY_LABELS[paymentMethod].en)}</b>
+            <span className="text-slate-400"> — {L('تتغير من شريط الدفع تحت', 'change it in the tender bar below')}</span>
+          </p>
+        )}
         {paymentMethod === 'credit' && hasCart && !selectedCustomer && (
           <p data-testid="credit-needs-customer" className="rounded-xl bg-rose-50 border border-rose-200 p-2 text-[11px] font-bold text-rose-700">
             {L('البيع الآجل محتاج عميل مسجل: اختار العميل الأول.', 'A credit sale needs a registered customer: pick the customer first.')}
@@ -192,16 +186,30 @@ export const POSTotalsCards: React.FC<Props> = ({
  * while the discount, the methods and the breakdown scroll above it.
  */
 export const POSTenderBar: React.FC<Props> = ({
-  paymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, walletFee, blocked, submitting, onComplete, legs = [],
+  paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, walletFee, blocked, submitting, onComplete, legs = [], collectAtDoor = false,
 }) => {
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-<div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-end gap-x-3 gap-y-1.5">
+<div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <div className="min-w-[86px]">
         <div className="text-[10px] font-semibold text-slate-500">{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</div>
         <div className="text-lg font-black text-teal-700 tabular-nums leading-tight">{money(amountDue)}</div>
       </div>
+      {!collectAtDoor && legs.length < 2 && (
+        <div className="flex flex-wrap items-center gap-1" data-testid="pos-pay-methods">
+          {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
+            <button
+              key={pm}
+              type="button"
+              onClick={() => setPaymentMethod(pm)}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+            >
+              {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
+            </button>
+          ))}
+        </div>
+      )}
       {legs.length < 2 && (
         <div className="flex-1 min-w-[110px]">
           <label htmlFor="pos-amount-paid" className="text-[10px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
