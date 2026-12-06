@@ -131,16 +131,21 @@ def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int
             if method != "cash" and amount != 0:
                 refunds_by_method[method] = refunds_by_method.get(method, Decimal("0")) + amount
     # The rails carry only money that went back to a customer. The rest of the returns total is the insurer's share of a
-    # returned line and the debt a return cancelled: they get their own lines, as the sales block gives insurance a leg,
-    # so the lines add up to the total. Debt cancelled is what is left once every other line is stated.
+    # returned line and the debt a return cancelled: each gets its own line, summed from the returns themselves (as the
+    # sales block gives insurance a leg), so the lines add up to the total only when the books do. The sheet never
+    # absorbs a gap: a return whose parts do not add up shows as lines that do not add up.
     insurer = sum((D(r.company_part or 0) for r in returns_rows), Decimal("0"))
-    insurer += sum((D(p.amount) for s in refunded if is_split(s) for p in s.payments if p.method == "insurance"), Decimal("0"))
+    cancelled = sum((D(r.debt_part or 0) for r in returns_rows), Decimal("0"))
+    for s in refunded:  # a whole-invoice refund: what was never paid in cash is debt the refund cancelled
+        if s.refund_debt_cancelled is not None:
+            cancelled += D(s.refund_debt_cancelled)
+        elif getattr(s, "cash_at_door", False) or (s.payment_method == "credit" and not is_split(s)):
+            cancelled += D(s.total_amount) - refund_cash_out(s)
     if insurer != 0:
         refunds_by_method["insurance"] = refunds_by_method.get("insurance", Decimal("0")) + insurer
-    refunds_by_method = {k: v for k, v in refunds_by_method.items() if v != 0}
-    cancelled = refunds_total - sum(refunds_by_method.values(), Decimal("0"))
     if cancelled != 0:
         refunds_by_method["debt_cancelled"] = cancelled
+    refunds_by_method = {k: v for k, v in refunds_by_method.items() if v != 0}
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))

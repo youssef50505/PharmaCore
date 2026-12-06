@@ -89,6 +89,16 @@ class ClosingReturnsLinesAddUpTests(unittest.TestCase):
         self.assertEqual(delta.get("cash"), Decimal("50"))
         self.assertEqual(sum(rails_of(after).values()), Decimal(str(after["total"])), "the lines add up to the total")
 
+    def test_whole_invoice_refunds_add_up_too(self):
+        # a credit invoice refunded whole cancels its debt (an insured invoice cannot be refunded whole: it must be a return)
+        before = self.closing()["returns"]
+        credit = self.sell("credit", 0)
+        r = self.c.post(f"/api/sales/{credit['id']}/refund", headers=self.pharm); self.assertEqual(r.status_code, 200, r.text)
+        after = self.closing()["returns"]
+        delta = {k: v - rails_of(before).get(k, Decimal("0")) for k, v in rails_of(after).items()}
+        self.assertEqual(delta.get("debt_cancelled"), Decimal("200"))
+        self.assertEqual(sum(rails_of(after).values()), Decimal(str(after["total"])), rails_of(after))
+
     def test_the_printed_sheet_adds_up_too(self):
         insured = self.sell("cash", 1000, insurance_policy_id=self.pol)
         self.one_box_back(insured)
