@@ -48,6 +48,56 @@ class PayrollNoAttendanceTests(unittest.TestCase):
             self.assertEqual(Decimal(str(e["total_pay"])), Decimal(str(e["salary"])).quantize(Decimal("0.01")),
                              f"{e['name_en']} is paid the month's salary, to the piastre")
 
+    def test_a_whole_month_with_no_attendance_pays_every_salary_and_accrues_every_insurance(self):
+        """Seven employees, a month with nothing recorded, hand-computed: the salaries expense is the sum of the
+        seven salaries and the statutory lines are 11% and 10% of them, to the piaster."""
+        month = "2026-09"  # a past month the demo has no attendance in, untouched by the other tests here
+        rates = {"payroll_insurance_employee_pct": "11", "payroll_insurance_employer_pct": "10",
+                 "payroll_insurance_floor": "0", "payroll_insurance_ceiling": "0",
+                 "payroll_tax_exempt_monthly": "450",
+                 "payroll_tax_brackets": '[{"up_to":1000,"pct":0},{"up_to":null,"pct":10}]'}
+        self.assertEqual(self.c.put("/api/settings", json={"settings": rates}, headers=self.h).status_code, 200)
+        from app.models import Expense, User
+        with SessionLocal() as db:
+            # the arithmetic below is on the salary itself: no per-employee insured salary or own employer percentage
+            db.query(User).update({User.insured_salary: None, User.insurance_employer_pct: None}, synchronize_session=False)
+            salaries = {u.id: float(u.salary or 0) for u in db.query(User).filter(User.is_active == True).all()}  # noqa: E712
+            db.commit()
+        self.assertEqual(len(salaries), 7, salaries)
+        total = round(sum(salaries.values()), 2)
+        self.assertEqual(total, 76000.00)  # 18000 + 12500 + 7500 + 10500 + 15000 + 7500 + 5000
+
+        self.assertEqual(self.c.post("/api/payroll/lock", json={"month": month}, headers=self.h).status_code, 200)
+        r = self.c.post("/api/payroll/run", json={"month": month, "payment_method": "bank_transfer"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        # what the run reports as paid is the net it hands over, which is the gross less each person's own
+        # deductions; the gross is what the expense rows carry, checked below
+        self.assertEqual(Decimal(str(r.json()["total_paid"])),
+                         sum((Decimal(str(e["net_pay"])) for e in r.json()["employees"]), Decimal("0.00")))
+
+        # seven pay rows, one per employee, and nothing else in the month
+        with SessionLocal() as db:
+            from datetime import date
+            rows = db.query(Expense).filter(Expense.expense_date >= date(2026, 9, 1),
+                                            Expense.expense_date <= date(2026, 9, 30)).all()
+            self.assertEqual([e.category for e in rows], ["salaries"] * 7)
+            self.assertEqual(round(sum(float(e.amount) for e in rows), 2),
+                             round(float(r.json()["total_paid"]), 2))
+
+        # every one of the seven carries the insurance on his own salary, at the shop's rate
+        report = self.c.get(f"/api/attendance/report?month={month}", headers=self.h).json()["employees"]
+        self.assertEqual(len(report), 7)
+        for e in report:
+            self.assertEqual(Decimal(str(e["insurance_employee"])),
+                             (Decimal(str(salaries[e["user_id"]])) * Decimal("11") / 100).quantize(Decimal("0.01")),
+                             f"{e['name_en']} insurance")
+        tb = self.c.get("/api/ledger/trial-balance", headers=self.h,
+                        params={"date_from": f"{month}-01", "date_to": f"{month}-30"}).json()
+        accounts = {x["code"]: x for x in tb["accounts"]}
+        self.assertEqual(Decimal(str(accounts["6100"]["balance"])), Decimal("76000.00"))   # the seven salaries
+        self.assertEqual(Decimal(str(accounts["2200"]["balance"])), Decimal("-8360.00"))   # 76000 x 11%
+        self.assertEqual(Decimal(str(accounts["2220"]["balance"])), Decimal("-7600.00"))   # 76000 x 10%
+
     def test_the_run_pays_it_and_blames_no_advance_for_it(self):
         month = "2026-11"
         r = self.c.post("/api/payroll/lock", json={"month": month}, headers=self.h)
