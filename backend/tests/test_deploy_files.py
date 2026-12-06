@@ -189,7 +189,7 @@ class CiWorkflow(unittest.TestCase):
     def test_the_workflow_says_which_checks_are_deliberately_not_on_main(self):
         head = CI.split("\njobs:", 1)[0]
         self.assertIn("Deliberately NOT on a push to main", head)
-        for workflow in ("codeql.yml", "image-scan.yml"):
+        for workflow in ("codeql.yml", "image-scan.yml", "stuck-run-watchdog.yml"):
             self.assertIn(workflow, head)
 
     def test_a_suite_shard_streams_its_output_and_bounds_each_test(self):
