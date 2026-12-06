@@ -8,6 +8,9 @@ date-formatted values in day/month/year so they sort, and its headers and labels
 
 The Arabic UI shows ٤٦٠٫٠٠ and ٠٦/١٢/٢٠٢٦; a document that prints 460.00 or 2026-12-06 next to Arabic labels reads
 as a different product bolted on. Arabic-Indic digits and day/month/year in Arabic, Latin and ISO for the machine.
+
+Stored data prints as stored: a supplier's payment terms, a document number, a free-text note. Only labels, formats
+and separators are localized, so the paper never disagrees with the record it came from.
 """
 from datetime import date, datetime
 from decimal import Decimal

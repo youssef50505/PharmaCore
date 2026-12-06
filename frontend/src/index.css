@@ -190,6 +190,24 @@ html:not(.dark) main .bg-white.rounded-2xl {
   .print-area [dir='ltr'] {
     unicode-bidi: isolate;
   }
+  /* A statement that leaves the building is a sheet, not a screenshot of the app: no card, no shell behind it. */
+  body:has(.print-sheet) {
+    background: #ffffff !important;
+  }
+  /* the ancestors that hold the sheet (a modal, a page wrapper) keep their own card and tint otherwise */
+  body:has(.print-sheet) *:has(.print-sheet) {
+    background: #ffffff !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+  .print-sheet {
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    max-width: none !important;
+  }
   /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
      flatten their ancestors so print paginates instead of clipping. */
   body *:has(.print-area) {

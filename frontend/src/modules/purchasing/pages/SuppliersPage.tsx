@@ -1088,7 +1088,7 @@ export const SuppliersPage: React.FC = () => {
                     <button type="button" onClick={() => setPrinting(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{lang === 'ar' ? 'رجوع' : 'Back'}</button>
                   </div>
                 </div>
-                <div className="print-area a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
+                <div className="print-area print-sheet a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
                   <div className="text-center font-extrabold text-sm">{lang === 'ar' ? 'كشف حساب مورد' : 'Supplier statement'}</div>
                   <div className="text-center font-bold text-slate-600">{pick(statement.name_en, statement.name_ar)}</div>
                   <div className="text-center text-slate-500">{statement.payment_terms || ''}</div>
