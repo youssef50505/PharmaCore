@@ -771,6 +771,10 @@ def build_sheet(report_type: str, req: ExportRequest) -> Sheet:
 
 _ISO_DAY = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
 _ISO_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?")
+# a figure cell: digits with the separators a figure uses, or a clock time or a shift range (09:00 - 17:00).
+# A cell holding a letter (a name, a code, a note) is never a figure and is left as stored.
+_PAPER_FIGURE = re.compile(r"^[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*%?$"
+                           r"|^[0-9\u0660-\u0669][0-9\u0660-\u0669:.\-\u2013/() ]*$")
 _ISO_MONTH = re.compile(r"\b(\d{4})-(\d{2})\b")
 
 
@@ -795,12 +799,19 @@ def _paper_money(value, ar: bool) -> str:
     return f"+{body}" if text.startswith("+") else body
 
 
+def _paper_figure(text: str) -> str:
+    """A figure as paper prints it: Arabic-Indic digits, and U+066B where the cell holds a decimal number. A clock
+    time keeps its colon."""
+    return document_digits(text, "ar").replace(".", "\u066b")
+
+
 def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
     """The rows as paper prints them: money in the money columns, a percentage and a date column in the reader's form.
     The xlsx keeps the rows as built, because it turns the money columns into real numbers."""
     if not ar:
         return sheet.rows
     pct_cols = {i for i, h in enumerate(sheet.headers) if "%" in h}
+    text_cols = set(sheet.text_cols)
     out = []
     for row in sheet.rows:
         cells = list(row)
@@ -813,6 +824,9 @@ def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
                 cells[c] = document_datetime(datetime.fromisoformat(cell.strip().replace("T", " ")), "ar")
             elif isinstance(cell, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell.strip()):
                 cells[c] = document_date(cell.strip(), "ar")
+            elif c not in text_cols and isinstance(cell, str) and _PAPER_FIGURE.fullmatch(cell.strip()):
+                # hours, minutes and counts are figures too: ١٫٣٥ and ٠٨:٣٠, never a Latin 1.35 beside Arabic labels
+                cells[c] = _paper_figure(cell.strip())
         out.append(cells)
     return out
 

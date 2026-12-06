@@ -66,3 +66,16 @@ def test_the_export_centre_prints_its_period_and_money_for_a_reader():
     assert paper[0][2] == "٣٦٫٥"
     # the spreadsheet keeps the row as built: its money column becomes a number, not Arabic-Indic text
     assert paper_rows(sheet, False)[0][1] == "1,519.50"
+
+def test_hours_and_counts_in_an_export_print_in_the_paper_digits():
+    """The attendance sheet printed ٠٫٠٠ beside a Latin 1.35 and a Latin 08:30; every figure column converts."""
+    from app.modules.analytics.report_export import Sheet, paper_rows
+
+    sheet = Sheet(["Employee", "Hours", "Late (min)", "Start"], [["د. أحمد حسن", "1.35", "08:30", "09:00 - 17:00"]],
+                  text_cols=[0])
+    paper = paper_rows(sheet, True)
+    assert paper[0][1] == "١٫٣٥"
+    assert paper[0][2] == "٠٨:٣٠"
+    assert paper[0][3] == "٠٩:٠٠ - ١٧:٠٠", "a shift range is figures too"
+    # a cell holding a letter is never a figure: a name, a code and a note print as stored
+    assert paper[0][0] == "د. أحمد حسن"
