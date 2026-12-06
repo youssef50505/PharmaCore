@@ -149,6 +149,22 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
     return [_customer_row(c, totals.get(c.id, (0, 0)), refunds.get(c.id, 0), can_view_clinical) for c in customers]
 
 
+def get_customer(db: Session, current_user: User, customer_id: int) -> dict:
+    """One customer by id, in the shape the list returns, or 404.
+
+    Same visibility as the list: the roles that may read the customers list, and the clinical fields only for
+    the roles that may see them. A card that was set inactive is not listed, so it is not readable here either.
+    """
+    if not has_role(current_user, "admin", "pharmacist", "cashier"):
+        raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
+    c = db.query(Customer).filter(Customer.id == customer_id, Customer.is_active == True).first()  # noqa: E712
+    if not c:
+        raise ApiError(404, "customer_not_found", "Customer not found.")
+    totals, refunds = _customer_sale_stats(db, [c.id])
+    can_view_clinical = has_role(current_user, "admin", "pharmacist")
+    return _customer_row(c, totals.get(c.id, (0, 0)), refunds.get(c.id, 0), can_view_clinical)
+
+
 _PHONE_RE = re.compile(r"[\d+\-\s()]{4,40}")
 
 
