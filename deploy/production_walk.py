@@ -24,6 +24,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from datetime import date, timedelta
 
+import harness_day
+
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080").rstrip("/")
 PASSWORD = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("PHARMACORE_ADMIN_PASSWORD", "")
 API = BASE + "/api"
@@ -158,7 +160,8 @@ def main():
 
     # 3) day one has no demo rows: every page a pharmacist opens first must answer with an empty list,
     #    not a 500 from code that assumes a row exists
-    month = date.today().strftime("%Y-%m")
+    # the app's own month, not the runner's: a UTC runner on the first night of a month is still in the last one
+    month = harness_day.app_day(lambda path: call("GET", path), "/finance/daily-closing")[:7]
     for path in (
         "/medicines",
         "/customers",
@@ -257,7 +260,10 @@ def main():
         return int(row["available_quantity"])
 
     def day_figures():
-        sheet = call("GET", "/finance/daily-closing?day=" + date.today().isoformat() + "&branch_id=1")
+        # No day: the server answers for its own today, which is the pharmacy's day (Africa/Cairo). A UTC
+        # runner between 00:00 and 02:00 Cairo is still on yesterday, and asking about yesterday reads a day
+        # with no invoice in it - a failure on a stack that is perfectly healthy.
+        sheet = call("GET", "/finance/daily-closing?branch_id=1")
         returns = float(((sheet or {}).get("returns") or {}).get("total") or 0)
         net = float((sheet or {}).get("net_sales") or 0)
         return returns, net
@@ -347,8 +353,6 @@ def main():
 
     # 7b) the day sheet and its export carry the return: the owner's closing figure has to show the refund, and
     #     the file the accountant opens has to come out of the same numbers.
-    day = date.today().isoformat()
-    sheet = call("GET", "/finance/daily-closing?day=" + day + "&branch_id=1")
     returns_total, net_sales = day_figures()
     returns_moved = returns_total - returns_at_open
     net_moved = net_sales - net_at_open
@@ -358,7 +362,7 @@ def main():
     if abs(net_moved) > 0.001:
         fail(f"the day sheet's net sales moved {net_at_open:.2f} -> {net_sales:.2f} after a 10.00 sale and a "
              f"10.00 return, wanted +0.00")
-    status, ctype, body = download("/finance/daily-closing/export?day=" + day + "&fmt=xlsx&lang=ar")
+    status, ctype, body = download("/finance/daily-closing/export?fmt=xlsx&lang=ar")
     if status != 200:
         fail(f"the closing export answered {status}, wanted 200")
     if not body.startswith(b"PK"):
