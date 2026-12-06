@@ -22,7 +22,7 @@ from app.modules.pos.shift_read_model import (
     refund_cash_out, returns_breakdown, split_cash_in, split_method_amounts,
 )
 from app.core import clock
-from app.shared.print_format import document_date, document_datetime, document_money
+from app.shared.print_format import document_date, document_datetime, document_digits, document_money
 
 
 AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
@@ -411,6 +411,8 @@ def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str
     paper=True is the PDF: paper prints Arabic-Indic money, while the xlsx keeps numeric cells with the Latin point."""
     t = (lambda en, a: a if ar else en)
     m = (lambda x: document_money(x, "ar" if ar else "en")) if paper else (lambda x: f"{x:.2f}")  # noqa: E731
+    # the count and note column prints its own figures too: no Latin 5 beside ١٬٥٥٣٫١٥
+    digit = (lambda text: document_digits(text, "ar" if ar else "en")) if paper else (lambda text: text)  # noqa: E731
     pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
     rows: list[list[str]] = [[t("Sales (gross)", "المبيعات (قبل المرتجعات)"), m(d["sales"]["gross"]), str(d["sales"]["invoices"])]]
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
@@ -456,7 +458,7 @@ def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str
                     note = "; ".join(x for x in (note, f"{t('counted but not settled', 'معدود بس مش محسوب')} {m(sh['difference'])}") if x)
                 rows.append([line, "", note])
                 continue
-            rows.append([line, m(sh["difference"]), sh["reason"]])
+            rows.append([line, m(sh["difference"]), digit(sh["reason"])])
         else:
             rows.append([f"{t('Shift', 'شيفت')} #{sh['id']} {name}: {t('still open', 'لسه مفتوح')}", "", ""])
     r = d["reconciliation"]

@@ -7,7 +7,13 @@ builder between the two, so the split has to be pinned here.
 """
 from datetime import date, datetime
 
-from app.shared.print_format import document_date, document_datetime, document_money, document_month
+from app.shared.print_format import (
+    document_date,
+    document_datetime,
+    document_digits,
+    document_money,
+    document_month,
+)
 
 AR = "ar"
 EN = "en"
@@ -26,3 +32,10 @@ def test_dates_read_day_month_year_in_arabic():
     assert document_date(date(2026, 12, 6), EN) == "06/12/2026"  # day/month/year on paper in either language
     assert document_datetime(datetime(2026, 12, 6, 21, 54), AR) == "٠٦/١٢/٢٠٢٦ ٢١:٥٤"
     assert document_month("2026-12", AR) == "١٢/٢٠٢٦"
+
+
+def test_counts_and_percentages_use_the_paper_digits():
+    """A sheet that reads ١٬٥٥٣٫١٥ must not put a Latin 5 in its count column, or a Latin 36.5 in its margin."""
+    assert document_digits("5", AR) == "٥"
+    assert document_digits("36.5", AR) == "٣٦.٥"
+    assert document_digits("5", EN) == "5"

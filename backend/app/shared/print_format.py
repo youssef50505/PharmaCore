@@ -61,3 +61,13 @@ def document_month(value, lang: str) -> str:
         year, month = f"{value.year:04d}", f"{value.month:02d}"
     text = f"{month}/{year}"
     return text.translate(ARABIC_DIGITS) if lang == "ar" else f"{year}-{month}"
+
+def document_digits(text: str, lang: str) -> str:
+    """A count, a percentage or a label's own figures in the paper's digits: ٥, ٣٦٫٥, ٥٥٣ on an Arabic sheet.
+
+    Money goes through document_money, which also fixes the separators. This is for the other numbers a document
+    prints - an invoice count, a margin percentage - so a sheet that reads ١٬٥٥٣٫١٥ does not put a Latin 5 beside it.
+    """
+    if lang != "ar" or not text:
+        return text
+    return str(text).translate(ARABIC_DIGITS)
