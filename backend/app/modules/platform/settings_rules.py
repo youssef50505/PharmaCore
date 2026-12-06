@@ -166,11 +166,32 @@ _HIDE = {"pharmacy_logo"}  # too big to write into the audit trail
 # MAX_VALUE_LEN) and one alert-mute list per user, written by the alerts module.
 KNOWN_UNVALIDATED = frozenset(_HIDE)
 MUTE_KEY_PREFIX = "alert_mute_user_"
+_OWNER_KEYS: Optional[frozenset[str]] = None
+
+
+def owner_keys() -> frozenset[str]:
+    """The keys other modules write with no validator here, taken from the modules that own them.
+
+    The attendance auto-checkout flags are the reason this exists: a hand list of "keys another page owns" left
+    them out, so a real setting was refused as a typo and the auto-checkout tests got 422 where they expect 200.
+    Reading the constants from the owner means a rename there cannot leave this set stale. The import is late so
+    this module stays cheap to import (attendance_service pulls in the schemas)."""
+    global _OWNER_KEYS
+    if _OWNER_KEYS is None:
+        from app.modules.hr.attendance_service import AUTO_CHECKOUT_GRACE_KEY, AUTO_CHECKOUT_KEY
+
+        _OWNER_KEYS = frozenset({AUTO_CHECKOUT_KEY, AUTO_CHECKOUT_GRACE_KEY})
+    return _OWNER_KEYS
 
 
 def is_known_setting(key: str) -> bool:
     """A key the app has a place for: one with a validator, one another page owns, or a per-user mute list."""
-    return key in VALIDATORS or key in KNOWN_UNVALIDATED or key.startswith(MUTE_KEY_PREFIX)
+    return (
+        key in VALIDATORS
+        or key in KNOWN_UNVALIDATED
+        or key.startswith(MUTE_KEY_PREFIX)
+        or key in owner_keys()
+    )
 
 
 def validate_settings(incoming: dict[str, str], stored_keys: Optional[set[str]] = None) -> tuple[dict[str, str], dict[str, str]]:

@@ -83,6 +83,12 @@ class SettingsUnknownKeyTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.current()["pharmacy_logo"], logo)
 
+    def test_a_key_the_attendance_page_owns_still_saves(self):
+        """The auto-checkout flag has no validator here: the HR module owns it. It must not read as a typo."""
+        r = self.put({"attendance_auto_checkout": "false"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.current()["attendance_auto_checkout"], "false")
+
     def test_a_stored_key_this_module_does_not_know_stays_writable(self):
         r = self.put({"legacy_page_flag": "0"})
         self.assertEqual(r.status_code, 200, r.text)
