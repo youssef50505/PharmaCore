@@ -384,12 +384,17 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual(post(b"\xff\xfe\x00bad").json()["code"], "csv_encoding_invalid")
         self.assertEqual(post(b"barcode,name_en,selling_price\nA1,x,-1\n").json()["code"], "csv_negative_values")
         self.assertEqual(post(b"barcode,name_en,min_stock\nA1,x,abc\n").json()["code"], "csv_numeric_invalid")
-        self.assertEqual(post(b"barcode,name_en\n").json(), {"created": 0, "updated": 0, "reactivated": 0})
+        empty = post(b"barcode,name_en\n").json()
+        self.assertEqual((empty["created"], empty["updated"], empty["reactivated"]), (0, 0, 0))
+        # a file with no strip columns is reported rather than answered with a bare 200 (the import keeps the pack)
+        self.assertEqual([w["code"] for w in empty.get("warnings", [])], ["strips_columns_missing"])
 
     def test_med_72_import_arabic_file_with_bom_and_crlf(self):
         data = ("\ufeffbarcode,name_en,name_ar,selling_price\r\nIMP-AR-1,Imp One,دواء مستورد,12.5\r\n").encode("utf-8")
         r = self.c.post("/api/medicines/import/csv", headers=self.h["admin"], files={"file": ("m.csv", data)})
-        self.assertEqual(r.json(), {"created": 1, "updated": 0, "reactivated": 0}, r.text)
+        body = r.json()
+        self.assertEqual((body["created"], body["updated"], body["reactivated"]), (1, 0, 0), r.text)
+        self.assertEqual([w["code"] for w in body.get("warnings", [])], ["strips_columns_missing"])
         got = self.c.get("/api/medicines/barcode/IMP-AR-1", headers=self.h["admin"]).json()
         self.assertEqual(got["name_ar"], "دواء مستورد")
 
