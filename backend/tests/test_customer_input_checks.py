@@ -49,7 +49,16 @@ class CustomerInputTests(unittest.TestCase):
         r = self.make(" 01055550002 ")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["phone"], "01055550002")
-        self.assertEqual(self.make("01055550002").status_code, 400)
+        # A number already on file is a warning the pharmacist decides on, not a refusal: 409 with the code
+        # the panel branches on, naming the customer who has it.
+        dup = self.make("01055550002")
+        self.assertEqual((dup.status_code, dup.json().get("code")), (409, "customer_phone_shared"), dup.text)
+        self.assertIn(r.json()["name_en"], dup.json()["detail"])
+        # and it still goes in when the pharmacist says it is the same line
+        allowed = self.c.post("/api/customers", headers=self.h["admin"],
+                              json={"name_en": "Same Line", "phone": "01055550002", "address": "Cairo",
+                                    "allow_shared_phone": True})
+        self.assertEqual(allowed.status_code, 200, allowed.text)
 
     def test_update_checks_name_and_phone(self):
         cid = self.make("01055550003").json()["id"]
