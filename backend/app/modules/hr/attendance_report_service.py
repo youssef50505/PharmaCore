@@ -218,7 +218,8 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
             e["advance_outstanding"] = float(d["outstanding"])
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
-                if e.get("pro_rata"):
+                if e.get("pro_rata") or e.get("full_salary_no_attendance"):
+                    # pro rata for the month he joined or left, the whole month when nothing was recorded at all
                     e["regular_pay"] = e["pro_rata_amount"]
                     e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
                     e["total_pay"] = e["pro_rata_amount"]
@@ -365,6 +366,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         # a monthly-salaried employee with no attendance rows at all is paid for the days he was employed: the month
         # he leaves, or the month he starts. Anyone with rows keeps the hourly pay exactly as before.
         pro_rata, pro_rata_days, pro_rata_scheduled, pro_rata_amount = False, 0, 0, 0.0
+        full_salary_no_attendance = False
         if sched and not days and (u.salary or 0) > 0:
             started = bool(u.hire_date and first <= u.hire_date <= last)
             left = bool(u.termination_date and first <= u.termination_date <= last)
@@ -377,10 +379,19 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     pro_rata_amount = round(float(u.salary or 0) * pro_rata_days / pro_rata_scheduled, 2)
                     pro_rata = True
                     absent_days, absence_hours = [], 0.0  # he is paid for the days he was employed: not listed as absent
+            else:
+                # A monthly salary is the month's pay, not an hourly total. No attendance rows means nothing was
+                # recorded, not that nothing is owed, and paying zero for a full month is the worst number this
+                # screen can show. The row pays the month and says why, so an owner who expected deductions sees
+                # the reason instead of a zero.
+                pro_rata_amount = round(float(u.salary or 0), 2)
+                full_salary_no_attendance = True
         out.append({
             "user_id": u.id,
             **({"pro_rata": pro_rata, "pro_rata_days": pro_rata_days,
-                "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount}
+                "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount,
+                # no attendance rows in a full month: the full salary is paid and the row says so
+                "full_salary_no_attendance": full_salary_no_attendance}
                if is_owner(current_user) else {}),
             "name_en": u.full_name_en,
             "name_ar": u.full_name_ar,

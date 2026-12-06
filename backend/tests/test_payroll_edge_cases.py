@@ -78,6 +78,9 @@ class PayrollEdges(unittest.TestCase):
                 elif key == "dayoff":
                     u.overtime_limit_hours, u.overtime_multiplier = 200.0, 2.0
                     attend(scheduled() + [date(2026, 3, 6), date(2026, 3, 13), date(2026, 3, 20)])
+            # a month's salary is paid even with no attendance rows, so nobody outside this plan keeps a salary in the
+            # fixture: otherwise the demo owner's own salary lands in the month under test
+            db.query(User).filter(~User.id.in_(list(cls.ids.values()))).update({User.salary: 0.0}, synchronize_session=False)
             db.commit()
         finally:
             db.close()

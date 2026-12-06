@@ -78,6 +78,10 @@ class EmployerShare(unittest.TestCase):
                                       check_out=start + timedelta(hours=8), shift_name="x", status="present", source="manual"))
                 cls.ids[key] = u.id
             cls.admin_id = db.query(User).filter(User.username == "admin").first().id
+            # A month with no attendance rows now pays that month's salary (#1582): the other seeded staff would each
+            # add a pay and its employer share, and this test's figures are for its two employees only.
+            db.query(User).filter(User.id.notin_(list(cls.ids.values()))).update(
+                {User.salary: 0.0, User.allowance: 0.0}, synchronize_session=False)
             db.commit()
         finally:
             db.close()

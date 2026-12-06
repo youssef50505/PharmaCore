@@ -7,7 +7,7 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PayslipButton } from '@/modules/hr/components/PayslipButton';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
-interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
+interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_advance_count?: number; no_pay_nothing_due_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number; reason?: 'advance' | 'nothing_due' }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
 
 const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
@@ -95,11 +95,18 @@ export const PayrollRunPage: React.FC = () => {
             <span>{pick('Paid', 'المدفوع')}: {money(data.total_paid)}</span>
             <span>{pick('Still to pay', 'المتبقي')}: {money(data.unpaid_total)} ({data.unpaid_count})</span>
           </div>
-          {(data.no_pay_count ?? 0) > 0 && (
+          {(data.no_pay_advance_count ?? 0) > 0 && (
             <div role="note" className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-3">
-              {pick(`${data.no_pay_count} employee(s) have nothing to pay this month because advance installments cover their pay: `,
-                `${data.no_pay_count} موظف مفيش لهم مرتب يتدفع الشهر ده لأن أقساط السلف بتغطي مرتبهم: `)}
-              {(data.no_pay_employees ?? []).map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
+              {pick(`${data.no_pay_advance_count} employee(s) have nothing to pay this month because advance installments cover their pay: `,
+                `${data.no_pay_advance_count} موظف مفيش لهم مرتب يتدفع الشهر ده لأن أقساط السلف بتغطي مرتبهم: `)}
+              {(data.no_pay_employees ?? []).filter((e) => e.reason === 'advance').map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
+            </div>
+          )}
+          {(data.no_pay_nothing_due_count ?? 0) > 0 && (
+            <div role="note" className="text-xs rounded-xl bg-slate-50 border border-slate-200 text-slate-700 p-3">
+              {pick(`${data.no_pay_nothing_due_count} employee(s) have nothing to pay this month, and no advance is the reason: their row comes to zero on its own. Check their salary and schedule in Hours: `,
+                `${data.no_pay_nothing_due_count} موظف مفيش لهم مرتب يتدفع الشهر ده، ومفيش سلفة هي السبب: سطرهم طالع صفر لوحده. راجع مرتبهم وجدولهم في صفحة الساعات: `)}
+              {(data.no_pay_employees ?? []).filter((e) => e.reason !== 'advance').map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
             </div>
           )}
           {(data.insurance_employer_missing_count ?? 0) > 0 && (

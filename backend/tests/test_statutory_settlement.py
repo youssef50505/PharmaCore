@@ -86,6 +86,10 @@ class _Payroll(unittest.TestCase):
                 start = datetime.combine(d, datetime.min.time()).replace(hour=9)
                 db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, check_in=start,
                                   check_out=start + timedelta(hours=8), shift_name="x", status="present", source="manual"))
+            # A month with no attendance rows now pays that month's salary (#1582), so the other seeded staff would
+            # each add a pay and its statutory accrual to a month this test says holds one pay and nothing else.
+            db.query(User).filter(User.id != u.id).update({User.salary: 0.0, User.allowance: 0.0},
+                                                         synchronize_session=False)
             cls.user_id, cls.branch_id = u.id, u.branch_id
             cls.admin_id = db.query(User).filter(User.username == "admin").first().id
             db.commit()

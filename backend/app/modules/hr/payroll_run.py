@@ -62,7 +62,11 @@ def run_status(db: Session, month: str) -> dict:
     due = [x for x in emps if not x["paid"] and x["net_pay"] > 0]
     # unpaid employees with nothing to pay (installments >= pay + bonus): never hidden, so the month is not read as finished.
     # Listing them pays nothing; when the month is settled their unrecovered installments move to the end of the schedule (issue 447).
-    no_pay = [{"user_id": x["user_id"], "name_en": x["name_en"], "name_ar": x["name_ar"], "net_pay": x["net_pay"]}
+    # An employee with nothing to pay is listed with the reason it is nothing. Installments covering the pay is one
+    # cause; a row that is zero for another reason is another, and the screen must not blame advances for that (it did).
+    advance_by_user = {e["user_id"]: D(str(e.get("advance_deduction", 0) or 0)) for e in snap}
+    no_pay = [{"user_id": x["user_id"], "name_en": x["name_en"], "name_ar": x["name_ar"], "net_pay": x["net_pay"],
+               "reason": "advance" if advance_by_user.get(x["user_id"], D(0)) > 0 else "nothing_due"}
               for x in emps if not x["paid"] and x["net_pay"] <= 0]
     # The employer's own insurance share is a cost of the month, accrued by the run (Dr 6150, Cr 2220) with no cash
     # movement; paying the authority is a separate entry that closes 2220 (issue filed). An employee with no
@@ -76,7 +80,9 @@ def run_status(db: Session, month: str) -> dict:
             "insurance_employer_missing": employer_missing,
             "total_paid": money_float(sum((D(str(x["paid_amount"])) for x in emps if x["paid"]), D(0))),
             "unpaid_count": len(due), "unpaid_total": money_float(sum((D(str(x["net_pay"])) for x in due), D(0))),
-            "no_pay_count": len(no_pay), "no_pay_employees": no_pay}
+            "no_pay_count": len(no_pay), "no_pay_employees": no_pay,
+            "no_pay_advance_count": len([x for x in no_pay if x["reason"] == "advance"]),
+            "no_pay_nothing_due_count": len([x for x in no_pay if x["reason"] != "advance"])}
 
 
 def run_payroll(db: Session, user: User, month: str, payment_method: str, branch_fallback: Optional[int]) -> dict:

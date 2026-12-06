@@ -36,6 +36,9 @@ class PayrollExpenseGuardTests(unittest.TestCase):
             db.query(Attendance).delete()
             u = db.query(User).filter(User.username == "cashier").first()
             u.salary, u.shift_schedule = 4160.0, "09:00-17:00"
+            # a month's salary is paid even with no attendance rows, so the rest of the demo staff carries no
+            # salary in this fixture: otherwise six more pays land in the month under test
+            db.query(User).filter(User.id != u.id).update({User.salary: 0.0}, synchronize_session=False)
             start = datetime.combine(d, datetime.min.time()).replace(hour=9)
             db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, check_in=start, check_out=start + timedelta(hours=8),
                               shift_name="x", status="present", source="manual"))
