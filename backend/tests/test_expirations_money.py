@@ -33,7 +33,8 @@ def api():
     with TestClient(app) as client:
         yield Api(client)
 
-PAST = lambda d=5: (clock.today() - timedelta(days=d)).isoformat()  # noqa: E731
+# an expired lot cannot be created through POST /api/medicines/batches any more (issue #1448), so the
+# shared Api.expired_batch helper creates it live and dates the row back
 
 
 def _exp(api, **kw):
@@ -41,7 +42,7 @@ def _exp(api, **kw):
 
 
 def test_dispose_books_exact_loss_once_and_zeroes_stock(api):
-    b = api.batch(api.medicine(purchase_price=12.5), quantity=7, expiry=PAST(), purchase_price=12.5)
+    b = api.expired_batch(api.medicine(purchase_price=12.5), quantity=7, days_ago=5, purchase_price=12.5)
     r = api.call("admin", "POST", f"/api/expirations/{b}/action", action="dispose")
     assert r.status_code == 200 and r.json()["cleared_quantity"] == 7
     assert api.quantity(b) == 0
@@ -57,7 +58,7 @@ def test_dispose_books_exact_loss_once_and_zeroes_stock(api):
 
 
 def test_expired_value_equals_sum_qty_times_cost_and_drops_after_disposal(api):
-    b = api.batch(api.medicine(purchase_price=3.33), quantity=3, expiry=PAST(), purchase_price=3.33)
+    b = api.expired_batch(api.medicine(purchase_price=3.33), quantity=3, days_ago=5, purchase_price=3.33)
     before = _exp(api)["counts"]["expired_value"]
     api.call("admin", "POST", f"/api/expirations/{b}/action", action="dispose")
     after = _exp(api)["counts"]["expired_value"]
@@ -68,7 +69,7 @@ def test_disposal_does_not_change_live_valuation(api):
     """Expired stock is already outside valuation; disposing it must not subtract it a second time."""
     api.batch(api.medicine(), quantity=4, purchase_price=10.0)
     v0 = api.overview()["valuation"]
-    b = api.batch(api.medicine(), quantity=9, expiry=PAST(), purchase_price=10.0)
+    b = api.expired_batch(api.medicine(), quantity=9, days_ago=5, purchase_price=10.0)
     assert api.overview()["valuation"]["cost_value"] == v0["cost_value"]
     api.call("admin", "POST", f"/api/expirations/{b}/action", action="dispose")
     assert api.overview()["valuation"] == v0
@@ -76,7 +77,7 @@ def test_disposal_does_not_change_live_valuation(api):
 
 def test_disposal_shows_in_stock_ledger_as_disposed(api):
     m = api.medicine()
-    b = api.batch(m, quantity=6, expiry=PAST())
+    b = api.expired_batch(m, quantity=6, days_ago=5)
     api.call("admin", "POST", f"/api/expirations/{b}/action", action="dispose")
     rows = api.call("admin", "GET", "/api/inventory/stock-ledger", medicine_id=m).json()["rows"]
     row = [r for r in rows if r["medicine_id"] == m][0]
@@ -84,7 +85,7 @@ def test_disposal_shows_in_stock_ledger_as_disposed(api):
 
 
 def test_no_negative_quantity_after_sale_then_dispose(api):
-    b = api.batch(api.medicine(), quantity=2, expiry=PAST())
+    b = api.expired_batch(api.medicine(), quantity=2, days_ago=5)
     api.call("admin", "POST", f"/api/expirations/{b}/action", action="dispose")
     assert api.quantity(b) == 0
     r = api.adjust(b, movement_type="adjustment_out", quantity=1)
@@ -99,7 +100,7 @@ def test_counts_cover_all_rows_not_just_the_page(api):
 
 def test_branch_isolation_of_expiration_counts(api):
     m = api.medicine()
-    api.batch(m, quantity=5, expiry=PAST(), branch_id=api.branch_other, purchase_price=10.0)
+    api.expired_batch(m, quantity=5, days_ago=5, branch_id=api.branch_other, purchase_price=10.0)
     mine = _exp(api, branch_id=api.branch_main)
     other = _exp(api, branch_id=api.branch_other)
     assert all(b["branch_name_en"] != other["buckets"]["expired"][0]["branch_name_en"] for b in mine["buckets"]["expired"])

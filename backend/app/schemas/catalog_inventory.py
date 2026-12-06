@@ -121,6 +121,13 @@ class BatchCreate(_Base):
     _trim = field_validator("batch_number", mode="after")(_strip_required)
 
 
+class BatchExpiryCorrect(_Base):
+    """A correction to a batch's expiry - the field that decides whether the stock may be sold."""
+
+    expiry_date: date
+    manufacture_date: Optional[date] = None
+
+
 class StockAdjustmentIn(_Base):
     medicine_id: int
     batch_id: Optional[int] = None

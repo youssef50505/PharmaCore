@@ -16,7 +16,7 @@ import os
 import sys
 import tempfile
 import threading
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_exppage_"))
@@ -99,18 +99,27 @@ class Api:
         return self.client.request(method, path, json=body, headers=self.headers[role])
 
     def batch(self, expiry_offset=-1, quantity=10, price=10.0, branch_id=None, supplier_id=None):
+        """A batch on the shelf. One that is already expired cannot be created through the API any more (POST refuses
+        it with 400 batch_expired, the same rule the purchase path applies), so the fixture creates it live and dates
+        it back in the table: the state a shelf check reaches through PATCH /api/medicines/batches/{id}."""
         self._n += 1
         mid = self.medicine(price)
+        live = expiry_offset > 0
         r = self.call_json("admin", "POST", "/api/medicines/batches", {
             "medicine_id": mid, "branch_id": branch_id or self.main, "batch_number": f"EXB{self._n}",
-            "expiry_date": day(expiry_offset), "quantity": quantity, "purchase_price": price,
+            "expiry_date": day(expiry_offset) if live else day(365), "quantity": quantity, "purchase_price": price,
         })
         assert r.status_code == 200, r.text
         bid = r.json()["id"]
-        if supplier_id is not None:
+        if not live or supplier_id is not None:
+            changes = {}
+            if not live:
+                changes.update({"expiry_date": date.fromisoformat(day(expiry_offset)), "status": "expired"})
+            if supplier_id is not None:
+                changes["supplier_id"] = supplier_id
             db = SessionLocal()
             try:
-                db.query(MedicineBatch).filter(MedicineBatch.id == bid).update({"supplier_id": supplier_id})
+                db.query(MedicineBatch).filter(MedicineBatch.id == bid).update(changes)
                 db.commit()
             finally:
                 db.close()

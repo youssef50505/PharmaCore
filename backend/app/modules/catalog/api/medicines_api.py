@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models import User
-from app.schemas import BatchCreate, MedicineCreate, MedicineUpdate
+from app.schemas import BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.core.access import require_page_roles
 from app.core.security import get_current_user, require_roles
 from app.modules.catalog import medicines_service
@@ -144,6 +144,16 @@ def add_medicine_batch(
     current_user: User = Depends(require_roles(_MANAGE_ROLES)),
 ):
     return medicines_service.add_medicine_batch(db, current_user, payload)
+
+
+@router.patch("/api/medicines/batches/{batch_id}")
+def correct_batch_expiry(
+    batch_id: int,
+    payload: BatchExpiryCorrect,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_MANAGE_ROLES)),
+):
+    return medicines_service.correct_batch_expiry(db, current_user, batch_id, payload)
 
 
 @router.get("/api/medicines/{medicine_id}/history")

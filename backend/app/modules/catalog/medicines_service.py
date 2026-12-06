@@ -22,7 +22,7 @@ from app.models.base import local_now
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
 from app.modules.catalog.importing.normalize import parse_decimal
-from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
+from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
 from app.core.security import log_audit
 from app.shared.services import (
@@ -689,6 +689,64 @@ def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) ->
         return _add_medicine_batch_locked(db, current_user, payload)
 
 
+def correct_batch_expiry(db: Session, current_user: User, batch_id: int, payload: BatchExpiryCorrect) -> dict:
+    """Fix a batch's expiry date, under the rules the receiving path applies.
+
+    A wrong expiry is the one field that decides whether stock may be sold, and until now it was permanent: the
+    batch could not be edited at all, so a typo meant either selling expired stock or writing off good stock. The
+    correction may move the date either way - a box found on the shelf that is already expired is the discovery,
+    not the error - and it is audited as a warning with both dates, because it changes what the shop may sell.
+    """
+    with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
+        return _correct_batch_expiry_locked(db, current_user, batch_id, payload)
+
+
+def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int, payload: BatchExpiryCorrect) -> dict:
+    batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
+    if not batch:
+        raise ApiError(404, "batch_not_found", "Batch not found.")
+    if batch.status in ("disposed", "returned", "recalled"):
+        # the stock is off the shelf or quarantined: its dates are history, and a later sale cannot read them
+        raise ApiError(400, "batch_not_editable", "This batch is disposed, returned or under recall; its expiry cannot be changed.")
+    manufacture = payload.manufacture_date if payload.manufacture_date is not None else batch.manufacture_date
+    if manufacture and payload.expiry_date <= manufacture:
+        raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+    previous = batch.expiry_date
+    changed = previous != payload.expiry_date or (payload.manufacture_date is not None and payload.manufacture_date != batch.manufacture_date)
+    if changed:
+        batch.expiry_date = payload.expiry_date
+        if payload.manufacture_date is not None:
+            batch.manufacture_date = payload.manufacture_date
+        today = clock.today()
+        if batch.status == "active" and batch.expiry_date <= today:
+            batch.status = "expired"
+        elif batch.status == "expired" and batch.expiry_date > today:
+            batch.status = "active"
+        log_audit(
+            db, "BATCH_EXPIRY_CORRECTED", "batch", str(batch.id),
+            f"Batch {batch.batch_number}: expiry {previous} -> {batch.expiry_date}",
+            user=current_user, severity="warning",
+        )
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            # the corrected date collides with another active batch of the same lot number in this branch
+            raise ApiError(400, "batch_duplicate", f"Batch '{batch.batch_number}' already exists for this medicine at this branch.")
+        db.refresh(batch)
+    return {
+        "id": batch.id,
+        "medicine_id": batch.medicine_id,
+        "branch_id": batch.branch_id,
+        "batch_number": batch.batch_number,
+        "manufacture_date": batch.manufacture_date.isoformat() if batch.manufacture_date else None,
+        "expiry_date": batch.expiry_date.isoformat(),
+        "previous_expiry_date": previous.isoformat(),
+        "status": batch.status,
+        "changed": changed,
+    }
+
+
 def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCreate) -> dict:
     med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
     if not med:
@@ -697,6 +755,12 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         raise ApiError(400, "medicine_inactive", "This medicine is inactive. Reactivate it before adding a batch.")
     if payload.manufacture_date and payload.expiry_date <= payload.manufacture_date:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
+    # The purchase path already refuses expired stock (batch_expired), and a batch added here is day-to-day stock
+    # entry, not a migration: accepting it would put unsellable boxes on the shelf with a 200 and no warning. The
+    # catalogue import keeps its own rule (past expiry stored as expired, with a warning) because that path moves an
+    # existing shop in, and the correction route below is how a wrong date gets fixed afterwards.
+    if payload.expiry_date <= clock.today():
+        raise ApiError(400, "batch_expired", "Cannot add an already-expired medicine batch.")
     if not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise ApiError(404, "branch_not_found", "Branch not found.")
     if payload.supplier_id is not None and not db.query(Supplier.id).filter(Supplier.id == payload.supplier_id).first():
@@ -723,7 +787,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         initial_quantity=payload.quantity,
         purchase_price=money_float(D(payload.purchase_price)),
         selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
-        status="expired" if payload.expiry_date <= clock.today() else "active",
+        status="active",  # an expired batch cannot reach this line: refused above
     )
     db.add(batch)
     db.flush()
