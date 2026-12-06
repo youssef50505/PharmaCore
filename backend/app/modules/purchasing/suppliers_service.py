@@ -263,37 +263,8 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         if not sup:
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
-        if not batch:
-            raise ApiError(404, "batch_not_found", "Batch not found.")
-        if batch.supplier_id != sup.id:
-            raise ApiError(400, "batch_wrong_supplier", "This batch was not supplied by this supplier.")
-        if batch.status not in ("active", "recalled"):  # a recalled lot is exactly what goes back to the supplier
-            raise ApiError(400, "batch_not_returnable", f"Batch is {batch.status}; only active or recalled batches can be returned.")
-        # A lot can go back as whole boxes or as the loose tablets of an opened box: both are stock the supplier
-        # owns, and a lot whose boxes are all opened would otherwise be unreturnable and become a write-off.
-        pack = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
-        returned_tablets = payload.quantity * pack if payload.unit == "box" else payload.quantity
-        in_stock_tablets = batch.quantity * pack + (batch.loose_units or 0)
-        if returned_tablets > in_stock_tablets:
-            raise ApiError(
-                400, "batch_quantity_insufficient",
-                f"Only {count_en(batch.quantity, 'box', 'boxes')} and "
-                f"{count_en(batch.loose_units or 0, 'tablet', 'tablets')} are in stock for this batch.",
-            )
-        # one tablet is worth a pack's share of the box it came in, so the credit follows the box price either way
-        if payload.unit == "box":
-            amount = money_round(D(payload.quantity) * D(batch.purchase_price))
-            batch.quantity -= payload.quantity
-        else:
-            amount = money_round(D(returned_tablets) * D(batch.purchase_price) / D(pack))
-            loose = batch.loose_units or 0
-            taken_loose = min(loose, returned_tablets)
-            batch.loose_units = loose - taken_loose
-            rest = returned_tablets - taken_loose
-            if rest:  # the lot's whole boxes go next, and the box that is broken leaves its remainder loose
-                boxes = -(-rest // pack)
-                batch.quantity -= boxes
-                batch.loose_units = boxes * pack - rest
+        pack = _check_returnable(sup, batch, payload)
+        returned_tablets, amount = _take_from_batch(batch, payload, pack)
         bal = D(sup.balance_due)
         applied = min(amount, bal) if bal > Decimal("0") else Decimal("0")
         # 'returned' only when NOTHING sellable is left: an opened box's loose tablets stay with the
@@ -301,36 +272,9 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         if batch.quantity == 0 and (batch.loose_units or 0) == 0:
             batch.status = "returned"
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
-        cn = SupplierCreditNote(
-            credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
-            supplier_id=sup.id,
-            batch_id=batch.id,
-            purchase_order_id=batch.purchase_order_id,
-            medicine_id=batch.medicine_id,
-            quantity=payload.quantity,
-            unit=payload.unit,
-            amount=money_float(amount),
-            applied_amount=money_float(applied),
-            reason=payload.reason.strip(),
-            created_by=current_user.id,
-        )
+        cn = _credit_note(sup, batch, payload, amount, applied, seq_val, current_user)
         db.add(cn)
-        db.add(
-            StockMovement(
-                medicine_id=batch.medicine_id,
-                batch_id=batch.id,
-                branch_id=batch.branch_id,
-                movement_type="return_supplier",
-                # the ledger counts tablets whatever unit went back, so the row is not ledger_row(boxes)
-                quantity_change=-returned_tablets,
-                units_per_box=pack,
-                **movement_cost(batch.purchase_price, batch.medicine),
-                reference_type="SUPPLIER_RETURN",
-                reference_id=sup.id,
-                reason=f"Returned to {sup.name_en}: {payload.reason.strip()}",
-                user_id=current_user.id,
-            )
-        )
+        db.add(_return_movement(sup, batch, payload, returned_tablets, pack, current_user))
         sup.balance_due = money_float(bal - applied)
         log_audit(
             db,
@@ -351,6 +295,88 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             "new_balance_due": sup.balance_due,
             "credit_available": money_float(unapplied_credit(db, sup.id)),
         }
+
+
+def _check_returnable(sup: Supplier, batch, payload: SupplierReturnIn) -> int:
+    """The lot's pack size, after every refusal that stops the return before a row changes."""
+    if not batch:
+        raise ApiError(404, "batch_not_found", "Batch not found.")
+    if batch.supplier_id != sup.id:
+        raise ApiError(400, "batch_wrong_supplier", "This batch was not supplied by this supplier.")
+    if batch.status not in ("active", "recalled"):  # a recalled lot is exactly what goes back to the supplier
+        raise ApiError(400, "batch_not_returnable", f"Batch is {batch.status}; only active or recalled batches can be returned.")
+    # A lot can go back as whole boxes or as the loose tablets of an opened box: both are stock the supplier
+    # owns, and a lot whose boxes are all opened would otherwise be unreturnable and become a write-off.
+    pack = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
+    returned_tablets = payload.quantity * pack if payload.unit == "box" else payload.quantity
+    in_stock_tablets = batch.quantity * pack + (batch.loose_units or 0)
+    if returned_tablets > in_stock_tablets:
+        raise ApiError(
+            400,
+            "batch_quantity_insufficient",
+            f"Only {count_en(batch.quantity, 'box', 'boxes')} and "
+            f"{count_en(batch.loose_units or 0, 'tablet', 'tablets')} are in stock for this batch.",
+        )
+    return pack
+
+
+def _take_from_batch(batch: MedicineBatch, payload: SupplierReturnIn, pack: int):
+    """Take the returned tablets out of the lot and price them; returns (tablets, amount).
+
+    One tablet is worth a pack's share of the box it came in, so the credit follows the box price either way.
+    """
+    returned_tablets = payload.quantity * pack if payload.unit == "box" else payload.quantity
+    if payload.unit == "box":
+        amount = money_round(D(payload.quantity) * D(batch.purchase_price))
+        batch.quantity -= payload.quantity
+    else:
+        amount = money_round(D(returned_tablets) * D(batch.purchase_price) / D(pack))
+        loose = batch.loose_units or 0
+        taken_loose = min(loose, returned_tablets)
+        batch.loose_units = loose - taken_loose
+        rest = returned_tablets - taken_loose
+        if rest:  # the lot's whole boxes go next, and the box that is broken leaves its remainder loose
+            boxes = -(-rest // pack)
+            batch.quantity -= boxes
+            batch.loose_units = boxes * pack - rest
+    return returned_tablets, amount
+
+
+def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn, amount, applied, seq_val: int,
+                 current_user: User) -> SupplierCreditNote:
+    """The credit note this return books against the supplier."""
+    return SupplierCreditNote(
+        credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
+        supplier_id=sup.id,
+        batch_id=batch.id,
+        purchase_order_id=batch.purchase_order_id,
+        medicine_id=batch.medicine_id,
+        quantity=payload.quantity,
+        unit=payload.unit,
+        amount=money_float(amount),
+        applied_amount=money_float(applied),
+        reason=payload.reason.strip(),
+        created_by=current_user.id,
+    )
+
+
+def _return_movement(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn, returned_tablets: int, pack: int,
+                     current_user: User) -> StockMovement:
+    """The ledger row for the tablets that left the lot."""
+    return StockMovement(
+        medicine_id=batch.medicine_id,
+        batch_id=batch.id,
+        branch_id=batch.branch_id,
+        movement_type="return_supplier",
+        # the ledger counts tablets whatever unit went back, so the row is not ledger_row(boxes)
+        quantity_change=-returned_tablets,
+        units_per_box=pack,
+        **movement_cost(batch.purchase_price, batch.medicine),
+        reference_type="SUPPLIER_RETURN",
+        reference_id=sup.id,
+        reason=f"Returned to {sup.name_en}: {payload.reason.strip()}",
+        user_id=current_user.id,
+    )
 
 
 _CN_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
