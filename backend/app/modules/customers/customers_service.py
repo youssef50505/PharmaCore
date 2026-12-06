@@ -187,8 +187,10 @@ def _phone_taken(db: Session, phone: str, own_id: Optional[int] = None) -> bool:
 
 
 def _shared_phone_error(owner: Customer) -> ApiError:
-    name = owner.name_en or owner.name_ar or str(owner.id)
-    return ApiError(409, "customer_phone_shared", f"This number is already on file for {name} (#{owner.id}).")
+    """The warning names the customer and nothing else: the row id means nothing to a pharmacist, and on screen
+    it reads like a customer number."""
+    name = owner.name_en or owner.name_ar or ""
+    return ApiError(409, "customer_phone_shared", f"This number is already on file for {name}.".replace("  ", " "))
 
 
 def _clean_address(value: Optional[str], min_len: int = 2) -> str:
