@@ -402,9 +402,53 @@ jobs:
           set -o pipefail
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
           echo "files in this shard: $(echo "$files" | wc -l)"
+
+          # Stall dump. If this shard stalls, the log has to say who was waiting on whom while it is still
+          # waiting, not thirty minutes later from a killed job. A watchdog writes one snapshot at seven
+          # minutes and one at fourteen, straight into this job log. It never fails the job: every psql
+          # call ends in || true and the watchdog is killed when pytest returns.
+          cat > /tmp/stall_dump.sql <<'SQL'
+          SELECT '--- sessions not idle ---' AS section;
+          SELECT pid, datname, state, wait_event_type, wait_event, left(query, 200) AS query
+            FROM pg_stat_activity
+           WHERE state NOT IN ('idle', 'idle in transaction')
+           ORDER BY query_start;
+          SELECT '--- blocked: waiter and the pids blocking it ---' AS section;
+          SELECT pid AS waiter_pid, pg_blocking_pids(pid) AS blocked_by, datname, state,
+                 wait_event_type, wait_event, left(query, 200) AS query
+            FROM pg_stat_activity
+           WHERE cardinality(pg_blocking_pids(pid)) > 0;
+          SELECT '--- locks not granted ---' AS section;
+          SELECT l.pid, l.locktype,
+                 CASE WHEN l.relation IS NULL THEN NULL ELSE l.relation::regclass::text END AS relation,
+                 l.mode, pg_blocking_pids(l.pid) AS blocked_by
+            FROM pg_locks l WHERE NOT l.granted;
+          SELECT '--- idle in transaction ---' AS section;
+          SELECT pid, datname, now() - state_change AS idle_for, left(query, 200) AS last_query
+            FROM pg_stat_activity WHERE state = 'idle in transaction';
+          SELECT '--- connections per database ---' AS section;
+          SELECT datname, count(*) FROM pg_stat_activity GROUP BY datname ORDER BY 2 DESC;
+          SELECT '--- limits ---' AS section;
+          SELECT current_setting('max_connections') AS max_connections, count(*) AS sessions
+            FROM pg_stat_activity;
+          SQL
+
+          (
+            for delay in 420 420; do
+              sleep "$delay"
+              echo "===== stall dump at $(date -u +%H:%M:%SZ), shard ${{ matrix.shard }} ====="
+              PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -P pager=off -A -F ' | ' \
+                -f /tmp/stall_dump.sql 2>&1 || true
+            done
+          ) &
+          watchdog=$!
+
+          rc=0
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PYTHONUNBUFFERED=1 python -m pytest $files -v -rA --timeout=300 --timeout-method=signal 2>&1 \
-            | tee /tmp/pg_shard.log
+            | tee /tmp/pg_shard.log || rc=$?
+          kill "$watchdog" 2>/dev/null || true
+          exit $rc
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.

@@ -184,6 +184,20 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("pytest-timeout", (ROOT / "backend" / "requirements-dev.txt").read_text(),
                       "the shard passes --timeout without installing pytest-timeout")
 
+    def test_the_postgres_shard_dumps_a_stall_while_it_is_stalling(self):
+        """A shard that stalls has to say who is waiting on whom while it is still waiting.
+
+        The old step wrote nothing at all: the job was killed at its 30-minute wall and the log named no
+        test, no waiter and no lock. The watchdog writes one snapshot at seven minutes and one at fourteen,
+        straight into the job log, and it must never be able to fail the job or outlive pytest.
+        """
+        job = self.jobs()["postgres-suite"]
+        for needle in ("pg_stat_activity", "pg_blocking_pids", "pg_locks", "max_connections",
+                       "idle in transaction"):
+            self.assertIn(needle, job, f"the stall dump lost '{needle}'")
+        self.assertIn("|| true", job, "a failing stall dump could fail the job")
+        self.assertIn('kill "$watchdog"', job, "the watchdog outlives pytest")
+
     def test_lint_runs_the_configured_ruff_rules(self):
         # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
         self.assertRegex(CI, r"ruff==\d+\.\d+\.\d+")
