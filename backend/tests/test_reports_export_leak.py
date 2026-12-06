@@ -21,6 +21,7 @@ from openpyxl import load_workbook  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from support import header_row_index  # noqa: E402
 
 
 class ExportLeakTests(unittest.TestCase):
@@ -48,7 +49,8 @@ class ExportLeakTests(unittest.TestCase):
         r = self.client.get(f"/api/reports/export?report_type={report_type}&fmt=xlsx", headers=self.tok[user])
         self.assertEqual(r.status_code, 200, r.text)
         ws = load_workbook(io.BytesIO(r.content)).active
-        return [[c.value for c in row] for row in ws.iter_rows()]
+        rows = [[c.value for c in row] for row in ws.iter_rows()]
+        return rows[header_row_index(rows):]  # drop the title block above the header row
 
     def test_sales_export_hides_profit_from_pharmacist(self):
         rows = self.xlsx_rows("pharmacist", "sales")

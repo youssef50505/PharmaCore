@@ -659,8 +659,14 @@ def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: O
             media_type="application/pdf",
             headers={"Content-Disposition": f"attachment; filename=pharmacore_{report_type}.pdf"},
         )
+    # the workbook says what it is, as the PDF does: title, issue stamp and period, and the branch when one is filtered
+    preamble = [title, subtitle]
+    if branch_id:
+        branch = db.get(Branch, branch_id)
+        if branch is not None:
+            preamble.append(f"الفرع: {branch.name_ar or branch.name_en}" if ar else f"Branch: {branch.name_en}")
     data = build_excel_report(excel_title(report_type, ar), sheet.headers, sheet.rows, lang=lang,
-                              money_cols=sheet.money_cols, text_cols=sheet.text_cols)
+                              money_cols=sheet.money_cols, text_cols=sheet.text_cols, preamble=preamble)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

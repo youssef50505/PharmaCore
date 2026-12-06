@@ -27,7 +27,7 @@ from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Supplier, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import header_row_index, login_headers  # noqa: E402
 
 TODAY = clock.today()
 
@@ -122,7 +122,8 @@ class ReadModelExportTies(unittest.TestCase):
     def grid(self, query):
         r = self.c.get(f"/api/reports/export?fmt=xlsx&lang=en&{query}", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
-        return [row for row in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True) if any(row)]
+        rows = [row for row in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True) if any(row)]
+        return rows[header_row_index(rows):]  # drop the title block above the header row
 
     def test_payables_aging_buckets_add_up_to_the_row_total(self):
         rows = self.grid("report_type=payables_aging")

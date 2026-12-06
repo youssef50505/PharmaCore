@@ -12,6 +12,7 @@ from openpyxl import load_workbook  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import SessionLocal  # noqa: E402
 from app.models import PurchaseOrder, SupplierPayment  # noqa: E402
+from support import header_row_index  # noqa: E402
 from tests.test_purchases import PurchaseTests as _Base  # noqa: E402
 
 
@@ -81,8 +82,9 @@ class PurchasesBySupplierReport(_Base):
         r = self.call("admin", "GET", "/api/reports/export?report_type=purchases_by_supplier&fmt=xlsx&lang=ar")
         self.assertEqual(r.status_code, 200, r.text)
         rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
-        self.assertIn("المشتريات (ج.م)", rows[0])
-        self.assertIn("المستحق (ج.م)", rows[0])
+        head = header_row_index(rows)
+        self.assertIn("المشتريات (ج.م)", rows[head])
+        self.assertIn("المستحق (ج.م)", rows[head])
         total = next(r for r in rows if r and r[0] == "الإجمالي")
         self.assertAlmostEqual(float(total[2]), data["totals"]["purchased"], places=2)
         self.assertAlmostEqual(float(total[3]), data["totals"]["paid"], places=2)

@@ -20,6 +20,7 @@ from app.main import app  # noqa: E402
 from app.modules.analytics.report_export import ar_payment_terms, ar_shift_schedule, ar_weekdays  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.shared.services import build_excel_report  # noqa: E402
+from support import header_row_index  # noqa: E402
 
 
 class ExportI18nTests(unittest.TestCase):
@@ -48,7 +49,8 @@ class ExportI18nTests(unittest.TestCase):
         r = self.client.get(f"/api/reports/export?report_type={report_type}&fmt=xlsx&lang={lang}",
                             headers={"Authorization": f"Bearer {self.tok}"})
         self.assertEqual(r.status_code, 200, r.text)
-        return list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        return rows[header_row_index(rows):]  # drop the title block above the header row
 
     def test_helpers(self):
         self.assertEqual(ar_payment_terms("Net 30"), "صافي 30 يوم")
