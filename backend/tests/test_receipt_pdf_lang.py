@@ -8,6 +8,7 @@ These tests hold both receipt routes to the language they are asked for, and hol
 added later cannot ship as English on an Arabic receipt.
 """
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -27,6 +28,17 @@ from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Sale, SaleReturn  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.shared import pdf  # noqa: E402
+
+_PDF_ID = re.compile(rb"/ID\s*\[[^\]]*\]")
+
+
+def same_document(a: bytes, b: bytes) -> bool:
+    """Whether two PDF builds are the same document.
+
+    Every PDF carries its own document ID (`/ID [<hex><hex>]`), stamped per build and different every time. Comparing
+    the raw bytes of two builds of one receipt therefore fails at random, on a test that is right about everything
+    except those 32 hex characters. The ID is normalised here so the comparison is about the receipt."""
+    return _PDF_ID.sub(b"/ID [<id>]", a) == _PDF_ID.sub(b"/ID [<id>]", b)
 
 
 class ReceiptLanguage(unittest.TestCase):
@@ -71,11 +83,23 @@ class ReceiptLanguage(unittest.TestCase):
         self.assertEqual(english.status_code, 200, english.text[:300])
         self.assertEqual(arabic.status_code, 200, arabic.text[:300])
         self.assertEqual(english.headers["content-type"], "application/pdf")
-        self.assertNotEqual(arabic.content, english.content,
-                            "lang=ar returned the English receipt: the PDF path ignores the language it was asked for")
+        self.assertFalse(same_document(arabic.content, english.content),
+                         "lang=ar returned the English receipt: the PDF path ignores the language it was asked for")
 
     def test_the_default_is_still_english_for_every_existing_caller(self):
-        self.assertEqual(self.receipt().content, self.receipt("en").content)
+        self.assertTrue(same_document(self.receipt().content, self.receipt("en").content),
+                        "no lang must render exactly the English receipt")
+
+    def test_the_document_id_is_not_a_difference(self):
+        # the exact shape of the CI failure: two builds of one receipt whose bytes differ only in the PDF's own ID
+        a = b"%PDF-1.4 body /ID \n[<59dab2fcd480e2e198b394265d6a2c4b><59dab2fcd480e2e198b394265d6a2c4b>] tail"
+        b = a.replace(b"59dab2fcd480e2e198b394265d6a2c4b", b"867ba6357e4021b3f0f0980d2f5cd0b1")
+        self.assertNotEqual(a, b, "the raw bytes do differ - this is what made the test fail at random")
+        self.assertTrue(same_document(a, b))
+
+    def test_two_builds_of_one_receipt_are_the_same_document(self):
+        # the property the comparison above relies on: same sale, same language, same paper
+        self.assertTrue(same_document(self.receipt("en").content, self.receipt("en").content))
 
     def test_a_language_the_receipt_cannot_speak_is_refused(self):
         self.assertEqual(self.receipt("fr").status_code, 422)
@@ -93,8 +117,8 @@ class ReceiptLanguage(unittest.TestCase):
         arabic = self.c.get(f"/api/returns/{ret_id}/receipt/pdf?lang=ar", headers=self.h)
         self.assertEqual(english.status_code, 200, english.text[:300])
         self.assertEqual(arabic.status_code, 200, arabic.text[:300])
-        self.assertNotEqual(arabic.content, english.content,
-                            "lang=ar returned the English return receipt")
+        self.assertFalse(same_document(arabic.content, english.content),
+                         "lang=ar returned the English return receipt")
 
     def test_every_label_the_sale_receipt_prints_has_an_arabic_entry(self):
         with SessionLocal() as db:
