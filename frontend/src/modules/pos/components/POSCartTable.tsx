@@ -1,6 +1,6 @@
-import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useMemo, useRef } from 'react';
 import { parseMoney } from '@/shared/lib/countInput';
-import { ArrowLeftRight, ChevronLeft, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Trash2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 import { MedicineItem } from '@/shared/types';
@@ -152,7 +152,7 @@ const CartRow = React.memo(function CartRow({
           <>{money(unitPrice(line.medicine, 'box'))}{stripsOk(line.medicine) && <div className="text-[10px] text-slate-400">{L('شريط', 'Strip')} {money(unitPrice(line.medicine, 'strip'))}</div>}</>
         )}
       </td>
-      <td className="px-2 py-1.5 text-center">
+      <td className="hidden xl:table-cell px-2 py-1.5 text-center">
         <div className="flex items-center justify-center gap-1">
           <input
             type="text"
@@ -180,13 +180,13 @@ const CartRow = React.memo(function CartRow({
       <td className="px-2 py-1.5 text-end font-extrabold text-teal-700">
         {quoted || !awaitingPrice ? money(Math.max(0, lineGross(line) - line.discount)) : <span className="text-slate-400">…</span>}
       </td>
-      <td className="px-2 py-1.5 text-center text-[11px] text-slate-500">
+      <td className="hidden xl:table-cell px-2 py-1.5 text-center text-[11px] text-slate-500">
         {line.medicine.nearest_batch_number} • {expiryText(line.medicine.nearest_expiry, lang)}
         {expiryHint(line.medicine.nearest_expiry, nearExpiryDays) !== 'ok' && (
           <span className="ms-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>
         )}
       </td>
-      <td className="px-2 py-1.5 text-center text-slate-600">
+      <td className="hidden xl:table-cell px-2 py-1.5 text-center text-slate-600">
         {line.short ? (
           // the server re-checked this cart's stock when it was resumed: the line cannot be sold as it stands, so it
           // says so on the line instead of leaving a negative remainder the cashier reads as stock on hand
@@ -242,29 +242,9 @@ export const POSCartTable: React.FC<Props> = ({
     onAlternatives: (lid, mid) => handlers.current.onAlternatives(lid, mid),
   }), []);
 
-  // The table is wider than its card on a narrow counter screen. The card scrolls (the columns keep their width),
-  // but a table cut at the edge with no sign that it scrolls reads as a broken screen: this marks the hidden side
-  // and gives the cashier something to press.
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const [moreColumns, setMoreColumns] = useState(false);
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const check = () => setMoreColumns(el.scrollWidth - el.clientWidth > 4);
-    check();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', check);
-      return () => window.removeEventListener('resize', check);
-    }
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [cart]);
-
   return (
-    <div className="relative">
-    <div ref={scrollerRef} data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto">
-      <table className="w-full text-xs min-w-[820px]">
+    <div data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto">
+      <table className="w-full text-xs min-w-0 xl:min-w-[820px]">
         <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>
             <th className="px-2 py-2 w-8 text-center">#</th>
@@ -274,10 +254,10 @@ export const POSCartTable: React.FC<Props> = ({
             <th className="px-2 py-2 text-center w-16">{L('شريط', 'Strip')}</th>
             <th className="px-2 py-2 text-center w-16">{L('قرص', 'Tablet')}</th>
             <th className="px-2 py-2 text-end">{L('السعر', 'Price')}</th>
-            <th className="px-2 py-2 text-center w-32">{L('خصم (قيمة / %)', 'Disc. (EGP / %)')}</th>
+            <th className="hidden xl:table-cell px-2 py-2 text-center w-32">{L('خصم (قيمة / %)', 'Disc. (EGP / %)')}</th>
             <th className="px-2 py-2 text-end">{L('الإجمالي', 'Total')}</th>
-            <th className="px-2 py-2 text-center">{L('تشغيلة / صلاحية', 'Batch / Exp')}</th>
-            <th className="px-2 py-2 text-center">{L('الرصيد', 'Stock')}</th>
+            <th className="hidden xl:table-cell px-2 py-2 text-center">{L('تشغيلة / صلاحية', 'Batch / Exp')}</th>
+            <th className="hidden xl:table-cell px-2 py-2 text-center">{L('الرصيد', 'Stock')}</th>
             <th className="px-2 py-2 w-8"></th>
           </tr>
         </thead>
@@ -304,19 +284,6 @@ export const POSCartTable: React.FC<Props> = ({
           ))}
         </tbody>
       </table>
-    </div>
-    {moreColumns && (
-      <button
-        type="button"
-        data-testid="pos-cart-more"
-        aria-label={L('فيه أعمدة تانية — اسحب الجدول', 'More columns - scroll the table')}
-        title={L('فيه أعمدة تانية — اسحب الجدول', 'More columns - scroll the table')}
-        onClick={() => scrollerRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
-        className="absolute inset-y-0 left-0 w-7 flex items-center justify-center bg-white/95 shadow-[3px_0_10px_rgba(15,23,42,0.22)] text-slate-700 hover:text-slate-900 cursor-pointer"
-      >
-        <ChevronLeft className="w-4 h-4" />
-      </button>
-    )}
     </div>
   );
 };
