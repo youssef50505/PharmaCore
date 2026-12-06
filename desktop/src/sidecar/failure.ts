@@ -66,6 +66,9 @@ export function classifyFailureKind(input: FailureInput): EngineFailureKind {
     return 'database_newer';
   }
   if (/SchemaOutOfDate|database schema is older than this version/i.test(text)) return 'schema_out_of_date';
+  // safe_upgrade exits 1 both when the backup failed and when a migration stopped, and only the second one
+  // leaves a backup behind. Telling them apart here is what keeps the screen's promise of a backup true.
+  if (/STOP: the backup failed|the backup failed \(/i.test(text)) return 'backup_failed';
   if (input.phase === 'upgrade') return 'upgrade_blocked';
   if (/refusing to start|CONFIG ERROR/i.test(text)) return 'config_refused';
   if (/ENOENT|no such file or directory.*(python|pharmacore-engine)|failed to spawn|is not recognized|python was not found/i.test(text) && /spawn|python|engine/i.test(text)) {
@@ -126,6 +129,19 @@ const COPY: Record<EngineFailureKind, Copy> = {
     steps: {
       ar: ['اضغط «ترقية آمنة» لإعادة المحاولة.', 'إذا تكرر الخطأ، افتح السجلات وأرسل التفاصيل التقنية للدعم.', 'النسخة الاحتياطية الأخيرة في مجلد النسخ الاحتياطي.'],
       en: ['Press "Safe upgrade" to try again.', 'If it happens again, open the logs and send the technical details to support.', 'The latest backup is in the backups folder.'],
+    },
+    canRunUpgrade: true,
+    dataUntouched: true,
+  },
+  backup_failed: {
+    title: { ar: 'لم تُؤخذ نسخة احتياطية، فلم تبدأ الترقية', en: 'No backup was taken, so the upgrade did not start' },
+    summary: {
+      ar: 'لم يستطع البرنامج كتابة نسخة احتياطية، فتوقف قبل أن يلمس قاعدة البيانات. لم يتغير أي شيء، ولا توجد نسخة احتياطية جديدة.',
+      en: 'PharmaCore could not write a backup, so it stopped before touching the database. Nothing was changed and no new backup was taken.',
+    },
+    steps: {
+      ar: ['فرّغ مساحة على الجهاز، أو اختر مجلد نسخ احتياطي آخر من الإعدادات.', 'ثم اضغط «ترقية آمنة» مرة أخرى.', 'ملف قاعدة البيانات سليم ولم يُحذف؛ لا تحذفه.'],
+      en: ['Free some space on this PC, or choose another backup folder in Settings.', 'Then press "Safe upgrade" again.', 'The database file itself is untouched and still there; do not delete it.'],
     },
     canRunUpgrade: true,
     dataUntouched: true,
