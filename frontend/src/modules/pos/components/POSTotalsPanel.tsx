@@ -24,7 +24,7 @@ interface Props {
   overCap: boolean;
   overSubtotal: boolean;
   discountPct: number;
-  selectedCustomer: { loyalty_points: number } | null | undefined;
+  selectedCustomer: { loyalty_points: number; debt_balance?: number | null; credit_limit?: number | null } | null | undefined;
   redeemPoints: number;
   setRedeemPoints: (v: number) => void;
   paymentMethod: Pay;
@@ -186,7 +186,7 @@ export const POSTotalsCards: React.FC<Props> = ({
  * while the discount, the methods and the breakdown scroll above it.
  */
 export const POSTenderBar: React.FC<Props> = ({
-  paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, walletFee, blocked, submitting, onComplete, legs = [], collectAtDoor = false,
+  selectedCustomer, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, walletFee, blocked, submitting, onComplete, legs = [], collectAtDoor = false,
 }) => {
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -197,17 +197,34 @@ export const POSTenderBar: React.FC<Props> = ({
         <div className="text-lg font-black text-teal-700 tabular-nums leading-tight">{money(amountDue)}</div>
       </div>
       {!collectAtDoor && legs.length < 2 && (
-        <div className="flex flex-wrap items-center gap-1" data-testid="pos-pay-methods">
-          {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
-            <button
-              key={pm}
-              type="button"
-              onClick={() => setPaymentMethod(pm)}
-              className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-            >
-              {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
-            </button>
-          ))}
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1" data-testid="pos-pay-methods">
+            {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
+              <button
+                key={pm}
+                type="button"
+                onClick={() => setPaymentMethod(pm)}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+              >
+                {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
+              </button>
+            ))}
+          </div>
+          {/* What the account already stands at, before this sale is rung: a cashier can otherwise extend credit all
+              day without ever seeing the balance he is adding to (#1473). It sits directly under the آجل button, in
+              the tender bar, because that is where the credit decision is made and the bar is pinned to the bottom of
+              the screen - so the number is on screen at 1366x768 without scrolling. */}
+          {paymentMethod === 'credit' && selectedCustomer && selectedCustomer.debt_balance != null && (
+            <div className="flex items-center gap-2 rounded-lg bg-rose-50 border border-rose-200 px-2 py-1 text-[11px] font-bold text-rose-700" data-testid="customer-debt">
+              <span>{L('عليه دلوقتي', 'Owes now')}</span>
+              <span className="tabular-nums">
+                {money(Number(selectedCustomer.debt_balance))}
+                {selectedCustomer.credit_limit != null
+                  ? ` · ${L('حد الائتمان', 'Credit limit')} ${money(Number(selectedCustomer.credit_limit))}`
+                  : ''}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {legs.length < 2 && (
