@@ -23,6 +23,16 @@ from app.shared.services import (
 )
 
 
+def _loose_add(column, qty: int, pack: int):
+    """(boxes to add, loose tablets left) for a tablet pour, against the row's own loose count.
+
+    A full pack folds into a box (#1363). The numerator is made an exact multiple of the pack before dividing, so the
+    quotient is a whole number whether the engine divides as integers or as numerics - Postgres rounds a CAST, which
+    turned 25/30 into a whole box and 50/30 into two."""
+    loose = func.coalesce(column, 0) + qty
+    return cast((loose - loose % pack) / pack, Integer), loose % pack
+
+
 def _sealed(qty: int, pack: int) -> tuple:
     """A tablet quantity split into whole boxes and the tablets left over. Full packs become boxes: a lot holding 25
     loose tablets that receives 5 more is one sealed box, not 30 loose tablets that no box sale can take (#1363)."""
@@ -58,11 +68,10 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
         # add in SQL, not on the object: a stale read here (another worker's sale or receipt committed between
         # this transaction's read and its write) would otherwise overwrite that stock with an absolute number
         if tablets:
-            # both SET expressions read the row's own loose count, so a full pack folds into a box and the rest stays
-            # loose in one statement (integer division on both engines)
-            loose = func.coalesce(MedicineBatch.loose_units, 0) + qty
+            # one statement: the full packs fold into boxes and the rest stays loose, off the row's own loose count
+            boxes, loose_units = _loose_add(MedicineBatch.loose_units, qty, pack)
             db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                quantity=MedicineBatch.quantity + cast(loose / pack, Integer), loose_units=loose % pack))
+                quantity=MedicineBatch.quantity + boxes, loose_units=loose_units))
         else:
             db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
     else:
@@ -84,9 +93,9 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             db.expunge(dest)  # the pending insert stays queued otherwise and re-fails at commit
             dest = db.query(MedicineBatch).filter(*same_lot).one()
             if tablets:
-                loose = func.coalesce(MedicineBatch.loose_units, 0) + qty
+                boxes, loose_units = _loose_add(MedicineBatch.loose_units, qty, pack)
                 db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                    quantity=MedicineBatch.quantity + cast(loose / pack, Integer), loose_units=loose % pack))
+                    quantity=MedicineBatch.quantity + boxes, loose_units=loose_units))
             else:
                 db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
     if recall:
@@ -94,9 +103,9 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
         if item:
             if tablets:
                 # the item counts the quarantined lot in the batch's own units, so it folds packs the same way
-                loose = func.coalesce(BatchRecallItem.loose_units, 0) + qty
+                boxes, loose_units = _loose_add(BatchRecallItem.loose_units, qty, pack)
                 db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(
-                    quantity=BatchRecallItem.quantity + cast(loose / pack, Integer), loose_units=loose % pack))
+                    quantity=BatchRecallItem.quantity + boxes, loose_units=loose_units))
             else:
                 db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
         elif tablets:
