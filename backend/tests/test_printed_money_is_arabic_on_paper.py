@@ -1,0 +1,28 @@
+"""Paper is Arabic-Indic, data is data (#1627).
+
+The screen shows ٤٦٠٫٠٠, so the paper has to match it: printed documents carry Arabic-Indic digits with U+066B and
+U+066C, and a date a person reads is day/month/year. A spreadsheet is data: an owner has to be able to sum it, so the
+xlsx cells stay numeric with the Latin point and its dates stay real date values. The closing export shares one row
+builder between the two, so the split has to be pinned here.
+"""
+from datetime import date, datetime
+
+from app.shared.print_format import document_date, document_datetime, document_money, document_month
+
+AR = "ar"
+EN = "en"
+
+
+def test_money_carries_arabic_digits_and_arabic_separators():
+    assert document_money("1234.5", AR) == "١٬٢٣٤٫٥٠"
+    assert document_money(0, AR) == "٠٫٠٠"
+    assert document_money("460.00", AR) == "٤٦٠٫٠٠"
+    # no Arabic-Indic digit survives into the English form, and the point is the Latin one
+    assert document_money("1234.5", EN) == "1,234.50"
+
+
+def test_dates_read_day_month_year_in_arabic():
+    assert document_date(date(2026, 12, 6), AR) == "٠٦/١٢/٢٠٢٦"
+    assert document_date(date(2026, 12, 6), EN) == "06/12/2026"  # day/month/year on paper in either language
+    assert document_datetime(datetime(2026, 12, 6, 21, 54), AR) == "٠٦/١٢/٢٠٢٦ ٢١:٥٤"
+    assert document_month("2026-12", AR) == "١٢/٢٠٢٦"

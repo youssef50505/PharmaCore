@@ -1,5 +1,11 @@
 """How a printed document writes a date and a sum, so the paper matches the screen it came from.
 
+The rule, decided 2026-12-06 and not open for a lane to re-decide: paper is Arabic-Indic, data is data. A PDF or a
+printed sheet writes money with Arabic-Indic digits and the Arabic separators (U+066C thousands, U+066B decimal),
+dates day/month/year and months month/year. An xlsx keeps its amount cells numeric with the Latin decimal point - an
+owner opens it to add a column up, and Arabic-Indic digits would make those cells text - with dates as real
+date-formatted values in day/month/year so they sort, and its headers and labels in Arabic.
+
 The Arabic UI shows ٤٦٠٫٠٠ and ٠٦/١٢/٢٠٢٦; a document that prints 460.00 or 2026-12-06 next to Arabic labels reads
 as a different product bolted on. Arabic-Indic digits and day/month/year in Arabic, Latin and ISO for the machine.
 """
