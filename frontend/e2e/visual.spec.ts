@@ -38,8 +38,11 @@ async function pinClockTimes(page: Page) {
 // security (every login appends a row); the current-month input on hours/payroll
 const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; prepare?: (page: Page) => Promise<void> }[] = [
   // dashboard: seed sales are dated relative to today, so amounts, percentages,
-  // the 7-day chart and its date range move daily -> mask them, compare layout/chrome
-  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
+  // the 7-day chart and its date range move daily -> mask them, compare layout/chrome.
+  // The invoice counts move with the hour the demo database was created (the seed writes today's sales
+  // for the hours already past), so "N فواتير • متوسط" is masked too: a snapshot that depends on the hour
+  // of the run breaks CI at random and teaches everyone to refresh baselines without looking.
+  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByText(/فواتير|فاتورة/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   // hours/payroll: the demo seed stamps every attendance row with the moment the database was
   // created (check_in=now), so the clock cells and the "since hh:mm" lines of the who-is-working list differ
