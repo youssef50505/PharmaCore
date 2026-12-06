@@ -33,7 +33,9 @@ describe('CustomerAccountModal', () => {
 
   it('names a first-day opening balance on the statement', async () => {
     setup({ ...ST, opening_balance: 250, lines: [{ date: '2026-11-01T00:00:00', type: 'opening', reference: 'OPENING', description: 'Opening balance', debit: 250, credit: 0, balance: 250 }], closing_balance: 250, current_debt_balance: 250, unreconciled: 0 });
-    expect(await screen.findByText('OPENING')).toBeInTheDocument();
+    // the reference cell names the opening line in the reader's language, not with the machine token
+    // the reference cell names the opening line in the reader's language (the card above says Opening too)
+    expect((await screen.findAllByText('Opening')).length).toBeGreaterThan(1);
     expect(screen.getByText('Opening balance')).toBeInTheDocument();
   });
 

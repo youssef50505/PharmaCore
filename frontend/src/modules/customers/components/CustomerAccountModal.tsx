@@ -78,6 +78,8 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   const typeLabel = (t: Line['type']) => ({ opening: pick('Opening balance', 'رصيد افتتاحي'), sale: pick('Credit sale', 'بيع آجل'), return: pick('Return', 'مرتجع'), refund: pick('Refund', 'استرجاع'), payment: pick('Payment', 'دفعة'), delivery_shortfall: pick('Door shortfall', 'تحصيل ناقص') })[t];
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
   const th = 'px-2 py-2 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
+  // An opening line has no document number: name it in the reader's language instead of printing the "OPENING" token
+  const refLabel = (r: string) => (r === 'OPENING' ? pick('Opening', 'افتتاحي') : r);
   const td = 'px-2 py-2 text-xs tabular-nums';
   return (
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
@@ -124,7 +126,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                     <tr key={i}>
                       <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
                       <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
-                      <td className={`${td} font-mono`}>{l.reference}</td>
+                      <td className={`${td} font-mono`}>{refLabel(l.reference)}</td>
                       <td className="px-2 py-2 text-xs">{lang === 'ar' ? l.description_ar || l.description : l.description}</td>
                       <td className={td}>{l.debit ? money(l.debit) : ''}</td>
                       <td className={td}>{l.credit ? money(l.credit) : ''}</td>
@@ -173,7 +175,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                     <tr key={i}>
                       <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
                       <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
-                      <td className={`${td} font-mono`}>{l.reference}</td>
+                      <td className={`${td} font-mono`}>{refLabel(l.reference)}</td>
                       <td className={td}>{l.debit ? money(l.debit) : ''}</td>
                       <td className={td}>{l.credit ? money(l.credit) : ''}</td>
                       <td className={`${td} font-bold`}>{money(l.balance)}</td>

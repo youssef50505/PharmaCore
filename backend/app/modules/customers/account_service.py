@@ -370,8 +370,13 @@ def statement_document_rows(data: dict, lang: str = "ar") -> list:
     for line in data.get("lines", []):
         desc = line.get("description_ar") if lang == "ar" else line.get("description")
         desc = desc or line.get("description") or ""
-        if line.get("reference") and line["reference"] not in desc:
-            desc = f"{desc} {line['reference']}".strip()
+        # An Arabic document does not carry an English token where a reference goes: an opening line has no document
+        # number, so it is named in the reader's language rather than left as "OPENING".
+        ref = line.get("reference") or ""
+        if lang == "ar" and ref == "OPENING":
+            ref = "افتتاحي"
+        if ref and ref not in desc:
+            desc = f"{desc} {ref}".strip()
         running += D(line.get("debit") or 0) - D(line.get("credit") or 0)
         rows.append([
             _st_date(line.get("date", ""), lang),
