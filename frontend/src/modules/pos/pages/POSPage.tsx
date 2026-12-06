@@ -26,6 +26,7 @@ import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
+import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
 import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
@@ -94,6 +95,10 @@ export const POSPage: React.FC = () => {
   const [hi, setHi] = useState(0); // highlighted search result
   const [searchOpen, setSearchOpen] = useState(false);
   const [cart, setCart] = useState<CartLine[]>(Array.isArray(DRAFT0.cart) ? DRAFT0.cart : []);
+  // the server's price for each line, keyed by lid and stamped with the line it answered (see lib/lineQuote)
+  const [quotes, setQuotes] = useState<Record<string, LineQuote>>({});
+  const quotesRef = useRef<Record<string, LineQuote>>({});
+  quotesRef.current = quotes;
   const [customerId, setCustomerId] = useState<number | ''>(DRAFT0.customerId || '');
   const [policyId, setPolicyId] = useState<number | ''>('');
   const { policies: eligiblePolicies, ready: policiesReady } = useEligiblePolicies(customerId);
@@ -435,6 +440,25 @@ export const POSPage: React.FC = () => {
 
   // toasts raised inside a setCart updater must not set the provider's state while React renders POSPage
   const later = (msg: string) => queueMicrotask(() => notify(msg, 'error'));
+
+  // The price of a line is the server's to say: under batch_price the shop charges the batch's own price and a line
+  // can span batches, so the till asks for the line it actually has, and asks again whenever that line changes.
+  useEffect(() => {
+    let cancelled = false;
+    cart.forEach((l) => {
+      if (quoteFor(quotesRef.current, l)) return;
+      quoteLine(l.medicine, activeBranchId, l)
+        .then((q) => {
+          if (!cancelled) setQuotes((prev) => ({ ...prev, [l.lid]: q }));
+        })
+        .catch(() => {
+          if (!cancelled) later(L('مقدرناش نجيب سعر السطر من السيرفر. غيّر الكمية وحاول تاني.', "Could not get this line's price from the server. Change the quantity and try again."));
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cart, activeBranchId]);
   const addToCart = (med: MedicineItem, at: number | null = null) => {
     if (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0) {
       notify(L('هذا الصنف غير متاح (أو منتهي الصلاحية)', 'Out of non-expired stock in this branch!'), 'error');
@@ -746,6 +770,13 @@ export const POSPage: React.FC = () => {
   };
 
   // ---- Totals ----
+  // every figure on the screen comes from the server's quote for the line, never from the till's own arithmetic
+  const cartPriced = useMemo(
+    () => cart.map((l) => { const q = quoteFor(quotes, l); return q ? { ...l, quotedGross: q.total } : l; }),
+    [cart, quotes]
+  );
+  // a line whose price is still in flight has no confirmed total: the sale waits for it rather than ring up a guess
+  const priceUpdating = cart.some((l) => !quoteFor(quotes, l));
   const splitOn = legs.length >= 2;
   const creditOn = paymentMethod === 'credit' && !splitOn; // credit is a whole-sale method; the server refuses a credit leg
   // '' means "paid exactly what is due" for every other method; on a credit sale it means nothing paid yet
@@ -762,12 +793,12 @@ export const POSPage: React.FC = () => {
     paymentMethod, amountPaid: paidInput,
     splitWallet, splitOther,
   };
-  const policyTotal = computeTotals(cart, totalsInput).totalDue;
+  const policyTotal = computeTotals(cartPriced, totalsInput).totalDue;
   const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
   const {
     grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, overCap, overSubtotal, taxAmount,
     hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
-  } = computeTotals(cart, {
+  } = computeTotals(cartPriced, {
     invoiceDiscount, redeemPoints, cap, insuranceShare, taxRatePct, walletFeePct,
     paymentMethod, amountPaid: paidInput,
     splitWallet, splitOther,
@@ -781,12 +812,14 @@ export const POSPage: React.FC = () => {
     customerAddressMissing: !!customerId && !addr.trim(),
     deliveryIncomplete: orderType === 'delivery' && (!driverId || !addr.trim()),
     heldNoticePending: heldBlocking,  // a named re-price is shown, not gated; only a change that can charge by accident stops the till
+    priceUpdating,  // a line changed and the server has not priced it yet
   });
 
   // F9 while the sale is blocked used to die silently. Say why and put focus where the
   // fix goes, so a keyboard-only cashier is never stuck (scanner-first flow).
   const tryCompleteSale = () => {
     if (!hasCart) { notify(L('الفاتورة فاضية', 'The invoice is empty'), 'error'); return; }
+    if (priceUpdating) { notify(L('الأسعار لسه بتتأكد من السيرفر، استنى لحظة', 'Prices are still being confirmed by the server, one moment'), 'error'); return; }
     if (heldBlocking) {
       // a resumed cart whose insurance or customer changed: the pharmacist has to confirm the price the customer now
       // owes before anything is charged, so a missed toast can never bill an insured patient the full amount
@@ -828,7 +861,7 @@ export const POSPage: React.FC = () => {
           // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
           // policy list was still loading, and the server refuses a policy that is not this customer's
           ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-          items: cart.flatMap((l) => splitLineDiscount(l)),
+          items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
           payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
@@ -893,7 +926,7 @@ export const POSPage: React.FC = () => {
     branch_id: activeBranchId,
     customer_id: customerId ? Number(customerId) : null,
     ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-    items: cart.flatMap((l) => splitLineDiscount(l)),
+    items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
     discount_amount: invoiceDiscount,
     tax_rate: 0,
     payment_method: 'cash',
@@ -1387,7 +1420,8 @@ export const POSPage: React.FC = () => {
             )}
             <POSCartTable
               nearExpiryDays={Number(shop.near_expiry_days) || 60}
-              cart={cart}
+              cart={cartPriced}
+              quotes={quotes}
               searchOpen={searchOpen}
               insertAt={insertAt}
               selRow={selRow}

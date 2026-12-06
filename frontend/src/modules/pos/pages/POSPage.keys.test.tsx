@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
-import { json } from '@/test/helpers';
+import { json, linePriceAnswer } from '@/test/helpers';
 import { MedicineItem } from '@/shared/types';
 
 const ADMIN = {
@@ -99,6 +99,7 @@ const mockFetch = () =>
     'fetch',
     vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/sales/line-price')) return Promise.resolve(linePriceAnswer(url, [MED, MED2, MED_RX]));
       if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED, MED2, MED_RX]));
       if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
       if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
@@ -270,6 +271,7 @@ describe('POS draft restore refreshes stale prices', () => {
       'fetch',
       vi.fn((url: string) => {
         if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+        if (url.includes('/api/sales/line-price')) return Promise.resolve(linePriceAnswer(url, [{ ...MED, selling_price: 70 }]));
         if (url.includes('/api/medicines')) return Promise.resolve(json(200, [{ ...MED, selling_price: 70 }]));
         if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
         if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
@@ -295,6 +297,7 @@ describe('POS draft restore refreshes stale prices', () => {
       'fetch',
       vi.fn((url: string) => {
         if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+        if (url.includes('/api/sales/line-price')) return Promise.resolve(linePriceAnswer(url, [MED]));
         if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
         if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
         if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));

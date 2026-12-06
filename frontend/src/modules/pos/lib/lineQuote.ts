@@ -43,6 +43,10 @@ export async function quoteLine(medicine: MedicineItem, branchId: number, l: { b
       )
     )
   );
+  answers.forEach((a) => {
+    // an answer that is not a price is not a price: better no number on the line than a made-up one
+    if (!a || !Number.isFinite(a.unit_price) || !Number.isFinite(a.line_total)) throw new Error('line_price_invalid');
+  });
   const rows: QuotePart[] = parts.map((p, i) => ({
     unit: p.unit,
     quantity: p.quantity,

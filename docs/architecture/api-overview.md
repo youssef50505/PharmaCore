@@ -24,6 +24,7 @@
 | `GET/PUT/DELETE /api/medicines/{id}/image` | صورة الدواء | قراءة: أي مستخدم، تعديل/حذف: admin, pharmacist, inventory_manager |
 | `POST /api/sales` | بيع جديد (FEFO، خصومات بحدود الدور، idempotency) — يتطلب شيفت مفتوح للفرع | أي مستخدم مع شيفت مفتوح |
 | `GET /api/sales` | قائمة المبيعات | أي مستخدم |
+| `GET /api/sales/line-price` | سعر الوحدة اللي هيتحصّل فعلاً لبند معيّن (نفس تخصيص FEFO ونفس تقريب السيرفر) — الكاشير بياخد السعر منه بدل ما يحسب بنفسه | admin, pharmacist, cashier, shift_manager |
 | `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) | admin, pharmacist |
 | `POST /api/sales/{sale_id}/returns` | مرتجع جزئي: كميات لكل بند مع معاينة المبلغ قبل التأكيد | admin, pharmacist, cashier |
 | `POST /api/returns` | مرتجع بدون ربط بفاتورة: الكمية والقيمة لا تتجاوزان صافي المبيعات السابقة لنفس الدواء والفرع؛ والمبالغ فوق حد اعتماد الدرج تتطلب تنفيذ المالك | admin, pharmacist, cashier |
