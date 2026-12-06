@@ -43,6 +43,11 @@ async function openPosWithOneItem(page: Page) {
   await first.click();
   await page.keyboard.press('Escape');
   await expect(page.getByText('Invoice items (1)')).toBeVisible();
+  // The till puts the line on screen before the server has priced it, and F9 refuses a line with no price yet
+  // (priceUpdating). Press F9 in that window and nothing is posted: the cashier is told the prices are still
+  // being confirmed. Wait for the state the till itself waits for - the Complete Sale button is disabled while a
+  // quote is in flight - so the keypress lands on a priced cart.
+  await expect(page.getByRole('button', { name: /complete sale/i })).toBeEnabled();
 }
 
 test.describe('POS sale and a lost connection', () => {
@@ -73,7 +78,7 @@ test.describe('POS sale and a lost connection', () => {
     });
     await page.keyboard.press('F9');
     await expect.poll(() => attempt).toBe(1);
-    await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeEnabled(); // the failed attempt is over
+    await expect(page.getByRole('button', { name: /complete sale/i })).toBeEnabled(); // the failed attempt is over
     await expect(page.getByText(/INV-/)).toHaveCount(0);
     await expect(page.getByText('Invoice items (1)')).toBeVisible(); // cart kept
     expect(await salesCount(request)).toBe(before + 1); // it really was booked
@@ -103,7 +108,7 @@ test.describe('POS sale and a lost connection', () => {
     });
     await page.keyboard.press('F9');
     await expect.poll(() => attempt).toBe(1);
-    await expect(page.getByRole('button', { name: /Complete Sale/ })).toBeEnabled(); // the failed attempt is over
+    await expect(page.getByRole('button', { name: /complete sale/i })).toBeEnabled(); // the failed attempt is over
     await expect(page.getByText(/INV-/)).toHaveCount(0);
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
     expect(await salesCount(request)).toBe(before);
