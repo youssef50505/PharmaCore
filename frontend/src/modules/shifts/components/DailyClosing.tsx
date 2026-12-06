@@ -63,7 +63,8 @@ export const DailyClosing: React.FC = () => {
         </div>
       </div>
 
-      <div className="p-5 grid grid-cols-2 md:grid-cols-5 gap-3">
+      {/* five cards across only from xl: at 1024 a fifth of the row is 126px and the amounts wrap (md is 768) */}
+      <div className="p-5 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         {kpi(ar ? 'المبيعات' : 'Sales', money(d.sales.gross), 'text-teal-700')}
         {kpi(ar ? 'المرتجعات' : 'Returns', `${money(d.returns.total)} (${formatNum(d.returns.count, lang)})`, 'text-rose-700')}
         {kpi(ar ? 'صافي المبيعات' : 'Net sales', money(d.net_sales))}
@@ -73,7 +74,7 @@ export const DailyClosing: React.FC = () => {
       {d.sales.by_method.length > 0 && (
         <div className="px-5 pb-4 flex flex-wrap gap-2 text-xs">
           {d.sales.by_method.map((m: any) => (
-            <span key={m.method} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold">
+            <span key={m.method} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-bold whitespace-nowrap">
               {ar ? METHODS[m.method] || m.method : m.method}: {money(m.amount)}
             </span>
           ))}
