@@ -51,6 +51,12 @@ ACCOUNTS = {
 EXPENSE_ACCOUNT = {"salaries": "6100", "rent": "6200", "utilities": "6300", "marketing": "6400", "maintenance": "6500"}
 
 
+# A stock write-off is not a payment: nothing left a drawer or a bank, a box left the shelf. Its expense row carries
+# this method so the ledger can credit inventory instead of money (issue #1478).
+STOCK_LOSS_METHOD = "internal"
+INVENTORY_ACCOUNT = "1200"
+
+
 def money_account(method: Optional[str]) -> str:
     return "1000" if (method or "cash") == "cash" else "1010"
 
@@ -281,6 +287,13 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     for e in eq.all():
         a = _dec(e.amount)
         account = EXPENSE_ACCOUNT.get(e.category, "6900")
+        if (e.payment_method or "") == STOCK_LOSS_METHOD:
+            # Stock lost off the shelf: the loss is real and inventory is what it came out of. Crediting a money
+            # account here was wrong twice over - it moved money that never moved and left 1200 holding stock the
+            # pharmacy no longer has.
+            out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category} (stock loss)",
+                              [(account, a, ZERO), (INVENTORY_ACCOUNT, ZERO, a)]))
+            continue
         p = parts.get(e.id)
         if not p:
             out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
