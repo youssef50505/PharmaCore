@@ -56,6 +56,36 @@ const loadDraft = (): any => {
 };
 
 const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+// The salt that makes an idempotency key unique per basket is a security value, so it comes from the platform's
+// cryptographic generator, not from Math.random.
+const newSalt = () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return `pos-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+};
+
+/** One Idempotency-Key per basket, not per screen.
+ *
+ * The key used to be minted when the till mounted and rotated only after a sale succeeded. So a sale whose answer
+ * was lost left the screen holding a key the server had already used: the pharmacist did what our own timeout
+ * message says (check the list, see the invoice, clear the cart), rang a different basket, and was refused for good
+ * with idempotency_key_reused - only a reload got out. And after a reload the key was gone, so the restored draft
+ * was sent again under a fresh key and the same basket became two invoices with the stock moved twice.
+ *
+ * The key now follows the basket: the same body under the same salt is the same key, so a retry (or a restored
+ * draft) replays instead of selling twice; any change to the basket is a different key, so a new basket is never
+ * refused for an old one. The salt is kept in the draft and rotated after a sale, so a basket rung again after a
+ * completed sale is a new sale.
+ */
+export const basketKey = (salt: string, body: unknown): string => {
+  const text = JSON.stringify(body);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${salt}-${h.toString(16).padStart(8, '0')}`;
+};
 // Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
 const DISCOUNT_CAP: Record<string, number> = { assistant: 10, pharmacist: 20, admin: 100 };
 
@@ -128,7 +158,8 @@ export const POSPage: React.FC = () => {
   // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
   const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [checkoutKey, setCheckoutKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  // The salt the basket keys are built from, kept in the draft so a reload replays the basket it restores
+  const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || newSalt()));
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
   const [savedReturn, setSavedReturn] = useState<ReturnVoucherData | null>(null);
@@ -208,7 +239,7 @@ export const POSPage: React.FC = () => {
   const liveTabs = tabs.map((x) => (x.id === activeTab ? { ...x, snap: snapshot() } : x));
   useEffect(() => {
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab, checkoutSalt }));
     } catch { /* storage full or blocked: drafts just stay in memory */ }
   }); // runs after every change, cheap
   const newTab = () => {
@@ -819,10 +850,7 @@ export const POSPage: React.FC = () => {
     submittingRef.current = true; // blocks a second tap before React re-renders
     setSubmitting(true);
     try {
-      const sale = await apiRequest<SaleRecord>('/api/sales', {
-        method: 'POST',
-        headers: { 'Idempotency-Key': checkoutKey },
-        body: JSON.stringify({
+      const saleBody = {
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
           // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
@@ -842,7 +870,12 @@ export const POSPage: React.FC = () => {
           customer_address: addr.trim(),
           order_type: orderType,
           driver_id: orderType === 'delivery' && driverId ? driverId : null,
-        }),
+      };
+      const sale = await apiRequest<SaleRecord>('/api/sales', {
+        method: 'POST',
+        // built from the body actually sent: the same basket replays, a changed one is a new sale
+        headers: { 'Idempotency-Key': basketKey(checkoutSalt, saleBody) },
+        body: JSON.stringify(saleBody),
       });
       if (clinicalAlerts.length) {
         // the pharmacist saw clinical alerts and sold through them: log that for the audit trail.
@@ -858,7 +891,7 @@ export const POSPage: React.FC = () => {
       }
       setRx({});
       setPolicyId('');
-      setCheckoutKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
       setReceiptSale(sale);
       closeTab(activeTab);
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
