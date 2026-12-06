@@ -1112,7 +1112,9 @@ export const SuppliersPage: React.FC = () => {
                     <div className="flex justify-between font-extrabold text-sm border-t border-dashed border-slate-300 pt-1"><span>{lang === 'ar' ? '= الرصيد المستحق' : '= Balance due'}</span><span className="tabular-nums" data-testid="statement-due">{money(statement.balance_due)}</span></div>
                     {/* the same five figures written as one sum, so the reader can check the sheet without a calculator:
                         the numbers are the ones printed above, digits and sign, and nothing else is in them */}
-                    <div className="text-slate-500 tabular-nums" data-testid="statement-arith">
+                    {/* dir="ltr" because the line is a sum, not a sentence: in an RTL paragraph bidi reorders the
+                        runs and the reader sees "19,720 = 8,200 + 500 - 410 - 12,430 + 0", the sum backwards */}
+                    <div className="text-slate-500 tabular-nums" dir="ltr" data-testid="statement-arith">
                       {money(statement.opening_balance)} + {money(statement.total_purchased)} - {money(Number(statement.credits_applied || 0))} - {money(statement.total_paid)}
                       {Math.abs(Number(statement.other_adjustments) || 0) > 0.004
                         ? ` ${Number(statement.other_adjustments) < 0 ? '-' : '+'} ${money(Math.abs(Number(statement.other_adjustments)))}`

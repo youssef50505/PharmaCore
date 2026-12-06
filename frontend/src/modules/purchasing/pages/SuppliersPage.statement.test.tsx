@@ -61,5 +61,8 @@ describe('SuppliersPage statement', () => {
     const note = await screen.findByRole('note', { name: /Balance breakdown/i });
     expect(note.textContent).toMatch(/Balance carried on the supplier account/i);
     expect(note.textContent).toContain('4,300');
+    // the printed sum is written left to right even inside an RTL sheet, or bidi shows it backwards
+    await user.click(await screen.findByTestId('print-statement'));
+    expect((await screen.findByTestId('statement-arith')).getAttribute('dir')).toBe('ltr');
   });
 });
