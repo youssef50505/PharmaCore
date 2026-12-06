@@ -1,6 +1,6 @@
-import React, { Fragment, useMemo, useRef } from 'react';
+import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { parseMoney } from '@/shared/lib/countInput';
-import { ArrowLeftRight, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, Trash2 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 import { MedicineItem } from '@/shared/types';
@@ -233,8 +233,25 @@ export const POSCartTable: React.FC<Props> = ({
     removeLine: (lid) => handlers.current.removeLine(lid),
     onAlternatives: (lid, mid) => handlers.current.onAlternatives(lid, mid),
   }), []);
+
+  // The table is wider than its card on a narrow counter screen. The card scrolls (the columns keep their width),
+  // but a table cut at the edge with no sign that it scrolls reads as a broken screen: this marks the hidden side
+  // and gives the cashier something to press.
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [moreColumns, setMoreColumns] = useState(false);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const check = () => setMoreColumns(el.scrollWidth - el.clientWidth > 4);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [cart]);
+
   return (
-    <div data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto">
+    <div className="relative">
+    <div ref={scrollerRef} data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto">
       <table className="w-full text-xs min-w-[820px]">
         <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>
@@ -275,6 +292,19 @@ export const POSCartTable: React.FC<Props> = ({
           ))}
         </tbody>
       </table>
+    </div>
+    {moreColumns && (
+      <button
+        type="button"
+        data-testid="pos-cart-more"
+        aria-label={L('فيه أعمدة تانية — اسحب الجدول', 'More columns - scroll the table')}
+        title={L('فيه أعمدة تانية — اسحب الجدول', 'More columns - scroll the table')}
+        onClick={() => scrollerRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+        className="absolute inset-y-0 left-0 w-7 flex items-center justify-center bg-white/95 shadow-[3px_0_10px_rgba(15,23,42,0.22)] text-slate-700 hover:text-slate-900 cursor-pointer"
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </button>
+    )}
     </div>
   );
 };
