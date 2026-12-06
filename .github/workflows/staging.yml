@@ -16,9 +16,15 @@ on:
 permissions:
   contents: read
 
+# One deploy at a time, and never cancelling the one already running. The group is static, so every push to main and
+# every manual run share it: with `cancel-in-progress: true` each merge killed the deploy that was in flight, so at
+# about thirty merges a day the chain never finished and every cancelled run was recorded as a failed deployment
+# (Deployments showed `error` for a deploy that had not failed). Serialised instead: the deploy in flight runs to
+# completion, the newest head waits behind it as the single pending run, and a pending run for an older head is
+# dropped before it starts, so nothing ever deploys a stale head.
 concurrency:
   group: staging
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   staging:
