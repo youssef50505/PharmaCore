@@ -1,6 +1,4 @@
-import { DELIVERY_ERRORS } from './deliveryErrors';
-import { ERROR_MESSAGES } from '@/shared/api/errorMessages';
-import { INVENTORY_ERRORS } from './inventoryErrors';
+import { RefusalScope, refusalText } from './refusals';
 const API_BASE = '';
 
 // How long a write may take before the client gives up on it and says the server took too long. The money
@@ -74,7 +72,9 @@ const say = (ar: string, en: string) => (localStorage.getItem('pharmacore_lang')
 
 export async function apiRequest<T = any>(
   path: string,
-  options: RequestInit = {},
+  // `refusalScope` names the screen, so a code that means different things on different screens gets this
+  // screen's sentence (see refusals.ts). It is not part of RequestInit and never reaches fetch's meaning.
+  options: RequestInit & { refusalScope?: RefusalScope } = {},
   // optional out-parameter: filled with the X-Total-Count header of paginated lists
   meta?: { total?: number }
 ): Promise<T> {
@@ -196,8 +196,9 @@ export async function apiRequest<T = any>(
       // ignore json parse error
     }
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
-    const known = ERROR_MESSAGES[code];
-    if (known) msg = say(known.ar, known.en);
+    // resolved per (code, screen), not per code: the till's own wording wins on the till (#1493)
+    const dictionary = refusalText(code, options.refusalScope, say, msg);
+    if (dictionary) msg = dictionary;
     if (code === 'idempotency_key_reused') {
       // the till sent a basket under a key the server already used for a different one: reloading is what clears it
       msg = say('الشاشة بعتت السلة دي بمفتاح مستخدم قبل كده لسلة تانية. اعمل تحديث للصفحة (F5) وراجع قائمة الفواتير قبل ما تعيد البيع.',
@@ -223,8 +224,6 @@ export async function apiRequest<T = any>(
     if (code === 'delivery_shortfall_needs_customer') msg = say('السائق خد أقل من الفاتورة والطلب ملوش عميل يتسجل عليه الفرق. أضف عميل للطلب أو حصّل المبلغ كامل.', 'The driver took less than the bill and this order has no customer to carry the difference. Add a customer or take the full amount.');
     if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
     if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
-    if (DELIVERY_ERRORS[code]) msg = say(...DELIVERY_ERRORS[code]);
-    if (INVENTORY_ERRORS[code]) msg = say(...INVENTORY_ERRORS[code]);
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }
