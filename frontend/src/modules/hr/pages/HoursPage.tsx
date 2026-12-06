@@ -205,7 +205,7 @@ export const HoursPage: React.FC = () => {
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+                <th scope="col" className="px-4 py-2 text-start sticky start-0 z-10 bg-slate-50 border-e border-slate-200">{ar ? 'الموظف' : 'Employee'}</th>
                 <th scope="col" className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
                 <th scope="col" className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
                 <th scope="col" className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
@@ -222,7 +222,7 @@ export const HoursPage: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {report.employees.map((e: any) => (
                 <tr key={e.user_id} title={e.absent_days.map((d: string) => formatDate(d, lang)).join(', ')}>
-                  <td className="px-4 py-2 font-semibold">
+                  <td className="px-4 py-2 font-semibold sticky start-0 z-10 bg-white border-e border-slate-100">
                     {ar ? e.name_ar : e.name_en}
                     <div className="text-[10px] font-normal text-slate-500">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
                   </td>
