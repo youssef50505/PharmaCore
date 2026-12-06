@@ -591,7 +591,6 @@ def seed_database(db: Session) -> dict:
     inv_counter = 1001
     next_sale_id = int(db.query(func.coalesce(func.max(Sale.id), 0)).scalar() or 0) + 1
     next_item_id = int(db.query(func.coalesce(func.max(SaleItem.id), 0)).scalar() or 0) + 1
-    next_move_id = int(db.query(func.coalesce(func.max(StockMovement.id), 0)).scalar() or 0) + 1
     sale_rows, item_rows, movement_rows = [], [], []
 
     for created_ts, branch_for_sale, cust_i, cash_i, pm, lines in sale_plan:
@@ -632,13 +631,15 @@ def seed_database(db: Session) -> dict:
                 unit_cost=m.purchase_price, discount_amount=0.0, line_total=line_total,
             ))
             next_item_id += 1
+            # Nothing references a movement's id, so the database assigns it: a hand-allocated id leaves the
+            # Postgres identity sequence where it was and the next movement inserted after seeding collides with
+            # a seeded row (stock_movements_pkey). SQLite cannot show that class of bug.
             movement_rows.append(dict(
-                id=next_move_id, medicine_id=m.id, batch_id=batch.id, branch_id=branch_for_sale.id,
+                medicine_id=m.id, batch_id=batch.id, branch_id=branch_for_sale.id,
                 movement_type="sale", **ledger_row(m, -qty), **movement_cost(m.purchase_price, m),
                 reference_type="SALE", reference_id=sale_id, reason=f"POS Sale INV-{today.year}-{inv_counter} (FEFO)",
                 user_id=cashier.id, created_at=created_ts,
             ))
-            next_move_id += 1
         inv_counter += 1
 
     db.bulk_insert_mappings(Sale, sale_rows)
