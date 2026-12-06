@@ -51,6 +51,19 @@ describe('computeTotals', () => {
     expect(computeTotals([line({ discount: 11 })], base).overCap).toBe(true);
     expect(computeTotals([line({ discount: 10 })], base).overCap).toBe(false);
   });
+  it('flags a discount over the cap by less than a hundredth of a percent, as the server does', () => {
+    // 100.31 of 1003.09 is 10.0000997%: the server compares manual/gross > cap/100 in exact decimals and refuses
+    // this one, so the till has to refuse it too instead of letting the sale die at F9 after the price was quoted
+    const m = { ...med, selling_price: 1003.09 } as unknown as MedicineItem;
+    expect(computeTotals([{ ...line(), medicine: m }], { ...base, invoiceDiscount: 100.31 }).overCap).toBe(true);
+    // and the piaster just under it is allowed: 100.30 is 9.9992%
+    expect(computeTotals([{ ...line(), medicine: m }], { ...base, invoiceDiscount: 100.3 }).overCap).toBe(false);
+  });
+  it('allows a discount sitting exactly on the cap', () => {
+    const m = { ...med, selling_price: 1000 } as unknown as MedicineItem;
+    expect(computeTotals([{ ...line(), medicine: m }], { ...base, invoiceDiscount: 100 }).overCap).toBe(false);
+    expect(computeTotals([{ ...line(), medicine: m }], { ...base, invoiceDiscount: 100.01 }).overCap).toBe(true);
+  });
   it('flags invoice discount plus loyalty above the net total', () => {
     expect(computeTotals([line()], { ...base, invoiceDiscount: 99, redeemPoints: 4 }).overSubtotal).toBe(true);
   });
