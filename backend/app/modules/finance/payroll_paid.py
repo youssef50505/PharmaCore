@@ -32,3 +32,25 @@ def paid_payroll(db: Session, start: date, end: date, branch_id: Optional[int]) 
             yy, mm = int(p.month[:4]), int(p.month[5:])
             paid.append((D(u.salary or 0), date(yy, mm, 1), date(yy, mm, calendar.monthrange(yy, mm)[1])))
     return paid, in_range
+
+
+def withheld_parts(db: Session, start: date, end: date, branch_id: Optional[int] = None) -> dict[int, dict]:
+    """Payroll expense id -> what that pay withheld beyond the net: insurance, income tax and the advance installments
+    of advances whose own cash movement is posted, plus the branch the expense belongs to.
+
+    Only a payment recorded after migration 0076 carries these (the run fills them from the frozen sheet). An older
+    payment has NULL there and is absent from this map, so it books exactly as it did before."""
+    q = (db.query(PayrollPayment.expense_id, PayrollPayment.insurance_withheld, PayrollPayment.tax_withheld,
+                  PayrollPayment.advance_booked, Expense.branch_id)
+         .join(Expense, Expense.id == PayrollPayment.expense_id)
+         .filter(Expense.expense_date >= start, Expense.expense_date <= end,
+                 PayrollPayment.insurance_withheld.isnot(None)))
+    if branch_id:
+        q = q.filter(Expense.branch_id == branch_id)
+    return {eid: {"insurance": D(ins or 0), "tax": D(tax or 0), "advance": D(adv or 0), "branch_id": bid}
+            for eid, ins, tax, adv, bid in q.all()}
+
+
+def withheld_total(parts: dict[int, dict]) -> Decimal:
+    """What a period's pays withheld beyond their net expenses, all together."""
+    return sum((p["insurance"] + p["tax"] + p["advance"] for p in parts.values()), Decimal("0"))
