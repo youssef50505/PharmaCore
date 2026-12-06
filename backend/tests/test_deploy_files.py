@@ -502,6 +502,21 @@ class ProductionGate(unittest.TestCase):
                      "/api/finance/daily-closing", "/export", "/api/ledger/trial-balance", "/close"):
             self.assertIn(path, source, f"the write day never exercises {path}")
 
+    def test_a_migration_runs_on_a_server_without_contrib(self):
+        """A managed PostgreSQL without contrib must still take `alembic upgrade head`.
+
+        Every other migration job runs on an image that ships pg_trgm, so a model hook that needs it during
+        the migration survived CI and stopped an operator's first command on a fresh managed database.
+        """
+        job = CI.split("\n  migration-no-contrib:\n", 1)[1].split("\n  postgres-api-soak:", 1)[0]
+        self.assertIn("postgres:16", job)
+        self.assertIn("pg_available_extensions", job, "the job never proves the extension is gone")
+        self.assertIn("CREATE EXTENSION pg_trgm", job, "the job never proves CREATE EXTENSION fails")
+        self.assertIn("python -m alembic upgrade head", job)
+        self.assertNotIn("continue-on-error", job, "a migration that cannot run without contrib has to fail the job")
+        self.assertNotIn("migration-no-contrib", CiWorkflow.MAIN_ONLY_JOBS,
+                         "a migration defect must be caught on the pull request that introduces it")
+
     def test_staging_runs_the_production_guard_too(self):
         self.assertIn("PHARMACORE_STRICT_CONFIG=1", STAGING)
         self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", STAGING)

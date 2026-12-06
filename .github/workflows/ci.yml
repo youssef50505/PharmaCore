@@ -624,6 +624,63 @@ jobs:
           python -m alembic upgrade head
           test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
 
+  migration-no-contrib:
+    # A fresh managed PostgreSQL often ships without contrib, so pg_trgm is not there to create. Every other
+    # migration job here runs on an image that has it, which is why a model hook needing pg_trgm during
+    # `alembic upgrade head` survived: on a customer's clean managed database the operator's first command
+    # stopped with a half-built schema. This job starts PostgreSQL with no contrib extension files at all,
+    # proves pg_trgm really is gone, and expects the migration to finish anyway.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: Start PostgreSQL 16 with no contrib extensions
+        run: |
+          set -e
+          docker run -d --name pg-nocontrib -e POSTGRES_PASSWORD=pharmacore -e POSTGRES_DB=pharmacore -p 5432:5432 postgres:16
+          for i in $(seq 1 60); do docker exec pg-nocontrib pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          docker exec pg-nocontrib pg_isready -U postgres
+          # everything but plpgsql goes: that is a server without contrib, which is what a managed database with
+          # no extension catalogue looks like from the app's side
+          docker exec pg-nocontrib sh -c '
+            set -e
+            dir=$(ls -d /usr/share/postgresql/*/extension | head -1)
+            cd "$dir"
+            for f in *; do case "$f" in plpgsql*) ;; *) rm -f "$f" ;; esac; done
+            echo "extension files left: $(ls | tr "\n" " ")"
+          '
+      - name: Prove the extension really is unavailable
+        run: |
+          set -e
+          count=$(docker exec pg-nocontrib psql -U postgres -tAc "SELECT count(*) FROM pg_available_extensions WHERE name = 'pg_trgm'")
+          echo "pg_available_extensions rows for pg_trgm: $count"
+          [ "$count" = "0" ] || { echo "pg_trgm is still available, so this job cannot catch the defect"; exit 1; }
+          if docker exec pg-nocontrib psql -U postgres -c "CREATE EXTENSION pg_trgm" 2>/dev/null; then
+            echo "CREATE EXTENSION pg_trgm succeeded: the simulation is not real"
+            exit 1
+          fi
+      - name: alembic upgrade head on an empty database with no pg_trgm
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5432/pharmacore
+        run: |
+          set -e
+          python -m alembic upgrade head
+          python -m alembic current
+      - name: Tear down
+        if: always()
+        run: docker rm -f pg-nocontrib || true
+
   postgres-api-soak:
     # Main-only: the POS load test is a soak (ten terminals for two minutes against a real PostgreSQL), not a
     # per-commit check. It runs on every push to main and nightly.
