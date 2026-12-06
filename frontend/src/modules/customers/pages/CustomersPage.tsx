@@ -1,6 +1,6 @@
 import { na } from '@/shared/i18n/na';
 import React, { useEffect, useState } from 'react';
-import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin, Trash2 } from 'lucide-react';
+import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin, Trash2, Pencil } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
@@ -42,6 +42,11 @@ export const CustomersPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [historyCust, setHistoryCust] = useState<any>(null);
+  // The customer card had no way to correct a person: a wrong digit in a phone number stayed wrong, and the
+  // only path was to add a second customer, which split the debt and the history between two cards.
+  const [editCust, setEditCust] = useState<any>(null);
+  const [editForm, setEditForm] = useState({ name: '', phone: '', address: '' });
+  const [editShared, setEditShared] = useState<string | null>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [historyFailed, setHistoryFailed] = useState(false);
   // A number already on file is a warning, not a wall: one family often gives the pharmacy a single line, so the
@@ -144,6 +149,47 @@ export const CustomersPage: React.FC = () => {
         }
         load();
       } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
+  };
+
+  const openEdit = (c: any) => {
+    setEditCust(c);
+    // the name this screen shows is the name being edited: the Arabic one in an Arabic screen, the other otherwise
+    setEditForm({ name: customerRecordName(c, lang) || '', phone: c.phone || '', address: c.address || '' });
+    setEditShared(null);
+  };
+
+  const saveEdit = (e: React.FormEvent, allowShared = false) => {
+    e.preventDefault();
+    if (!editCust) return;
+    return guard(async () => {
+      const name = editForm.name.trim();
+      const phone = editForm.phone.trim();
+      const address = editForm.address.trim();
+      if (!name || !phone || !address) {
+        notify(pick('Name, phone and address cannot be empty.', 'الاسم والتليفون والعنوان مينفعش يفضلوا فاضيين.'), 'error');
+        return;
+      }
+      // written back to the field the card read it from, so a name edited in Arabic stays the Arabic name
+      const nameField = lang === 'ar' && editCust.name_ar ? 'name_ar' : 'name_en';
+      try {
+        await apiRequest(`/api/customers/${editCust.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ [nameField]: name, phone, address, ...(allowShared ? { allow_shared_phone: true } : {}) }),
+        });
+        notify(pick('Customer details saved', 'اتحفظت بيانات العميل'));
+        setEditCust(null);
+        setEditShared(null);
+        load();
+      } catch (err: any) {
+        // A number another customer has is the pharmacist's decision, not a dead end: the same panel the add
+        // form shows, with the number still in the field so it can be corrected or kept.
+        if (err?.code === 'customer_phone_shared') {
+          setEditShared(err.message);
+          return;
+        }
         notify(err.message, 'error');
       }
     });
@@ -294,6 +340,15 @@ export const CustomersPage: React.FC = () => {
                   {lang === 'ar' ? 'حذف' : 'Delete'}
                 </button>
               )}
+              {hasAnyRole(user?.role, ['admin', 'pharmacist', 'cashier']) && (
+                <button
+                  onClick={() => openEdit(c)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  {lang === 'ar' ? 'تعديل' : 'Edit'}
+                </button>
+              )}
               <button
                 onClick={() => openHistory(c)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
@@ -377,6 +432,38 @@ export const CustomersPage: React.FC = () => {
 
       {importOpen && (
         <ContactsImportDialog kind="customers" onClose={() => setImportOpen(false)} onApplied={() => { setImportOpen(false); load(); }} />
+      )}
+      {editCust && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div data-testid="customer-edit" className="bg-white rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold">{pick('Edit customer', 'تعديل بيانات العميل')}</h3>
+              <button onClick={() => setEditCust(null)} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
+            </div>
+            <form onSubmit={saveEdit} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <input required dir="auto" data-testid="edit-name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} placeholder={pick('Customer name *', 'اسم العميل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required inputMode="tel" dir="ltr" data-testid="edit-phone" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: digitsToAscii(e.target.value) })} placeholder={pick('Phone Number *', 'رقم الموبايل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input required dir="auto" data-testid="edit-address" value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
+              {editShared && (
+                <div data-testid="edit-shared-phone" className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                  <div>{editShared}</div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" data-testid="edit-shared-add" onClick={(e) => saveEdit(e, true)} className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold cursor-pointer">
+                      {pick('Add on this number', 'أضف بالرقم ده')}
+                    </button>
+                    <button type="button" data-testid="edit-shared-open" onClick={() => { setEditCust(null); setEditShared(null); setSearch(editForm.phone.trim()); }} className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-bold cursor-pointer">
+                      {pick('Open the customer', 'افتح العميل')}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditCust(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{pick('Cancel', 'إلغاء')}</button>
+                <button type="submit" data-testid="edit-save" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{pick('Save', 'حفظ')}</button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
       {accountCust && <CustomerAccountModal customer={accountCust} onClose={() => setAccountCust(null)} onChanged={load} />}
       {policyCust && <PoliciesModal customer={policyCust} onClose={() => setPolicyCust(null)} />}
