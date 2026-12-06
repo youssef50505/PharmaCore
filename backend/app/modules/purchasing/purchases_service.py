@@ -39,6 +39,7 @@ from app.shared.services import (
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
+from app.shared.print_format import document_date
 
 
 _PO_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
@@ -96,8 +97,9 @@ def po_document_subtitle(po, lang: str = "en") -> str:
     branch = ""
     if getattr(po, "branch", None) is not None:
         branch = (po.branch.name_ar or po.branch.name_en) if lang == "ar" else po.branch.name_en
-    date = po.order_date.isoformat() if po.order_date else ""
-    parts = [x for x in (supplier, branch, (_po_number(date, lang) if lang == "ar" else date)) if x]
+    # day/month/year in Arabic, ISO only for the machine (document_date), never year-first inside Arabic text
+    date = document_date(po.order_date, lang)
+    parts = [x for x in (supplier, branch, date) if x]
     return " · ".join(parts)
 
 
