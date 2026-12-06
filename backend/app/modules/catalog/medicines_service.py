@@ -819,6 +819,13 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
     if batch.status in ("disposed", "returned", "recalled"):
         # the stock is off the shelf or quarantined: its dates are history, and a later sale cannot read them
         raise ApiError(400, "batch_not_editable", "This batch is disposed, returned or under recall; its expiry cannot be changed.")
+    # Once any quantity has left this batch the date is no longer only a label: it says what the units that left
+    # were. Extending it can make an expired sale look valid, shortening it can make a valid sale look expired, and
+    # either way the batch jumps between the expiry buckets and the FEFO order the reports and the sweep read.
+    # Sold, transferred or adjusted stock therefore locks the date; only an untouched batch can be corrected.
+    movements = db.query(func.count(StockMovement.id)).filter(StockMovement.batch_id == batch.id).scalar() or 0
+    if movements > 1 or batch.quantity != batch.initial_quantity or (batch.loose_units or 0) > 0:
+        raise ApiError(400, "batch_not_editable", "This batch has already sold, moved or been adjusted, so its expiry cannot be changed. Add a new batch with the correct expiry for the stock that is left, then write this one off.")
     manufacture = payload.manufacture_date if payload.manufacture_date is not None else batch.manufacture_date
     if manufacture and payload.expiry_date <= manufacture:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
