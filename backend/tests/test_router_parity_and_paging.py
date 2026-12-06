@@ -211,7 +211,9 @@ class RouterParityAndPagingTests(unittest.TestCase):
         self.assertEqual(r_full.status_code, 200, r_full.text)
         full = r_full.json()
         total = int(r_full.headers["X-Total-Count"])
-        self.assertEqual(len(full), total)
+        # the demo trades a month now, so the count is far past one page: the page is capped by its limit and the
+        # header still reports every invoice
+        self.assertEqual(len(full), min(total, 200))
         self.assertGreaterEqual(total, 3)
 
         r_p1 = self.c.get("/api/sales?limit=2&offset=0", headers=self.h)
