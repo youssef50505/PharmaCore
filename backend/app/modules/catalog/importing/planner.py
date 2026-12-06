@@ -88,7 +88,7 @@ def _snap_value(m: MedSnap, f: str):
     return getattr(m, f)
 
 
-def _master_changes(m: MedSnap, d: dict, options: ImportOptions) -> dict:
+def _master_changes(m: MedSnap, d: dict, options: ImportOptions, item=None) -> dict:
     ch: dict = {}
     for f in _TEXT_MASTER:
         if f not in d:
@@ -102,8 +102,18 @@ def _master_changes(m: MedSnap, d: dict, options: ImportOptions) -> dict:
     for f in ("strips_per_box", "tablets_per_strip"):
         if f in d:
             old, new = _snap_value(m, f), d[f]
-            if old != new and (old in (None, 1) or options.overwrite):
-                ch[f] = (old, new)
+            if old == new or not (old in (None, 1) or options.overwrite):
+                continue
+            if m.has_stock:
+                # the shelf is counted in the pack the medicine carries today while the ledger keeps the pack each row
+                # was written with: overwriting it here would re-pack every stocked medicine in one run (#1477)
+                if item is not None and not any(i.code == "pack_kept_with_stock" for i in item.issues):
+                    item.issues.append(Issue(
+                        "pack_kept_with_stock", f,
+                        "This medicine still holds stock, so its pack size was left as it is. Clear the stock first, then set the pack on the medicine.",
+                        "warning"))
+                continue
+            ch[f] = (old, new)
     if "requires_prescription" in d:
         old, new = m.requires_prescription, d["requires_prescription"]
         if old != new and (new is True or options.overwrite):
@@ -187,7 +197,7 @@ def _update_item(cand: Candidate, d: dict, match, options: ImportOptions) -> Pla
     """A row that matches a medicine already in the catalog: what would change on it."""
     m = match.medicine
     item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues))
-    item.changes = _master_changes(m, d, options)
+    item.changes = _master_changes(m, d, options, item)
     _price_for_update(m, d, options, item)
     if cand.lots:
         if options.add_stock_to_existing:
