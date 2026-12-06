@@ -87,8 +87,9 @@ class PackSizeOnePlaceTests(unittest.TestCase):
             db.close()
         # whole boxes plus the share of an opened box, floored: 7 + 1.75 -> 8
         self.assertEqual(kpis["total_stock_units"], 8, kpis)
-        # PK00 (1 tablet of a minimum 2) and PK99 (no stock at all, minimum 1)
-        self.assertEqual(kpis["low_stock_count"], 2, kpis)
+        # PK00 (1 tablet of a minimum 2) only. PK99 has no batch rows at all, and a never-stocked medicine is not low
+        # stock (#188): the card now applies the bell's rule, so this number moved by exactly that one medicine
+        self.assertEqual(kpis["low_stock_count"], 1, kpis)
 
     def test_the_owner_digest_counts_the_same_low_stock(self):
         db = SessionLocal()
