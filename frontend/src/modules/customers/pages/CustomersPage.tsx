@@ -42,6 +42,9 @@ export const CustomersPage: React.FC = () => {
   const [historyCust, setHistoryCust] = useState<any>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [historyFailed, setHistoryFailed] = useState(false);
+  // A number already on file is a warning, not a wall: one family often gives the pharmacy a single line, so the
+  // pharmacist sees who has it and chooses between opening that customer and adding a second one on the number.
+  const [sharedPhone, setSharedPhone] = useState<string | null>(null);
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
   const nextHistorySignal = useAbortSignal();
@@ -82,23 +85,32 @@ export const CustomersPage: React.FC = () => {
     load();
   }, [search]);
 
+  const submitCustomer = (allowSharedPhone: boolean) =>
+    guard(async () => {
+      try {
+        await apiRequest('/api/customers', {
+          method: 'POST',
+          // an empty box is an empty field, not the literal "N/A" that used to land in the record
+          body: JSON.stringify({ ...form, allow_shared_phone: allowSharedPhone, email: form.email.trim(), allergies: form.allergies.trim(), chronic_conditions: form.chronic_conditions.trim(), notes: form.notes.trim(), next_refill_date: form.next_refill_date || null }),
+        });
+        notify(pick('Customer added', 'تم إضافة العميل'));
+        setModalOpen(false);
+        setSharedPhone(null);
+        setForm({ name_en: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
+        load();
+      } catch (err: any) {
+        if (err?.code === 'customer_phone_shared') {
+          setSharedPhone(err.message);
+          return;
+        }
+        notify(err.message, 'error');
+      }
+    });
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    return guard(async () => {
-    try {
-      await apiRequest('/api/customers', {
-        method: 'POST',
-        // an empty box is an empty field, not the literal "N/A" that used to land in the record
-        body: JSON.stringify({ ...form, email: form.email.trim(), allergies: form.allergies.trim(), chronic_conditions: form.chronic_conditions.trim(), notes: form.notes.trim(), next_refill_date: form.next_refill_date || null }),
-      });
-      notify(pick('Customer added', 'تم إضافة العميل'));
-      setModalOpen(false);
-      setForm({ name_en: '', phone: '', email: '', address: '', allergies: '', chronic_conditions: '', notes: '', next_refill_date: '' });
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    }
-    });
+    setSharedPhone(null);
+    return submitCustomer(false);
   };
 
   const clinicalValue = (value?: string | null) => {
@@ -294,6 +306,19 @@ export const CustomersPage: React.FC = () => {
               <input placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Chronic Conditions', 'الأمراض المزمنة')} value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              {sharedPhone && (
+                <div data-testid="shared-phone-warning" className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                  <div>{sharedPhone}</div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" data-testid="shared-phone-add" onClick={() => submitCustomer(true)} className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold cursor-pointer">
+                      {pick('Add on this number', 'أضف بالرقم ده')}
+                    </button>
+                    <button type="button" onClick={() => { setModalOpen(false); setSharedPhone(null); setSearch(form.phone.trim()); }} className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-bold cursor-pointer">
+                      {pick('Open the customer', 'افتح العميل')}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{pick('Cancel', 'إلغاء')}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{pick('Save Customer', 'حفظ العميل')}</button>

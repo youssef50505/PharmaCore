@@ -57,14 +57,14 @@ class CustomerEdgeCases(unittest.TestCase):
         self.assertEqual(self.make("01011110001").status_code, 200)
         for spelling in ("0101 111 0001", "010-1111-0001", "٠١٠١١١١٠٠٠١", "+20 101 111 0001", "00201011110001", "+201011110001"):
             r = self.make(spelling)
-            self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), f"{spelling}: {r.text}")
+            self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), f"{spelling}: {r.text}")
 
     def test_update_to_a_phone_another_customer_has_is_a_clean_400_not_a_500(self):
         self.make("01011110002")
         cid = self.make("01011110003").json()["id"]
         for phone in ("01011110002", "٠١٠١١١١٠٠٠٢", "0101 111 0002"):
             r = self.c.put(f"/api/customers/{cid}", headers=self.h, json={"phone": phone})
-            self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), f"{phone}: {r.text}")
+            self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), f"{phone}: {r.text}")
 
     def test_saving_a_customer_with_its_own_phone_is_fine(self):
         cid = self.make("01011110004").json()["id"]
