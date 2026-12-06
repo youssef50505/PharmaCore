@@ -11,6 +11,7 @@ detail is already Arabic needs no frontend entry.
 The reachable set is DERIVED, never listed: it comes from the router modules below and the service modules they
 import, so a new route on those routers extends the set by itself and this guard cannot go stale.
 """
+import ast
 import pathlib
 import re
 import unittest
@@ -106,6 +107,76 @@ class ErrorMessagesArabicTests(unittest.TestCase):
         raised = reachable_raises()
         for code in ("shift_required", "price_changed", "discount_needs_admin", "stock_insufficient"):
             self.assertIn(code, raised, f"{code} should be reachable from the till's routers")
+
+
+GENERIC_RESTATEMENT = re.compile(
+    r"^(?:ال)?\S+(?: (?:ال)?\S+)? (?:مش|غير) (?:صالحة|صالح|مكتملة|مكتمل|مسموحة|مسموح)\.?$"
+)
+
+
+def frontend_sentences() -> dict[str, str]:
+    """code -> the Arabic line the frontend holds for it (a row of errorMessages.ts or a per-area *Errors.ts)."""
+    out: dict[str, str] = {}
+    for path in FRONTEND.rglob("*.ts"):
+        if re.search(r"(errorMessages|Errors)\.ts$", path.name, re.I):
+            for code, ar in re.findall(r"^  ([a-z0-9_]+): \{ ar: '([^']*)'", path.read_text(), re.M):
+                out.setdefault(code, ar)
+    return out
+
+
+def server_catalog() -> dict[str, str]:
+    """The server's catalog, read from source so this test keeps needing no app import."""
+    tree = ast.parse((BACKEND / "app" / "core" / "i18n.py").read_text())
+    node = next(n for n in tree.body if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", None) == "EXACT")
+    return ast.literal_eval(node.value)
+
+
+def cashier_sentences() -> dict[str, str]:
+    """code -> the Arabic sentence a cashier actually reads for it.
+
+    The frontend's own line wins when it has one, because api.ts replaces the server's detail with it; otherwise the
+    server's catalog entry for the sentence the router raises. A code with no Arabic on either side is left out -
+    test_every_reachable_refusal_can_be_read_in_arabic owns that gap.
+    """
+    table = frontend_sentences()
+    catalog = server_catalog()
+    out: dict[str, str] = {}
+    for code, messages in reachable_raises().items():
+        if code in table:
+            out[code] = table[code]
+            continue
+        for _status, message in messages:
+            if message in catalog:
+                out[code] = catalog[message]
+                break
+    return out
+
+
+class ErrorSentenceTests(unittest.TestCase):
+    """#1551: the sentence has to name the cause. A guard that only asks whether a sentence exists passes a line
+    that tells a cashier their quantity is wrong when the quantity was fine and the unit was the problem."""
+
+    def test_no_two_codes_share_one_arabic_sentence(self):
+        seen: dict[str, str] = {}
+        offenders = []
+        for code, sentence in sorted(cashier_sentences().items()):
+            if code in STATUS_LEVEL:
+                continue
+            if sentence in seen:
+                offenders.append(f"{seen[sentence]} and {code} both read: {sentence}")
+            seen.setdefault(sentence, code)
+        self.assertEqual(offenders, [], "two refusals say the same thing, so neither names its cause:\n  "
+                         + "\n  ".join(offenders))
+
+    def test_every_arabic_line_names_the_cause_not_the_code(self):
+        offenders = [
+            f"{code}: {sentence}"
+            for code, sentence in sorted(cashier_sentences().items())
+            if code not in STATUS_LEVEL and GENERIC_RESTATEMENT.match(sentence)
+        ]
+        self.assertEqual(offenders, [], "these sentences only restate their own code, so a cashier cannot act on "
+                         "them - give the refusal a sentence that names the cause, or a clearer code:\n  "
+                         + "\n  ".join(offenders))
 
 
 if __name__ == "__main__":
