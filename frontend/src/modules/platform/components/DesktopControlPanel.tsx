@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { desktopFailure } from '../lib/desktopErrors';
 import {
   Activity,
   AlertTriangle,
@@ -210,7 +211,15 @@ export const DesktopControlPanel: React.FC = () => {
     setSaving(true);
     try {
       const saved = await bridge.saveConfig(cfg);
-      setCfg(saved);
+      if (!saved.ok || !saved.config) {
+        // A refusal comes back as a code: the sentence the operator reads is ours, in their language, and the English
+        // line the main process logged stays in the log. Never show that text in a toast.
+        console.warn('[desktop] save-config refused:', saved.code, saved.message);
+        const copy = desktopFailure(saved.code);
+        notify(copy ? L(copy[0], copy[1]) : L('تعذر حفظ إعدادات الديسكتوب', 'Error saving desktop config'), 'error');
+        return;
+      }
+      setCfg(saved.config);
       bridge.getStatus?.().then(setStatus).catch(() => {});
       bridge.getPrinterCalibration?.().then(setCalibration).catch(() => {});
       notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));

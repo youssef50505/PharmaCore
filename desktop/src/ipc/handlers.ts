@@ -90,7 +90,18 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   handle(IPC_CHANNELS.GET_CONFIG, () => configStore.loadConfig());
 
   handle(IPC_CHANNELS.SAVE_CONFIG, async (_event, rawPatch: unknown) => {
-    const patch = v.validateConfigPatch(rawPatch);
+    let patch: Partial<DesktopConfig>;
+    try {
+      patch = v.validateConfigPatch(rawPatch);
+    } catch (err) {
+      // A value the operator can fix comes back as a code plus its parameters: the panel words the sentence in both
+      // languages and the English stays in this log. Anything without a code is a bug and keeps throwing.
+      if (err instanceof v.InvalidIpcArgument && err.code) {
+        deps.log?.(`save-config refused (${err.code}): ${err.message}`);
+        return { ok: false, code: err.code, params: err.params, message: err.message };
+      }
+      throw err;
+    }
     const prev = configStore.loadConfig();
     const next = configStore.saveConfig(patch);
     sidecar.setDirs(configStore.getUserDataDirs());
@@ -115,7 +126,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       }
     }
 
-    return next;
+    return { ok: true, config: next };
   });
 
   handle(IPC_CHANNELS.GET_STATUS, () => sidecar.getStatus());
