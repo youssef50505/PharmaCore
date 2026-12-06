@@ -697,7 +697,9 @@ jobs:
           kill $api_pid 2>/dev/null || true
 
   compose-smoke:
-    # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it.
+    # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it: health, login,
+    # then the write day (deploy/write_day.py - stock in, a sale, a return, the closing and its export, a closed
+    # drawer), then safe_upgrade, which must find the schema where the app left it.
     # It boots the stack with the compose defaults a pharmacy actually runs, PHARMACORE_STRICT_CONFIG=1
     # included: with the strict checks switched off in CI the fail-fast path was never exercised and the
     # stack was proven in a configuration nobody deploys.
@@ -718,6 +720,8 @@ jobs:
           PHARMACORE_SECRET_KEY=ci-compose-secret-key-not-for-production
           PHARMACORE_ADMIN_PASSWORD=ci-admin-password
           PHARMACORE_DEMO_DATA=0
+          # The guard production runs with is the guard CI runs with: a stack that would refuse to boot on
+          # a weak secret, demo data or a weak owner password fails here instead of at the pharmacy.
           PHARMACORE_STRICT_CONFIG=1
           DOMAIN=pharmacore.example.test
           ENV
@@ -767,6 +771,17 @@ jobs:
         # shift close, a setting saved and read back, a real backup, and a named refusal for a bad write.
         run: python3 deploy/production_walk.py http://localhost:8080 ci-admin-password
 
+      - name: The schema is still where the app expects it after a write day
+        # The update path an install takes on its next release, run against the database the write day just
+        # wrote to: it must report the database as up to date, not replay migrations over its own tables.
+        run: |
+          set -e
+          out=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          echo "$out"
+          echo "$out" | grep -q "Already up to date" || {
+            echo "safe_upgrade did not report the database as up to date"
+            exit 1
+          }
       - name: Tear down
         if: always()
         run: docker compose down -v

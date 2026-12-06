@@ -57,7 +57,7 @@ class CiWorkflow(unittest.TestCase):
     # shard that fails leaves its required name skipped instead of green. There is deliberately no py3.13
     # fan-in: it was never a required context, its three shards report their own results, and a summary job
     # created only after its shards finish enters the back of a deep queue (see the test below).
-    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop")
+    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop", "compose-smoke")
 
     # The one job-level condition allowed besides the allow-lists below: the tip guard. It never names an event,
     # so the matrix still expands and every required context still appears on the commit; what it skips is the
@@ -467,6 +467,52 @@ class WebServerHeaders(unittest.TestCase):
 
     def test_https_profile_sends_hsts(self):
         self.assertRegex(CADDY, r'Strict-Transport-Security\s+"max-age=\d+"')
+
+
+class ProductionGate(unittest.TestCase):
+    """The only job that runs production mode has to do more than render and log in.
+
+    QA read the production path (issue #1539): the smoke was read-only, so a stack where every write answered
+    500 passed every gate, the strict config guard was off in every CI run of the stack, and the job was not a
+    required check. These tests keep the three of them from quietly going back.
+    """
+
+    def test_compose_smoke_boots_with_the_production_guard_on(self):
+        job = CI.split("\n  compose-smoke:\n", 1)[1].split("\n  nightly-report:", 1)[0]
+        self.assertIn("PHARMACORE_STRICT_CONFIG=1", job,
+                      "compose-smoke boots with the strict guard off, so production boots with a guard CI never runs")
+        self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", job)
+        self.assertIn("PHARMACORE_DEMO_DATA=0", job, "compose-smoke must not seed demo accounts")
+
+    def test_compose_smoke_runs_the_write_day_and_the_upgrade_check(self):
+        job = CI.split("\n  compose-smoke:\n", 1)[1].split("\n  nightly-report:", 1)[0]
+        self.assertIn("./deploy/smoke.sh", job)
+        self.assertIn("app.modules.platform.safe_upgrade", job,
+                      "compose-smoke never checks the schema is where the app left it after writing to it")
+        self.assertIn('grep -q "Already up to date"', job)
+
+    def test_the_smoke_runs_the_write_day(self):
+        smoke = (ROOT / "deploy" / "smoke.sh").read_text(encoding="utf-8")
+        self.assertIn("write_day.py", smoke, "the deploy smoke is read-only: a stack where every write answers 500 passes it")
+        self.assertIn("SMOKE_WRITE_DAY", smoke, "a live pharmacy needs a documented way to skip the write day")
+        write_day = ROOT / "deploy" / "write_day.py"
+        self.assertTrue(write_day.is_file(), "deploy/smoke.sh names a write day script that does not exist")
+        source = write_day.read_text(encoding="utf-8")
+        for path in ("/api/shifts/open", "/api/sales", "/returns", "/api/purchases", "/receive",
+                     "/api/finance/daily-closing", "/export", "/api/ledger/trial-balance", "/close"):
+            self.assertIn(path, source, f"the write day never exercises {path}")
+
+    def test_staging_runs_the_production_guard_too(self):
+        self.assertIn("PHARMACORE_STRICT_CONFIG=1", STAGING)
+        self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", STAGING)
+
+    def test_the_startup_line_reads_the_same_demo_flag_the_seeding_reads(self):
+        main_py = (ROOT / "backend" / "app" / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn('os.getenv("PHARMACORE_DEMO_DATA", "1")', main_py,
+                         "the startup log line has its own default for demo data, so it can tell an operator demo "
+                         "accounts are on while seeding has them off")
+        starting = main_py.split('"PharmaCore starting:', 1)[1][:600]
+        self.assertIn("_demo_enabled()", starting)
 
 
 class ShellScripts(unittest.TestCase):
