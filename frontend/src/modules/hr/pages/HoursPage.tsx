@@ -202,50 +202,51 @@ export const HoursPage: React.FC = () => {
               </div>
             )}
           </div>
+          <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-slate-500">
               <tr>
-                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
-                <th scope="col" className="px-4 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
-                <th scope="col" className="px-4 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
-                {report.employees.some((e: any) => e.total_pay !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
-                {report.employees.some((e: any) => e.advance_deduction !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'خصم سلف' : 'Advance'}</th>}
-                {report.employees.some((e: any) => e.pay_after_advances !== undefined) && <th scope="col" className="px-4 py-2 text-end">{ar ? 'الصافي بعد السلف' : 'Net after advances'}</th>}
+                <th scope="col" className="px-2 py-2 text-start">{ar ? 'الموظف' : 'Employee'}</th>
+                <th scope="col" className="px-2 py-2 text-start">{ar ? 'الدوام' : 'Schedule'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'أيام' : 'Days'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'ساعات' : 'Hours'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'تأخير' : 'Late'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'انصراف مبكر' : 'Early leave'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'إضافي' : 'Overtime'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'إجازات' : 'Leave'}</th>
+                <th scope="col" className="px-2 py-2 text-end">{ar ? 'غياب' : 'Absent'}</th>
+                {report.employees.some((e: any) => e.total_pay !== undefined) && <th scope="col" className="px-2 py-2 text-end">{ar ? 'المرتب' : 'Pay'}</th>}
+                {report.employees.some((e: any) => e.advance_deduction !== undefined) && <th scope="col" className="px-2 py-2 text-end">{ar ? 'خصم سلف' : 'Advance'}</th>}
+                {report.employees.some((e: any) => e.pay_after_advances !== undefined) && <th scope="col" className="px-2 py-2 text-end">{ar ? 'الصافي بعد السلف' : 'Net after advances'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {report.employees.map((e: any) => (
                 <tr key={e.user_id} title={e.absent_days.map((d: string) => formatDate(d, lang)).join(', ')}>
-                  <td className="px-4 py-2 font-semibold">
+                  <td className="px-2 py-2 font-semibold">
                     {ar ? e.name_ar : e.name_en}
                     <div className="text-[10px] font-normal text-slate-500">{ar ? `الإجازة: ${dayAr(e.weekly_off)}` : `Off: ${e.weekly_off}`}</div>
                   </td>
-                  <td className="px-4 py-2 text-slate-500">{e.schedule_known ? scheduleLabel(e.schedule, ar) : (ar ? 'غير محدد' : 'not set')}</td>
-                  <td className="px-4 py-2 text-end">
+                  <td className="px-2 py-2 text-slate-500">{e.schedule_known ? scheduleLabel(e.schedule, ar) : (ar ? 'غير محدد' : 'not set')}</td>
+                  <td className="px-2 py-2 text-end">
                     {formatNum(e.days_worked, lang)}
                     {e.unclosed_days?.length > 0 && (
                       <span className="text-amber-600" title={(ar ? 'أيام بدون تسجيل انصراف: ' : 'Days missing checkout: ') + e.unclosed_days.join(', ')}> ⚠{formatNum(e.unclosed_days.length, lang)}</span>
                     )}
                   </td>
-                  <td className="px-4 py-2 text-end">{formatHoursMin(e.hours, lang)}</td>
-                  <td className={`px-4 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${formatNum(e.late_count, lang)} (${formatNum(e.late_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${formatNum(e.early_leave_count, lang)} (${formatNum(e.early_leave_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${formatNum(d.minutes, lang)}${ar ? 'د' : 'm'}`).join(', ')}>{e.schedule_known && e.overtime_count ? `${formatNum(e.overtime_count, lang)} (${formatNum(e.overtime_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
-                  <td className={`px-4 py-2 text-end ${e.leave_count || e.permission_count ? 'text-sky-700 font-bold' : ''}`} title={[...(e.leave_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${d.kind}`), ...(e.permission_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${ar ? 'إذن' : 'permission'} ${formatNum(d.hours, lang)}${ar ? 'س' : 'h'}`)].join(', ')}>
+                  <td className="px-2 py-2 text-end">{formatHoursMin(e.hours, lang)}</td>
+                  <td className={`px-2 py-2 text-end ${e.late_count ? 'text-amber-700 font-bold' : ''}`}>{e.late_count ? `${formatNum(e.late_count, lang)} (${formatNum(e.late_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-2 py-2 text-end ${e.early_leave_count ? 'text-amber-700 font-bold' : ''}`}>{e.early_leave_count ? `${formatNum(e.early_leave_count, lang)} (${formatNum(e.early_leave_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-2 py-2 text-end ${e.overtime_count ? 'text-emerald-700 font-bold' : ''}`} title={(e.overtime_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${formatNum(d.minutes, lang)}${ar ? 'د' : 'm'}`).join(', ')}>{e.schedule_known && e.overtime_count ? `${formatNum(e.overtime_count, lang)} (${formatNum(e.overtime_minutes, lang)}${ar ? 'د' : 'm'})` : '-'}</td>
+                  <td className={`px-2 py-2 text-end ${e.leave_count || e.permission_count ? 'text-sky-700 font-bold' : ''}`} title={[...(e.leave_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${d.kind}`), ...(e.permission_days || []).map((d: any) => `${formatDate(d.date, lang)}: ${ar ? 'إذن' : 'permission'} ${formatNum(d.hours, lang)}${ar ? 'س' : 'h'}`)].join(', ')}>
                     {e.leave_count ? formatNum(e.leave_count, lang) : ''}{e.leave_count && e.permission_count ? ' + ' : ''}{e.permission_count ? `${ar ? 'إذن' : 'perm'} ${formatNum(e.permission_hours, lang)}${ar ? 'س' : 'h'}` : ''}{!e.leave_count && !e.permission_count ? '-' : ''}
                   </td>
-                  <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>
+                  <td className={`px-2 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>
                     {e.schedule_known ? formatNum(e.absent_count, lang) : '-'}
                     {e.absence_pay > 0 && <div className="text-[10px] font-normal">{formatNum(e.absence_pay, lang, 2)}</div>}
                   </td>
                   {e.total_pay !== undefined && (
-                    <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>
+                    <td className="px-2 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>
                       {formatNum(e.total_pay, lang)}
                       {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{formatNum(e.overtime_pay, lang, 2)} {ar ? 'إضافي' : 'OT'}</div>}
                       {e.allowance_amount > 0 && <div className="text-[10px] font-normal text-teal-700">{ar ? 'بدل' : 'Allowance'}: {formatNum(e.allowance_amount, lang)}</div>}
@@ -282,18 +283,19 @@ export const HoursPage: React.FC = () => {
                     </td>
                   )}
                   {e.advance_deduction !== undefined && (
-                    <td className={`px-4 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-500'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${formatNum(e.advance_outstanding, lang)}` : ''}>
+                    <td className={`px-2 py-2 text-end whitespace-nowrap ${e.advance_deduction ? 'text-rose-700 font-semibold' : 'text-slate-500'}`} title={e.advance_outstanding ? `${ar ? 'المتبقي' : 'Outstanding'}: ${formatNum(e.advance_outstanding, lang)}` : ''}>
                       {e.advance_deduction ? `-${formatNum(e.advance_deduction, lang)}` : '-'}
                       {e.advance_outstanding > 0 && <div className="text-[10px] font-normal text-slate-500">{ar ? 'متبقي' : 'left'} {formatNum(e.advance_outstanding, lang)}</div>}
                     </td>
                   )}
                   {e.pay_after_advances !== undefined && (
-                    <td className="px-4 py-2 text-end font-bold whitespace-nowrap">{formatNum(e.pay_after_advances, lang)}</td>
+                    <td className="px-2 py-2 text-end font-bold whitespace-nowrap">{formatNum(e.pay_after_advances, lang)}</td>
                   )}
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>
