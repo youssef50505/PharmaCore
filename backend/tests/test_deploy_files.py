@@ -111,6 +111,15 @@ class CiWorkflow(unittest.TestCase):
                 r"(?m)^    steps:\n +- name: Runner\n +run: .*RUNNER_NAME.*",
                 f"CI job '{name}' does not stamp the runner it got as its first step",
             )
+    # Main-only jobs: a pull request carries 17 jobs instead of 26, and these are the ones it does not carry.
+    # They still run on every push to main and nightly, and ci.yml's header names each of them with its reason.
+    # No required check may appear here: a required context that never runs on a pull request can never be
+    # satisfied there.
+    MAIN_ONLY_JOBS = {
+        "backend-313": "the shipped interpreter's full suite runs on main and nightly",
+        "backend-py313": "the fan-in over that suite",
+        "postgres-api-soak": "the POS load soak runs on main and nightly",
+    }
 
     def test_every_ci_job_runs_on_a_pull_request_and_on_a_push_to_main(self):
         """Main's push has to run the same jobs a PR runs, or "main is green" means nothing.
@@ -136,6 +145,19 @@ class CiWorkflow(unittest.TestCase):
             if name in self.NIGHTLY_ONLY_JOBS:
                 self.assertIsNotNone(condition, f"'{name}' should run only on the schedule")
                 self.assertIn("github.event_name == 'schedule'", condition.group(1))
+                continue
+            if name in self.MAIN_ONLY_JOBS:
+                self.assertIsNotNone(condition, f"'{name}' is listed as main-only but has no condition")
+                self.assertIn(
+                    "github.event_name != 'pull_request'",
+                    condition.group(1),
+                    f"'{name}' is main-only but its condition is {condition.group(1)!r}",
+                )
+                self.assertIn(
+                    name,
+                    CI.split("\njobs:", 1)[0],
+                    f"'{name}' is main-only and ci.yml's header does not say so",
+                )
                 continue
             self.assertIsNone(
                 condition,
@@ -167,12 +189,27 @@ class CiWorkflow(unittest.TestCase):
         """Shards are file-level round robins: the modulus must equal the shard count, or a shard would
         run a subset twice or not at all, and the union would stop being the whole suite."""
         jobs = self.jobs()
-        for job_id, count in (("backend-312", 4), ("backend-313", 3), ("postgres-suite", 8)):
+        for job_id, count in (("backend-312", 4), ("backend-313", 3)):
             self.assertIn(job_id, jobs, f"suite shard job '{job_id}' is missing from ci.yml")
             job = jobs[job_id]
             self.assertIn("shard: [%s]" % ", ".join(str(i) for i in range(1, count + 1)), job)
             self.assertIn("NR%%%d==k%%%d" % (count, count), job,
                           f"'{job_id}' does not split the file list {count} ways")
+
+    def test_the_postgres_suite_is_sharded_wider_on_main_than_on_a_pull_request(self):
+        """Both widths must stay a partition of the whole suite: the modulus is the job total, not a literal.
+
+        Four shards on a pull request and eight on main: the union is every test file either way, and no file
+        runs twice.
+        """
+        job = self.jobs()["postgres-suite"]
+        self.assertIn("fromJSON('[1, 2, 3, 4]')", job, "the pull request lane is not four postgres shards")
+        self.assertIn("fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]')", job, "main is not eight postgres shards")
+        self.assertIn("github.event_name == 'pull_request'", job)
+        self.assertIn("NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}", job,
+                      "the shard modulus is not the job total, so a shard would not be a partition")
+        self.assertIn("${{ strategy.job-total }}", job.split("name: postgres suite", 1)[1].split("\n", 1)[0],
+                      "the check name does not carry the shard total, so a PR and a main run report the same name")
 
     def test_a_failing_nightly_opens_an_issue_and_a_passing_one_closes_it(self):
         """A red scheduled run is too quiet to be the only trace of a drift break on main."""
