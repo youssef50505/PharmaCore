@@ -270,3 +270,72 @@ class StatutorySettlementEmployerShare(_Payroll):
 
 if __name__ == "__main__":
     unittest.main()
+
+class StatutorySettlementDrawer(_Payroll):
+    """A cash remittance leaves the till, so the drawer and the day sheet must show it.
+
+    The critic's numbers: a 1,000.00 drawer, a 200.00 cash remittance to the authority. The ledger credits cash 200.00,
+    so the count must expect 800.00 and the day's recorded cash must fall by 200.00. A bank remittance moves neither.
+    """
+    employer_pct = "0"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        r = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": cls.branch_id, "opening_cash": 1000})
+        assert r.status_code == 200, r.text
+        cls.shift_id = r.json()["id"]
+
+    def figures(self):
+        from app.models import Shift
+        from app.modules.pos.shift_read_model import shift_figures
+        db = self.session()
+        try:
+            return shift_figures(db, db.get(Shift, self.shift_id))
+        finally:
+            db.close()
+
+    def sheet(self, day):
+        from app.modules.pos.daily_closing_service import build_closing
+        db = self.session()
+        try:
+            return build_closing(db, day, self.branch_id)
+        finally:
+            db.close()
+
+    def test_01_a_cash_remittance_lowers_the_drawer_and_the_day_sheet_by_200(self):
+        from app.core import clock
+        today = clock.today()
+        before_fig = self.figures()
+        before_sheet = self.sheet(today)
+        self.assertEqual(Decimal(str(before_fig["expected_cash"])), Decimal("1000.00"))
+
+        r = self.c.post("/api/ledger/statutory-dues/settlements", headers=self.h,
+                        json={"amount": 200.0, "payment_method": "cash"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+        after_fig = self.figures()
+        after_sheet = self.sheet(today)
+        # the 200.00 walked out of this till: the count expects 800.00, not 1,000.00
+        self.assertEqual(Decimal(str(after_fig["expected_cash"])), Decimal("800.00"))
+        self.assertEqual(Decimal(str(after_fig["cash_statutory_settlements"])), Decimal("200.00"))
+        # and the day sheet agrees instead of reporting a 200.00 difference nothing explains
+        self.assertEqual(Decimal(str(after_sheet["reconciliation"]["net_cash_recorded"])),
+                         Decimal(str(before_sheet["reconciliation"]["net_cash_recorded"])) - Decimal("200.00"))
+        self.assertEqual(after_sheet["statutory_settlements"], {"count": 1, "cash": 200.0})
+
+    def test_02_a_bank_remittance_moves_neither_the_drawer_nor_the_day_sheet(self):
+        from app.core import clock
+        today = clock.today()
+        before_fig = self.figures()
+        before_sheet = self.sheet(today)
+        r = self.settle(150.0)  # bank_transfer, the default in settle()
+        self.assertEqual(r.status_code, 200, r.text)
+        after_fig = self.figures()
+        after_sheet = self.sheet(today)
+        self.assertEqual(Decimal(str(after_fig["expected_cash"])), Decimal(str(before_fig["expected_cash"])))
+        self.assertEqual(Decimal(str(after_fig["cash_statutory_settlements"])),
+                         Decimal(str(before_fig["cash_statutory_settlements"])))
+        self.assertEqual(Decimal(str(after_sheet["reconciliation"]["net_cash_recorded"])),
+                         Decimal(str(before_sheet["reconciliation"]["net_cash_recorded"])))
+        self.assertEqual(after_sheet["statutory_settlements"], before_sheet["statutory_settlements"])
