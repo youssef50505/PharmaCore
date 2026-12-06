@@ -13,6 +13,9 @@ type Line = {
   unit: 'box' | 'tablet';
   qty: number;
   price: string;
+  /** True only when the pharmacist typed a price. An untouched line carries no price to the server, which derives
+   *  the exact one: a per-tablet price cannot be a guess the screen rounds to the piaster. */
+  priceEdited: boolean;
   batchId: string; // batch id, or 'new'
   batchNumber: string;
   expiry: string;
@@ -62,7 +65,14 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   }, [query, branchId]);
 
   const tpb = (m: MedicineItem) => Math.max(1, (m.strips_per_box || 1) * (m.tablets_per_strip || 1));
+  /** The refund price per unit the server derives for a line that carries none: the box price, or the box price's
+   *  exact share of one tablet. Kept unrounded, because the server multiplies the exact decimal by the quantity and
+   *  rounds the line: 30 tablets of a 25.00 box refund 25.00, where a screen that rounded the tablet to 0.83 first
+   *  refunded 24.90 - a little less on every box, for as long as nobody noticed. */
   const priceFor = (m: MedicineItem, unit: string) => (unit === 'tablet' ? m.selling_price / tpb(m) : m.selling_price);
+  const priceText = (m: MedicineItem, unit: string) => String(Math.round(priceFor(m, unit) * 10000) / 10000);
+  const lineTotal = (l: Line) =>
+    Math.round(l.qty * (l.priceEdited ? (parseMoney(l.price) ?? 0) : priceFor(l.med, l.unit)) * 100) / 100;
   const batchesOf = (m: MedicineItem) =>
     (m.batches || []).filter((b) => b.branch_id === branchId && b.status === 'active' && b.days_left > 0);
 
@@ -72,14 +82,14 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
     const pick = [...bs].sort((a, b) => (a.expiry_date < b.expiry_date ? 1 : -1))[0];
     setLines((ls) => [
       ...ls,
-      { med: m, unit: 'box', qty: 1, price: String(m.selling_price), batchId: pick ? String(pick.id) : 'new', batchNumber: '', expiry: '' },
+      { med: m, unit: 'box', qty: 1, price: String(m.selling_price), priceEdited: false, batchId: pick ? String(pick.id) : 'new', batchNumber: '', expiry: '' },
     ]);
     setQuery('');
     setFound([]);
   };
 
   const change = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
-  const total = lines.reduce((s, l) => s + (parseMoney(l.price) ?? 0) * l.qty, 0);
+  const total = lines.reduce((s, l) => s + lineTotal(l), 0);
 
   const submit = async () => {
     if (!lines.length) { notify(L('ضيف صنف للمرتجع', 'Add an item to return'), 'error'); return; }
@@ -91,7 +101,8 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
         medicine_id: l.med.id,
         quantity: l.qty,
         unit: l.unit,
-        unit_price: parseMoney(l.price) ?? 0,
+        // only a price the pharmacist actually set: the server's own default is the exact one
+        ...(l.priceEdited ? { unit_price: parseMoney(l.price) ?? 0 } : {}),
         ...(l.batchId === 'new' ? { batch_number: l.batchNumber, expiry_date: l.expiry || undefined } : { batch_id: Number(l.batchId) }),
       }));
       const res = await apiRequest('/api/returns', {
@@ -173,8 +184,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
                     value={l.unit}
                     onChange={(e) => {
                       const unit = e.target.value as 'box' | 'tablet';
-                      const p = priceFor(l.med, unit);
-                      change(i, { unit, price: String(Math.round(p * 100) / 100) });
+                      change(i, { unit, price: priceText(l.med, unit), priceEdited: false });
                     }}
                     className="border border-slate-300 rounded-lg px-2 py-1 text-xs"
                   >
@@ -193,7 +203,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
                   <input
                     type="text" inputMode="decimal" dir="ltr" value={l.price} disabled={!canPrice}
                     title={canPrice ? '' : L('تعديل السعر للصيدلي أو المدير بس', 'Only the pharmacist or owner can change the price')}
-                    onChange={(e) => change(i, { price: e.target.value })}
+                    onChange={(e) => change(i, { price: e.target.value, priceEdited: true })}
                     className="w-24 border border-slate-300 rounded-lg px-2 py-1 disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </td>
@@ -211,7 +221,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
                     </div>
                   )}
                 </td>
-                <td className="px-3 py-2 text-end font-bold">{money((parseMoney(l.price) ?? 0) * l.qty)}</td>
+                <td className="px-3 py-2 text-end font-bold">{money(lineTotal(l))}</td>
                 <td className="px-3 py-2 text-end">
                   <button onClick={() => setLines(lines.filter((_, k) => k !== i))} className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                 </td>

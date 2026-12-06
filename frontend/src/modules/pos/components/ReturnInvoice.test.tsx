@@ -16,12 +16,15 @@ const MED = {
   ],
 };
 
-function setup(role: string, returnResponse: () => Promise<Response> = () => Promise.resolve(json(200, { return_number: 'RET-1', refund_amount: 60 }))) {
+// 25.00 for a box of 3 strips x 10 tablets: one tablet is 0.8333..., not a whole piaster
+const MED25 = { ...MED, id: 8, name_en: 'Augmentin', name_ar: 'أوجمنتين', selling_price: 25, strips_per_box: 3, tablets_per_strip: 10 };
+
+function setup(role: string, returnResponse: () => Promise<Response> = () => Promise.resolve(json(200, { return_number: 'RET-1', refund_amount: 60 })), meds: any[] = [MED]) {
   const posts: any[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user(role)));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
-    if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+    if (url.includes('/api/medicines')) return Promise.resolve(json(200, meds));
     if (url.includes('/api/returns') && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return returnResponse(); }
     return Promise.resolve(json(200, {}));
   }));
@@ -48,7 +51,9 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     fireEvent.change(qty, { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]).toMatchObject({ branch_id: 1, refund_method: 'cash', items: [{ medicine_id: 7, quantity: 2, unit: 'box', unit_price: 30, batch_id: 12 }] });
+    expect(posts[0]).toMatchObject({ branch_id: 1, refund_method: 'cash', items: [{ medicine_id: 7, quantity: 2, unit: 'box', batch_id: 12 }] });
+    // nobody typed a price, so the line carries none: the server derives it and cannot be told a guess
+    expect(posts[0].items[0].unit_price).toBeUndefined();
   });
 
   it('a second click while the request is in flight does not send a second refund', async () => {
@@ -125,6 +130,38 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     expect(screen.getByDisplayValue('1')).toBeInTheDocument(); // line still there
     expect(screen.getByDisplayValue('30')).toBeInTheDocument();
   });
+  it('refunds the exact per-tablet price instead of a rounded guess: 30 tablets of a 25.00 box give 25.00', async () => {
+    // the screen used to fill the price field with Math.round(25/30*100)/100 = 0.83 and send it, and the server's
+    // 0.01 guard let it through: 30 tablets refunded 24.90 while the same stock as one box refunded 25.00 - a
+    // little less on every box, quietly, for as long as nobody added it up.
+    const posts = setup('admin', undefined, [MED25]);
+    fireEvent.change(screen.getByPlaceholderText(/Search by name|ابحث بالاسم/), { target: { value: 'augm' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Augmentin|أوجمنتين/ }));
+
+    const unit = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
+    fireEvent.change(unit, { target: { value: 'tablet' } });
+    fireEvent.change(screen.getByDisplayValue('1'), { target: { value: '30' } });
+
+    // the box price comes back whole, and the 0.10-short figure is nowhere on the screen
+    expect(screen.queryByText(/24\.90/)).toBeNull();
+    expect(screen.getAllByText(/25\.00/).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].items[0]).toMatchObject({ medicine_id: 8, quantity: 30, unit: 'tablet' });
+    expect(posts[0].items[0].unit_price).toBeUndefined();
+  });
+
+  it('still sends the price when the pharmacist sets one', async () => {
+    const posts = setup('admin', undefined, [MED25]);
+    fireEvent.change(screen.getByPlaceholderText(/Search by name|ابحث بالاسم/), { target: { value: 'augm' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Augmentin|أوجمنتين/ }));
+    fireEvent.change(screen.getByDisplayValue('25'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0].items[0]).toMatchObject({ medicine_id: 8, quantity: 1, unit: 'box', unit_price: 20 });
+  });
+
 });
 
 import { lineProblem } from '@/modules/pos/components/ReturnInvoice';
