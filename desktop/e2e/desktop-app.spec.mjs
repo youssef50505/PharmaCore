@@ -620,8 +620,17 @@ async function run() {
     await step('Verify Suppliers & Purchase Orders screen', async () => {
       activeScreen = 'suppliers';
       await navigateSidebar(page, 'suppliers');
-      const body = await page.locator('#main-content').innerText();
-      assert.ok(body.includes('ابن سينا') || body.includes('Ibnsina'), 'Seeded suppliers not visible');
+      // The screen fills its list from several requests (suppliers, purchases, payables), so the route renders
+      // before the rows do. Reading the page once asserts on whatever happened to be there at that instant; on a
+      // loaded runner the list lands a moment later and the step fails on a screen that is fine. Wait for the
+      // seeded supplier instead, like the steps that open a dialog do.
+      const seededSupplier = page.locator('#main-content').getByText(/ابن سينا|Ibnsina/).first();
+      try {
+        await seededSupplier.waitFor({ state: 'visible', timeout: 10000 });
+      } catch {
+        const body = await page.locator('#main-content').innerText();
+        assert.fail(`Seeded suppliers not visible: ${body.slice(0, 300)}`);
+      }
       verifiedScreens.push('suppliers');
     });
 
