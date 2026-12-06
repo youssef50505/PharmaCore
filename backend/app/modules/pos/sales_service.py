@@ -774,6 +774,22 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         return serialize_sale(sale, current_user, returns_known=False)
 
 
+def _sale_read_options():
+    """The loaders every invoice read needs: lines, what came back on each line, the unit size per line,
+    the payments, the insurer claim, and the three names the row prints. One query each, so one invoice costs
+    the same as a page of them."""
+    return (
+        selectinload(Sale.items).selectinload(SaleItem.return_items),  # one query each, not one per invoice or line
+        selectinload(Sale.items).selectinload(SaleItem.medicine),  # the unit size per line, one query for the page
+        selectinload(Sale.payments),
+        selectinload(Sale.controlled_dispensing),
+        selectinload(Sale.claim).joinedload(SaleClaim.company),
+        joinedload(Sale.branch),
+        joinedload(Sale.customer),
+        joinedload(Sale.cashier),
+    )
+
+
 def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session, current_user: User):
     base_q = db.query(Sale)
     if branch_id:
@@ -782,22 +798,29 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
         base_q = base_q.filter(Sale.status == status)
     response.headers["X-Total-Count"] = str(base_q.count())
     rows = (
-        base_q.options(
-            selectinload(Sale.items).selectinload(SaleItem.return_items),  # one query each, not one per invoice or line
-            selectinload(Sale.items).selectinload(SaleItem.medicine),  # the unit size per line, one query for the page
-            selectinload(Sale.payments),
-            selectinload(Sale.controlled_dispensing),
-            selectinload(Sale.claim).joinedload(SaleClaim.company),
-            joinedload(Sale.branch),
-            joinedload(Sale.customer),
-            joinedload(Sale.cashier),
-        )
+        base_q.options(*_sale_read_options())
         .order_by(Sale.created_at.desc(), Sale.id.desc())
         .offset(offset)
         .limit(limit)
         .all()
     )
     return [serialize_sale(s, current_user) for s in rows]
+
+
+def get_sale(sale_id: int, db: Session, current_user: User) -> dict:
+    """One invoice by id, in the shape the list returns, or 404.
+
+    The till and the invoice screen open one invoice by id; without this route the path answered 405 and the
+    screen had to scan the list for the row. Cost is hidden for a viewer who may not see it, exactly as in the
+    list, and another branch's invoice is not found rather than forbidden, which is what the receipt route
+    already answers.
+    """
+    sale = db.query(Sale).options(*_sale_read_options()).filter(Sale.id == sale_id).first()
+    if not sale:
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
+    return serialize_sale(sale, current_user)
 
 
 def refund_sale(sale_id: int, db: Session, current_user: User):

@@ -23,7 +23,7 @@ from app.models import (
 from app.models.base import local_now
 from app.core.permissions import has_role
 from app.schemas import PurchaseOrderCreate, ReceivePORequest
-from app.core.security import log_audit
+from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
     D,
     build_pdf_report,
@@ -268,6 +268,70 @@ def payables_aging(db: Session, current_user: User):
 DEFAULT_PO_PAGE = 200
 
 
+def _po_read_options():
+    """The loaders a purchase order row needs: supplier, branch, and the medicine on each line."""
+    return (
+        joinedload(PurchaseOrder.supplier),
+        joinedload(PurchaseOrder.branch),
+        joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.medicine),
+    )
+
+
+def _po_row(po: PurchaseOrder) -> dict:
+    """One purchase order as the list shows it. The detail route returns this same row, so the two cannot drift."""
+    return {
+        "id": po.id,
+        "po_number": po.po_number,
+        "supplier_id": po.supplier_id,
+        "supplier_name_en": po.supplier.name_en if po.supplier else "",
+        "supplier_name_ar": po.supplier.name_ar if po.supplier else "",
+        "branch_id": po.branch_id,
+        "branch_name_en": po.branch.name_en if po.branch else "",
+        "branch_name_ar": po.branch.name_ar if po.branch else "",
+        "status": po.status,
+        "approval_status": po.approval_status or "approved",
+        "total_amount": po.total_amount,
+        "paid_amount": po.paid_amount,
+        "tax_amount": money_float(D(po.tax_amount)) if po.tax_amount is not None else None,
+        "order_date": po.order_date.isoformat() if po.order_date else None,
+        "expected_date": po.expected_date.isoformat() if po.expected_date else None,
+        "received_date": po.received_date.isoformat() if po.received_date else None,
+        "notes": po.notes,
+        "items": [
+            {
+                "id": it.id,
+                "medicine_id": it.medicine_id,
+                "medicine_name_en": it.medicine.name_en if it.medicine else "",
+                "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
+                "quantity_ordered": it.quantity_ordered,
+                "unit": it.unit or "box",
+                "quantity_received": it.quantity_received,
+                "quantity_remaining": max(0, it.quantity_ordered - it.quantity_received),
+                "unit_cost": it.unit_cost,
+                "line_total": money_float(D(it.quantity_ordered) * D(it.unit_cost)),
+                "batch_number": it.batch_number,
+                "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
+            }
+            for it in po.items
+        ],
+    }
+
+
+def get_purchase_order(po_id: int, db: Session, current_user: User) -> dict:
+    """One purchase order by id, in the shape the list returns, or 404.
+
+    The receiving screen opens one order by id; without this route the path answered 405 and the screen had to
+    scan the list. Another branch's order is not found rather than forbidden, the same rule the list is narrowed
+    by.
+    """
+    po = db.query(PurchaseOrder).options(*_po_read_options()).filter(PurchaseOrder.id == po_id).first()
+    if not po:
+        raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
+    if not in_own_branch(current_user, po.branch_id):
+        raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")  # another branch's order is not visible to staff
+    return _po_row(po)
+
+
 def list_purchase_orders(
     branch_id: Optional[int],
     db: Session,
@@ -288,55 +352,13 @@ def list_purchase_orders(
     if response is not None:
         response.headers["X-Total-Count"] = str(q.order_by(None).count())
     orders = (
-        q.options(
-            joinedload(PurchaseOrder.supplier),
-            joinedload(PurchaseOrder.branch),
-            joinedload(PurchaseOrder.items).joinedload(PurchaseOrderItem.medicine),
-        )
+        q.options(*_po_read_options())
         .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
         .limit(limit)
         .offset(offset)
         .all()
     )
-    return [
-        {
-            "id": po.id,
-            "po_number": po.po_number,
-            "supplier_id": po.supplier_id,
-            "supplier_name_en": po.supplier.name_en if po.supplier else "",
-            "supplier_name_ar": po.supplier.name_ar if po.supplier else "",
-            "branch_id": po.branch_id,
-            "branch_name_en": po.branch.name_en if po.branch else "",
-            "branch_name_ar": po.branch.name_ar if po.branch else "",
-            "status": po.status,
-            "approval_status": po.approval_status or "approved",
-            "total_amount": po.total_amount,
-            "paid_amount": po.paid_amount,
-            "tax_amount": money_float(D(po.tax_amount)) if po.tax_amount is not None else None,
-            "order_date": po.order_date.isoformat() if po.order_date else None,
-            "expected_date": po.expected_date.isoformat() if po.expected_date else None,
-            "received_date": po.received_date.isoformat() if po.received_date else None,
-            "notes": po.notes,
-            "items": [
-                {
-                    "id": it.id,
-                    "medicine_id": it.medicine_id,
-                    "medicine_name_en": it.medicine.name_en if it.medicine else "",
-                    "medicine_name_ar": it.medicine.name_ar if it.medicine else "",
-                    "quantity_ordered": it.quantity_ordered,
-                    "unit": it.unit or "box",
-                    "quantity_received": it.quantity_received,
-                    "quantity_remaining": max(0, it.quantity_ordered - it.quantity_received),
-                    "unit_cost": it.unit_cost,
-                    "line_total": money_float(D(it.quantity_ordered) * D(it.unit_cost)),
-                    "batch_number": it.batch_number,
-                    "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
-                }
-                for it in po.items
-            ],
-        }
-        for po in orders
-    ]
+    return [_po_row(po) for po in orders]
 
 
 def _check_po_references(db: Session, payload: PurchaseOrderCreate) -> None:

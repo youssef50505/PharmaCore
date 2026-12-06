@@ -72,3 +72,13 @@ def download_sale_receipt_pdf(
     current_user: User = Depends(get_current_user),
 ):
     return sales_service.download_sale_receipt_pdf(sale_id=sale_id, db=db, current_user=current_user)
+
+
+@router.get("/api/sales/{sale_id}")
+def get_sale(
+    sale_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier", "inventory_manager"])),
+):
+    """One invoice by id, or 404. Declared after /line-price and /{sale_id}/receipt/pdf so those still win the path."""
+    return sales_service.get_sale(sale_id=sale_id, db=db, current_user=current_user)
