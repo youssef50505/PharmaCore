@@ -310,16 +310,23 @@ export const POSPage: React.FC = () => {
   // replace the current branch's stock. A failed load is shown, never thrown: after a sale it would otherwise
   // look as if the sale itself had failed.
   const loadSeq = useRef(0);
+  // The shift is read on its own so it can be re-read without reloading the catalogue: a failed read keeps the
+  // last answer instead of telling the cashier there is no shift, and the till re-reads when it comes back into
+  // view, because the drawer page can open the shift while this till is already on screen.
+  const shiftSeq = useRef(0);
+  const refreshShift = async () => {
+    const mine = ++shiftSeq.current;
+    const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
+    try {
+      const s = await apiRequest<any>(`/api/shifts/current${qs}`);
+      if (mine === shiftSeq.current) setCurrentShift(s);
+    } catch {
+      if (mine === shiftSeq.current && currentShift === undefined) setCurrentShift(undefined);
+    }
+  };
   const loadData = async () => {
     const mine = ++loadSeq.current;
-    const shiftQs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
-    apiRequest<any>(`/api/shifts/current${shiftQs}`)
-      .then((s) => {
-        if (mine === loadSeq.current) setCurrentShift(s);
-      })
-      .catch(() => {
-        if (mine === loadSeq.current) setCurrentShift(undefined);
-      });
+    refreshShift();
     try {
       const [meds, custs, sales, recent] = await Promise.all([
         fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
@@ -340,6 +347,17 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [activeBranchId]);
+
+  useEffect(() => {
+    const again = () => { refreshShift(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') refreshShift(); };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener('focus', again);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [selectedBranchId]);
 
   useEffect(() => {
     apiRequest<Record<string, string>>('/api/settings').then(setShop).catch(() => {});
@@ -881,7 +899,13 @@ export const POSPage: React.FC = () => {
       paidRef.current?.focus(); paidRef.current?.select();
       return;
     }
-    if (currentShift !== undefined && !currentShift?.shift) { notify(L('مفيش شفت مفتوح', 'No open shift'), 'error'); return; }
+    if (currentShift !== undefined && !currentShift?.shift) {
+      // This copy may be stale - the drawer page can have opened the shift since it was read. Re-read it, so the
+      // cashier's next press sells instead of the till staying closed on a copy that is out of date.
+      void refreshShift();
+      notify(L('مفيش شفت مفتوح', 'No open shift'), 'error');
+      return;
+    }
     if (orderType === 'delivery' && (!driverId || !addr.trim())) { notify(L('اختار الطيار واكتب العنوان للتوصيل', 'Pick a driver and enter the delivery address'), 'error'); return; }
     handleCompleteSale(); // nothing blocking (or already submitting, which it guards)
   };
@@ -949,6 +973,9 @@ export const POSPage: React.FC = () => {
         }
         await loadData();
       }
+      // The server is the authority on whether this branch has a shift: whatever it just said, re-read it so the
+      // till shows the same state instead of its own stale copy.
+      if (err?.code === 'shift_required' || err?.code === 'shift_ambiguous') refreshShift();
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
@@ -1195,6 +1222,7 @@ export const POSPage: React.FC = () => {
       {currentShift !== undefined && !currentShift?.shift && (
         <div
           role="alert"
+          data-testid="pos-shift-warning"
           className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900"
         >
           <div className="flex items-center gap-2 font-semibold">
