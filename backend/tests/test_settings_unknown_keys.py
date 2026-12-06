@@ -1,14 +1,14 @@
-"""An unknown settings key is refused instead of answering 200 and looking saved.
+"""A settings key that is a typo of a real setting is refused instead of answering 200 and looking saved.
 
 `PUT /api/settings` accepted any key that matched the name pattern, answered 200, and stored it as a new row the
 settings page then listed as a real setting, while the key the owner meant to change kept its old value. A typo
-in the tax rate therefore looked saved. Invalid values were already refused with 422 `settings_invalid`; an
-unknown name now takes the same path and names the key.
+in the tax rate therefore looked saved. Invalid values were already refused with 422 `settings_invalid`; a key
+one keystroke away from a real setting now takes the same path, names the setting that was probably meant, and
+nothing is stored.
 
-A key is still accepted when the app has a place for it: a validator exists, another page owns it (the receipt
-logo, a user's alert mutes), or it is already stored, so a flag some earlier page created never becomes
-unsavable. The tests below cover both directions, and that one bad key refuses the whole request rather than
-saving the good half.
+Unknown keys that are not typos stay allowed, because other pages store their own flags there (the receipt
+logo, a user's alert mutes, the attendance auto-checkout flags). The tests below cover both directions, and that
+one bad key refuses the whole request rather than saving the good half.
 """
 import os
 import sys
@@ -58,12 +58,19 @@ class SettingsUnknownKeyTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
-    def test_an_unknown_key_is_refused_and_nothing_is_stored(self):
-        r = self.put({"not_a_real_key": "1"})
+    def test_a_typo_is_refused_and_names_the_setting_that_was_meant(self):
+        r = self.put({"tax_rat": "15"})
         self.assertEqual(r.status_code, 422, r.text)
         self.assertIn("unknown setting name", r.text)
-        self.assertIn("not_a_real_key", r.text, "the refusal must name the key the client sent")
-        self.assertNotIn("not_a_real_key", self.current())
+        self.assertIn("tax_rat", r.text, "the refusal must name the key the client sent")
+        self.assertIn("did you mean tax_rate", r.text, "the refusal must name the setting the owner meant")
+        self.assertNotIn("tax_rat", self.current())
+
+    def test_a_brand_new_flag_from_another_page_still_saves(self):
+        """The contract the rest of the app relies on: another page may store a flag this module never heard of."""
+        r = self.put({"brand_new_flag": "x"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.current()["brand_new_flag"], "x")
 
     def test_a_typo_does_not_move_the_real_setting(self):
         before = self.current()["tax_rate"]
@@ -96,7 +103,7 @@ class SettingsUnknownKeyTests(unittest.TestCase):
 
     def test_one_unknown_key_refuses_the_whole_request(self):
         before = self.current()["near_expiry_days"]
-        r = self.put({"near_expiry_days": "90", "not_a_real_key": "1"})
+        r = self.put({"near_expiry_days": "90", "tax_rat": "15"})
         self.assertEqual(r.status_code, 422, r.text)
         self.assertEqual(self.current()["near_expiry_days"], before, "the good key must not be saved on its own")
 

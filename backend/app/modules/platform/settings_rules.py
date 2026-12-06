@@ -1,10 +1,8 @@
 """Validation for system settings. A bad value here can break sales (wallet fee) or hide alerts, so
-every known key is checked before anything is saved. A key the app has no place for is refused: an
-unknown key used to be accepted and answered 200, stored as a new row the settings page then shows as
-a real setting, while the key the owner meant to change kept its old value - so a typo like `tax_rat`
-looked saved and the tax rate never moved. A key is accepted when it has a validator, when another
-page owns it (the receipt logo, a user's alert mutes), or when it is already stored, so a flag an
-earlier page created never becomes unsavable."""
+every known key is checked before anything is saved. Unknown keys stay allowed (other pages store their
+own flags) with one exception: a key one keystroke away from a real setting is refused. That is the typo
+case, and it used to answer 200, store a new row the settings page then shows as a real setting, and leave
+the key the owner meant to change untouched - so `tax_rat` looked saved while the tax rate never moved."""
 from __future__ import annotations
 
 import json
@@ -194,6 +192,39 @@ def is_known_setting(key: str) -> bool:
     )
 
 
+def one_edit_apart(a: str, b: str) -> bool:
+    """True when a single insertion, deletion or substitution turns `a` into `b`."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(1 for x, y in zip(a, b) if x != y) == 1
+    short, long = (a, b) if len(a) < len(b) else (b, a)
+    i = j = 0
+    skipped = False
+    while i < len(short) and j < len(long):
+        if short[i] == long[j]:
+            i += 1
+            j += 1
+        elif skipped:
+            return False
+        else:
+            skipped = True
+            j += 1
+    return True
+
+
+def typo_of(key: str) -> Optional[str]:
+    """The real setting `key` is one keystroke away from, or None.
+
+    Only one edit is a typo: `tax_rat` for `tax_rate`. A page that invents a genuinely new flag
+    (`brand_new_flag`) is two or more edits from every setting and stays allowed, which is the contract the
+    rest of the app relies on."""
+    for known in sorted(VALIDATORS):
+        if one_edit_apart(key, known):
+            return known
+    return None
+
+
 def validate_settings(incoming: dict[str, str], stored_keys: Optional[set[str]] = None) -> tuple[dict[str, str], dict[str, str]]:
     """Returns (clean values, errors by key).
 
@@ -210,9 +241,11 @@ def validate_settings(incoming: dict[str, str], stored_keys: Optional[set[str]] 
             errors[key] = "invalid setting name"
             continue
         if not is_known_setting(key) and key not in known:
-            # A typo must not answer 200: the owner would believe the setting he meant had been saved.
-            errors[key] = "unknown setting name"
-            continue
+            near = typo_of(key)
+            if near is not None:
+                # A typo must not answer 200: the owner would believe the setting he meant had been saved.
+                errors[key] = f"unknown setting name; did you mean {near}?"
+                continue
         if len(value) > MAX_VALUE_LEN:
             errors[key] = "value is too large"
             continue
