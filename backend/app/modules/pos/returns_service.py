@@ -493,6 +493,25 @@ def _return_debt_part(db: Session, sale: Sale, refund_total: Decimal, alloc: Opt
     return min(refund_total, max(Decimal("0"), open_debt - alloc))
 
 
+def _refuse_unhonoured_method(asked: Optional[str], used: str, rails: Optional[dict]) -> None:
+    """A client that names a refund method gets that method or a refusal, never a 200 that dropped it. The method
+    follows the invoice: a split invoice goes back on the rails it was paid on, any other on the one it was paid by."""
+    asked = (asked or "").strip().lower()
+    if not asked:
+        return
+    allowed = set(rails) if rails else {used}
+    if asked in allowed:
+        return
+    words_ar = {"cash": "كاش", "card": "كارت", "instapay": "إنستاباي", "wallet": "محفظة", "credit": "آجل"}
+    use = " / ".join(sorted(allowed))
+    use_ar = " / ".join(words_ar.get(m, m) for m in sorted(allowed))
+    raise ApiError(
+        400, "return_method_not_honoured",
+        f"المرتجع ده مينفعش يرجع {words_ar.get(asked, asked)}: الفاتورة بترجع {use_ar}. ابعت الطريقة دي أو متبعتش طريقة. "
+        f"(This return cannot be paid back by {asked}: the invoice goes back by {use}. Send that method or none.)",
+    )
+
+
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None) -> dict:
     """Give back items of one sale."""
     key = clean_idempotency_key(idem_key, payload.idempotency_key)
@@ -536,6 +555,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         if rails:
             ret.rails = json.dumps(rails)
             ret.refund_method = max(rails, key=lambda m: rails[m])  # the label of the biggest rail; the split is in rails
+        _refuse_unhonoured_method(payload.refund_method, ret.refund_method, rails)
         db.add(ret)
         try:
             db.flush()
