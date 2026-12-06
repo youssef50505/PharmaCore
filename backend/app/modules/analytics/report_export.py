@@ -339,6 +339,22 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
     # #1200: the ledger counts a sale on the day it was made whether or not it was refunded later
     # (accounting.sale_effects), so the export lists refunded invoices too. Status says so and
     # Net of returns lands them at 0.00 on their own day.
+    query, period, lo, hi = _sales_query(req)
+    headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit before returns (EGP)",
+               "Profit in period (EGP)", "Invoice net of returns (EGP)", "Status"]
+    shown = query.limit(SALES_EXPORT_CAP).all()
+    ret_prof = returned_profit_by_sale(req.db, [s.id for s in shown])
+    win = return_profit_effects(req.db, lo, hi, req.branch_id)
+    rows = _sales_rows(req, shown, ret_prof, win)
+    _append_totals_rows(req, query, shown, ret_prof, win, rows)
+    if not can_see_profit(req.user):
+        # a pharmacist sells without seeing what the shop makes: both profit columns leave, nothing else moves
+        return _without_profit(headers, rows, period)
+    return Sheet(headers, rows, money_cols=[4, 5, 6, 7], text_cols=[0, 1], period=period)
+
+
+def _sales_query(req: ExportRequest):
+    """The sales the sheet lists, the period title, and the window bounds (None when the file is unbounded)."""
     query = req.db.query(Sale).options(joinedload(Sale.cashier)).filter(
         Sale.status.in_(("completed", "refunded"))).order_by(Sale.created_at.desc())
     if req.branch_id:
@@ -350,16 +366,17 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
         lo, hi = day_bounds(start, end)
         query = query.filter(Sale.created_at >= lo, Sale.created_at < hi)
         period = req.range_title(start, end)
-    headers = ["Invoice", "Date", "Cashier", "Payment", "Total (EGP)", "Profit before returns (EGP)",
-               "Profit in period (EGP)", "Invoice net of returns (EGP)", "Status"]
-    shown = query.limit(SALES_EXPORT_CAP).all()
-    # #1202: the profit columns. "Profit in period" is the ledger's own basis: the invoice's profit less the
-    # returns RECORDED IN THIS WINDOW, so the total equals the P&L for the same days even when a return lands
-    # on a later day than its sale. "Invoice net of returns" stays invoice-centric: the invoice minus every
-    # return recorded against it, whenever that happened. "Profit before returns" is the figure it was written at.
-    ret_prof = returned_profit_by_sale(req.db, [s.id for s in shown])
-    win = return_profit_effects(req.db, lo, hi, req.branch_id)
+    return query, period, lo, hi
 
+
+def _sales_rows(req: ExportRequest, shown: list, ret_prof: dict, win: dict) -> list[list]:
+    """One row per listed invoice, with both profit columns.
+
+    #1202: "Profit in period" is the ledger's own basis: the invoice's profit less the returns RECORDED IN THIS
+    WINDOW, so the total equals the P&L for the same days even when a return lands on a later day than its sale.
+    "Invoice net of returns" stays invoice-centric: the invoice minus every return recorded against it, whenever
+    that happened. "Profit before returns" is the figure it was written at.
+    """
     def in_window_effect(sale_id) -> Decimal:
         r = win.get(sale_id)
         return (r["amount"] - r["tax"] - r["cost"]) if r else Decimal("0")
@@ -368,7 +385,7 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
         gross = D(sale.total_amount) - D(sale.tax_amount) - D(sale.total_cost)
         return gross - in_window_effect(sale.id) if net else gross
 
-    rows = [
+    return [
         [
             s.invoice_number,
             s.created_at.strftime("%Y-%m-%d %H:%M"),
@@ -382,40 +399,47 @@ def _sales_sheet(req: ExportRequest) -> Sheet:
         ]
         for s in shown
     ]
-    # totals cover every matching sale, not only the rows listed, so they equal the on-screen figures
+
+
+def _append_totals_rows(req: ExportRequest, query, shown: list, ret_prof: dict, win: dict, rows: list) -> None:
+    """The extra rows under the list: returns of earlier invoices, the total, and the cut note.
+
+    Totals cover every matching sale, not only the rows listed, so they equal the on-screen figures.
+    """
     count, amount, tax, cost = query.order_by(None).with_entities(
         func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0),
         func.coalesce(func.sum(Sale.tax_amount), 0.0), func.coalesce(func.sum(Sale.total_cost), 0.0)).one()
-    if count or win:
-        if count > len(shown):  # the returns of the invoices the sheet could not list still belong in the totals
-            ret_prof = returned_profit_by_sale(req.db, [i for (i,) in query.order_by(None).with_entities(Sale.id).all()])
-        returned = _sum(r["amount"] for r in ret_prof.values())
-        gross_profit = D(amount) - D(tax) - D(cost)
-        effect = _sum((v["amount"] - v["tax"] - v["cost"]) for v in win.values())
-        # a return booked in this window whose invoice was sold before it: the ledger takes its profit back here,
-        # so the sheet needs the same line or its total would claim a tie it does not have (a day that only holds
-        # returns of earlier invoices is not an empty day in the books)
-        listed_ids = {s.id for s in shown}
-        earlier_effect = _sum((v["amount"] - v["tax"] - v["cost"]) for sid, v in win.items() if sid not in listed_ids)
-        # it sits above the total, as one of the things the total is made of, and says so: read after the
-        # total it looked like a second subtraction of a figure the total already contained
-        if earlier_effect:
-            rows.append([req.pick("Returns on invoices outside this period (included in the total)",
-                                  "مرتجعات فواتير خارج الفترة (محسوبة في الإجمالي)"),
-                         "", "", "", "", "", _money(-earlier_effect), "", ""])
-        rows.append([req.total_label(), f"{count} " + req.pick("invoices", "فاتورة") if count else "", "", "",
-                     _money(amount), _money(gross_profit), _money(gross_profit - effect),
-                     _money(D(amount) - returned), ""])
-        if count > SALES_EXPORT_CAP:
-            rows.append([req.limited_note(count, "invoices", "فاتورة")] + [""] * 8)
-    sheet = Sheet(headers, rows, money_cols=[4, 5, 6, 7], text_cols=[0, 1], period=period)
-    if not can_see_profit(req.user):
-        # a pharmacist sells without seeing what the shop makes: both profit columns leave, nothing else moves
-        keep = [i for i, h in enumerate(headers) if not h.startswith("Profit")]
-        money = [n for n, i in enumerate(keep) if headers[i] in ("Total (EGP)", "Invoice net of returns (EGP)")]
-        sheet = Sheet([headers[i] for i in keep], [[r[i] for i in keep] for r in rows],
-                      money_cols=money, text_cols=[0, 1], period=period)
-    return sheet
+    if not (count or win):
+        return
+    if count > len(shown):  # the returns of the invoices the sheet could not list still belong in the totals
+        ret_prof = returned_profit_by_sale(req.db, [i for (i,) in query.order_by(None).with_entities(Sale.id).all()])
+    returned = _sum(r["amount"] for r in ret_prof.values())
+    gross_profit = D(amount) - D(tax) - D(cost)
+    effect = _sum((v["amount"] - v["tax"] - v["cost"]) for v in win.values())
+    # a return booked in this window whose invoice was sold before it: the ledger takes its profit back here,
+    # so the sheet needs the same line or its total would claim a tie it does not have (a day that only holds
+    # returns of earlier invoices is not an empty day in the books)
+    listed_ids = {s.id for s in shown}
+    earlier_effect = _sum((v["amount"] - v["tax"] - v["cost"]) for sid, v in win.items() if sid not in listed_ids)
+    # it sits above the total, as one of the things the total is made of, and says so: read after the
+    # total it looked like a second subtraction of a figure the total already contained
+    if earlier_effect:
+        rows.append([req.pick("Returns on invoices outside this period (included in the total)",
+                              "مرتجعات فواتير خارج الفترة (محسوبة في الإجمالي)"),
+                     "", "", "", "", "", _money(-earlier_effect), "", ""])
+    rows.append([req.total_label(), f"{count} " + req.pick("invoices", "فاتورة") if count else "", "", "",
+                 _money(amount), _money(gross_profit), _money(gross_profit - effect),
+                 _money(D(amount) - returned), ""])
+    if count > SALES_EXPORT_CAP:
+        rows.append([req.limited_note(count, "invoices", "فاتورة")] + [""] * 8)
+
+
+def _without_profit(headers: list[str], rows: list[list], period: str) -> Sheet:
+    """The same sheet with both profit columns dropped, for a user who may not see the shop's profit."""
+    keep = [i for i, h in enumerate(headers) if not h.startswith("Profit")]
+    money = [n for n, i in enumerate(keep) if headers[i] in ("Total (EGP)", "Invoice net of returns (EGP)")]
+    return Sheet([headers[i] for i in keep], [[r[i] for i in keep] for r in rows],
+                 money_cols=money, text_cols=[0, 1], period=period)
 
 
 def _sales_by_medicine_sheet(req: ExportRequest) -> Sheet:
