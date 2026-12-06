@@ -92,11 +92,16 @@ _AR_VALUES = {
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
     # the selling unit a per-medicine row is counted in (the sheet's Unit column): an Arabic sheet says it in Arabic
     "box": "علبة", "strip": "شريط", "tablet": "قرص",
+    # a stock write-off is not a payment: nothing left a drawer or a bank. In an Arabic sheet the method column said
+    # "internal" in English on the one line that explains a stock loss (issue #1479).
+    "internal": "بدون حركة نقدية",
 }
 
 # Free-text-ish values that the system itself writes in English; translated in the Arabic exports, anything else passes through.
 AR_EXPENSE_CATEGORY = {"salaries": "المرتبات", "rent": "الإيجار", "utilities": "المرافق", "marketing": "التسويق", "maintenance": "الصيانة", "other": "أخرى",
-                       "purchase": "المشتريات", "backup": "النسخ الاحتياطي"}
+                       "purchase": "المشتريات", "backup": "النسخ الاحتياطي",
+                       # every damaged-stock write-off and expired-batch disposal carries this category
+                       "damage_loss": "تلف مخزون"}
 # The fixed medicine category list of the medicines page (frontend MedicinesPage CATEGORIES); other values pass through.
 AR_MEDICINE_CATEGORY = {"Analgesics": "مسكنات", "Antibiotics": "مضادات حيوية", "Cardiovascular": "القلب والأوعية", "Diabetes": "السكري",
                         "Gastrointestinal": "الجهاز الهضمي", "Respiratory": "الجهاز التنفسي", "Anticoagulants": "مضادات التجلط",

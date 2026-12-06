@@ -17,6 +17,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'stockloss.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import func  # noqa: E402
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -32,6 +33,7 @@ from app.models import (  # noqa: E402
     StockMovement,
 )
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.shared.services import money_round  # noqa: E402
 
 
 class StockLossLedgerTests(unittest.TestCase):
@@ -112,6 +114,98 @@ class StockLossLedgerTests(unittest.TestCase):
         entry = self.journal_lines("stock loss")
         self.assertTrue(any(lines == [("6900", Decimal("100.00"), Decimal("0")),
                                       ("1200", Decimal("0"), Decimal("100.00"))] for lines in entry), entry)
+
+    def movement_value(self, movement_type, since_id=0):
+        """What the stock movements of this kind were worth, read from each one's own batch price.
+
+        The adjust endpoint takes no batch: it deducts by FEFO from whatever lots that medicine has, so a test that
+        assumes its own batch is the one that moved is wrong. The value is quantity_change (tablets) times the batch's
+        purchase price per box over the pack, and it must agree with the stamp the movement itself carries."""
+        with SessionLocal() as db:
+            total = Decimal("0")
+            rows = db.query(StockMovement).filter(StockMovement.movement_type == movement_type,
+                                                  StockMovement.id > since_id).all()
+            for m in rows:
+                batch = db.query(MedicineBatch).filter(MedicineBatch.id == m.batch_id).first()
+                pack = Decimal(str(m.units_per_box or 1))
+                total += Decimal(str(m.quantity_change)) * Decimal(str(batch.purchase_price)) / pack
+                self.assertEqual(Decimal(str(m.unit_cost_per_tablet)),
+                                 (Decimal(str(batch.purchase_price)) / pack).quantize(Decimal("0.01")),
+                                 f"movement #{m.id} cost stamp disagrees with its batch")
+            return money_round(total), len(rows)
+
+    def last_movement_id(self):
+        with SessionLocal() as db:
+            row = db.query(func.max(StockMovement.id)).first()
+            return row[0] or 0
+
+    def test_an_adjustment_out_reaches_the_ledger_as_a_stock_loss(self):
+        """#1485: a manual adjustment out moved the shelf and nothing else - no expense row, no journal line."""
+        self.receive(6, 30.0, "LOSS-B3")
+        before, _ = self.books()
+        mark = self.last_movement_id()
+        r = self.c.post("/api/inventory/adjust", headers=self.h,
+                        json={"medicine_id": 1, "branch_id": self.branch, "movement_type": "adjustment_out",
+                              "quantity": 2, "reason": "missing from shelf"})
+        self.assertEqual(r.status_code, 200, r.text)
+        signed, count = self.movement_value("adjustment_out", mark)
+        self.assertEqual(count, 1)
+        loss = -signed  # quantity_change is negative when stock leaves, so the loss is its magnitude
+        self.assertGreater(loss, Decimal("0"))
+        after, tb = self.books()
+        self.assertTrue(tb["balanced"])
+        self.assertEqual(Decimal(str(after["1200"]["balance"])), Decimal(str(before["1200"]["balance"])) - loss)
+        self.assertEqual(Decimal(str(after["6900"]["debit"])), Decimal(str(before["6900"]["debit"])) + loss)
+        self.assertEqual(Decimal(str(after["1010"]["debit"])), Decimal(str(before["1010"]["debit"])))  # no money moved
+        self.assertTrue([lines for lines in self.journal_lines("Stock adjustment out") if lines])
+
+    def test_a_stocktake_variance_reaches_the_ledger_and_nets_per_session(self):
+        """#1485: a count short by two boxes left 104.00 off the shelf with no expense and no journal line."""
+        batch_a = self.receive(10, 52.0, "LOSS-B4")
+        batch_b = self.receive(10, 52.0, "LOSS-B5")
+        with SessionLocal() as db:
+            qty_a = db.query(MedicineBatch).filter(MedicineBatch.id == batch_a).first().quantity
+            qty_b = db.query(MedicineBatch).filter(MedicineBatch.id == batch_b).first().quantity
+        before, _ = self.books()
+        mark = self.last_movement_id()
+        r = self.c.post("/api/inventory/stocktake", headers=self.h,
+                        json=[{"batch_id": batch_a, "physical_quantity": qty_a - 2, "reason": "counted short"},
+                              {"batch_id": batch_b, "physical_quantity": qty_b + 1, "reason": "found"}])
+        self.assertEqual(r.status_code, 200, r.text)
+        net, count = self.movement_value("stocktake", mark)
+        self.assertEqual(count, 2)  # two batches moved in one session
+        self.assertLess(net, Decimal("0"))  # short two, over one: a net loss of one box
+        after, tb = self.books()
+        self.assertTrue(tb["balanced"])
+        self.assertEqual(Decimal(str(after["1200"]["balance"])), Decimal(str(before["1200"]["balance"])) + net)
+        self.assertEqual(Decimal(str(after["6900"]["debit"])), Decimal(str(before["6900"]["debit"])) - net)
+        # net is negative (a loss): 1200 down by its magnitude, 6900 up by the same
+        stocktake = [lines for lines in self.journal_lines("Stocktake #") if lines]
+        self.assertEqual(len(stocktake), 1, stocktake)  # one entry for the session, not one per batch
+
+    def test_the_month_books_each_loss_once(self):
+        """Damage (expense path) and an adjustment out (movement path) each land in 6900 exactly once."""
+        before, _ = self.books()
+        mark = self.last_movement_id()
+        loss_entries_before = len([lines for lines in self.journal_lines("stock loss") if lines])
+        r = self.c.post("/api/inventory/adjust", headers=self.h,
+                        json={"medicine_id": 1, "branch_id": self.branch, "movement_type": "damage",
+                              "quantity": 1, "reason": "crushed"})
+        self.assertEqual(r.status_code, 200, r.text)
+        after, tb = self.books()
+        self.assertTrue(tb["balanced"])
+        signed, count = self.movement_value("adjustment_out", mark)
+        self.assertEqual((signed, count), (Decimal("0"), 0))  # nothing new came through the movement path
+        # 6900 moved by exactly the damage expense, which the ledger books once from the expense row
+        with SessionLocal() as db:
+            expense = db.query(Expense).filter(Expense.category == "damage_loss").order_by(Expense.id.desc()).first()
+            self.assertIsNotNone(expense)
+            self.assertEqual(expense.payment_method, "internal")
+            amount = Decimal(str(expense.amount))
+        self.assertEqual(Decimal(str(after["6900"]["debit"])) - Decimal(str(before["6900"]["debit"])), amount)
+        self.assertEqual(Decimal(str(after["1200"]["balance"])), Decimal(str(before["1200"]["balance"])) - amount)
+        loss_entries_after = len([lines for lines in self.journal_lines("stock loss") if lines])
+        self.assertEqual(loss_entries_after - loss_entries_before, 1)  # the damage, once - not once per path
 
 
 if __name__ == "__main__":

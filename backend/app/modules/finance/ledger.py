@@ -307,6 +307,57 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     return out
 
 
+# Stock that left the shelf with no sale behind it and no expense row of its own: a manual adjustment out and a
+# stocktake count. Damage and an expired-batch disposal are NOT here - they carry an Expense, which _expense_entries
+# books as a stock loss, and booking them twice would double the loss.
+STOCK_LOSS_MOVEMENTS = ("adjustment_out", "stocktake")
+
+
+def _movement_value(m) -> Decimal:
+    """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
+    stamp: a guessed value in the ledger is worse than a visible zero, and those rows are old."""
+    per_tablet = m.unit_cost_per_tablet
+    if per_tablet is None and m.unit_cost is not None and m.units_per_box:
+        per_tablet = D(m.unit_cost) / D(m.units_per_box)
+    if per_tablet is None:
+        return ZERO
+    return money_round(D(m.quantity_change) * D(per_tablet))
+
+
+def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Stock lost without a sale and without an expense row: a manual adjustment out, or a stocktake count.
+
+    Both used to reach the shelf and nothing else, so the loss never appeared in any report (#1485). A stocktake is
+    netted per session: a count that is short in one batch and over in another posts one line for the net, not two
+    that cancel, because the session is the event the owner approved.
+    """
+    out: list[dict] = []
+    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS),
+                                       StockMovement.created_at >= lo, StockMovement.created_at < hi)
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    per_session: dict = {}
+    session_day: dict = {}
+    for m in q.order_by(StockMovement.id).all():
+        value = _movement_value(m)
+        if m.movement_type == "stocktake":
+            per_session[m.reference_id] = per_session.get(m.reference_id, ZERO) + value
+            session_day.setdefault(m.reference_id, m.created_at.date())
+            continue
+        if value == ZERO:
+            continue
+        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment out #{m.id} ({m.reason or 'no reason'})",
+                          [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
+                          [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
+    for session_id, value in sorted(per_session.items(), key=lambda kv: (kv[0] is None, kv[0])):
+        if value == ZERO:
+            continue
+        out.append(_entry(session_day.get(session_id) or lo.date(), "stock_loss", f"Stocktake #{session_id} variance",
+                          [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
+                          [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
+    return out
+
+
 def _employer_insurance_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
     """The employer's own insurance share for a period's pays: a cost of that month with no cash movement.
 
@@ -432,6 +483,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_customer_payment_entries(db, lo, hi, branch_id))
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
+    out.extend(_stock_loss_entries(db, lo, hi, branch_id))
     out.extend(_advance_entries(db, first, last, branch_id))
     out.extend(_employer_insurance_entries(db, first, last, branch_id))
     out.extend(_statutory_settlement_entries(db, lo, hi, branch_id))
