@@ -61,8 +61,13 @@ class PayrollNoAttendanceTests(unittest.TestCase):
         with SessionLocal() as db:
             # the arithmetic below is on the salary itself: no per-employee insured salary or own employer percentage
             db.query(User).update({User.insured_salary: None, User.insurance_employer_pct: None}, synchronize_session=False)
-            salaries = {u.id: float(u.salary or 0) for u in db.query(User).filter(User.is_active == True).all()}  # noqa: E712
+            # this test owns the payroll it adds up by hand: the demo staff carry the shop's own salaries, which are
+            # not the seven figures the arithmetic below is written for
+            staff = db.query(User).filter(User.is_active == True).order_by(User.id).all()  # noqa: E712
+            for user, salary in zip(staff, (18000.0, 12500.0, 7500.0, 10500.0, 15000.0, 7500.0, 5000.0)):
+                user.salary = salary
             db.commit()
+            salaries = {u.id: float(u.salary or 0) for u in db.query(User).filter(User.is_active == True).all()}  # noqa: E712
         self.assertEqual(len(salaries), 7, salaries)
         total = round(sum(salaries.values()), 2)
         self.assertEqual(total, 76000.00)  # 18000 + 12500 + 7500 + 10500 + 15000 + 7500 + 5000

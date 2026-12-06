@@ -33,9 +33,12 @@ class PeriodCloseTests(unittest.TestCase):
         cls.c = TestClient(app)
         tok = lambda u, p: {"Authorization": "Bearer " + cls.c.post("/api/auth/login", json={"username": u, "password": p}).json()["access_token"]}
         cls.h, cls.cashier = tok("admin", "admin123"), tok("cashier", "cash123")
-        last_month_day = clock.today().replace(day=1) - timedelta(days=1)
-        cls.month = last_month_day.strftime("%Y-%m")
-        cls.old_day = last_month_day.replace(day=10).isoformat()
+        # The seeded demo trades the last 30 days, so last month already holds a month of sales and expenses and
+        # a close of it would report the shop's profit, not this test's one expense. The month this file closes is
+        # two months back, which the seed never writes into: the expense below is then the whole ledger for it.
+        month_end = (clock.today().replace(day=1) - timedelta(days=32)).replace(day=1) - timedelta(days=1)
+        cls.month = month_end.strftime("%Y-%m")
+        cls.old_day = month_end.replace(day=10).isoformat()
 
     def exp(self, day, amount=50):
         return self.c.post("/api/finance/expenses", headers=self.h, json={
@@ -74,8 +77,7 @@ class PeriodCloseTests(unittest.TestCase):
         never a 500 from the month primary key."""
         from concurrent.futures import ThreadPoolExecutor
 
-        day = clock.today().replace(day=1) - timedelta(days=1)
-        month = day.strftime("%Y-%m")
+        month = self.month  # the month this file closes, not last month: the seeded demo trades last month
         # make sure the month is open (another test may have closed and reopened it)
         self.c.post(f"/api/ledger/periods/{month}/reopen", headers=self.h, json={"reason": "reset for the race"})
         with ThreadPoolExecutor(max_workers=2) as ex:
