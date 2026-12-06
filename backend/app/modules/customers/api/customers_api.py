@@ -12,7 +12,7 @@ from app.core.errors import ApiError
 from app.core.security import get_current_user
 from app.models import User
 from app.modules.customers import account_service, customers_merge, customers_service as svc
-from app.modules.customers.customers_schemas import CustomerMergeIn, CustomerPaymentIn, DriverIn
+from app.modules.customers.customers_schemas import CustomerMergeIn, CustomerPaymentIn, CustomerWriteOffIn, DriverIn
 from app.schemas import CustomerCreate, CustomerUpdate
 
 router = APIRouter()
@@ -105,6 +105,17 @@ def customer_pay_debt(customer_id: int, payload: CustomerPaymentIn, db: Session 
 @router.get("/api/customers/{customer_id}/payments")
 def customer_payments(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return account_service.list_payments(db, customer_id, current_user)
+
+
+@router.post("/api/customers/{customer_id}/write-off")
+def customer_write_off(customer_id: int, payload: CustomerWriteOffIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Owner only: give up on part or all of the debt, with a reason, so the card, the statement and the books agree."""
+    return account_service.write_off_debt(db, customer_id, payload, current_user)
+
+
+@router.get("/api/customers/{customer_id}/write-offs")
+def customer_write_offs(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    return account_service.list_write_offs(db, customer_id, current_user)
 
 
 @router.get("/api/customers/{customer_id}/statement")

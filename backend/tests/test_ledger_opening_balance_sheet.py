@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Expense, OpeningBalance, Sale, User  # noqa: E402
+from app.models import Branch, Expense, OpeningBalance, PartyOpeningBalance, Sale, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 import pytest  # noqa: E402
@@ -37,6 +37,9 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
+            # the seed records the demo customers' opening debt as party rows; this scenario sets the aggregate
+            # openings itself, so those rows come out first (they would make receivables itemised)
+            db.query(PartyOpeningBalance).delete()
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             db.add(Sale(invoice_number="BS-1", branch_id=br.id, cashier_id=admin.id, subtotal=100, tax_amount=14, total_amount=114,

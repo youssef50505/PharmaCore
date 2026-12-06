@@ -496,6 +496,10 @@
 | `payment_insufficient` | Amount paid is less than the total (400). |
 | `credit_needs_customer` | A credit sale needs a registered customer (400). |
 | `customer_not_found` | No such customer (404). |
+| `write_off_owner_only` | Only the owner can write off a customer's debt (403). |
+| `write_off_amount_invalid` | The amount to write off must be at least 0.01 (400). |
+| `write_off_reason_required` | A reason is required to write a debt off (400). |
+| `write_off_exceeds_debt` | The write-off is more than the customer owes (400). |
 | `customer_phone_taken` | A customer with this phone number already exists (400). |
 | `customer_phone_shared` | This number is already on file for another customer; the answer names them and `allow_shared_phone` adds the card anyway (409). |
 | `customer_merge_forbidden` | Only the owner or an admin can merge customer cards (403). |

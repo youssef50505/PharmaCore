@@ -153,3 +153,4 @@ The VAT report gains `input_vat`, `input_vat_recorded` and `net_vat_payable` (ne
 `net_tax_due` stays the output-only figure it always was.
 Orders without a tax book exactly like before.
 Tested in test_input_vat.
+A debt the owner writes off books the loss to 6110 against the receivable 1100, once, from the expense row the write-off records - the write-off document is the reason for the entry, not a second one.

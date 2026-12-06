@@ -7,6 +7,7 @@ from app.models import (
     AuditLog,
     Branch,
     Customer,
+    PartyOpeningBalance,
     Expense,
     Medicine,
     MedicineBatch,
@@ -472,6 +473,13 @@ def seed_database(db: Session):
 
     # 6. Customers
     db.add_all(customers)
+    db.flush()
+    # Two of the demo customers open with a debt on their card. It is written as what it is - the balance the shop
+    # carried on its first day - so the statement and the ledger can explain it (issue #1484). A balance typed onto
+    # the card with no document behind it is exactly what the data-integrity scan now reports.
+    for c in customers:
+        if (c.debt_balance or 0) > 0:
+            db.add(PartyOpeningBalance(kind="customer", party_id=c.id, as_of=today, amount=c.debt_balance))
     db.flush()
 
     # 7. Historical Sales (executes the plan drawn above; the batches were inserted already

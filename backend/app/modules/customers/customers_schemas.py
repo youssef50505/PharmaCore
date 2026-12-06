@@ -19,6 +19,13 @@ class CustomerPaymentIn(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=120)
 
 
+class CustomerWriteOffIn(BaseModel):
+    """The owner giving up on part or all of a customer's debt. The reason is required: a written-off debt with no
+    reason is a number nobody can defend a year later."""
+    amount: float = Field(gt=0, le=1_000_000, allow_inf_nan=False)
+    reason: str = Field(min_length=3, max_length=255)
+
+
 class CustomerMergeIn(BaseModel):
     """Joining two cards of the same person. `snapshot` is the preview the admin read, and is required."""
     source_id: int

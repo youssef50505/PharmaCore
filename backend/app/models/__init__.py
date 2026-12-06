@@ -44,6 +44,7 @@ from app.models.sales_pos import (
     Customer,
     HeldInvoice,
     CustomerPayment,
+    CustomerWriteOff,
     DeliveryEvent,
     DeliveryRemittance,
     Driver,

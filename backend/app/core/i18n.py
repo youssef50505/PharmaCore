@@ -264,6 +264,9 @@ EXACT: dict[str, str] = {
     "Customer name cannot be empty.": "اسم العميل مينفعش يكون فاضي.",
     "Phone must be 4 to 40 characters: digits, spaces, + - ( ).": "رقم التليفون لازم يكون من 4 لـ 40 خانة: أرقام ومسافات و + - ( ).",
     "A customer with this phone number already exists.": "في عميل بنفس رقم التليفون ده مسجل بالفعل.",
+    "Only the owner can write off a customer's debt.": "بس المالك يقدر يشطب مديونية عميل.",
+    "The amount to write off must be at least 0.01.": "المبلغ اللي هيتشطب لازم يكون 0.01 على الأقل.",
+    "Write a reason for writing the debt off.": "لازم تكتب سبب شطب المديونية.",
     "This customer has invoices, payments or an insurance policy on file; the card was set inactive instead of deleted.":
         "العميل ده عليه فواتير أو دفعات أو وثيقة تأمين مسجلة؛ اتعمله إيقاف بدل ما يتمسح، وفواتيره زي ما هي.",
     "Your role cannot delete customers.": "دورك مش مسموح له يمسح عملاء.",
@@ -395,6 +398,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
+    (re.compile(r"^The customer owes ([\d.]+); cannot write off more\.$"), "العميل عليه {0}؛ مش ممكن تشطب أكتر من كده."),
     (re.compile(r"^This number is already on file for (.+)\.$"), "الرقم ده مسجل بالفعل للعميل {0}."),
     (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
     (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),

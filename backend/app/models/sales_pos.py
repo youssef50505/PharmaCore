@@ -154,6 +154,26 @@ class CustomerPayment(Base):
     customer = relationship("Customer")
 
 
+class CustomerWriteOff(Base):
+    """Debt the owner gave up collecting, with a document behind it (issue #1484).
+
+    A hand edit of `customers.debt_balance` cleared the card and nothing else: the statement could not explain the
+    balance any more, 1100 kept carrying a receivable that will never arrive, and the profit never carried the loss.
+    This row is the document: the amount, the reason, who gave up on it and when. It is company-wide, not branch-scoped,
+    because a customer is not a branch's property and the decision is the owner's, not a branch's.
+    """
+    __tablename__ = "customer_write_offs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
+    amount = Column(Money, nullable=False)
+    reason = Column(String(255), nullable=False)
+    written_off_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+    customer = relationship("Customer")
+
+
 class SaleItem(Base):
     __tablename__ = "sale_items"
     __table_args__ = (Index("ix_sale_items_medicine_lower_batch", "medicine_id", text("lower(batch_number)")),)  # recall lot lookup

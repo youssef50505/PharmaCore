@@ -5,11 +5,12 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.core.permissions import has_role
+from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Branch, Customer, CustomerPayment, PartyOpeningBalance, Sale, SaleReturn, Shift, User
+from app.models import AuditLog, Branch, Customer, CustomerPayment, CustomerWriteOff, Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, build_pdf_report, money_float, money_round
@@ -97,6 +98,60 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         db.refresh(p)
         return {**payment_out(p), "debt_balance": money_float(D(c.debt_balance)),
                 "loyalty_points_earned": points_earned, "loyalty_points": int(c.loyalty_points or 0)}
+
+
+def write_off_row(w: CustomerWriteOff) -> dict:
+    return {"id": w.id, "customer_id": w.customer_id, "amount": money_float(D(w.amount)), "reason": w.reason or "",
+            "written_off_by": w.written_off_by, "created_at": w.created_at.isoformat() if w.created_at else None}
+
+
+def write_off_debt(db: Session, customer_id: int, payload, user: User) -> dict:
+    """The owner gives up on part or all of a customer's debt, with a document behind it (issue #1484).
+
+    Owner only, because it is money the pharmacy decided not to collect. The card, the statement and the ledger all
+    move together: `debt_balance` drops, a `CustomerWriteOff` explains why, and the ledger books the loss once
+    (Dr bad debt / Cr 1100) instead of leaving 1100 carrying a receivable that will never arrive."""
+    if not is_owner(user):
+        raise ApiError(403, "write_off_owner_only", "Only the owner can write off a customer's debt.")
+    amount = money_round(D(payload.amount))
+    if amount <= 0:
+        raise ApiError(400, "write_off_amount_invalid", "The amount to write off must be at least 0.01.")
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3:
+        raise ApiError(400, "write_off_reason_required", "Write a reason for writing the debt off.")
+    with WRITE_LOCK:
+        c = db.query(Customer).filter(Customer.id == customer_id).with_for_update().populate_existing().first()
+        if not c:
+            raise ApiError(404, "customer_not_found", "Customer not found.")
+        debt = D(c.debt_balance)
+        if amount > debt:
+            raise ApiError(400, "write_off_exceeds_debt", f"The customer owes {money_float(debt):.2f}; cannot write off more.")
+        c.debt_balance = money_float(debt - amount)
+        w = CustomerWriteOff(customer_id=c.id, amount=money_float(amount), reason=reason, written_off_by=user.id)
+        db.add(w)
+        # The same event as an expense row, because the profit and loss reads expenses: one transaction, so the
+        # document, the card and the loss cannot part company. The ledger books this category against the receivable
+        # (1100) rather than a money account, since nothing was paid and nothing was collected.
+        branch_id = user.branch_id or db.query(Branch).filter(Branch.is_main == True).first().id  # noqa: E712
+        db.add(Expense(branch_id=branch_id, category="bad_debt",
+                       description=f"Customer #{c.id} debt written off: {reason}"[:255],
+                       amount=money_float(amount), payment_method="internal",
+                       expense_date=clock.today(), recorded_by=user.id))
+        db.flush()
+        log_audit(db, "CUSTOMER_DEBT_WRITTEN_OFF", "customer", str(c.id),
+                  f"{money_float(amount):.2f} EGP written off (balance was {money_float(debt):.2f}): {reason}",
+                  user=user, severity="warning")
+        db.commit()
+        db.refresh(w)
+        return {**write_off_row(w), "debt_balance": money_float(D(c.debt_balance))}
+
+
+def list_write_offs(db: Session, customer_id: int, user: User) -> list:
+    _require_staff(user)
+    _customer(db, customer_id)
+    rows = (db.query(CustomerWriteOff).filter(CustomerWriteOff.customer_id == customer_id)
+            .order_by(CustomerWriteOff.id.desc()).limit(200).all())
+    return [write_off_row(w) for w in rows]
 
 
 def list_payments(db: Session, customer_id: int, user: User) -> list:
@@ -213,6 +268,13 @@ def _door_collection_moves(db: Session, customer_id: int) -> list:
     return moves
 
 
+def _write_off_moves(db: Session, customer_id: int) -> list:
+    """Debt the owner gave up collecting. A credit, so the statement explains the balance it lowered instead of
+    reporting the write-off as an unexplained gap (issue #1484)."""
+    return [(w.created_at, 3, "write_off", f"WO-{w.id}", "Debt written off", "ديون معدومة", Decimal("0"), D(w.amount))
+            for w in db.query(CustomerWriteOff).filter(CustomerWriteOff.customer_id == customer_id).order_by(CustomerWriteOff.id).all()]
+
+
 def _payment_moves(db: Session, customer_id: int) -> list:
     """What the customer paid against the debt."""
     return [(p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})",
@@ -228,6 +290,7 @@ def _movements(db: Session, customer_id: int) -> list:
     moves += _credit_sale_moves(db, customer_id)
     moves += _door_collection_moves(db, customer_id)
     moves += _payment_moves(db, customer_id)
+    moves += _write_off_moves(db, customer_id)
     moves.sort(key=lambda m: (m[0], m[1]))
     return moves
 

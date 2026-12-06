@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Customer, CustomerPayment, Sale, SaleReturn, User  # noqa: E402
+from app.models import Branch, Customer, CustomerPayment, PartyOpeningBalance, Sale, SaleReturn, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -30,6 +30,9 @@ class LedgerReceivablesTests(unittest.TestCase):
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             db.query(Customer).update({"debt_balance": 0.0})  # the seed customers are not part of this scenario
+            # nor are their opening rows: with those present the aggregate receivables opening is itemised and the
+            # endpoint refuses to set it here
+            db.query(PartyOpeningBalance).delete()
             cust = Customer(name_en="Debtor", phone="01000000001", debt_balance=7)
             db.add(cust)
             db.flush()
