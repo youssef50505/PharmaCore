@@ -14,6 +14,10 @@ from app.core.errors import ApiError
 from app.core.permissions import effective_roles, has_role
 from app.shared.services import D, money_float
 
+# One loyalty point is worth half a pound on the bill - the rate the sale applies. Named here, next to the rules that
+# use it, because a hold and a sale both price a redemption and the two must never drift apart.
+LOYALTY_POINT_VALUE = Decimal("0.5")
+
 
 def enforce_discount_caps(user, gross_subtotal, manual_discount, loyalty_discount=Decimal("0")) -> None:
     """Raise the same refusals the sale raises. manual_discount is item-level plus invoice-level, already summed."""

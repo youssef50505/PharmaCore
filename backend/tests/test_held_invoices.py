@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, HeldInvoice, Medicine, Sale, Shift, ShiftMember, StockMovement  # noqa: E402
+from app.models import AuditLog, Customer, HeldInvoice, Medicine, Sale, Shift, ShiftMember, StockMovement  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.modules.pos.shift_read_model import shift_figures  # noqa: E402
 from app.shared.services import serialize_medicine  # noqa: E402
@@ -72,6 +72,30 @@ class HeldInvoiceTests(unittest.TestCase):
         r = self.c.get("/api/held-invoices", headers=headers or self.pharm, params={"branch_id": 1})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
+
+    def refusal_code(self, response):
+        """The machine code of a refusal, from whichever half of the error envelope carries it."""
+        body = response.json()
+        detail = body.get("detail")
+        return body.get("code") or (detail.get("code") if isinstance(detail, dict) else None)
+
+    def customer_with_points(self, name, phone, points):
+        r = self.c.post("/api/customers", headers=self.admin,
+                        json={"name_en": name, "phone": phone, "address": "9 Points Street"})
+        self.assertEqual(r.status_code, 200, r.text)
+        customer_id = r.json()["id"]
+        db = SessionLocal()
+        try:
+            db.get(Customer, customer_id).loyalty_points = points
+            db.commit()
+        finally:
+            db.close()
+        return customer_id
+
+    def points_cart(self, customer_id, points):
+        return {"branch_id": 1, "customer_id": customer_id, "payment_method": "cash", "amount_paid": 0,
+                "redeem_loyalty_points": points,
+                "items": [{"medicine_id": self.med_id, "quantity": 2, "unit_price": float(self.price)}]}
 
     def stock(self):
         db = SessionLocal()
@@ -274,6 +298,39 @@ class HeldInvoiceTests(unittest.TestCase):
         self.assertEqual(debt.status_code, 200, debt.text)
         self.assertEqual(Decimal(str(debt.json()["current_debt_balance"])), total,
                          "the credit sale made from a held cart left no debt behind")
+
+    def test_a_hold_refuses_a_redemption_past_the_customers_points(self):
+        """The slip must not promise points the customer does not have: the sale refuses it, so the hold does too."""
+        customer_id = self.customer_with_points("Points Short", "01200099555", 10)
+        before = self.held_list()["count"]
+        r = self.c.post("/api/held-invoices", headers=self.pharm, json=self.points_cart(customer_id, 11))
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.refusal_code(r), "loyalty_insufficient")
+        self.assertEqual(self.held_list()["count"], before,
+                         "a cart whose redemption the sale refuses was parked as a slip in the customer's hand")
+
+    def test_a_hold_refuses_a_redemption_worth_more_than_the_invoice(self):
+        """Points discount the bill like any other discount, so a slip that over-discounts it is refused at the counter."""
+        customer_id = self.customer_with_points("Points Over", "01200099444", 100000)
+        before = self.held_list()["count"]
+        # a point is 0.50 EGP on the bill: this many is worth several times what the two boxes come to
+        points = int(self.price * 2 * 4) + 1
+        r = self.c.post("/api/held-invoices", headers=self.pharm, json=self.points_cart(customer_id, points))
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(self.refusal_code(r), "discount_exceeds_total")
+        self.assertEqual(self.held_list()["count"], before,
+                         "a cart whose points discount the whole invoice was parked as a slip")
+
+    def test_a_hold_still_parks_a_redemption_the_sale_would_take(self):
+        """The point of the fix is the refusal, not a wall: points within the balance and the bill still park."""
+        customer_id = self.customer_with_points("Points Fine", "01200099666", 100)
+        r = self.c.post("/api/held-invoices", headers=self.pharm, json=self.points_cart(customer_id, 4))
+        self.assertEqual(r.status_code, 200, r.text)
+        res = self.c.post(f"/api/held-invoices/{r.json()['id']}/resume", headers=self.pharm)
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()["sale_payload"]["redeem_loyalty_points"], 4,
+                         "the parked slip did not carry the points the cashier typed")
+
 
 
 if __name__ == "__main__":

@@ -284,4 +284,19 @@ describe('POS held invoices', () => {
     expect(await screen.findByTestId('held-error')).toBeInTheDocument();
     expect(screen.queryByText(/No held invoices/)).toBeNull();
   });
+
+  // The slip is the price the customer was told: a cart the sale would refuse must not be parkable in the first place.
+  it('TC-POS-HELD-15 the hold button and F6 answer to the same money rules as the sale', async () => {
+    const server = await openHeldAndResume({ available: 200, boxes: 1 });
+    await screen.findByText(/Heldol 400/);
+    // a 30 EGP cart with no discount is parkable
+    expect(screen.getByRole('button', { name: /Hold/ })).not.toBeDisabled();
+    // a discount bigger than the invoice stops the sale, so it has to stop the hold
+    fireEvent.change(document.getElementById('pos-discount') as HTMLInputElement, { target: { value: '40' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Hold/ })).toBeDisabled());
+    // and the F6 shortcut reads the same rule instead of parking it anyway
+    fireEvent.keyDown(window, { key: 'F6' });
+    await waitFor(() => expect(screen.getByText(/discount is over the allowed limit/i)).toBeInTheDocument());
+    expect(server.held).toHaveLength(0);
+  });
 });
