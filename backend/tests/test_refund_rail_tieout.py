@@ -93,10 +93,13 @@ class RefundRailTests(unittest.TestCase):
         back = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h, json={
             "items": [{"sale_item_id": item_id, "quantity": 1, "unit": "tablet"}],
             "refund_method": "cash", "reason": "asked for cash instead"})
-        self.assertEqual(200, back.status_code, back.text)
-        self.assertEqual("card", back.json()["refund_method"],
-                         "the sale return has no rail of its own to choose: the invoice decides")
-        self.assertAlmostEqual(self._figures()["cash_refunds"], 0.00, places=2)
+        # before this change the request answered 200 and the server silently substituted the invoice's rail, so a
+        # cashier who asked for cash got a card refund and no word about it; now it is refused and says which rail
+        # the invoice goes back on
+        self.assertEqual(400, back.status_code, back.text)
+        self.assertEqual("return_method_not_honoured", back.json()["code"])
+        self.assertAlmostEqual(self._figures()["cash_refunds"], 0.00, places=2,
+                               msg="a refused return refunds nothing")
 
     def test_a_return_without_an_invoice_may_name_cash_and_then_it_leaves_the_drawer(self):
         back = self.c.post("/api/returns", headers=self.h, json={
