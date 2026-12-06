@@ -1,4 +1,5 @@
-import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import type { Page, APIRequestContext } from '@playwright/test';
 
 // Cashier-path regressions found by hand on the running till (QC counter lane).
 // Each test fails if the behaviour it protects ever stops; no swallowed catches, no visibility branches.
