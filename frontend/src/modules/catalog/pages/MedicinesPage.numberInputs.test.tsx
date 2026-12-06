@@ -43,6 +43,7 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     fireEvent.change(within(dlg).getByDisplayValue('50'), { target: { value: '٦٥٫٥' } });
     fireEvent.change(within(dlg).getByDisplayValue('70'), { target: { value: '٨٠' } });
     fireEvent.change(within(dlg).getByDisplayValue('15'), { target: { value: '٢٠' } });
+    fireEvent.change(dlg.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed, never invented (#1462)
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].purchase_price).toBe(65.5);
@@ -59,6 +60,7 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
     fireEvent.change(within(dlg).getByDisplayValue('25'), { target: { value: '٢٥' } });
+    fireEvent.change(dlg.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed, never invented (#1462)
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].initial_quantity).toBe(25);

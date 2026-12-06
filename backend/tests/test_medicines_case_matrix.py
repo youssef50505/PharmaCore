@@ -107,7 +107,7 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual([(x["movement_type"], x["quantity_change"]) for x in h], [("adjustment_in", 12)])
 
     def test_med_08_opening_stock_with_expired_date_is_not_sellable(self):
-        r = self.new(initial_quantity=5, branch_id=self.branch, expiry_date=EXP(-1))
+        r = self.new(batch_number="OPEN-2", initial_quantity=5, branch_id=self.branch, expiry_date=EXP(-1))
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["available_quantity"], 0)
         self.assertEqual(r.json()["expired_quantity"], 5)
@@ -143,7 +143,7 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertIn(m["id"], ids(search=m["barcode"], include_inactive=True))
 
     def test_med_14_deactivate_keeps_stock_and_history(self):
-        m = self.new(initial_quantity=3, branch_id=self.branch, expiry_date=EXP(100)).json()
+        m = self.new(batch_number="OPEN-3", initial_quantity=3, branch_id=self.branch, expiry_date=EXP(100)).json()
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         h = self.c.get(f"/api/medicines/{m['id']}/history", headers=self.h["admin"]).json()
         self.assertEqual(len(h), 1)
@@ -270,7 +270,7 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual(g(offset=10_000_000).json(), [])
 
     def test_med_34_low_stock_filter_and_unknown_branch(self):
-        m = self.new(min_stock=50, initial_quantity=2, branch_id=self.branch, expiry_date=EXP(100)).json()
+        m = self.new(min_stock=50, batch_number="OPEN-4", initial_quantity=2, branch_id=self.branch, expiry_date=EXP(100)).json()
         low = [x["id"] for x in self.c.get("/api/medicines", headers=self.h["admin"], params={"low_stock_only": True, "limit": 500}).json()]
         self.assertIn(m["id"], low)
         r = self.c.get("/api/medicines", headers=self.h["admin"], params={"branch_id": 99999})
@@ -285,7 +285,7 @@ class MedicinesMatrix(unittest.TestCase):
 
     def test_med_41_barcode_lookup_of_deactivated_medicine(self):
         """Scanning a deactivated medicine must not return it as sellable stock."""
-        m = self.new(initial_quantity=4, branch_id=self.branch, expiry_date=EXP(100)).json()
+        m = self.new(batch_number="OPEN-5", initial_quantity=4, branch_id=self.branch, expiry_date=EXP(100)).json()
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         r = self.c.get(f"/api/medicines/barcode/{m['barcode']}", headers=self.h["admin"])
         self.assertTrue(r.status_code == 404 or r.json()["is_active"] is False, r.text)

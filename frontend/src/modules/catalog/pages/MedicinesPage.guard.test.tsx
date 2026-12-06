@@ -50,6 +50,7 @@ describe('MedicinesPage writes', () => {
       if (i.inputMode === 'decimal' || i.inputMode === 'numeric') fireEvent.change(i, { target: { value: '1' } });
       else if (i.type === 'text' || !i.type) fireEvent.change(i, { target: { value: 'x' } });
     });
+    fireEvent.change(form.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed (#1462)
     fireEvent.submit(form);
     fireEvent.submit(form);
     await new Promise((r) => setTimeout(r, 120));

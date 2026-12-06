@@ -543,6 +543,10 @@ def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) ->
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
     if payload.initial_quantity > 0 and payload.branch_id and not db.query(Branch.id).filter(Branch.id == payload.branch_id).first():
         raise ApiError(404, "branch_not_found", "Branch not found.")
+    # Opening stock sits under a lot, and a lot number is the one printed on the pack. It is never
+    # generated here: a made-up number is not the lot a recall looks up (#1462).
+    if payload.initial_quantity > 0 and not (payload.batch_number or "").strip():
+        raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
 
 
 def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
@@ -581,7 +585,7 @@ def _add_initial_batch(db: Session, med: Medicine, payload: MedicineCreate, curr
     batch = MedicineBatch(
         medicine_id=med.id,
         branch_id=branch_id,
-        batch_number=payload.batch_number or f"B{clock.now().strftime('%y%m%d')}-{med.id}",
+        batch_number=payload.batch_number.strip(),
         manufacture_date=payload.manufacture_date or clock.today(),
         expiry_date=expiry,
         quantity=payload.initial_quantity,

@@ -37,6 +37,7 @@ describe('SuppliersPage Arabic-Indic digit inputs', () => {
     const qty = await screen.findByLabelText('Quantity received');
     await user.clear(qty);
     await user.type(qty, '٧');
+    await user.type(screen.getByLabelText('Batch number'), 'LOT-1');  // never pre-filled (#1462)
     await user.type(screen.getByLabelText('Expiry date'), '2028-01-15');
     await user.click(screen.getByRole('button', { name: /confirm receipt/i }));
     await vi.waitFor(() => expect(posts.some((p) => p.url.includes('/receive'))).toBe(true));

@@ -324,7 +324,8 @@ export const SuppliersPage: React.FC = () => {
           barcode: String(it.barcode || med?.barcode || '').trim(),
           name: pick(it.medicine_name_en, it.medicine_name_ar),
           quantity_received: String(remainingOf(it)),
-          batch_number: `B${new Date().getFullYear()}-${it.medicine_id}${Math.floor(10 + Math.random() * 89)}`,
+          // never generated: the lot printed on the pack is what a recall looks up (#1462)
+          batch_number: '',
           // left empty on purpose: the date printed on the pack must be typed or scanned via GS1, never guessed
           expiry_date: '',
         };
@@ -1022,6 +1023,7 @@ export const SuppliersPage: React.FC = () => {
                   />
                 </div>
               ))}
+              <p className="text-[11px] text-slate-500">{lang === 'ar' ? 'رقم التشغيلة هو الرقم المطبوع على العبوة، وهو اللي بيتم عليه الاستدعاء. مسح باركود GS1 بيجيب الرقم والصلاحية مع بعض.' : 'The batch number is the one printed on the pack, the lot a recall looks up. A GS1 scan fills it with the expiry.'}</p>
               <p className="text-[11px] text-slate-500">{lang === 'ar' ? 'اكتب 0 في السطر اللي مجاش مع الاستلام ده، وهيتسجل الباقي بس.' : 'Type 0 on a line the supplier did not deliver this time: only the rest is received.'}</p>
               <div className="flex justify-end gap-2 pt-3">
                 <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>

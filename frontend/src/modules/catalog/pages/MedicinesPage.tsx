@@ -168,7 +168,8 @@ export const MedicinesPage: React.FC = () => {
       requires_prescription: false,
       controlled_class: '',
       initial_quantity: '25',
-      batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
+      // never generated: the lot printed on the pack is what a recall looks up (#1462)
+      batch_number: '',
       expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
     });
     setModalOpen(true);
@@ -219,6 +220,11 @@ export const MedicinesPage: React.FC = () => {
     const tabletsPerStrip = (('value' in tps ? tps.value : 0)) || 1;
     const minStock = 'value' in mst ? mst.value : 0;
     const initialQty = 'value' in qty0 ? qty0.value : 0;
+    // opening stock is stock under a lot: it needs the number printed on the pack (#1462)
+    if (!editing && initialQty > 0 && !form.batch_number.trim()) {
+      notify(pick('Type the batch number printed on the pack. Opening stock cannot be saved without it.', 'اكتب رقم التشغيلة المطبوع على العبوة. مينفعش نحفظ رصيد افتتاحي من غيره.'), 'error');
+      return;
+    }
     return guard(async () => {
     try {
       let savedId: number | null = null;
@@ -538,7 +544,8 @@ export const MedicinesPage: React.FC = () => {
                               setBatchMed(m);
                               setBatchForm({
                                 branch_id: selectedBranchId || branches[0]?.id || 1,
-                                batch_number: `B${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 899)}`,
+                                // never generated: the lot printed on the pack is what a recall looks up (#1462)
+                                batch_number: '',
                                 expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
                                 quantity: '30',
                                 purchase_price: String(m.purchase_price),
@@ -803,8 +810,9 @@ export const MedicinesPage: React.FC = () => {
                     <input type="text" inputMode="numeric" dir="ltr" value={form.initial_quantity} onChange={(e) => setForm({ ...form, initial_quantity: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-600">{pick('Batch Number', 'رقم التشغيلة')}</label>
-                    <input value={form.batch_number} onChange={(e) => setForm({ ...form, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                    <label className="text-xs font-semibold text-slate-600">{pick('Batch Number *', 'رقم التشغيلة *')}</label>
+                    <input data-testid="batch-number" value={form.batch_number} onChange={(e) => setForm({ ...form, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                    <p className="text-[11px] text-slate-500 mt-1">{pick('The number printed on the pack. It is the lot a recall looks up.', 'الرقم المطبوع على العبوة، وهو نفس الرقم اللي بيتم عليه الاستدعاء.')}</p>
                   </div>
                   <div className="sm:col-span-2">
                     <label className="text-xs font-semibold text-slate-600">{pick('Expiry Date', 'تاريخ الصلاحية')}</label>
@@ -841,7 +849,8 @@ export const MedicinesPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Batch Number *', 'رقم التشغيلة *')}</label>
-                <input required value={batchForm.batch_number} onChange={(e) => setBatchForm({ ...batchForm, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                <input data-testid="batch-number" required value={batchForm.batch_number} onChange={(e) => setBatchForm({ ...batchForm, batch_number: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                <p className="text-[11px] text-slate-500 mt-1">{pick('The number printed on the pack. It is the lot a recall looks up.', 'الرقم المطبوع على العبوة، وهو نفس الرقم اللي بيتم عليه الاستدعاء.')}</p>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Expiry Date *', 'تاريخ الانتهاء *')}</label>
