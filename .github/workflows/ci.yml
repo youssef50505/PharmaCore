@@ -59,20 +59,27 @@ permissions:
 
 jobs:
   tip-guard:
-    # Decides, before any of the jobs below take a runner, whether this run is building a commit that is still the
-    # tip of main. A push to main keeps its own concurrency group keyed by the commit (see the header), so a queued
-    # run is never cancelled by the next merge; the cost of that is a queue full of runs for heads nobody will ship.
-    # On 2026-12-06, 13 of 26 queued runs were for heads that were no longer the tip: about 364 queued jobs of work
-    # on trees that would never be released. This job answers in seconds, from the live remote, and every other job
-    # is gated on its answer.
+    # Waits for main to go quiet, then decides whether this run should do its work at all. Both halves matter.
     #
-    # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved the
-    # answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning and the race.
+    # The wait is the debounce. A push to main keeps its own concurrency group keyed by the commit (see the header),
+    # so a queued run is never cancelled by the next merge; the cost of that is one 28-job matrix per merge. On
+    # 2026-12-06 that was 65 push runs on main in a day, about 1,800 jobs, and a required fan-in check could wait 35
+    # to 65 minutes behind its own shards. So this job sits on the runner for two minutes of quiet before the matrix
+    # starts: a burst of merges collapses into the newest head, which contains all of them, and one run tests the
+    # whole tree instead of one run per merge. The wait is capped at fifteen minutes so a morning that never goes
+    # quiet cannot starve the run.
+    #
+    # The decision is the tip guard. If the head stops being the tip, the wait ends at once and the run skips: the
+    # newer head contains this one and its own run tests it. One answer comes out, and it comes from the guard.
+    #
+    # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved, or the
+    # cap is reached, the answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning,
+    # the race, and the price (a break inside a batch is attributed to the newest head, so bisecting is manual).
     # A superseded head cancels its own run instead of letting 17 jobs skip: a skipped matrix still finishes as
     # `success` and was read as "main is green". `actions: write` is for that one call, on this job only; if the call
     # fails the jobs skip as before and the summary says so.
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: write
@@ -84,14 +91,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-      - name: Is this head still the tip?
+      - name: Wait for main to go quiet, then decide whether this run is still the tip
         id: guard
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
           python backend/scripts/ci_tip_guard.py
           --repo "$GITHUB_REPOSITORY" --branch main --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
-          --cancel-run-id "$GITHUB_RUN_ID"
+          --quiet-seconds 120 --max-wait-seconds 900 --cancel-run-id "$GITHUB_RUN_ID"
 
   superseded:
     # Runs only when the tip guard says this head is no longer main. It exists so a superseded run cannot be read as
@@ -242,7 +249,9 @@ jobs:
     # and must also pass. The suite runs 1.35x faster on 3.13, so it needs three shards, not four.
     # Main-only: it runs on every push to main and nightly, minutes after the merge, and the pull request lane
     # keeps the required py3.12 suite. Three shards plus the fan-in are a third of a PR's jobs.
-    if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
+    # The condition lists the events it runs on instead of excluding the pull request lane: a trigger added later
+    # (a merge queue, say) would otherwise inherit the extra shards without anyone deciding to pay for them.
+    if: contains(fromJSON('["push", "schedule"]'), github.event_name) && needs.tip-guard.outputs.is_tip == 'true'
     name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
     needs: [tip-guard]
     runs-on: ubuntu-latest
