@@ -17,6 +17,10 @@ export const ExpirationsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [total, setTotal] = useState(0);
   const [loaded, setLoaded] = useState(0);
+  // batches the server has already settled (returned or disposed): they leave the table at once,
+  // while the refresh below is still in flight, so their own buttons cannot be pressed again
+  const [handledIds, setHandledIds] = useState<number[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
 
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
@@ -27,6 +31,7 @@ export const ExpirationsPage: React.FC = () => {
   // next page into them - the KPI cards always show whole-set counts from the backend
   const load = async (offset = 0) => {
     const signal = nextSignal();
+    if (offset === 0) setRefreshing(true);
     const qs = `?limit=500&offset=${offset}${selectedBranchId ? `&branch_id=${selectedBranchId}` : ''}`;
     try {
       const meta: { total?: number } = {};
@@ -40,9 +45,12 @@ export const ExpirationsPage: React.FC = () => {
         for (const k of Object.keys(merged.buckets)) merged.buckets[k] = [...(prev.buckets?.[k] || []), ...merged.buckets[k]];
         return merged;
       });
+      if (offset === 0) setHandledIds([]);
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
+    } finally {
+      if (!signal.aborted) setRefreshing(false);
     }
   };
 
@@ -60,6 +68,7 @@ export const ExpirationsPage: React.FC = () => {
       try {
         await apiRequest(`/api/expirations/${batchId}/action?action=${action}`, { method: 'POST' });
         notify(action === 'dispose' ? pick('Batch marked disposed', 'تم إعدام التشغيلة') : pick('Batch returned to supplier', 'تم إرجاع التشغيلة للمورد'));
+        setHandledIds((prev) => (prev.includes(batchId) ? prev : [...prev, batchId]));
         load();
       } catch (err: any) {
         notify(err.message, 'error');
@@ -72,12 +81,12 @@ export const ExpirationsPage: React.FC = () => {
   // even when the owner granted them this page - hide the value column and value chips then
   const showCost = data ? c.expired_value !== undefined : true;
   const list = useMemo(() => {
-    const raw = data?.buckets?.[bucket] || [];
+    const raw = (data?.buckets?.[bucket] || []).filter((b: any) => !handledIds.includes(b.id));
     if (!search.trim()) return raw;
     // Arabic spellings fold here too (alef forms, taa marbuta, yaa, tatweel, vowels, Arabic-Indic digits),
     // the same folding the backend applies to its own search boxes
     return raw.filter((b: any) => matchesSearch(`${b.medicine_name_en || ''} ${b.medicine_name_ar || ''} ${b.batch_number || ''}`, search));
-  }, [data, bucket, search]);
+  }, [data, bucket, search, handledIds]);
 
   return (
     <div className="space-y-5">
@@ -225,7 +234,9 @@ export const ExpirationsPage: React.FC = () => {
             {list.length === 0 && (
               <tr>
                 <td colSpan={showCost ? 7 : 6} className="px-4 py-10 text-center text-xs text-slate-400">
-                  {lang === 'ar' ? 'لا توجد تشغيلات في هذه الفئة' : 'No batches in this expiration bucket.'}
+                  {refreshing
+                    ? lang === 'ar' ? 'جارٍ التحديث…' : 'Refreshing…'
+                    : lang === 'ar' ? 'لا توجد تشغيلات في هذه الفئة' : 'No batches in this expiration bucket.'}
                 </td>
               </tr>
             )}
