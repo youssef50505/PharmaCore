@@ -259,20 +259,52 @@ def main():
             fail(f"the catalogue row does not say what is available, so the stock move cannot be proven: {row}")
         return int(row["available_quantity"])
 
+    def app_day():
+        """The app's own today. Never the runner's: a UTC runner between 00:00 and 02:00 Cairo is still on
+        yesterday, and a day this script computed itself asks the books about a day with no invoice in it."""
+        return harness_day.app_day(lambda path: call("GET", path), "/finance/daily-closing")
+
     def day_figures():
         # No day: the server answers for its own today, which is the pharmacy's day (Africa/Cairo). A UTC
         # runner between 00:00 and 02:00 Cairo is still on yesterday, and asking about yesterday reads a day
         # with no invoice in it - a failure on a stack that is perfectly healthy.
         sheet = call("GET", "/finance/daily-closing?branch_id=1")
-        returns = float(((sheet or {}).get("returns") or {}).get("total") or 0)
+        ret = (sheet or {}).get("returns") or {}
+        returns = float(ret.get("total") or 0)
         net = float((sheet or {}).get("net_sales") or 0)
-        return returns, net
+        # the rail the money came back on, so a card refund can be proven on the sheet and not only in the drawer
+        card = sum(float(r.get("amount") or 0) for r in (ret.get("by_method") or []) if (r.get("method") or "") == "card")
+        return returns, net, card
+
+    def trial_balance():
+        # the app's day, not this runner's: the trial balance has to cover the day the sales above landed on
+        day = app_day()
+        tb = call("GET", "/ledger/trial-balance?date_from=" + day + "&date_to=" + day + "&branch_id=1")
+        if not isinstance(tb, dict) or "accounts" not in tb:
+            fail(f"/api/ledger/trial-balance answered without its accounts: {tb}")
+        return tb
+
+    def account_balance(tb, code):
+        """One account's balance, debit minus credit. 6600 is the shortage expense, 4700 the overage income."""
+        row = next((a for a in (tb.get("accounts") or []) if a.get("code") == code), None)
+        return float((row or {}).get("balance") or 0)
+
+    def profit_loss():
+        # the app's month, for the same reason as the day above
+        pl = call("GET", "/reports/profit-loss?month=" + app_day()[:7] + "&branch_id=1")
+        if not isinstance(pl, dict) or pl.get("net_profit") is None:
+            fail(f"/api/reports/profit-loss answered without a net profit: {pl}")
+        return pl
 
     float_at_open = expected_cash()
     stock_at_open = available()
-    returns_at_open, net_at_open = day_figures()
+    returns_at_open, net_at_open, card_at_open = day_figures()
+    tb_at_open = trial_balance()
+    shortage_at_open = account_balance(tb_at_open, "6600")
+    overage_at_open = account_balance(tb_at_open, "4700")
     ok(f"baseline on this stack: expected cash {float_at_open:.2f}, stock {stock_at_open}, "
-       f"day returns {returns_at_open:.2f}, net sales {net_at_open:.2f}")
+       f"day returns {returns_at_open:.2f} (card {card_at_open:.2f}), net sales {net_at_open:.2f}, "
+       f"6600 at {shortage_at_open:.2f}, 4700 at {overage_at_open:.2f}")
 
     sale = call("POST", "/sales", {
         "branch_id": 1,
@@ -337,6 +369,99 @@ def main():
         fail(f"the close says a difference of {closed_difference:.2f}, wanted 5.00 over")
     ok(f"shift closed: expected {closed_expected:.2f}, counted {after_return + 5.0:.2f}, difference {closed_difference:.2f}")
 
+    # 6e) the books saw the variance the close named. The trial balance and the profit and loss are two views of one
+    #     ledger, so the day's net income has to be the same number in both, and the drawer account has to carry what
+    #     the close booked. A close that names a variance nobody posted is the shape #1571 found.
+    tb_after = trial_balance()
+    pl = profit_loss()
+    net_income = float(tb_after.get("net_income") or 0)
+    net_profit = float(pl.get("net_profit") or 0)
+    if abs(net_income - net_profit) > 0.01:
+        fail(f"the trial balance says net income {net_income:.2f} and the profit and loss says net profit "
+             f"{net_profit:.2f}: two views of one ledger disagree")
+    # A drawer that is OVER is income the shop has and did not expect, so the ledger credits 4700 and debits cash;
+    # 6600 is the shortage expense and only a short drawer touches it. The walk proves both sides below, so the
+    # check names the account each direction belongs to instead of assuming one.
+    overage_moved = account_balance(tb_after, "4700") - overage_at_open
+    shortage_moved = account_balance(tb_after, "6600") - shortage_at_open
+    if closed_difference > 0:
+        # income accounts carry credit balances, so an overage of 5.00 moves 4700 by -5.00 on a debit-minus-credit read
+        if abs(overage_moved + closed_difference) > 0.001:
+            fail(f"the close booked a {closed_difference:.2f} overage and account 4700 (drawer overage) moved "
+                 f"{overage_moved:.2f}, wanted {-closed_difference:.2f}")
+        if abs(shortage_moved) > 0.001:
+            fail(f"a {closed_difference:.2f} overage moved the shortage account 6600 by {shortage_moved:.2f}, "
+                 f"wanted no movement: an over is not a shortage")
+    else:
+        if abs(shortage_moved + closed_difference) > 0.001:
+            fail(f"the close booked a {closed_difference:.2f} shortage and account 6600 (drawer shortage) moved "
+                 f"{shortage_moved:.2f}, wanted {-closed_difference:.2f}")
+    ok(f"the books saw it: net income {net_income:.2f} in both views, and the {closed_difference:.2f} variance "
+       f"landed on the account its direction belongs to (4700 {overage_moved:+.2f}, 6600 {shortage_moved:+.2f})")
+
+    # 6f) a card sale and a card refund never touch the drawer. Every proof on this stack so far is cash, and cash
+    #     arithmetic hides a card mistake by construction: a card sale that landed in expected cash would still close
+    #     to a zero variance against a count holding money the shop never took.
+    card_shift = call("POST", "/shifts/open", {"branch_id": 1, "opening_cash": 100})
+    card_shift_id = (card_shift or {}).get("id") if isinstance(card_shift, dict) else None
+    if not card_shift_id:
+        fail(f"the second shift opened but the answer has no id: {card_shift}")
+    cash_before_card = expected_cash()
+    card_sale = call("POST", "/sales", {
+        "branch_id": 1,
+        "items": [{"medicine_id": medicine_id, "quantity": 1}],
+        "payment_method": "card",
+        "amount_paid": 10.0,
+    })
+    card_sale_id = (card_sale or {}).get("id")
+    card_lines = (card_sale or {}).get("items") or []
+    if not card_sale_id or not card_lines:
+        fail(f"the card sale answered without an id or its lines: {card_sale}")
+    cash_after_card_sale = expected_cash()
+    if abs(cash_after_card_sale - cash_before_card) > 0.001:
+        fail(f"a 10.00 card sale moved the drawer {cash_before_card:.2f} -> {cash_after_card_sale:.2f}, "
+             f"wanted no movement: the card money never went in the till")
+    card_return = call("POST", f"/sales/{card_sale_id}/returns",
+                       {"items": [{"sale_item_id": card_lines[0].get("id"), "quantity": 1}]})
+    refund_rail = (card_return or {}).get("refund_method")
+    if (refund_rail or "").lower() != "card":
+        fail(f"the refund of a card sale names the rail {refund_rail!r}, wanted card")
+    cash_after_card_return = expected_cash()
+    if abs(cash_after_card_return - cash_before_card) > 0.001:
+        fail(f"a card refund moved the drawer {cash_before_card:.2f} -> {cash_after_card_return:.2f}, "
+             f"wanted no movement")
+    card_close = call("POST", f"/shifts/{card_shift_id}/close", {
+        "counted_cash": cash_before_card,
+        "difference_reason": "",
+    })
+    card_difference = float((card_close or {}).get("difference") or 0)
+    if abs(card_difference) > 0.001:
+        fail(f"the card shift closed with a difference of {card_difference:.2f}, wanted 0.00: the card money "
+             f"was counted as if it were in the drawer")
+    ok(f"a card sale and its refund left the drawer at {cash_before_card:.2f}, the refund named the card rail, "
+       f"and the shift closed at a 0.00 difference")
+
+    # 6g) a short drawer posts to the other account. The overage above proves 4700; without this the walk would
+    #     pass on a ledger that never books a shortage at all, which is the direction that costs the owner money.
+    short_shift = call("POST", "/shifts/open", {"branch_id": 1, "opening_cash": 100})
+    short_shift_id = (short_shift or {}).get("id") if isinstance(short_shift, dict) else None
+    if not short_shift_id:
+        fail(f"the third shift opened but the answer has no id: {short_shift}")
+    short_expected = expected_cash()
+    short_close = call("POST", f"/shifts/{short_shift_id}/close", {
+        "counted_cash": short_expected - 3.0,
+        "difference_reason": "Production walk: 3.00 short in the drawer",
+    })
+    short_difference = float((short_close or {}).get("difference") or 0)
+    if abs(short_difference + 3.0) > 0.001:
+        fail(f"the short shift closed with a difference of {short_difference:.2f}, wanted -3.00")
+    tb_short = trial_balance()
+    shortage_after = account_balance(tb_short, "6600") - shortage_at_open
+    if abs(shortage_after - 3.0) > 0.001:
+        fail(f"the close booked a 3.00 shortage and account 6600 (drawer shortage) moved {shortage_after:.2f}, "
+             f"wanted +3.00")
+    ok(f"a 3.00 short drawer posted +{shortage_after:.2f} to account 6600, the shortage side of the same books")
+
     # 7) the stock really moved: the sale must have taken the unit off the batch. Read it back from the catalogue
     #    list, which is the shape a screen actually uses; /api/medicines/{id} is a PUT-only route, so a GET there is
     #    a 405 and proves nothing about stock.
@@ -353,15 +478,21 @@ def main():
 
     # 7b) the day sheet and its export carry the return: the owner's closing figure has to show the refund, and
     #     the file the accountant opens has to come out of the same numbers.
-    returns_total, net_sales = day_figures()
+    returns_total, net_sales, card_total = day_figures()
     returns_moved = returns_total - returns_at_open
     net_moved = net_sales - net_at_open
-    if abs(returns_moved - 10.0) > 0.001:
-        fail(f"the day sheet's returns moved {returns_at_open:.2f} -> {returns_total:.2f} on a 10.00 return, "
-             f"wanted +10.00 (the day already carried {returns_at_open:.2f} from other runs on this stack)")
+    card_moved = card_total - card_at_open
+    # a cash return and a card refund are both returns on the sheet, and neither is a sale, so net sales stays put
+    if abs(returns_moved - 20.0) > 0.001:
+        fail(f"the day sheet's returns moved {returns_at_open:.2f} -> {returns_total:.2f} on a 10.00 cash return "
+             f"and a 10.00 card refund, wanted +20.00 (the day already carried {returns_at_open:.2f} from other "
+             f"runs on this stack)")
     if abs(net_moved) > 0.001:
-        fail(f"the day sheet's net sales moved {net_at_open:.2f} -> {net_sales:.2f} after a 10.00 sale and a "
-             f"10.00 return, wanted +0.00")
+        fail(f"the day sheet's net sales moved {net_at_open:.2f} -> {net_sales:.2f} after two 10.00 sales and "
+             f"two 10.00 returns, wanted +0.00")
+    if abs(card_moved - 10.0) > 0.001:
+        fail(f"the day sheet's card returns moved {card_at_open:.2f} -> {card_total:.2f} on a 10.00 card refund, "
+             f"wanted +10.00: the sheet is not saying which rail the money went back on")
     status, ctype, body = download("/finance/daily-closing/export?fmt=xlsx&lang=ar")
     if status != 200:
         fail(f"the closing export answered {status}, wanted 200")
@@ -371,8 +502,8 @@ def main():
     # workbook full of the wrong numbers, which is the defect this walk exists to catch on paper.
     exported = xlsx_cell_by_label(body, {("المرتجعات", "Returns"): returns_total,
                                          ("صافي المبيعات", "Net sales"): net_sales})
-    ok(f"the day sheet's returns moved +10.00 and net sales +0.00 on this walk's own sale and return, and the "
-       f"{len(body)}-byte workbook says the same")
+    ok(f"the day sheet's returns moved +20.00 (of which +10.00 card) and net sales +0.00 on this walk's own "
+       f"sales and returns, and the {len(body)}-byte workbook says the same")
 
     # 8) a setting saves and reads back: the settings page is the first thing an owner changes
     call("PUT", "/settings", {"settings": {"near_expiry_days": "45"}})
