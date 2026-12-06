@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatNum, type Lang } from '@/shared/i18n/i18n';
 import { Clock, LogIn, LogOut, Lock } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -30,6 +30,19 @@ const scheduleLabel = (v: string, ar: boolean) => {
   if (!ar) return v;
   for (const [re, arWord] of SCHEDULE_AR) if (re.test(v)) return v.replace(re, arWord);
   return v;
+};
+
+/** The absence deduction's derivation, so an accountant can check it without asking anyone: the month's length,
+ *  how many days were rostered, which roster said so, the day rate, the days counted and the money. */
+const absenceTitle = (e: any, ar: boolean, lang: Lang): string => {
+  const source = e.absence_source === 'rota' ? (ar ? 'الروتا' : 'the rota') : (ar ? 'الدوام الأسبوعي' : 'the weekly pattern');
+  return [
+    ar ? `أيام الشهر: ${formatNum(e.absence_days_in_month, lang)}` : `Days in month: ${formatNum(e.absence_days_in_month, lang)}`,
+    ar ? `أيام الدوام: ${formatNum(e.absence_rostered_days, lang)} (${source})` : `Rostered days: ${formatNum(e.absence_rostered_days, lang)} (${source})`,
+    ar ? `سعر اليوم: ${formatNum(e.absence_day_rate, lang, 2)}` : `Day rate: ${formatNum(e.absence_day_rate, lang, 2)}`,
+    ar ? `أيام غياب: ${formatNum(e.absence_absent_days, lang)}` : `Days absent: ${formatNum(e.absence_absent_days, lang)}`,
+    ar ? `الخصم: ${formatNum(e.absence_deduction, lang, 2)}` : `Deduction: ${formatNum(e.absence_deduction, lang, 2)}`,
+  ].join(' · ');
 };
 
 export const HoursPage: React.FC = () => {
@@ -242,7 +255,32 @@ export const HoursPage: React.FC = () => {
                   </td>
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>
                     {e.schedule_known ? formatNum(e.absent_count, lang) : '-'}
-                    {e.absence_pay > 0 && <div className="text-[10px] font-normal">{formatNum(e.absence_pay, lang, 2)}</div>}
+                    {e.absence_deduction > 0 ? (
+                      // the money, and the arithmetic behind it: days counted x the day rate the month gives.
+                      // The derivation opens on hover and on focus, so it is readable on a touch screen too and
+                      // can be photographed for the accountant - a native title tooltip is browser chrome.
+                      <div
+                        className="relative inline-block group text-[10px] font-normal whitespace-nowrap"
+                        tabIndex={0}
+                        title={absenceTitle(e, ar, lang)}
+                        data-testid={`absence-deduction-${e.user_id}`}
+                      >
+                        -{formatNum(e.absence_deduction, lang, 2)}
+                        <div
+                          className="hidden group-hover:block group-focus:block absolute z-30 end-0 top-full mt-1 w-60 rounded-lg bg-slate-900 text-white text-[10px] leading-4 p-2 text-start font-normal whitespace-normal shadow-lg"
+                          data-testid={`absence-derivation-${e.user_id}`}
+                        >
+                          {absenceTitle(e, ar, lang)}
+                        </div>
+                      </div>
+                    ) : e.absence_pay > 0 ? (
+                      <div className="text-[10px] font-normal">{formatNum(e.absence_pay, lang, 2)}</div>
+                    ) : null}
+                    {e.absence_source ? (
+                      <div className="text-[9px] font-normal text-slate-400 whitespace-nowrap" data-testid={`absence-source-${e.user_id}`}>
+                        {e.absence_source === 'rota' ? (ar ? 'روتا' : 'rota') : (ar ? 'أسبوعي' : 'weekly')}
+                      </div>
+                    ) : null}
                   </td>
                   {e.total_pay !== undefined && (
                     <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>

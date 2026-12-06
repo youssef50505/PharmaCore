@@ -17,6 +17,7 @@ from app.models import (
     PayrollBonus,
     PayrollMonthLock,
     PayrollSnapshot,
+    RotaEntry,
     Sale,
     SystemSetting,
     User,
@@ -58,6 +59,40 @@ def _scheduled_days(start: date, end: date, weekly_off: set[int]) -> int:
             n += 1
         d += timedelta(days=1)
     return n
+
+
+ROSTER_FROM_ROTA = "rota"
+ROSTER_FROM_PATTERN = "weekly_pattern"
+
+
+def roster_days(u: User, first: date, last: date, weekly_off: set[int], full_leave: set[date],
+                rota_slots: list) -> tuple[list[date], str]:
+    """The days this employee was rostered to work in the month, and which roster said so.
+
+    The rota comes first: a weekday slot counts for a day from the day the slot was created, so a rota filled in
+    halfway through the month does not make the days before it rostered. An employee with no rota rows covering the
+    month falls back to his own weekly pattern (his shift_schedule and weekly_off), which is the only roster the shop
+    has recorded for him. A day before the hire date is never rostered, and an approved full-day leave is not a
+    rostered day. The source travels with the days, so the row can say where its arithmetic came from and the
+    fallback is one branch to delete if the shop ever wants rota only.
+    """
+    hired = u.hire_date or (u.created_at.date() if u.created_at else first)
+    start = max(first, hired)
+    days: list[date] = []
+    d = start
+    while d <= last:
+        if d not in full_leave:
+            if any(s.weekday == d.weekday() and s.created_at.date() <= d for s in rota_slots):
+                days.append(d)
+        d += timedelta(days=1)
+    if days:
+        return days, ROSTER_FROM_ROTA
+    d = start
+    while d <= last:
+        if d.weekday() not in weekly_off and d not in full_leave:
+            days.append(d)
+        d += timedelta(days=1)
+    return days, ROSTER_FROM_PATTERN
 
 
 def parse_schedule(text: str) -> Optional[tuple[time, time]]:
@@ -267,6 +302,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         b.user_id: b
         for b in db.query(PayrollBonus).filter(PayrollBonus.month == month_key).all()
     } if is_owner(current_user) else {}
+    # one read of the rota for the whole report: the absence deduction divides by the days actually rostered
+    rota_by_user: dict[int, list] = {}
+    if is_owner(current_user):
+        for r in db.query(RotaEntry).filter(RotaEntry.user_id.in_([u.id for u in users] or [0])).all():
+            rota_by_user.setdefault(r.user_id, []).append(r)
 
     def _extras(uid: int) -> dict:
         b = bonuses.get(uid)
@@ -386,10 +426,31 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                 # the reason instead of a zero.
                 pro_rata_amount = round(float(u.salary or 0), 2)
                 full_salary_no_attendance = True
+        # The absence deduction, priced per rostered day: the month's salary divided by the days actually rostered
+        # in it, charged for a rostered day nobody attended. The days and where they came from are on the row, so an
+        # accountant can check the arithmetic without reading code. Owner-only, like every other money figure here.
+        roster: list[date] = []
+        roster_source = ""
+        roster_day_rate = roster_absence = 0.0
+        roster_absent: list[date] = []
+        if is_owner(current_user):
+            full_leave = {d for d, k in user_leave_days.items() if k != "permission"}
+            roster, roster_source = roster_days(u, first, last, weekly_off, full_leave, rota_by_user.get(u.id, []))
+            roster_day_rate = round(float(u.salary or 0) / len(roster), 2) if roster else 0.0
+            roster_absent = [d for d in roster if d not in days and d < today]
+            roster_absence = round(roster_day_rate * len(roster_absent), 2)
         out.append({
             "user_id": u.id,
             **({"pro_rata": pro_rata, "pro_rata_days": pro_rata_days,
                 "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount,
+                # the absence deduction and its derivation: days in the month, rostered days, which roster said so,
+                # the day rate, the rostered days nobody attended, and the money
+                "absence_source": roster_source,
+                "absence_days_in_month": (last - first).days + 1,
+                "absence_rostered_days": len(roster),
+                "absence_day_rate": roster_day_rate,
+                "absence_absent_days": len(roster_absent),
+                "absence_deduction": roster_absence,
                 # no attendance rows in a full month: the full salary is paid and the row says so
                 "full_salary_no_attendance": full_salary_no_attendance}
                if is_owner(current_user) else {}),
