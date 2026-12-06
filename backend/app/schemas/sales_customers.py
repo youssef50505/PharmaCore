@@ -158,6 +158,8 @@ class ReturnInvoiceLine(_Base):
 class ReturnInvoiceCreate(_Base):
     branch_id: Optional[int] = None
     items: List[ReturnInvoiceLine] = Field(min_length=1)
-    refund_method: str = "cash"
+    # None means the client did not say which rail the money went back on: the return posts as the unrecorded rail,
+    # never as a guessed cash (#1505)
+    refund_method: Optional[str] = None
     reason: str = ""
     idempotency_key: str = Field(default="", max_length=120)

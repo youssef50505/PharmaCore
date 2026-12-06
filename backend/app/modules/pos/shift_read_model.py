@@ -157,6 +157,9 @@ def split_return_rails(sale: Sale, refund_total: Decimal, company_part: Decimal,
     return {m: money_float(v) for m, v in parts.items() if v != 0} or None
 
 
+UNRECORDED_RAIL = "unrecorded"
+
+
 def return_rails(ret) -> Optional[dict]:
     """The stored per-rail split of a return (see split_return_rails), or None for the single refund_method rail."""
     if not getattr(ret, "rails", None):
@@ -370,7 +373,7 @@ def refund_rails(sale: Sale) -> dict:
     if sale.refund_debt_cancelled is not None or getattr(sale, "cash_at_door", False) or sale.payment_method == "credit":
         paid = refund_cash_out(sale)
         return {"cash": paid} if paid > 0 else {}
-    return {sale.payment_method: D(sale.total_amount)}
+    return {(sale.payment_method or UNRECORDED_RAIL): D(sale.total_amount)}
 
 
 def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
@@ -387,6 +390,8 @@ def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
     cash = Decimal("0")
     insurance = Decimal("0")
     debt_cancelled = Decimal("0")
+    unrecorded = Decimal("0")
+    unrecorded_count = 0
     rails: dict[str, Decimal] = {}
     total = Decimal("0")
     returns = list(returns)
@@ -412,10 +417,16 @@ def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
             continue
         rest = amount - company - D(ret.debt_part or 0)
         debt_cancelled += D(ret.debt_part or 0)
-        if ret.refund_method == "cash":
+        # a return with no recorded rail is its own rail: guessing "cash" would make the drawer balance and hide a
+        # card refund behind a cash figure (#1505), so the day sheet shows it and expected cash does not move
+        method = ret.refund_method or UNRECORDED_RAIL
+        if method == "cash":
             cash += rest
         elif rest != 0:
-            rails[ret.refund_method] = rails.get(ret.refund_method, Decimal("0")) + rest
+            rails[method] = rails.get(method, Decimal("0")) + rest
+            if method == UNRECORDED_RAIL:
+                unrecorded += rest
+                unrecorded_count += 1
     for sale in refunded_sales:
         total += D(sale.total_amount)
         debt_cancelled += D(sale.refund_debt_cancelled or 0)
@@ -433,6 +444,9 @@ def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
         "insurance": insurance,
         "debt_cancelled": debt_cancelled,
         "by_method": by_method,
+        # returns whose rail was never recorded: shown on their own line, never counted as cash in a drawer
+        "unrecorded": unrecorded,
+        "unrecorded_count": unrecorded_count,
         "parts_total": cash + sum(rails.values(), Decimal("0")) + insurance + debt_cancelled,
     }
 

@@ -38,7 +38,18 @@ async function addPanadol() {
   fireEvent.click(await screen.findByRole('button', { name: /Panadol|بانادول/ }));
 }
 
+const chooseCash = () => fireEvent.click(screen.getByRole('button', { name: /^(Cash|كاش)$/ }));
+
 describe('ReturnInvoice (money out of the drawer)', () => {
+  it('asks for the rail instead of posting a return nobody said how to pay back', async () => {
+    // a return with no rail used to post as cash and make the drawer balance (#1505): the screen asks now
+    const posts = setup('admin');
+    await addPanadol();
+    fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posts).toHaveLength(0);
+  });
+
   it('offers only this branch\'s unexpired batches, newest expiry first, and sends the exact payload', async () => {
     const posts = setup('admin');
     await addPanadol();
@@ -49,6 +60,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     expect(labels.some((t) => /EXPIRED/.test(t || ''))).toBe(false);
     const qty = screen.getByDisplayValue('1'); // qty field (text input now, Arabic keyboards type ٣)
     fireEvent.change(qty, { target: { value: '2' } });
+    chooseCash();  // the rail is asked for now, not assumed (#1505)
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]).toMatchObject({ branch_id: 1, refund_method: 'cash', items: [{ medicine_id: 7, quantity: 2, unit: 'box', batch_id: 12 }] });
@@ -60,6 +72,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     let release: (r: Response) => void = () => {};
     const posts = setup('admin', () => new Promise<Response>((res) => { release = res; }));
     await addPanadol();
+    chooseCash();  // the rail is asked for now, not assumed (#1505)
     const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
     fireEvent.click(confirm);
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -88,6 +101,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     localStorage.setItem('pharmacore_token', 'tok');
     render(<AppProvider><ReturnInvoice branchId={1} /></AppProvider>);
     await addPanadol();
+    chooseCash();  // the rail is asked for now, not assumed (#1505)
     const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
     fireEvent.click(confirm); // connection drops; the return may have landed server-side
     await waitFor(() => expect(inits).toHaveLength(1));
@@ -124,6 +138,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     const posts = setup('admin', () => Promise.resolve(json(400, { detail: 'This item was not sold here' })));
     expect(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ })).toBeDisabled();
     await addPanadol();
+    chooseCash();  // the rail is asked for now, not assumed (#1505)
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ })).not.toBeDisabled());
@@ -146,6 +161,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     expect(screen.queryByText(/24\.90/)).toBeNull();
     expect(screen.getAllByText(/25\.00/).length).toBeGreaterThan(0);
 
+    chooseCash();  // the rail is asked for now, not assumed (#1505)
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].items[0]).toMatchObject({ medicine_id: 8, quantity: 30, unit: 'tablet' });
@@ -157,6 +173,7 @@ describe('ReturnInvoice (money out of the drawer)', () => {
     fireEvent.change(screen.getByPlaceholderText(/Search by name|ابحث بالاسم/), { target: { value: 'augm' } });
     fireEvent.click(await screen.findByRole('button', { name: /Augmentin|أوجمنتين/ }));
     fireEvent.change(screen.getByDisplayValue('25'), { target: { value: '20' } });
+    chooseCash();  // the rail is asked for now, not assumed (#1505)
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].items[0]).toMatchObject({ medicine_id: 8, quantity: 1, unit: 'box', unit_price: 20 });

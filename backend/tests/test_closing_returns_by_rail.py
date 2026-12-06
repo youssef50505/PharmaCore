@@ -18,6 +18,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, Shift, ShiftMember  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.modules.pos.daily_closing_service import closing_export_rows  # noqa: E402
 from support import login_headers  # noqa: E402
 
 
@@ -95,6 +96,37 @@ class ClosingReturnsByRailTests(unittest.TestCase):
         self.assertEqual(now.get("cash", Decimal("0")) - was.get("cash", Decimal("0")), cash_leg)
         self.assertEqual(now.get("card", Decimal("0")) - was.get("card", Decimal("0")), total - cash_leg)
         self.assertEqual(Decimal(str(after["cash"])) - Decimal(str(before["cash"])), cash_leg)
+
+    def test_a_return_with_no_recorded_rail_posts_without_moving_expected_cash(self):
+        """A rail nobody recorded is its own rail, never a guessed cash (#1505).
+
+        A guessed "cash" makes the drawer balance and hides a card refund behind a cash figure: the cashier hands over
+        money the card already returned, and the closing shows it as cash that was meant to leave. The unrecorded rail
+        posts, expected cash does not move, and the day sheet names it on its own line with its count and its total."""
+        before = self.closing()
+        expected_before = Decimal(str(before["reconciliation"]["expected_cash"]))
+        total_before = Decimal(str(before["returns"]["total"]))
+
+        r = self.c.post("/api/returns", headers=self.pharm,
+                        json={"branch_id": 1, "items": [{"medicine_id": self.med_id, "quantity": 1}],
+                              "reason": "no rail recorded"})
+        self.assertEqual(r.status_code, 200, r.text)
+        ret = r.json()
+        self.assertEqual(ret["refund_method"], "unrecorded", "the return is stored with the rail it actually has")
+
+        after = self.closing()
+        self.assertEqual(Decimal(str(after["returns"]["total"])) - total_before, Decimal(str(ret["refund_amount"])),
+                         "the return is on the day")
+        self.assertEqual(Decimal(str(after["reconciliation"]["expected_cash"])), expected_before,
+                         "a return with no recorded rail never moves the drawer's expected cash")
+        self.assertEqual(after["returns"]["unrecorded_count"] - before["returns"]["unrecorded_count"], 1)
+        self.assertEqual(Decimal(str(after["returns"]["unrecorded"])) - Decimal(str(before["returns"]["unrecorded"])),
+                         Decimal(str(ret["refund_amount"])))
+        # the sheet a cashier and the owner read carries it as its own line, with its count beside it
+        rows = closing_export_rows(after, False)
+        line = next(r for r in rows if r[0].strip() == "returns with no recorded rail")
+        self.assertEqual(line[1], f"{Decimal(str(ret['refund_amount'])):.2f}")
+        self.assertGreaterEqual(int(line[2]), 1)
 
     def test_a_partial_return_shows_on_the_rail_it_paid_back(self):
         before = self.returns()

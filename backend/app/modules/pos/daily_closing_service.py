@@ -24,7 +24,7 @@ from app.modules.pos.shift_read_model import (
 from app.core import clock
 
 
-AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
+AR_METHODS = {"unrecorded": "من غير طريقة مسجلة", "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
 
 
 def _refund_rails(sale: Sale) -> dict:
@@ -39,7 +39,7 @@ def _return_rails(ret) -> dict:
     if rails:
         return {m: D(v) for m, v in rails.items() if D(v) != 0}
     amount = D(ret.refund_amount) - D(ret.company_part or 0) - D(ret.debt_part or 0)
-    return {(ret.refund_method or "cash"): amount} if amount > 0 else {}
+    return {(ret.refund_method or "unrecorded"): amount} if amount > 0 else {}
 
 
 def _day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -113,6 +113,8 @@ def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int
     refunds_insurance = parts["insurance"]
     refunds_debt_cancelled = parts["debt_cancelled"]
     refunds_by_method = dict(parts["by_method"])
+    refunds_unrecorded = parts.get("unrecorded", Decimal("0"))
+    refunds_unrecorded_count = parts.get("unrecorded_count", 0)
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
     cash_sales -= sum((D(s.total_amount) for s in sales if s.cash_at_door and not is_split(s)), Decimal("0"))
@@ -120,6 +122,7 @@ def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int
         "sales": sales, "by_method": by_method, "gross": gross, "refunded": refunded, "returns_rows": returns_rows,
         "refunds_total": refunds_total, "refunds_cash": refunds_cash, "refunds_by_method": refunds_by_method,
         "refunds_insurance": refunds_insurance, "refunds_debt_cancelled": refunds_debt_cancelled,
+        "refunds_unrecorded": refunds_unrecorded, "refunds_unrecorded_count": refunds_unrecorded_count,
         "cash_sales": cash_sales,
     }
 
@@ -345,7 +348,10 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
                     # the two parts of a return that never were drawer money, stated so the block adds up to the total
                     "insurance": money_float(money_in["refunds_insurance"]),
                     "debt_cancelled": money_float(money_in["refunds_debt_cancelled"]),
-                    "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(money_in["refunds_by_method"].items())]},
+                    "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(money_in["refunds_by_method"].items())],
+                    # returns whose rail was never recorded: their own line, and never part of the drawer's cash
+                    "unrecorded": money_float(money_in["refunds_unrecorded"]),
+                    "unrecorded_count": money_in["refunds_unrecorded_count"]},
         "expenses": {"count": len(money_out["expenses"]), "total": money_float(money_out["expenses_total"]),
                      "cash": money_float(money_out["expenses_cash"]),
                      # the books' basis: the date on the expense, the same one the ledger and the profit and loss read
@@ -420,6 +426,10 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         rows.append([t("  of which the insurer's share reversed", "  منها حصة التأمين المرتجعة"), m(d["returns"]["insurance"]), ""])
     if d["returns"].get("debt_cancelled"):
         rows.append([t("  of which debt cancelled", "  منها ديون اتلغت"), m(d["returns"]["debt_cancelled"]), ""])
+    if d["returns"].get("unrecorded"):
+        # never counted as cash in the drawer: shown so the day is honest about money it cannot place (#1505)
+        rows.append([t("  returns with no recorded rail", "  مرتجعات من غير طريقة مسجلة"),
+                     m(d["returns"]["unrecorded"]), str(d["returns"].get("unrecorded_count", 0))])
     rows += [
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],

@@ -575,7 +575,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             branch_id=sale.branch_id,
             shift_id=refund_shift.id,
             user_id=current_user.id,
-            refund_method=sale.payment_method or "cash",
+            refund_method=sale.payment_method or "unrecorded",
             refund_amount=money_float(refund_total),
             company_part=money_float(company_part),
             reason=(payload.reason or "")[:255],
@@ -830,8 +830,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
     Above the owner's approval limit a non-owner's return is not executed: it is recorded as a pending
     `ReturnApprovalRequest` for the owner. `approved_by` is set only by the approval path, which runs the very
     return the pharmacist asked for and names the owner in the audit."""
-    method = (payload.refund_method or "cash").lower()
-    if method not in REFUND_METHODS:
+    # a client that sends no rail gets the unrecorded rail: it posts, it never counts as cash, and the day sheet
+    # shows it on its own line (#1505). The screen asks for the rail; this is only the fallback.
+    sent = payload.refund_method
+    method = (sent or "unrecorded").lower()
+    if sent and method not in REFUND_METHODS:
         raise ApiError(400, "refund_method_invalid", "Refund method must be cash, card, instapay or wallet.")
     branch_id = payload.branch_id or current_user.branch_id
     if not branch_id:

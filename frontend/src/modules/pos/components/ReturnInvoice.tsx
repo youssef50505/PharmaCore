@@ -46,7 +46,8 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<MedicineItem[]>([]);
   const [lines, setLines] = useState<Line[]>([]);
-  const [method, setMethod] = useState('cash');
+  // no rail chosen until the cashier picks one: a return with no rail posts as unrecorded, never as a guessed cash (#1505)
+  const [method, setMethod] = useState('');
   const [reason, setReason] = useState('');
   // Stable key for the composed return: a retry after a dropped
   // connection replays it so the backend dedupes the double submit.
@@ -92,6 +93,8 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   const total = lines.reduce((s, l) => s + lineTotal(l), 0);
 
   const submit = async () => {
+    if (!method) { notify(L('اختار طريقة رد الفلوس: كاش، فيزا، إنستاباي أو محفظة',
+                             'Choose how the money goes back: cash, visa, InstaPay or wallet'), 'error'); return; }
     if (!lines.length) { notify(L('ضيف صنف للمرتجع', 'Add an item to return'), 'error'); return; }
     const problem = lineProblem(lines);
     if (problem) { notify(L(problem.ar, problem.en), 'error'); return; }
