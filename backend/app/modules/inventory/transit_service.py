@@ -30,7 +30,7 @@ def _loose_add(column, qty: int, pack: int):
     quotient is a whole number whether the engine divides as integers or as numerics - Postgres rounds a CAST, which
     turned 25/30 into a whole box and 50/30 into two."""
     loose = func.coalesce(column, 0) + qty
-    return cast((loose - loose % pack) / pack, Integer), loose % pack
+    return cast((loose - loose % pack) / pack, Integer), loose % pack  # sql-arith-ok: numerator is made an exact multiple of the pack before dividing, so the quotient is whole on both dialects
 
 
 def _sealed(qty: int, pack: int) -> tuple:
