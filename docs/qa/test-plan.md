@@ -36,13 +36,16 @@ PHARMACORE_TEST_PG=postgresql+psycopg2://postgres@localhost:55432/pharmacore_sui
 cd frontend && CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
 ```
 
-CI runs the same set: eleven jobs on a pull request and on main (`ci.yml`), the PostgreSQL shards and the
-alembic drills, plus nightly (restore drill with ledger totals, pip-audit, npm audit).
+CI runs the same set: eighteen jobs on a pull request and on main (`ci.yml`): tip-guard, superseded,
+secret-scan, migration-head, dependency-audit, backend-312, backend-313, backend-py312, frontend,
+frontend-tests, desktop, desktop-resilience, e2e, postgres-suite, postgres-migration-drill,
+postgres-api-soak, compose-smoke, nightly-report, plus nightly (restore drill with ledger totals,
+pip-audit, npm audit).
 
 ## 3. Coverage by module
 
 The module-by-module matrix is kept as an issue (linked above) so the lanes can comment on it. Summary:
-every one of the 293 API routes is referenced by at least one test; 686 backend test files, 259 frontend
+every one of the 293 API routes is referenced by at least one test; about 690 backend test files, 259 frontend
 test files, 33 Playwright specs and 39 desktop unit files exist. Breadth is good. What is thin is proof:
 the money ties, the client/server seam, the Arabic text of refusals, and the Windows install and upgrade
 path.
@@ -76,7 +79,7 @@ Run once per release candidate, in this order. `A` = automated (CI or one comman
 | RG-06 | Desktop resilience: upgrade drill, engine kill/restart, single instance | CI `desktop-resilience` (Electron under xvfb) | A |
 | RG-07 | e2e: smoke EN, Arabic/RTL core flow, keyboard a11y, visual baselines | `./scripts/verify.sh` | A |
 | RG-08 | Restore drill with ledger totals | nightly `Restore drill with ledger totals` | A |
-| RG-09 | Secrets scan, dependency audit, image scan and SBOM | CI `secret-scan`, `dependency-audit`, `image-scan` | A |
+| RG-09 | Secrets scan, dependency audit, image scan and SBOM | CI `secret-scan`, `dependency-audit`, and the separate `image-scan.yml` workflow | A |
 | RG-10 | Go-live configuration check | `python backend/scripts/go_live_check.py` | A |
 
 ### 5.2 Windows machine (the product ships as an .exe)
