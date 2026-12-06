@@ -51,7 +51,7 @@ export const StockLedgerPage: React.FC = () => {
   }, [from, to, q, offset, tick, selectedBranchId]);
 
   const th = 'px-1.5 2xl:px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
-  const td = 'px-1.5 2xl:px-2 py-2 text-xs tabular-nums text-end';
+  const td = 'px-1.5 2xl:px-2 py-2 text-xs tabular-nums text-end whitespace-nowrap';
   const fmt = (n: number) => (n > 0 ? `+${formatNum(n, lang)}` : formatNum(n, lang));
   const num = (n: number | undefined | null) => (n == null ? '' : <bdi dir="ltr">{formatNum(n, lang)}</bdi>);
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
@@ -80,8 +80,10 @@ export const StockLedgerPage: React.FC = () => {
         : data && data.total === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No stock movements in this period.', 'مفيش حركة مخزون في الفترة دي.')}</p>
         : data && (
           <>
+            {/* Fourteen columns of numbers: below this width the table keeps a readable minimum and the card
+                scrolls sideways, instead of squeezing every column into a sliver at 1024x768 (#1554). */}
             <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-              <table className="w-full">
+              <table className="w-full min-w-[960px]">
                 <thead className="bg-slate-50"><tr>
                   <th className={`${th} text-start`}>{pick('Medicine', 'الدواء')}</th>
                   <th className={th}>{withUnit(pick('Opening', 'أول المدة'))}</th>
