@@ -46,6 +46,12 @@ class StallInstrumentation(unittest.TestCase):
         carrying = sorted(name for name, text in every.items() if "PHARMACORE_TEST_STALL_DUMP_SECONDS" in text)
         self.assertEqual(carrying, ["postgres-suite"],
                          f"the dump is enabled in jobs that have never hung: {carrying}")
+        seconds = int(re.search(r"PHARMACORE_TEST_STALL_DUMP_SECONDS=(\d+)", every["postgres-suite"]).group(1))
+        self.assertGreaterEqual(
+            seconds, 600,
+            "the dump fires inside a healthy shard: a healthy postgres shard takes three to six minutes, and a "
+            "dump must only ever happen in a run that is already stuck",
+        )
 
     def test_it_is_on_when_the_variable_is_set(self):
         if int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "0")) > 0:
