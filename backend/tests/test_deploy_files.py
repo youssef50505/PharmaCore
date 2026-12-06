@@ -48,11 +48,23 @@ class DeployFiles(unittest.TestCase):
 class CiWorkflow(unittest.TestCase):
     """A job that runs pytest needs pytest installed, and no job may run unbounded."""
 
+    # The five names branch protection requires. The two backend names are fan-in jobs over the suite
+    # shards, so a shard that fails leaves its required name skipped instead of green.
+    REQUIRED_CHECKS = ("backend (py3.12)", "backend (py3.13)", "frontend", "frontend-tests", "desktop")
+
     def jobs(self) -> dict[str, str]:
         body = CI.split("\njobs:\n", 1)[1]
-        blocks = re.findall(r"(?m)^  ([a-z][\w-]*):\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", body, re.S)
+        blocks = re.findall(r"(?m)^  ([A-Za-z][\w-]*):\n(.*?)(?=^  [A-Za-z][\w-]*:\n|\Z)", body, re.S)
         self.assertTrue(blocks, "could not parse jobs out of ci.yml")
         return {name: text for name, text in blocks}
+
+    def job_for_check(self, check: str) -> str:
+        """The job whose check-run carries this name: its own `name:`, or the job id when it has none."""
+        for job_id, text in self.jobs().items():
+            found = re.search(r"(?m)^    name: (.+)$", text)
+            if (found and found.group(1).strip() == check) or job_id == check:
+                return text
+        self.fail(f"no CI job reports the required check '{check}'")
 
     def test_every_job_that_runs_pytest_installs_the_test_dependencies(self):
         for name, job in self.jobs().items():
@@ -86,8 +98,8 @@ class CiWorkflow(unittest.TestCase):
             "the nightly full matrix on main is missing, or is not at 00:00 UTC (02:00 Cairo)",
         )
         jobs = self.jobs()
-        for required in ("backend", "frontend", "frontend-tests", "desktop"):
-            self.assertIn(required, jobs, f"required check job '{required}' is missing from ci.yml")
+        for required in self.REQUIRED_CHECKS:
+            self.job_for_check(required)
         for name, job in jobs.items():
             condition = re.search(r"(?m)^    if:\s*(.+)$", job)
             if name in self.NIGHTLY_ONLY_JOBS:
@@ -99,6 +111,37 @@ class CiWorkflow(unittest.TestCase):
                 f"CI job '{name}' narrows itself ({condition.group(1) if condition else ''}), so a push to "
                 "main skips it and its matrix never expands",
             )
+
+    def test_every_required_check_is_backed_by_real_work(self):
+        """A required check that runs nothing is worse than a missing one: it reports green about nothing.
+
+        A fan-in job is allowed only when the jobs it needs actually run the suite, and a required check
+        with no `needs` must run pytest itself.
+        """
+        jobs = self.jobs()
+        for name in self.REQUIRED_CHECKS:
+            job = self.job_for_check(name)
+            need = re.search(r"(?m)^    needs:\s*(\[.*\])\s*$", job)
+            if need is None:
+                # Not a fan-in: the check is the job's own work (a build, a typecheck, a test run).
+                self.assertRegex(job, r"(?m)^\s+(?:- )?run: ", f"required check '{name}' runs nothing")
+                continue
+            deps = re.findall(r"[\w.-]+", need.group(1))
+            self.assertTrue(deps, f"required check '{name}' has an empty needs list")
+            for dep in deps:
+                self.assertIn(dep, jobs, f"'{name}' needs unknown job '{dep}'")
+                self.assertIn("pytest", jobs[dep], f"'{name}' fans in over '{dep}', which runs no tests")
+
+    def test_each_suite_is_sharded_and_every_shard_selects_its_own_share(self):
+        """Shards are file-level round robins: the modulus must equal the shard count, or a shard would
+        run a subset twice or not at all, and the union would stop being the whole suite."""
+        jobs = self.jobs()
+        for job_id, count in (("backend-312", 4), ("backend-313", 3), ("postgres-suite", 8)):
+            self.assertIn(job_id, jobs, f"suite shard job '{job_id}' is missing from ci.yml")
+            job = jobs[job_id]
+            self.assertIn("shard: [%s]" % ", ".join(str(i) for i in range(1, count + 1)), job)
+            self.assertIn("NR%%%d==k%%%d" % (count, count), job,
+                          f"'{job_id}' does not split the file list {count} ways")
 
     def test_a_failing_nightly_opens_an_issue_and_a_passing_one_closes_it(self):
         """A red scheduled run is too quiet to be the only trace of a drift break on main."""

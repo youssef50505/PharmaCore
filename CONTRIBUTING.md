@@ -18,8 +18,10 @@ See [docs/FACTORY.md](docs/FACTORY.md) for how work moves from issue to release,
    `desktop/package.json` move together, and `backend/tests/test_version_consistency.py` fails if they drift.
    The current version is 2.0.0.
 10. `main` is protected on `youssef50505/PharmaCore`: a pull request is required, force pushes and deletions are
-    blocked, and the checks `backend`, `frontend`, `frontend-tests` and `desktop` must pass. `postgres-smoke` and
-    `e2e` run on every push but are not required yet.
+    blocked, and the checks `backend (py3.12)`, `backend (py3.13)`, `frontend`, `frontend-tests` and `desktop` must
+    pass. Each backend check is a fan-in over the suite shards, so a failing shard leaves its check skipped. The
+    PostgreSQL jobs (`postgres-suite`, `postgres-migration-drill`, `postgres-api-soak`) and `e2e` run on every push
+    but are not required yet.
 
 ## Branch names
 
