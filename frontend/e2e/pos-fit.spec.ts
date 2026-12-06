@@ -103,7 +103,7 @@ test.describe('the register fits a counter screen', () => {
     });
   }
 
-  test('at 1024x768 the invoice table scrolls inside its card instead of being cut', async ({ page }) => {
+  test('at 1024x768 the invoice table fits its card and keeps the units a cashier sells', async ({ page }) => {
     await openPos(page, 1024, 768);
     await addItem(page);
     const scroller = page.getByTestId('pos-cart-scroller');
@@ -111,16 +111,12 @@ test.describe('the register fits a counter screen', () => {
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth,
       overflowX: getComputedStyle(el).overflowX,
-      tableMinWidth: getComputedStyle(el.querySelector('table')!).minWidth,
     }));
-    expect(m.overflowX).toBe('auto');                       // the card scrolls, it does not clip
-    expect(m.scrollWidth).toBeGreaterThan(m.clientWidth);    // there is something to scroll to
-    expect(parseFloat(m.tableMinWidth)).toBeGreaterThanOrEqual(820);  // and the columns were not squeezed
-    // scrolling the card reaches the last column (the page is RTL, so scrollLeft runs negative)
-    const reached = await scroller.evaluate((el) => {
-      el.scrollLeft = -el.scrollWidth;
-      return Math.abs(el.scrollLeft) + el.clientWidth >= el.scrollWidth - 1;
-    });
-    expect(reached).toBe(true);
+    expect(m.overflowX).toBe('auto');                          // the card can still scroll as a last resort
+    expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth + 1); // but on a 1024 counter screen it does not need to
+    // box, strip and tablet are how the cashier sells; they stay. The invoice-only columns go.
+    const heads = await page.locator('thead th').evaluateAll((ths) =>
+      ths.filter((t) => (t as HTMLElement).offsetParent !== null).map((t) => (t as HTMLElement).innerText.trim()).filter(Boolean));
+    expect(heads).toEqual(['#', 'الكود', 'الصنف', 'علبة', 'شريط', 'قرص', 'السعر', 'الإجمالي']);
   });
 });
