@@ -651,7 +651,8 @@ export const MedicinesPage: React.FC = () => {
             </div>
             {/* The panel keeps its header and actions on screen and scrolls only the fields, so the save/cancel
                 buttons never sit below the viewport bottom at 1366x768 (#1557). */}
-            <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm overflow-y-auto min-h-0 px-6 pb-6">
+            <form onSubmit={handleSave} className="flex flex-col min-h-0 flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm overflow-y-auto min-h-0 px-6 pb-4">
               {!editing && (
                 <ScanBox
                   lang={lang}
@@ -825,7 +826,8 @@ export const MedicinesPage: React.FC = () => {
                 </>
               )}
 
-              <div className="sm:col-span-2 flex justify-end gap-2 pt-4 pb-1 sticky bottom-0 bg-white border-t border-slate-100 -mx-6 px-6">
+              </div>
+              <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-white shrink-0">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold cursor-pointer">{t('cancel')}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 cursor-pointer">{t('save')}</button>
               </div>
