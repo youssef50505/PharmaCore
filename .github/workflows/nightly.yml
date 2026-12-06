@@ -51,6 +51,13 @@ jobs:
   dependency-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # npm audit is report-only (continue-on-error), so its step conclusion is success and the job's own result
+    # can never carry an advisory: watching the job alone means the night never files an issue for an npm
+    # advisory while the issue body claims it covers both ecosystems. Each npm step writes this marker and the
+    # reporter files on the marker instead of on a job result.
+    outputs:
+      npm_desktop: ${{ steps.npm_audit_desktop.outputs.advisory }}
+      npm_frontend: ${{ steps.npm_audit_frontend.outputs.advisory }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -64,13 +71,33 @@ jobs:
         with:
           node-version: 22
       - name: npm audit (desktop) - report only until Electron 45 lands
+        id: npm_audit_desktop
         continue-on-error: true
         working-directory: desktop
-        run: npm audit --audit-level=high
+        run: |
+          set +e
+          npm audit --audit-level=high
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "advisory=true" >> "$GITHUB_OUTPUT"
+            echo "npm audit (desktop) reported advisories at --audit-level=high" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
       - name: npm audit (frontend) - report only until Electron 45 lands
+        id: npm_audit_frontend
         continue-on-error: true
         working-directory: frontend
-        run: npm audit --audit-level=high
+        run: |
+          set +e
+          npm audit --audit-level=high
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "advisory=true" >> "$GITHUB_OUTPUT"
+            echo "npm audit (frontend) reported advisories at --audit-level=high" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
 
   nightly-report:
     # A red night is easy to miss: the 2026-12-05 scheduled run failed the whole backend suite and the first
@@ -93,13 +120,27 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
           RESULTS: ${{ toJSON(needs) }}
+          # The npm markers, not the job results: those steps are report-only and always end success.
+          NPM_DESKTOP: ${{ needs.dependency-audit.outputs.npm_desktop }}
+          NPM_FRONTEND: ${{ needs.dependency-audit.outputs.npm_frontend }}
         run: |
           set -euo pipefail
           gh label create nightly-deep --color B60205 --description "Nightly dependency, restore drill or full suite failure on main" 2>/dev/null || true
           failed=$(printf '%s' "$RESULTS" | jq -r 'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map("\(.key) (\(.value.result))") | join(", ")')
-          if [ -n "$failed" ]; then
+          advisories=""
+          if [ "${NPM_DESKTOP:-}" = "true" ]; then
+            advisories="npm audit (desktop) found advisories"
+          fi
+          if [ "${NPM_FRONTEND:-}" = "true" ]; then
+            advisories="${advisories:+$advisories, }npm audit (frontend) found advisories"
+          fi
+          what="$failed"
+          if [ -n "$advisories" ]; then
+            what="${what:+$what, }$advisories"
+          fi
+          if [ -n "$what" ]; then
             gh issue create --title "Nightly deep checks failed on main" --label nightly-deep \
-              --body "$(printf 'The nightly dependency audit, restore drill or full backend suite failed.\n\nFailed jobs: %s\nCommit: %s\nRun: %s\n\nThis issue closes itself on the first night that passes.' "$failed" "$SHA" "$RUN_URL")"
+              --body "$(printf 'One or more nightly deep checks failed on main.\n\nWhat failed: %s\nCommit: %s\nRun: %s\n\nThis issue closes itself on the first night that passes.' "$what" "$SHA" "$RUN_URL")"
           else
             for number in $(gh issue list --label nightly-deep --state open --json number --jq '.[].number' 2>/dev/null || true); do
               gh issue close "$number" --comment "Nightly deep checks passed on $SHA: $RUN_URL"
