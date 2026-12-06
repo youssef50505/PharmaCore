@@ -106,7 +106,7 @@ test.describe('the register fits a counter screen', () => {
   test('at 1024x768 the invoice table scrolls inside its card instead of being cut', async ({ page }) => {
     await openPos(page, 1024, 768);
     await addItem(page);
-    const scroller = page.locator('div.overflow-x-auto', { has: page.locator('table') }).first();
+    const scroller = page.getByTestId('pos-cart-scroller');
     const m = await scroller.evaluate((el) => ({
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth,

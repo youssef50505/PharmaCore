@@ -28,7 +28,7 @@ import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
-import { POSTotalsPanel, Pay } from '@/modules/pos/components/POSTotalsPanel';
+import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POSTotalsPanel';
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
@@ -1287,6 +1287,7 @@ export const POSPage: React.FC = () => {
         </div>
       ) : tab === 'register' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pe-1">
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
             <div className="relative">
@@ -1428,7 +1429,7 @@ export const POSPage: React.FC = () => {
           <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex min-h-[136px] flex-1 flex-col">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
               <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.reduce((s, x) => s + lineCount(x), 0))})</span>
               <span className="flex items-center gap-3">
@@ -1481,7 +1482,45 @@ export const POSPage: React.FC = () => {
           <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} />
 
           {/* Totals and payment */}
-          <POSTotalsPanel
+          <POSTotalsCards
+            cap={cap}
+            invoiceDiscount={invoiceDiscount}
+            setInvoiceDiscount={setInvoiceDiscount}
+            overCap={overCap}
+            overSubtotal={overSubtotal}
+            discountPct={discountPct}
+            selectedCustomer={selectedCustomer}
+            redeemPoints={redeemPoints}
+            setRedeemPoints={setRedeemPoints}
+            paymentMethod={paymentMethod}
+            setPaymentMethod={setPaymentMethod}
+            amountPaid={amountPaid}
+            setAmountPaid={setAmountPaid}
+            paidRef={paidRef}
+            collectAtDoor={atDoor}
+            hasCart={hasCart}
+            amountDue={amountDue}
+            changeDue={changeDue}
+            underpaid={underpaid}
+            diff={diff}
+            grossSubtotal={grossSubtotal}
+            lineDiscounts={lineDiscounts}
+            loyaltyDiscount={loyaltyDiscount}
+            walletFee={walletFee}
+            taxAmount={taxAmount}
+            taxRatePct={taxRatePct}
+            walletFeePct={walletFeePct}
+            blocked={blocked}
+            submitting={submitting}
+            onComplete={handleCompleteSale}
+            legs={legs}
+            setLegs={setLegs}
+          />
+          {/* the region above the bar scrolls; this fade says so, and disappears when there is nothing left below */}
+          <div aria-hidden className="sticky bottom-0 -mt-3 h-6 bg-gradient-to-t from-slate-50 to-transparent pointer-events-none" />
+          </div>
+
+          <POSTenderBar
             cap={cap}
             invoiceDiscount={invoiceDiscount}
             setInvoiceDiscount={setInvoiceDiscount}

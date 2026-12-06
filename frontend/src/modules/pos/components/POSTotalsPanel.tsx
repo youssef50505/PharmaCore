@@ -55,7 +55,7 @@ interface Props {
 }
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
-export const POSTotalsPanel: React.FC<Props> = ({
+export const POSTotalsCards: React.FC<Props> = ({
   cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
@@ -63,9 +63,6 @@ export const POSTotalsPanel: React.FC<Props> = ({
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
-  <>
-  {/* The breakdown scrolls when the window is short; the tender bar below it never does. */}
-  <div className="min-h-0 max-h-[34vh] overflow-y-auto">
   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
@@ -186,12 +183,21 @@ export const POSTotalsPanel: React.FC<Props> = ({
       </div>
     </div>
   </div>
-  </div>
+  );
+};
 
-    {/* The tender bar. A counter screen is 768px tall and the cards above do not fit in it, so the three things the
-        cashier needs at the moment of taking the money - what is due, the field they type into, and the pay action -
-        stay pinned to the bottom of the register. Scrolling moves the breakdown, never the money. */}
-    <div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-end gap-x-3 gap-y-1.5">
+/**
+ * The tender bar: what is due, the field the cashier types into, the change and the pay action, in one row.
+ * It sits outside the scrolling part of the register, so the money controls are on screen at every window size
+ * while the discount, the methods and the breakdown scroll above it.
+ */
+export const POSTenderBar: React.FC<Props> = ({
+  paymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, walletFee, blocked, submitting, onComplete, legs = [],
+}) => {
+  const { lang, t, money } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  return (
+<div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-end gap-x-3 gap-y-1.5">
       <div className="min-w-[86px]">
         <div className="text-[10px] font-semibold text-slate-500">{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</div>
         <div className="text-lg font-black text-teal-700 tabular-nums leading-tight">{money(amountDue)}</div>
@@ -231,6 +237,13 @@ export const POSTotalsPanel: React.FC<Props> = ({
         {submitting ? L('جاري الحفظ...', 'Saving...') : `${t('completeSale')} (F9)`}
       </button>
     </div>
-  </>
   );
 };
+
+/** Both halves, for a caller that wants the panel whole. The register renders them apart so the bar can stay put. */
+export const POSTotalsPanel: React.FC<Props> = (props) => (
+  <>
+    <POSTotalsCards {...props} />
+    <POSTenderBar {...props} />
+  </>
+);
