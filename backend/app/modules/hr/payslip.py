@@ -1,3 +1,4 @@
+import re
 """Monthly payslip PDF (A4), one page per employee. Read only: it formats a row of the attendance report."""
 import io
 
@@ -8,7 +9,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.shared.services import _escape, _register_fonts, shape_ar
-from app.shared.print_format import document_money, document_month
+from app.shared.print_format import document_digits, document_money, document_month
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
            "delivery": "مندوب توصيل", "cashier": "كاشير"}
@@ -33,6 +34,23 @@ def _money(v: float, ar: bool) -> str:
     return f"{document_money(v, 'ar' if ar else 'en')} " + ("ج.م" if ar else "EGP")
 
 
+_CLOCK = re.compile(r"(?<![0-9])[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(?![0-9])")
+
+
+def _num(value, ar: bool) -> str:
+    """A count, an hours figure or a rate as paper prints it: ٥, ١٫٣٥, ٢٢٥٫٠٠."""
+    text = f"{value:.2f}" if isinstance(value, float) else str(value)
+    return document_digits(text, "ar").replace(".", "\u066b") if ar else text
+
+
+def _paper_text(text, ar: bool):
+    """Clock times inside a value print in the paper's digits (a schedule reads "يوم كامل (٠٩:٠٠ - ١٨:٠٠)"); the words
+    and anything that is not a time are left as stored."""
+    if not ar or not isinstance(text, str):
+        return text
+    return _CLOCK.sub(lambda m: document_digits(m.group(0), "ar"), text)
+
+
 def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, str], lang: str = "ar") -> bytes:
     ar = lang == "ar"
     ok = _register_fonts()
@@ -50,7 +68,7 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
         return Paragraph(_escape(t(str(text))), style)
 
     def row(label, value, style=cell):
-        pair = [P(label, cellb), P(value, style)]
+        pair = [P(label, cellb), P(_paper_text(value, ar), style)]
         return pair[::-1] if ar else pair  # RTL: label on the right
 
     name = settings.get("pharmacy_name_ar" if ar else "pharmacy_name_en", "PharmaCore")
@@ -65,16 +83,16 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
             row("الموظف" if ar else "Employee", emp_name),
             row("الوظيفة" if ar else "Role", role),
             row("الجدول" if ar else "Schedule", e.get("schedule") or "-"),
-            row("أيام العمل" if ar else "Days worked", e["days_worked"]),
+            row("أيام العمل" if ar else "Days worked", _num(e["days_worked"], ar)),
             row("أساس الأجر" if ar else "Pay basis", pay_basis(e, ar)),
-            row("إجمالي الساعات" if ar else "Total hours", f"{e['hours']:.2f}"),
+            row("إجمالي الساعات" if ar else "Total hours", _num(e["hours"], ar)),
         ]
         reg_h = e["hours"] - e.get("overtime_paid_hours", 0)
         earn = [
             row("المرتب الأساسي" if ar else "Base salary", _money(e["salary"], ar)),
             row("سعر الساعة" if ar else "Hourly rate", _money(e["hourly_rate"], ar)),
-            row(("أجر الساعات العادية (%.2f ساعة)" % reg_h) if ar else "Regular pay (%.2f h)" % reg_h, _money(e["regular_pay"], ar)),
-            row(("أجر الإضافي (%.2f ساعة × %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier"))) if ar else "Overtime pay (%.2f h x %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier")), _money(e["overtime_pay"], ar)),
+            row((f"أجر الساعات العادية ({_num(reg_h, ar)} ساعة)") if ar else "Regular pay (%.2f h)" % reg_h, _money(e["regular_pay"], ar)),
+            row((f"أجر الإضافي ({_num(e.get('overtime_paid_hours', 0), ar)} ساعة × {_num(e.get('overtime_multiplier'), ar)})") if ar else "Overtime pay (%.2f h x %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier")), _money(e["overtime_pay"], ar)),
             row(("مكافأة" + (f" ({e['bonus_note']})" if e.get("bonus_note") else "")) if ar else "Bonus" + (f" ({e['bonus_note']})" if e.get("bonus_note") else ""), _money(e.get("bonus_amount", 0), ar)),
             row("بدل" if ar else "Allowance", _money(e.get("allowance_amount", 0), ar)),
         ]
@@ -89,9 +107,9 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
             ded.append(row((f"قسط سلفة {ln['period']}" + (f" - {ln['note']}" if ln.get("note") else "")) if ar else f"Advance installment {ln['period']}" + (f" - {ln['note']}" if ln.get("note") else ""), "- " + _money(ln["amount"], ar)))
         if not ded:
             ded.append(row("خصومات" if ar else "Deductions", _money(0, ar)))
-        flags = [row("تأخير" if ar else "Late", (f"{e['late_count']} مرة، {e['late_minutes']} دقيقة" if ar else f"{e['late_count']} ({e['late_minutes']} min)")),
-                 row("خروج بدري" if ar else "Early leave", (f"{e['early_leave_count']} مرة، {e['early_leave_minutes']} دقيقة" if ar else f"{e['early_leave_count']} ({e['early_leave_minutes']} min)")),
-                 row("غياب (أيام)" if ar else "Absent (days)", e["absent_count"]),
+        flags = [row("تأخير" if ar else "Late", (f"{_num(e['late_count'], ar)} مرة، {_num(e['late_minutes'], ar)} دقيقة" if ar else f"{e['late_count']} ({e['late_minutes']} min)")),
+                 row("خروج بدري" if ar else "Early leave", (f"{_num(e['early_leave_count'], ar)} مرة، {_num(e['early_leave_minutes'], ar)} دقيقة" if ar else f"{e['early_leave_count']} ({e['early_leave_minutes']} min)")),
+                 row("غياب (أيام)" if ar else "Absent (days)", _num(e["absent_count"], ar)),
                  row("قيمة الغياب (غير مستحقة)" if ar else "Absent pay (not earned)",
                      _money(e.get("absence_pay", 0), ar))]
 

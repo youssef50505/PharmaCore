@@ -775,6 +775,9 @@ _ISO_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?")
 # A cell holding a letter (a name, a code, a note) is never a figure and is left as stored.
 _PAPER_FIGURE = re.compile(r"^[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*%?$"
                            r"|^[0-9\u0660-\u0669][0-9\u0660-\u0669:.\-\u2013/() ]*$")
+# a clock time, wherever it sits: 09:00, 17:30:00. A bare run of digits is not this, so a barcode, a phone number
+# and a batch number are codes and print as stored.
+_CLOCK = re.compile(r"(?<![0-9])[0-9\u0660-\u0669]{1,2}:[0-9\u0660-\u0669]{2}(:[0-9\u0660-\u0669]{2})?(?![0-9])")
 _ISO_MONTH = re.compile(r"\b(\d{4})-(\d{2})\b")
 
 
@@ -824,6 +827,11 @@ def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
                 cells[c] = document_datetime(datetime.fromisoformat(cell.strip().replace("T", " ")), "ar")
             elif isinstance(cell, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell.strip()):
                 cells[c] = document_date(cell.strip(), "ar")
+            elif isinstance(cell, str) and _CLOCK.search(cell):
+                # a clock time is a formatted value like a date, so every time inside the cell prints in the paper's
+                # digits - including a shift schedule that reads "يوم كامل (09:00 - 18:00)" - while the words, the
+                # codes and anything that is not a time are left exactly as stored
+                cells[c] = _CLOCK.sub(lambda m: document_digits(m.group(0), "ar"), cell)
             elif c not in text_cols and isinstance(cell, str) and _PAPER_FIGURE.fullmatch(cell.strip()):
                 # hours, minutes and counts are figures too: ١٫٣٥ and ٠٨:٣٠, never a Latin 1.35 beside Arabic labels
                 cells[c] = _paper_figure(cell.strip())
