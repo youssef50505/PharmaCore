@@ -191,6 +191,12 @@ class SaleItem(Base):
     # the money side of a return is a share of the tablets the line stands for. 0 = sold before this was recorded.
     tablets_per_box = Column(Integer, nullable=False, default=0, server_default="0")
     tablets_per_strip = Column(Integer, nullable=False, default=0, server_default="0")
+    # The unit the cashier rang, the quantity in that unit and the price per that unit, so the slip can print
+    # "1 strip (12 tablets) | 18.25 | 18.25" instead of a tablet price that does not multiply out. The tablet basis
+    # above is untouched: stock, cost and returns still count tablets. NULL = sold before this was recorded.
+    sold_unit = Column(String(10), nullable=True)
+    sold_quantity = Column(Numeric(10, 3), nullable=True)
+    sold_unit_price = Column(Price, nullable=True)
     unit_price = Column(Price, nullable=False)
     unit_cost = Column(Price, default=0.0)
     discount_amount = Column(Money, default=0.0)
