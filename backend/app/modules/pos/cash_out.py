@@ -49,7 +49,12 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "open":
-            raise ApiError(400, "shift_closed", "This shift is already closed.")
+            raise ApiError(
+                400,
+                "shift_closed",
+                "الوردية دي مقفولة خلاص: افتح وردية جديدة قبل ما تطلع كاش من الدرج. "
+                "(This shift is already closed.)",
+            )
         # Cash leaving the drawer is closing it seen from the other side: the same test `close_shift` uses, so the
         # person the count would be refused for cannot empty the till first. A handover is the way in.
         if not user_holds_drawer(db, shift, current_user):
@@ -57,8 +62,12 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                       f"{current_user.username} tried to take cash out of a drawer they do not hold.",
                       user=current_user, severity="warning")
             db.commit()
-            raise ApiError(403, "shift_not_your_drawer",
-                           "Only the opener, a member of this shift, or the owner can take cash out of this drawer.")
+            raise ApiError(
+                403,
+                "shift_not_your_drawer",
+                "الدرج ده مش درجك: الكاش بيطلع منه للي فتحه، أو عضو في الوردية، أو المالك. "
+                "(Only the opener, a member of this shift, or the owner can take cash out of this drawer.)",
+            )
         pg_serialize(db, f"cashout:{shift.id}", "shift", shift.id)
         limit = cash_out_threshold(db)
         since = window_start()
@@ -124,7 +133,11 @@ def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_
         if not shift or not exp or exp.branch_id != shift.branch_id:
             raise ApiError(404, "record_not_found", "Record not found.")
         if shift.status != "open":
-            raise ApiError(400, "shift_closed", "This shift is already closed.")
+            raise ApiError(
+                400,
+                "shift_closed",
+                "الوردية دي مقفولة خلاص: مفيش حركة كاش عليها. (This shift is already closed.)",
+            )
         # the recorder or the owner, not whoever holds the grantable "see expected cash" capability: voiding a
         # payment puts drawer cash back without anyone counting it
         if not is_owner(current_user) and exp.recorded_by != current_user.id:
@@ -164,7 +177,12 @@ def approve_cash_out(db: Session, current_user: User, request_id: int, payload: 
             raise ApiError(400, "cash_out_request_decided", "This request was already decided.")
         shift = db.query(Shift).filter(Shift.id == req.shift_id).with_for_update().first()
         if not shift or shift.status != "open":
-            raise ApiError(400, "shift_closed", "The shift is closed, the request can not be approved.")
+            raise ApiError(
+                400,
+                "shift_closed",
+                "الوردية دي مقفولة، فمفيش موافقة تتعمل على الطلب ده. "
+                "(The shift is closed, the request can not be approved.)",
+            )
         exp = Expense(branch_id=req.branch_id, shift_id=req.shift_id, category=req.category, description=req.description,
                       amount=req.amount, payment_method="cash", reference_no=req.reference_no or "",
                       recorded_by=req.requested_by, session_id=req.session_id, created_at=clock.now())

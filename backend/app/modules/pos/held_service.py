@@ -444,7 +444,12 @@ def open_drawer_for_resume(db: Session, held_id: int, user: User) -> None:
             open_shift_for(db, row.branch_id, user, lock=True)  # the same row lock a sale takes, so a close cannot slip in
         except ApiError as exc:
             if exc.code == "shift_required":
-                raise ApiError(409, "shift_required", "Open a shift for this branch before resuming a held invoice.")
+                raise ApiError(
+                    409,
+                    "shift_required",
+                    "مفيش وردية مفتوحة على الفرع ده: افتح وردية على درج قبل ما ترجع لفاتورة معلّقة. "
+                    "(Open a shift for this branch before resuming a held invoice.)",
+                )
             raise
 
 

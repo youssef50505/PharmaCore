@@ -123,7 +123,12 @@ def open_shift_for(db: Session, branch_id: int, current_user: User, lock: bool =
         q = q.with_for_update()
     rows = q.order_by(Shift.id).all()
     if not rows:
-        raise ApiError(409, "shift_required", "Open a shift for this branch before recording a sale.")
+        raise ApiError(
+            409,
+            "shift_required",
+            "مفيش وردية مفتوحة على الفرع ده: افتح وردية على درج الأول، وبعدين ابدأ البيع. "
+            "(Open a shift for this branch before recording a sale.)",
+        )
     if len(rows) == 1:
         return rows[0]
     mine = [s for s in rows if any(m.user_id == current_user.id for m in s.members)]
@@ -244,7 +249,12 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
         pg_serialize(db, f"shift-open:{bid}", "drawer", bid)
         register = resolve_register(db, bid, payload.register_id)
         if db.query(Shift.id).filter(Shift.register_id == register.id, Shift.status == "open").first():
-            raise ApiError(400, "shift_already_open", f"The drawer {register.name} already has an open shift.")
+            raise ApiError(
+                400,
+                "shift_already_open",
+                f"الدرج {register.name} عليه وردية مفتوحة بالفعل: اقفلها قبل ما تفتح غيرها. "
+                f"(The drawer {register.name} already has an open shift.)",
+            )
         member_ids = list(dict.fromkeys([current_user.id] + list(payload.member_ids)))
         staff = db.query(User).filter(User.id.in_(member_ids)).all()
         if len(staff) != len(member_ids):
@@ -292,7 +302,11 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             if (shift.closed_by == current_user.id and shift.closed_at and shift.closed_at >= window_start()
                     and abs(float(shift.counted_cash or 0) - float(payload.counted_cash)) < 0.005):
                 return closed_view(db, shift, current_user, [])
-            raise ApiError(400, "shift_closed", "This shift is already closed.")
+            raise ApiError(
+                400,
+                "shift_closed",
+                "الوردية دي مقفولة خلاص: افتح وردية جديدة قبل ما تكمل. (This shift is already closed.)",
+            )
         # Who holds this drawer: the person who opened it, a member of this shift (after a handover, the person
         # holding it), or the owner counting it closed deliberately with a written reason. Anyone else counting it
         # would record a cash difference on a till they never touched.
@@ -306,13 +320,23 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
                       f"{current_user.username} tried to close a drawer they do not hold.",
                       user=current_user, severity="warning")
             db.commit()
-            raise ApiError(403, "shift_not_your_drawer", "Only the opener, a member of this shift, or the owner with a reason can count this drawer closed.")
+            raise ApiError(
+                403,
+                "shift_not_your_drawer",
+                "الدرج ده مش درجك: اللي بيقفله هو اللي فتحه، أو عضو في الوردية، أو المالك بسبب مكتوب. "
+                "(Only the opener, a member of this shift, or the owner with a reason can count this drawer "
+                "closed.)",
+            )
         close_reason = (payload.close_reason or "").strip()
         if owner_outside and len(close_reason) < 5:
             # its own code: the page has to tell "this is someone else's drawer" apart from "the count does not
             # match", because the two ask for different reasons
-            raise ApiError(409, "close_reason_required",
-                           "close_reason_required: you are closing someone else's drawer, write the reason.")
+            raise ApiError(
+                409,
+                "close_reason_required",
+                "بتقفل درج حد تاني: اكتب سبب الإقفال (خمس حروف على الأقل). "
+                "(close_reason_required: you are closing someone else's drawer, write the reason.)",
+            )
         shift.closed_at = clock.now()
         fig = shift_figures(db, shift)
         counted = D(payload.counted_cash)
@@ -372,7 +396,11 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
     if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
         raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
     if shift.status != "closed":
-        raise ApiError(400, "shift_not_closed", "The shift is still open.")
+        raise ApiError(
+            400,
+            "shift_not_closed",
+            "الوردية دي لسه مفتوحة: اقفلها الأول. (The shift is still open.)",
+        )
     return close_slip(db, shift, shift_figures(db, shift), person_name(shift.closer), can_see_expected_cash(current_user))
 
 
@@ -428,7 +456,12 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "closed":
-            raise ApiError(400, "shift_not_closed", "Corrections apply to closed shifts only. Close the shift first.")
+            raise ApiError(
+                400,
+                "shift_not_closed",
+                "التعديلات بتتعمل على وردية مقفولة بس: اقفل الوردية الأول. "
+                "(Corrections apply to closed shifts only. Close the shift first.)",
+            )
         assert_expense_day_open(db, shift.opened_at.date() if shift.opened_at else None)  # a frozen month's drawer stays as counted
         pg_serialize(db, f"shift-correction:{shift.id}", "shift", shift.id)
         dup = (db.query(ShiftCorrection)
@@ -490,13 +523,22 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         pg_serialize(db, f"shift-open:{shift.branch_id}", "drawer", shift.branch_id)  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
-            raise ApiError(400, "shift_not_closed", "This shift is not closed.")
+            raise ApiError(
+                400,
+                "shift_not_closed",
+                "الوردية دي مش مقفولة. (This shift is not closed.)",
+            )
         assert_expense_day_open(db, shift.opened_at.date() if shift.opened_at else None)  # reopening wipes the count of a month the owner froze
         busy_drawer = db.query(Shift.id).filter(Shift.status == "open", Shift.id != shift.id)
         busy_drawer = busy_drawer.filter(Shift.register_id == shift.register_id) if shift.register_id \
             else busy_drawer.filter(Shift.branch_id == shift.branch_id)
         if busy_drawer.first():
-            raise ApiError(400, "shift_already_open", "Another shift is open on this drawer. Close it first.")
+            raise ApiError(
+                400,
+                "shift_already_open",
+                "في وردية تانية مفتوحة على الدرج ده: اقفلها الأول. (Another shift is open on this drawer. "
+                "Close it first.)",
+            )
         busy = (
             db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
             .filter(Shift.status == "open", ShiftMember.user_id.in_([m.user_id for m in shift.members] or [0])).first()
@@ -535,7 +577,11 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
         if shift.status != "open":
-            raise ApiError(400, "shift_closed", "This shift is closed.")
+            raise ApiError(
+                400,
+                "shift_closed",
+                "الوردية دي مقفولة. (This shift is closed.)",
+            )
         responsible = next((m for m in shift.members if m.is_responsible), None)
         if not is_owner(current_user) and (not responsible or responsible.user_id != current_user.id):
             raise ApiError(403, "drawer_not_responsible", "Only the person responsible for the drawer can hand it over.")

@@ -168,9 +168,13 @@ class ShiftCloseAuthorizationTests(unittest.TestCase):
         shift_id = self._open("Auth Arabic")
         self._sell()
         refused = self._close(shift_id, 130, who="pharmacist")
+        # The refusal is Arabic on the server now (see test_drawer_refusals_speak_arabic.py), so the counter reads it
+        # as sent and translate_detail must leave it alone - an Arabic detail is not translated twice. This used to
+        # assert the i18n table produced the Arabic, and to look for the table's wording ("حد من الشفت"); the
+        # sentence now says "عضو في الوردية", which is the same person named more precisely.
         ar = translate_detail(refused.json()["detail"])
-        self.assertNotEqual(ar, refused.json()["detail"], "the refusal has an Arabic detail")
-        for who in ("حد من الشفت", "المالك"):
+        self.assertEqual(ar, refused.json()["detail"], "an Arabic detail is not translated again")
+        for who in ("عضو في الوردية", "المالك"):
             self.assertIn(who, ar, f"the Arabic names {who}: {ar}")
 
     def test_after_handover_the_original_opener_is_refused_like_a_stranger(self):
