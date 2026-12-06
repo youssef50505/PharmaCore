@@ -4,7 +4,7 @@ re-exports every name here, so existing imports keep working."""
 import io
 import re
 import sys
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import List, Optional
 
@@ -265,6 +265,23 @@ def _refund_label(ret) -> str:
     return (ret.refund_method or "cash").upper()
 
 
+def refund_unit_price_text(amount, quantity) -> str:
+    """The price of one returned unit, printed so the row multiplies out: price x quantity = amount.
+
+    A returned strip of a 36.50 box refunds 18.25, so the row has to print 18.25 and not the sale line's stored price.
+    It is derived from the money actually handed back, which also corrects rows written before the price was fixed.
+    """
+    q = D(str(quantity or 0))
+    if q <= 0:
+        return f"{D(str(amount or 0)):.2f}"
+    per = D(str(amount or 0)) / q
+    two = per.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if (two * q).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == D(str(amount)).quantize(Decimal("0.01")):
+        return f"{two:.2f}"
+    # a per-tablet share is a fraction of the box (1.5208): two decimals would leave the row a piastre short
+    return f"{per.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP):.4f}"
+
+
 def _return_receipt_rows(ret) -> List[List[str]]:
     """The return receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
@@ -272,7 +289,7 @@ def _return_receipt_rows(ret) -> List[List[str]]:
             i.medicine.name_en if i.medicine else "",
             i.unit or "box",
             str(i.quantity),
-            f"{i.unit_price:.2f}",
+            refund_unit_price_text(i.amount, i.quantity),
             f"{i.amount:.2f}",
         ]
         for i in ret.items

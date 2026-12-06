@@ -23,9 +23,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale, SaleItem  # noqa: E402
+from app.models import Medicine, MedicineBatch, Sale, SaleItem, SaleReturn  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from app.shared.pdf import _sale_receipt_rows  # noqa: E402
+from app.shared.pdf import _return_receipt_rows, _sale_receipt_rows  # noqa: E402
 
 
 class SoldUnitOnTheReceipt(unittest.TestCase):
@@ -108,6 +108,42 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
         row = self.row(sale_id)
         self.assertEqual(row[2], "1 box")
         self.assertEqual((row[3], row[4]), ("36.50", "36.50"))
+
+    def return_one(self, sale_id, sale_item_id, unit, quantity):
+        r = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h, json={
+            "items": [{"sale_item_id": sale_item_id, "quantity": quantity, "unit": unit}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        with SessionLocal() as db:
+            ret = db.query(SaleReturn).filter(SaleReturn.id == r.json()["id"]).one()
+            return _return_receipt_rows(ret)[0]
+
+    def test_a_strip_returned_from_a_strip_sale_prints_the_strips_own_price(self):
+        """The row used to copy the sale line's stored price, which is the tablet's: "strip | 1 | 1.52 | 18.25"."""
+        sale_id = self.sell("strip", 1)
+        with SessionLocal() as db:
+            item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one().id
+        row = self.return_one(sale_id, item_id, "strip", 1)
+        self.assertEqual(row[1], "strip")
+        self.assertEqual((row[2], row[3], row[4]), ("1", "18.25", "18.25"))
+
+    def test_a_strip_returned_from_a_box_sale_prints_the_strips_own_price(self):
+        """A box line's stored price is the box's: the row used to print "strip | 1 | 36.50 | 18.25"."""
+        sale_id = self.sell("box", 1)
+        with SessionLocal() as db:
+            item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one().id
+        row = self.return_one(sale_id, item_id, "strip", 1)
+        self.assertEqual((row[1], row[2], row[3], row[4]), ("strip", "1", "18.25", "18.25"))
+
+    def test_every_return_row_multiplies_out_to_its_own_amount(self):
+        """The rule for a printed slip: price x quantity = amount, on a box, a strip and a tablet return alike."""
+        sale_id = self.sell("box", 1)
+        with SessionLocal() as db:
+            item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one().id
+        for unit, qty in (("strip", 1), ("tablet", 3)):
+            row = self.return_one(sale_id, item_id, unit, qty)
+            printed = Decimal(row[3]) * Decimal(row[2])
+            self.assertEqual(printed.quantize(Decimal("0.01")), Decimal(row[4]),
+                             f"{unit} row does not multiply out: {row}")
 
     def test_a_line_sold_before_the_unit_was_recorded_prints_as_it_did(self):
         sale_id = self.sell("strip", 1)
