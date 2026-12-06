@@ -541,9 +541,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if not collect_at_door and (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
             raise ApiError(400, "payment_insufficient", "Amount paid is less than total amount.")
 
-        # Only cash can be handed back as change. A card, wallet or instapay leg above the bill books money the shop
-        # never received - 100.00 by card on a 68.00 invoice posts a 100.00 card row and prints 32.00 of change for a
-        # rail that cannot give it - so those legs must be covered by what is owed. Cash keeps the right to overpay.
+        # Only cash can be handed back as change. A card, wallet or instapay leg above the bill takes more than the
+        # bill on a rail that cannot give change at the counter - 100.00 by card on a 68.00 invoice posts a 100.00 card
+        # row and would owe the customer 32.00 back - and that difference can only be returned through a separate
+        # refund path the till cannot represent in the same transaction. So those legs are covered by what is owed,
+        # and cash keeps the right to overpay.
         if not collect_at_door:
             legs = split_legs if split_legs is not None else [(payload.payment_method, paid_dec)]
             # a standalone credit sale's amount_paid is a cash down payment at the till (it is read back as
