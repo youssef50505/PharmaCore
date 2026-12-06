@@ -29,7 +29,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Customer, CustomerPayment, Expense, Sale, SaleReturn, Shift  # noqa: E402
+from app.models import Customer, CustomerPayment, Expense, Medicine, MedicineBatch, Sale, SaleReturn, Shift  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 D = Decimal
@@ -152,3 +152,92 @@ class SlipReconcilesTests(unittest.TestCase):
         person = self.slip["by_person"][0]
         self.assertEqual(D(str(self.slip["drawer"]["expected"])) - D(str(self.slip["drawer"]["opening"])),
                          D(str(person["net"])))
+
+
+class ADriverRemittanceOnTheClosingSlipTests(unittest.TestCase):
+    """A pay-at-the-door invoice whose cash the driver handed over at the end of the round.
+
+    The slip's own test measured a shift with a debt collection inside `other_cash_in`; a driver's remittance is the
+    other thing that arrives through that line, and it is the one a shop with deliveries meets every day. The invoice
+    itself was never drawer cash when it was rung, so it must not appear in `cash_sales` either - the money enters the
+    drawer once, on the remittance, or the count expects it twice.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            now = clock.now()
+            # the demo seed's own rows are not part of this shift's drawer
+            for model in (Sale, SaleReturn, CustomerPayment, Expense):
+                for row in db.query(model).all():
+                    row.created_at = now - timedelta(days=10)
+            db.commit()
+            cls.customer_id = db.query(Customer).first().id
+            med = Medicine(name_en="Panadol", name_ar="بانادول", barcode="SLIP-REM-1", strips_per_box=2,
+                           tablets_per_strip=12, purchase_price=25, selling_price=36.50)
+            db.add(med)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="SLIP-REM-B1", quantity=20,
+                                 loose_units=0, purchase_price=25, selling_price=36.50,
+                                 expiry_date=clock.today() + timedelta(days=365)))
+            db.commit()
+            cls.med_id = med.id
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert r.status_code == 200, r.text
+        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        r = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 500})
+        assert r.status_code == 200, r.text
+        cls.shift_id = (r.json().get("shift") or r.json())["id"]
+        r = cls.c.post("/api/drivers", headers=cls.h, json={"name": "Slip Driver", "phone": "01000000044"})
+        assert r.status_code == 200, r.text
+        driver_id = r.json()["id"]
+        # two boxes at 36.50, paid at the door: the till takes nothing when it is rung
+        r = cls.c.post("/api/sales", headers=cls.h, json={
+            "branch_id": 1, "customer_id": cls.customer_id, "payment_method": "cash", "amount_paid": 0,
+            "order_type": "delivery", "collect_at_door": True, "driver_id": driver_id,
+            "customer_address": "4 Test St", "items": [{"medicine_id": cls.med_id, "quantity": 2, "unit": "box"}]})
+        assert r.status_code == 200, r.text
+        cls.sale_id, cls.invoice_total = r.json()["id"], D(str(r.json()["total_amount"]))
+        assert cls.c.post(f"/api/sales/{cls.sale_id}/delivery/start", headers=cls.h).status_code == 200
+        r = cls.c.post(f"/api/sales/{cls.sale_id}/delivery/deliver", headers=cls.h,
+                       json={"collected_amount": float(cls.invoice_total)})
+        assert r.status_code == 200, r.text
+        r = cls.c.post(f"/api/sales/{cls.sale_id}/delivery/remit", headers=cls.h,
+                       json={"amount": float(cls.invoice_total)})
+        assert r.status_code == 200, r.text
+        # the owner counts what is in the drawer and closes it
+        r = cls.c.post(f"/api/shifts/{cls.shift_id}/close", headers=cls.h,
+                       json={"counted_cash": float(D("500") + cls.invoice_total)})
+        assert r.status_code == 200, r.text
+        cls.slip = r.json()["slip"]
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_the_remittance_sits_on_other_cash_in_and_not_on_cash_sales(self):
+        drawer = self.slip["drawer"]
+        self.assertEqual(D(str(drawer["other_cash_in"])), self.invoice_total,
+                         "the driver's cash belongs on other cash in")
+        self.assertEqual(D(str(drawer["cash_sales"])), D("0.00"),
+                         "the invoice was not drawer cash when it was rung, so it must not count as a cash sale too")
+
+    def test_the_printed_components_add_up_to_the_printed_expected(self):
+        drawer = self.slip["drawer"]
+        hand = (D(str(drawer["opening"])) + D(str(drawer["cash_sales"])) + D(str(drawer["other_cash_in"]))
+                - D(str(drawer["refunds_cash"])) - D(str(drawer["expenses_cash"]))
+                - D(str(drawer["supplier_cash"])) - D(str(drawer["statutory_cash"])))
+        # 500.00 + 0.00 + 73.00 - nothing out
+        self.assertEqual(hand, D("573.00"))
+        self.assertEqual(D(str(drawer["expected"])), D("573.00"))
+        self.assertEqual(hand, D(str(drawer["expected"])),
+                         "the lines printed on the slip must add up to the Expected printed beside them")
+        self.assertEqual(D(str(self.slip["expected_cash"])), D("573.00"))
+        self.assertEqual(D(str(self.slip["difference"])), D("0.00"))
