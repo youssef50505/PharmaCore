@@ -166,7 +166,8 @@ export async function apiRequest<T = any>(
 
   if (res.status === 409) {
     const peek = await res.clone().json().catch(() => null);
-    if (peek?.detail === 'active_user_mismatch') window.dispatchEvent(new Event('pharmacore:user-mismatch'));
+    // the envelope's own code, with the bare-code detail as the fallback for an older server
+    if (peek?.code === 'active_user_mismatch' || peek?.detail === 'active_user_mismatch') window.dispatchEvent(new Event('pharmacore:user-mismatch'));
   }
 
   if (!res.ok) {
@@ -335,6 +336,8 @@ export async function apiDownload(path: string, fallbackFilename: string) {
     try {
       const data = await res.json();
       if (typeof data?.detail === 'string') msg = code = data.detail;
+      // the envelope always carries a code, and it outlives any rewording of the detail this branch reads below
+      if (typeof data?.code === 'string') code = data.code;
     } catch {
       // not json
     }

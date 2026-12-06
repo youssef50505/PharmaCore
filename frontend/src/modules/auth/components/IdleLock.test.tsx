@@ -8,14 +8,14 @@ import { json } from '@/test/helpers';
 const user = { id: 7, username: 'sara', full_name_en: 'Sara', full_name_ar: 'سارة', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['pos'] } };
 
 const roster = { hasPin: false };
-function setup(settings: Record<string, string>) {
+function setup(settings: Record<string, string>, unlock?: () => Response) {
   const fn = vi.fn((url: string, init?: RequestInit) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/settings')) return Promise.resolve(json(200, settings));
     if (url.includes('/api/auth/switch-roster')) return Promise.resolve(json(200, [{ id: 7, has_pin: roster.hasPin }]));
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { members: [{ id: 7, is_responsible: true }] } }));
     if (url.includes('/api/sessions/lock')) return Promise.resolve(json(200, { status: 'locked' }));
-    if (url.includes('/api/sessions/unlock')) return Promise.resolve(json(200, { access_token: 'new-tok' }));
+    if (url.includes('/api/sessions/unlock')) return Promise.resolve(unlock ? unlock() : json(200, { access_token: 'new-tok' }));
     if (url.includes('/api/sessions/heartbeat')) return Promise.resolve(json(200, { status: 'ok' }));
     return Promise.resolve(json(200, []));
   });
@@ -171,5 +171,22 @@ describe('IdleLock', () => {
     expect(screen.getByTestId('lock-screen')).toBeTruthy();
     expect(main.hasAttribute('inert')).toBe(true);
     main.remove();
+  });
+});
+
+describe('the lock screen reads the refusal code', () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: false }));
+  afterEach(() => { vi.useRealTimers(); localStorage.clear(); });
+
+  it('says the PIN is wrong even when the server words the refusal differently', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup({ shared_device_mode: 'true', session_pin_required: 'true', session_idle_lock_minutes: '2' },
+      () => json(401, { detail: 'That secret does not match.', code: 'invalid_credentials' }));
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(130_000); });
+    fireEvent.change(screen.getByLabelText('PIN'), { target: { value: '9999' } });
+    await act(async () => { fireEvent.submit(screen.getByTestId('lock-screen').querySelector('form')!); });
+    await flush();
+    expect(screen.getByText('الـ PIN غلط. جرّب تاني.')).toBeTruthy();
   });
 });

@@ -15,9 +15,11 @@ const slot = (id: number, weekday: number, warnings: any[] = []) => ({ id, user_
 describe('Rota', () => {
   let calls: { url: string; init?: RequestInit }[] = [];
   let postStatus = 200;
+  let postConflict: any = { detail: 'Overlaps another slot: Monday 09:00-13:00.' };
   beforeEach(() => {
     calls = [];
     postStatus = 200;
+    postConflict = { detail: 'Overlaps another slot: Monday 09:00-13:00.' };
     localStorage.clear();
     localStorage.setItem('pharmacore_token', 'tok');
     localStorage.setItem('pharmacore_lang', 'ar');
@@ -26,7 +28,7 @@ describe('Rota', () => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
       if (url.includes('/api/rota/compare')) return Promise.resolve(json(200, { month: '2026-03', employees: [{ user_id: 5, name_ar: 'منى', name_en: 'Mona', scheduled_hours: 32, scheduled_so_far: 32, actual_hours: 23.75, difference: -8.25, late_count: 1, late_minutes: 30, early_leave_count: 1, early_leave_minutes: 45, absent_count: 1 }] }));
       if (url.includes('/api/rota/mine')) return Promise.resolve(json(200, { entries: [slot(1, 5)] }));
-      if (url.includes('/api/rota') && init?.method === 'POST') return postStatus === 409 ? Promise.resolve(json(409, { detail: 'Overlaps another slot: Monday 09:00-13:00.' })) : Promise.resolve(json(200, slot(3, 5)));
+      if (url.includes('/api/rota') && init?.method === 'POST') return postStatus === 409 ? Promise.resolve(json(409, postConflict)) : Promise.resolve(json(200, slot(3, 5)));
       if (url.includes('/api/rota')) return Promise.resolve(json(200, { entries: [slot(1, 5), slot(2, 4, [{ code: 'day_off', message_ar: 'هذا اليوم هو إجازته الأسبوعية', message_en: 'Weekly day off' }])] }));
       if (url.includes('/api/users')) return Promise.resolve(json(200, [{ id: 5, full_name_en: 'Mona', full_name_ar: 'منى', is_active: true }, { id: 6, full_name_en: 'Sara', full_name_ar: 'سارة', is_active: true }]));
       return Promise.resolve(json(200, []));
@@ -96,5 +98,25 @@ describe('Rota', () => {
     render(<AppProvider><MyRota /></AppProvider>);
     expect(await screen.findByTestId('my-rota')).toHaveTextContent('٠٩:٠٠ ص - ٠٥:٠٠ م');
     expect(screen.getByTestId('my-rota')).toHaveTextContent('السبت');
+  });
+});
+
+describe('a rota refusal is read by its code', () => {
+  it('still says the slot overlaps when the server words the refusal differently', async () => {
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/rota') && init?.method === 'POST') return Promise.resolve(json(409, { detail: 'That time is already taken by the same employee.', code: 'rota_slot_overlap' }));
+      if (url.includes('/api/rota')) return Promise.resolve(json(200, { entries: [slot(1, 5)] }));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, [{ id: 5, full_name_en: 'Mona', full_name_ar: 'منى', is_active: true }]));
+      return Promise.resolve(json(200, []));
+    }));
+    const user = userEvent.setup();
+    render(<AppProvider><RotaPage /></AppProvider>);
+    await screen.findAllByTestId('rota-slot');
+    await user.selectOptions(screen.getByLabelText('الموظف'), '5');
+    await user.click(screen.getByRole('button', { name: 'إضافة موعد' }));
+    expect(await screen.findByText('الموعد بيتعارض مع موعد تاني لنفس الموظف')).toBeInTheDocument();
   });
 });

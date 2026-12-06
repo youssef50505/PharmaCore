@@ -3,6 +3,7 @@ import { Pill, Languages, Lock, User as UserIcon, ArrowRight, Eye, EyeOff, Loade
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { AuthUser } from '@/shared/types';
+import { refusalCode } from '@/shared/api/refusal';
 
 const DEMO_ROLES = [
   { labelEn: 'Admin', labelAr: 'مدير النظام', user: 'admin', pass: 'admin123', descEn: 'Full access', descAr: 'صلاحيات كاملة' },
@@ -10,10 +11,24 @@ const DEMO_ROLES = [
   { labelEn: 'Assistant', labelAr: 'مساعد', user: 'cashier', pass: 'cash123', descEn: 'POS & Customers', descAr: 'نقطة البيع والعملاء' },
 ];
 
-/** Server and network errors in plain Arabic when the screen is Arabic; English text passes through untouched. */
-export function loginErrorText(msg: string, ar: boolean): string {
+/**
+ * Server and network errors in plain Arabic when the screen is Arabic; English text passes through untouched.
+ *
+ * The refusal's own code picks the sentence, because the sign-in screen is the first thing every person sees and a
+ * reworded server sentence used to drop it back to English. The old text matching stays as the fallback, for an
+ * error that arrives without a code (an older server, a browser network failure).
+ */
+export function loginErrorText(err: any, ar: boolean): string {
+  const msg = typeof err === 'string' ? err : String(err?.message ?? '');
   if (!ar) return msg || 'Login failed';
   const m = msg || '';
+  const code = refusalCode(err);
+  if (code === 'login_throttled') {
+    const secs = m.match(/(\d+)/);
+    return secs ? `محاولات غلط كتير. جرّب تاني بعد ${secs[1]} ثانية.` : 'محاولات غلط كتير. جرّب تاني بعد شوية.';
+  }
+  if (code === 'invalid_credentials') return 'اسم المستخدم أو كلمة المرور غلط.';
+  if (code === 'account_deactivated' || code === 'user_inactive') return 'الحساب ده موقوف. كلّم المدير.';
   const wait = m.match(/Try again in (\d+) seconds/i);
   if (wait) return `محاولات غلط كتير. جرّب تاني بعد ${wait[1]} ثانية.`;
   if (/invalid username or password/i.test(m)) return 'اسم المستخدم أو كلمة المرور غلط.';
@@ -46,7 +61,7 @@ export const LoginView: React.FC<{ demoMode: boolean }> = ({ demoMode }) => {
       loginSuccess(res.access_token, res.user);
       notify(lang === 'ar' ? `مرحباً ${res.user.full_name_ar}` : `Welcome back, ${res.user.full_name_en}`, 'success');
     } catch (err: any) {
-      setError(loginErrorText(err?.message || '', lang === 'ar'));
+      setError(loginErrorText(err, lang === 'ar'));
     } finally {
       setLoading(false);
     }

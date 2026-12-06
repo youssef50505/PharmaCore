@@ -6,6 +6,7 @@ import { formatHM } from '@/shared/i18n/dateFormat';
 import { formatNum } from '@/shared/i18n/i18n';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { DAY_AR, DAY_EN, RotaSlot, WEEK_ORDER } from '@/modules/hr/components/MyRota';
+import { isRefusal } from '@/shared/api/refusal';
 
 export const RotaPage: React.FC = () => {
   const { lang, notify } = useApp();
@@ -40,7 +41,7 @@ export const RotaPage: React.FC = () => {
       notify(w ? (ar ? `تمت الإضافة. تنبيه: ${w.message_ar}` : `Added. Warning: ${w.message_en}`) : (ar ? 'تمت إضافة الموعد' : 'Slot added'), w ? 'info' : 'success');
       await load();
     } catch (e: any) {
-      notify(/overlap/i.test(e.message) ? (ar ? 'الموعد بيتعارض مع موعد تاني لنفس الموظف' : e.message) : e.message, 'error');
+      notify((isRefusal(e, 'rota_slot_overlap') || /overlap/i.test(e.message)) ? (ar ? 'الموعد بيتعارض مع موعد تاني لنفس الموظف' : e.message) : e.message, 'error');
     } finally {
       setBusy(false);
     }
@@ -62,7 +63,7 @@ export const RotaPage: React.FC = () => {
       notify(typeof r?.removed === 'number' && r.removed > 0 ? `${ok} (${formatNum(r.removed, lang)})` : ok, 'success');
       await load();
     } catch (e: any) {
-      notify(/overlap/i.test(e.message) ? (ar ? 'النسخ هيتعارض مع مواعيد موجودة. استخدم الاستبدال.' : e.message) : e.message, 'error');
+      notify((isRefusal(e, 'rota_copy_overlap') || /overlap/i.test(e.message)) ? (ar ? 'النسخ هيتعارض مع مواعيد موجودة. استخدم الاستبدال.' : e.message) : e.message, 'error');
     }
   };
   const copyTo = (from: number, to: number) => {
