@@ -67,6 +67,9 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         return rows[0]
 
     def test_a_reopened_drawer_keeps_its_counted_cash_and_variance_on_the_day(self):
+        # the seeded trading month already closed today's drawers, so the day starts settled: the reopen has to move
+        # the day off these figures, not off zero
+        base = self._day()["reconciliation"]
         reg = self.c.post("/api/registers", headers=self.h["admin"], json={"branch_id": 1, "name": "Reopen Figs"})
         self.assertEqual(reg.status_code, 200, reg.text)
         opened = self.c.post("/api/shifts/open", headers=self.h["cashier"],
@@ -100,8 +103,8 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         self.assertEqual(row["difference"], -10.0, "the variance from the last close stays on the row")
         self.assertEqual(row["reason"], "ten short")
         # the day itself is still unsettled: the reopened drawer is not part of the settled totals
-        self.assertEqual(rec["counted_cash"], 0.0, "a drawer open again adds nothing to the day's counted cash")
-        self.assertEqual(rec["variance"], 0.0)
+        self.assertEqual(rec["counted_cash"], base["counted_cash"], "a drawer open again adds nothing to the day's counted cash")
+        self.assertEqual(rec["variance"], base["variance"], "nor anything to the variance the day settles")
         self.assertFalse(rec["balanced"], "a day with a drawer open again cannot read balanced")
         self.assertEqual(rec.get("reopened_open_count"), 1)
 

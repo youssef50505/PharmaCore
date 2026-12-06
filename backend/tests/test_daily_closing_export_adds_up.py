@@ -84,7 +84,13 @@ class DailyClosingExportAddsUpTests(unittest.TestCase):
         sheet = closing_export_rows(d, False)
         shift_lines = [r for r in sheet if r[0].startswith("Shift #")]
         variance_line = next(r for r in sheet if r[0] == "Variance")
-        self.assertEqual(len(shift_lines), 2, shift_lines)
+        # the seeded trading month leaves three closed drawers on today, so the sheet carries five shift lines; the
+        # three seeded ones were counted at their expected cash and add nothing to the day's settled variance
+        mine = {first, second}
+        seeded_lines = [r for r in shift_lines if not any(r[0].startswith(f"Shift #{i} ") for i in mine)]
+        self.assertEqual(len(seeded_lines), 3, f"the day also carries the three seeded drawers: {shift_lines}")
+        for r in seeded_lines:
+            self.assertEqual(_amount(r[1]), 0.0, f"a seeded drawer closed at its expected cash adds nothing: {r}")
         self.assertAlmostEqual(sum(_amount(r[1]) for r in shift_lines), _amount(variance_line[1]), places=2,
                                msg=f"the shift lines must add up to the Variance line: {shift_lines} vs {variance_line}")
 
