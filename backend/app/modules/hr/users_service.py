@@ -3,10 +3,12 @@ salary history). No HTTP here: `api/users.py` keeps the paths, the capability gu
 
 Moved out of the router unchanged (a pure move)."""
 import json
+from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from fastapi import Response
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.errors import ApiError
 from app.models import Branch, SalaryHistory, Sale, User
@@ -175,10 +177,13 @@ def _safe_json_list(raw) -> list:
         return []
 
 
-def list_users(db: Session, current_user: User, limit: int, offset: int) -> list:
+def list_users(db: Session, current_user: User, limit: int, offset: int, response: Optional[Response] = None) -> list:
     q = db.query(User).options(joinedload(User.branch))
     if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(User.branch_id == current_user.branch_id)  # a shift manager sees his own branch only
+    if response is not None:
+        # the whole match count, not the page: the staff page shows a total and pages through it
+        response.headers["X-Total-Count"] = str(q.order_by(None).count())
     users = q.order_by(User.id.asc()).offset(offset).limit(limit).all()
     out = []
     # one grouped query for the page instead of one per user

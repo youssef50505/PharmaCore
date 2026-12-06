@@ -10,6 +10,7 @@ from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from fastapi import Response
 from app.core import clock
 from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.eptts import service as eptts_service
@@ -1015,13 +1016,17 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     )
 
 
-def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit: int) -> list:
+def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit: int, offset: int = 0,
+                 response: Optional[Response] = None) -> list:
     q = db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.user), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
     if sale_id:
         q = q.filter(SaleReturn.sale_id == sale_id)
     if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(SaleReturn.branch_id == current_user.branch_id)
-    rows = q.order_by(SaleReturn.created_at.desc()).limit(limit).all()
+    if response is not None:
+        response.headers["X-Total-Count"] = str(q.order_by(None).count())
+    # the id breaks a tie on created_at, so two returns made in the same second cannot swap between pages
+    rows = q.order_by(SaleReturn.created_at.desc(), SaleReturn.id.desc()).offset(offset).limit(limit).all()
     return [_serialize_return(r) for r in rows]
 
 

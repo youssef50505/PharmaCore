@@ -5,6 +5,7 @@ from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from fastapi import Response
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, user_holds_drawer
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
@@ -246,14 +247,24 @@ def _expense_row(e: Expense) -> dict:
     }
 
 
-def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: Optional[date], date_to: Optional[date]) -> dict:
-    """Every expense of the period (same filters as the summary, newest first): the CSV export needs them all."""
+def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: Optional[date], date_to: Optional[date],
+                  limit: Optional[int] = None, offset: int = 0, response: Optional[Response] = None) -> dict:
+    """Expenses of the period (same filters as the summary, newest first).
+
+    No limit means the whole period, which the CSV export needs. A caller that pages passes limit/offset and gets
+    the total match count in `count` and in X-Total-Count, the same shape every other list answers."""
     start, end = report_period(days, date_from, date_to)
     q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
     if branch_id:
         q = q.filter(Expense.branch_id == branch_id)
-    rows = q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
-    return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
+    total = q.order_by(None).count()
+    if response is not None:
+        response.headers["X-Total-Count"] = str(total)
+    page = q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).offset(offset)
+    if limit is not None:
+        page = page.limit(limit)
+    rows = page.all()
+    return {"expenses": [_expense_row(e) for e in rows], "count": total}
 
 
 def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:

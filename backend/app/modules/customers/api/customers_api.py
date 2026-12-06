@@ -20,13 +20,14 @@ router = APIRouter()
 
 @router.get("/api/customers")
 def list_customers(
+    response: Response,
     search: str = Query(default=""),
     limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),  # no limit = the whole list, which the POS picker filters client side
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return svc.list_customers(db, current_user, search, limit, offset)
+    return svc.list_customers(db, current_user, search, limit, offset, response)
 
 
 @router.get("/api/customers/recent")
