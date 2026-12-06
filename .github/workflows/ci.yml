@@ -698,6 +698,9 @@ jobs:
 
   compose-smoke:
     # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it.
+    # It boots the stack with the compose defaults a pharmacy actually runs, PHARMACORE_STRICT_CONFIG=1
+    # included: with the strict checks switched off in CI the fail-fast path was never exercised and the
+    # stack was proven in a configuration nobody deploys.
     # Not in branch protection yet: prove it stable first, then require it.
     needs: [tip-guard]
     if: needs.tip-guard.outputs.is_tip == 'true'
@@ -715,7 +718,7 @@ jobs:
           PHARMACORE_SECRET_KEY=ci-compose-secret-key-not-for-production
           PHARMACORE_ADMIN_PASSWORD=ci-admin-password
           PHARMACORE_DEMO_DATA=0
-          PHARMACORE_STRICT_CONFIG=0
+          PHARMACORE_STRICT_CONFIG=1
           DOMAIN=pharmacore.example.test
           ENV
           docker compose config -q
@@ -733,6 +736,37 @@ jobs:
             docker compose logs --tail 80 api db web
             exit 1
           }
+      - name: The production default keeps the API docs off
+        # The interactive pages are off when PHARMACORE_STRICT_CONFIG=1 (main.py: api_docs_enabled), and that is
+        # the compose default. Only the api container can answer this: /openapi.json is not proxied by nginx, so
+        # from the web port it would be the SPA's index.html with a 200.
+        run: |
+          set -e
+          docker compose exec -T api python - <<'PY'
+          import urllib.error
+          import urllib.request
+
+          def status(path):
+              try:
+                  with urllib.request.urlopen("http://127.0.0.1:8000" + path, timeout=10) as r:
+                      return r.status
+              except urllib.error.HTTPError as exc:
+                  return exc.code
+
+          health = status("/api/health")
+          assert health == 200, f"/api/health answered {health}: the API is not serving"
+          for path in ("/openapi.json", "/docs", "/redoc"):
+              got = status(path)
+              assert got == 404, f"{path} answered {got}: a production stack is serving the API docs"
+          print("ok: production stack booted with strict config, interactive API pages off")
+          PY
+
+      - name: Walk the first-day write paths
+        # deploy/smoke.sh proves the stack serves; this proves it writes. No demo data, an empty database, and then
+        # the first day a pharmacy has: a medicine with its opening stock, a customer, a shift, one cash sale, the
+        # shift close, a setting saved and read back, a real backup, and a named refusal for a bad write.
+        run: python3 deploy/production_walk.py http://localhost:8080 ci-admin-password
+
       - name: Tear down
         if: always()
         run: docker compose down -v
