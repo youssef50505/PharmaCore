@@ -73,7 +73,7 @@ _AR_HEADERS = {
     "Leave (days)": "إجازات (أيام)", "Absent (days)": "غياب (أيام)", "Missing Checkout": "بدون انصراف",
     "Session Hours": "ساعات الجلسات", "Manual Hours": "ساعات الحضور اليدوي", "Forgotten Logouts": "خروج منسي",
     "Rota Scheduled (h)": "مجدول (ساعة)", "Rota Diff (h)": "الفرق (ساعة)", "Rota Late (days)": "أيام التأخير", "Rota Absent (days)": "أيام الغياب",
-    "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin %": "هامش الربح %",
+    "Invoices": "الفواتير", "Sales (EGP)": "المبيعات (ج.م)", "Margin % (of net sales)": "هامش الربح % (من صافي البيع)",
     "Payment Terms": "شروط الدفع", "Not due (EGP)": "غير مستحق (ج.م)", "1-30 days (EGP)": "1-30 يوم (ج.م)",
     "31-60 days (EGP)": "31-60 يوم (ج.م)", "61-90 days (EGP)": "61-90 يوم (ج.م)", "90+ days (EGP)": "أكثر من 90 يوم (ج.م)",
     "Total Due (EGP)": "إجمالي المستحق (ج.م)",
@@ -298,13 +298,21 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
                  period=req.range_title(start, end))
 
 
+def _margin_pct(profit: Decimal, net: Decimal) -> str:
+    """Profit as a percent of the revenue it came from. Profit is net of tax and the Sales column is the money
+    taken, so dividing by that column understates the margin; and a day or period whose revenue is not positive
+    has no margin at all - a percentage of a negative base prints a loss as a gain - so it reads "-"."""
+    return f"{_pct(profit, net)}" if net > 0 else "-"
+
+
 def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     start, end = report_period(30, req.date_from, req.date_to)
     lo, hi = day_bounds(start, end)
     # Same ledger rows as the analytics daily series and the finance page (accounting.sale_effects): a refund
     # counts negative on the day it was made and takes its tax and cost back; the sale keeps its sale day.
     per_day: dict[date, dict] = {
-        start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0} for i in range((end - start).days + 1)
+        start + timedelta(days=i): {"sales": Decimal("0"), "net": Decimal("0"), "profit": Decimal("0"), "n": 0}
+        for i in range((end - start).days + 1)
     }
     by_day: dict[date, list] = {}
     for r in sale_effects(req.db, lo, hi, req.branch_id or None, by_day=True):
@@ -313,14 +321,17 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
         t = acct_totals(day_rows)
         if d in per_day:
             per_day[d]["sales"] = t["sales_total"] - t["refund_total"]
+            per_day[d]["net"] = t["revenue"]
             per_day[d]["profit"] = t["revenue"] - t["cogs"]
             per_day[d]["n"] = t["invoices"] - sum(r["count"] for r in day_rows if r["sign"] < 0 and r.get("whole"))
-    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_pct(v['profit'], v['sales'])}"]
+    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), _margin_pct(v["profit"], v["net"])]
             for d, v in per_day.items()]
     tot_s = _sum(v["sales"] for v in per_day.values())
+    tot_n = _sum(v["net"] for v in per_day.values())
     tot_p = _sum(v["profit"] for v in per_day.values())
-    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p), f"{_pct(tot_p, tot_s)}"])
-    return Sheet(["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"], rows, money_cols=[2, 3], text_cols=[0],
+    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p),
+                 _margin_pct(tot_p, tot_n)])
+    return Sheet(["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin % (of net sales)"], rows, money_cols=[2, 3], text_cols=[0],
                  period=req.range_title(start, end))
 
 

@@ -109,9 +109,11 @@ class ExportMatrixTests(unittest.TestCase):
         grid = self.grid(self.export("admin", "daily_profit", "en", "&date_from=2005-01-01&date_to=2005-01-02"))
         days = [r for r in grid if r and str(r[0]).startswith("2005-")]
         self.assertEqual([r[0] for r in days], ["2005-01-01", "2005-01-02"])
-        self.assertTrue(all(all(v == 0 for v in r[1:]) for r in days))
+        self.assertTrue(all(all(v == 0 for v in r[1:4]) for r in days))  # invoices, sales, profit
+        self.assertTrue(all(r[4] == "-" for r in days))  # nothing sold, so there is no margin to show
         total = next(r for r in grid if r and r[0] == "TOTAL")
-        self.assertEqual(list(total[1:]), [0, 0, 0, 0])
+        self.assertEqual(list(total[1:4]), [0, 0, 0])
+        self.assertEqual(total[4], "-")
 
     def test_pdf_empty_range_and_restricted_role_still_render(self):
         export_guard.reset()
