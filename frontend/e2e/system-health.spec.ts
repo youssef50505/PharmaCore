@@ -18,7 +18,7 @@ test('system health panel (Arabic)', async ({ page }) => {
   await expect(first).toContainText('تجهيز أول يوم شغل');
   await expect(page.getByTestId('first-day-owner_password')).toHaveAttribute('data-done', '0');
   await expect(page.getByTestId('first-day-restore_tested')).toHaveAttribute('data-done', '0');
-  await page.waitForTimeout(300);
+  // no timer before the screenshot: the checklist attributes were asserted just above
   await first.scrollIntoViewIfNeeded();
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/first-day-before-ar.png` : undefined });
   await page.getByRole('button', { name: 'إنشاء نسخة احتياطية الآن' }).click();
@@ -35,7 +35,7 @@ test('system health panel (Arabic)', async ({ page }) => {
   const bundle = JSON.parse(readFileSync((await dl.path()) as string, 'utf8'));
   expect(bundle.bundle).toBe('pharmacore-diagnostics');
   expect(JSON.stringify(bundle)).not.toContain('admin123');
-  await page.waitForTimeout(400);
+  // no timer before the screenshots: the diagnostics bundle was parsed just above
   await first.scrollIntoViewIfNeeded();
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/first-day-after-backup-ar.png` : undefined });
   await panel.scrollIntoViewIfNeeded();

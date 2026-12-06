@@ -19,6 +19,6 @@ test('audit viewer has a Branch column and a refused-attempts filter (Arabic)', 
   await page.locator('select').filter({ hasText: 'كل الأنشطة' }).selectOption('denied');
   await page.getByRole('button', { name: 'بحث', exact: true }).click();
   await expect(page.locator('tbody span', { hasText: 'محاولة دخول مرفوضة' }).first()).toBeVisible({ timeout: 15_000 });
-  await page.waitForTimeout(400);
+  // no timer before the screenshot: the assertion above already proved the row is rendered
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/audit-branch-denied-ar.png` : undefined, fullPage: true });
 });
