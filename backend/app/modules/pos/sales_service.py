@@ -261,7 +261,11 @@ def _pack_refusal(med, exc: ValueError) -> str:
     quantity_invalid, which is what the till branches on."""
     ar = _PACK_REFUSAL_AR.get(str(exc))
     if ar is None:
-        return f"{med.name_en}: {exc}"
+        # a pack error this map has never seen. A fallback is the branch nobody expected to hit, so it is written in
+        # the counter's language too: the medicine, what to check, and the server's own words after it - not an
+        # English line that would reach an Arabic till the day a new pack rule raises something new.
+        return (f"{med.name_ar or med.name_en}: الوحدة أو الكمية دي مش مناسبة للصنف ده - راجع العبوة "
+                f"(العلبة والشريط والأقراص) أو اطلب كمية تانية. ({med.name_en}: {exc})")
     return f"{med.name_ar or med.name_en}: {ar}. ({med.name_en}: {exc})"
 
 
