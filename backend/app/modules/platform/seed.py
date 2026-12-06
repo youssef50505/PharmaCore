@@ -27,6 +27,8 @@ from app.models import (
 from app.core.security import hash_password
 from app.core import clock
 from app.shared.services import ledger_row, movement_cost
+from app.shared.stock import tablets_per_box
+from sqlalchemy import func
 
 
 def _demo_enabled() -> bool:
@@ -145,7 +147,7 @@ def seed_database(db: Session) -> dict:
             password_hash=hash_password("admin123"),
             role="admin",
             branch_id=b_main.id,
-            salary=9000.0,
+            salary=12000.0,
             shift_schedule="Full Day (09:00 - 18:00)",
         ),
         User(
@@ -157,7 +159,7 @@ def seed_database(db: Session) -> dict:
             password_hash=hash_password("pharma123"),
             role="pharmacist",
             branch_id=b_main.id,
-            salary=7000.0,
+            salary=9000.0,
             shift_schedule="Morning (09:00 - 17:00)",
         ),
         User(
@@ -169,7 +171,7 @@ def seed_database(db: Session) -> dict:
             password_hash=hash_password("cash123"),
             role="assistant",
             branch_id=b_main.id,
-            salary=4000.0,
+            salary=6000.0,
             shift_schedule="Evening (16:00 - 00:00)",
         ),
         User(
@@ -181,7 +183,7 @@ def seed_database(db: Session) -> dict:
             password_hash=hash_password("inv123"),
             role="pharmacist",
             branch_id=b_maadi.id,
-            salary=6000.0,
+            salary=7500.0,
             shift_schedule="Morning (08:30 - 16:30)",
         ),
     ]
@@ -191,13 +193,13 @@ def seed_database(db: Session) -> dict:
     db.add_all([
         User(username="shift", full_name_en="Dr. Omar Fathy", full_name_ar="د. عمر فتحي", email="omar@pharmacore.eg",
              phone="01001234505", password_hash=hash_password("shift123"), role="pharmacist",
-             branch_id=b_main.id, salary=5500.0, shift_schedule="Morning (09:00 - 17:00)"),
+             branch_id=b_main.id, salary=8000.0, shift_schedule="Morning (09:00 - 17:00)"),
         User(username="assistant", full_name_en="Nour Ali", full_name_ar="نور علي", email="nour@pharmacore.eg",
              phone="01001234506", password_hash=hash_password("assist123"), role="assistant",
-             branch_id=b_main.id, salary=3500.0, shift_schedule="Evening (15:00 - 23:00)"),
+             branch_id=b_main.id, salary=6000.0, shift_schedule="Evening (15:00 - 23:00)"),
         User(username="delivery", full_name_en="Karim Samir", full_name_ar="كريم سمير", email="karim@pharmacore.eg",
              phone="01001234507", password_hash=hash_password("deliver123"), role="delivery",
-             branch_id=b_main.id, salary=3000.0, shift_schedule="Evening (15:00 - 23:00)"),
+             branch_id=b_main.id, salary=4500.0, shift_schedule="Evening (15:00 - 23:00)"),
     ])
     db.flush()
 
@@ -319,8 +321,10 @@ def seed_database(db: Session) -> dict:
                 # tablets in a strip), not twenty medicines of one tablet each
                 strips_per_box=pack_shapes.get(spec[0], (1, 1))[0],
                 tablets_per_strip=pack_shapes.get(spec[0], (1, 1))[1],
+                # the buying price is the real one; the shelf price is set on it at the ~22% gross margin a pharmacy
+                # works on (a stock value that is tidy but commercially impossible is worse than a rough one)
                 purchase_price=spec[10],
-                selling_price=spec[11],
+                selling_price=round(spec[10] / 0.765, 2),  # shelf price on the real cost: ~23.5% before the invoice discount
                 min_stock=spec[12],
                 storage_requirements=spec[13],
                 requires_prescription=spec[14],
@@ -521,16 +525,16 @@ def seed_database(db: Session) -> dict:
             num_sales = len(hours)
         else:
             hours = None
-            num_sales = rng.randint(18, 23)
+            num_sales = rng.randint(55, 65)
         for s_idx in range(num_sales):
-            chosen_idx = rng.sample(range(min(18, len(medicines))), rng.randint(1, 3))
+            chosen_idx = rng.sample(range(min(18, len(medicines))), rng.randint(1, 2))
             cust_i = rng.choice(range(len(customers))) if rng.random() > 0.35 else None
             cash_i = rng.choice(range(len(cashiers)))
             pm = rng.choice(payment_methods)
-            branch_for_sale = b_main if (days_ago == 0 or rng.random() < 0.7) else (b_maadi if rng.random() < 0.6 else b_zayed)
+            branch_for_sale = b_main if (days_ago == 0 or rng.random() < 0.4) else (b_maadi if rng.random() < 0.6 else b_zayed)
             planned = []
             for mi in chosen_idx:
-                qty = rng.randint(1, 3)
+                qty = rng.randint(1, 2)
                 pool = _pool_for(branch_for_sale.id, medicines[mi].id)
                 if pool:
                     planned.append((mi, qty, pool))
@@ -585,91 +589,66 @@ def seed_database(db: Session) -> dict:
             db.add(PartyOpeningBalance(kind="customer", party_id=c.id, as_of=today, amount=c.debt_balance))
     db.flush()
 
-    # 7. Historical Sales (executes the plan drawn above; the batches were inserted already
-    # deducted to their advertised quantities, so nothing is updated here - only sales, items and
-    # the SALE movements that account for the difference are inserted)
+    # 7. Historical Sales. A trading month is thousands of invoices, so they are written as rows (executemany),
+    # not one ORM object at a time: the demo database is seeded in every test that needs it, and the size of the
+    # demo must not be paid for on every run. Ids are allocated here because the items and the stock movements
+    # reference the invoice, and nothing else is writing to a database that is being seeded.
     inv_counter = 1001
-    written = []  # (sale, shift, payment_method, total_amount, sold_from, branch, cashier, created_ts)
+    next_sale_id = int(db.query(func.coalesce(func.max(Sale.id), 0)).scalar() or 0) + 1
+    next_item_id = int(db.query(func.coalesce(func.max(SaleItem.id), 0)).scalar() or 0) + 1
+    next_move_id = int(db.query(func.coalesce(func.max(StockMovement.id), 0)).scalar() or 0) + 1
+    sale_rows, item_rows, movement_rows = [], [], []
 
     for created_ts, branch_for_sale, cust_i, cash_i, pm, lines in sale_plan:
         cust = customers[cust_i] if cust_i is not None else None
         cashier = cashiers[cash_i]
+        shift = shift_by_day.get((branch_for_sale.id, created_ts.date()))
 
         subtotal = 0.0
         total_cost = 0.0
-        shift = shift_by_day.get((branch_for_sale.id, created_ts.date()))
-        sale_items = []
-        sold_from = []  # (medicine, batch, qty) for the stock movements written after the flush
+        built = []
         for mi, qty, pool in lines:
             m = medicines[mi]
             batch = pool[0]
             line_total = round(m.selling_price * qty, 2)
             subtotal += line_total
             total_cost += round(m.purchase_price * qty, 2)
-            sale_items.append(
-                SaleItem(
-                    medicine_id=m.id,
-                    batch_id=batch.id,
-                    medicine_name_en=m.name_en,
-                    medicine_name_ar=m.name_ar,
-                    batch_number=batch.batch_number,
-                    quantity=qty,
-                    unit_price=m.selling_price,
-                    unit_cost=m.purchase_price,
-                    discount_amount=0.0,
-                    line_total=line_total,
-                )
-            )
-            sold_from.append((m, batch, qty))
+            built.append((m, batch, qty, line_total))
 
         discount = round(subtotal * 0.05, 2) if subtotal > 300 else 0.0
         total_amount = round(subtotal - discount, 2)
-
-        sale = Sale(
-            invoice_number=f"INV-{today.year}-{inv_counter}",
-            branch_id=branch_for_sale.id,
-            shift_id=shift.id if shift else None,
-            customer_id=cust.id if cust else None,
-            cashier_id=cashier.id,
-            subtotal=subtotal,
-            discount_amount=discount,
-            tax_amount=0.0,
-            total_amount=total_amount,
-            total_cost=total_cost,
-            amount_paid=total_amount,
-            change_amount=0.0,
-            payment_method=pm,
-            status="completed",
-            loyalty_points_earned=int(total_amount // 20) if cust else 0,
-            created_at=created_ts,
-            items=sale_items,
-        )
-        db.add(sale)
-        written.append((sale, shift, pm, total_amount, sold_from, branch_for_sale, cashier, created_ts))
-        inv_counter += 1
-
-    # One flush for the whole month, then one for its movements: a thousand invoices must not cost a thousand
-    # round trips, or every test that seeds the demo database pays for the size of the demo.
-    db.flush()  # the movements reference the sale ids
-    for sale, shift, pm, total_amount, sold_from, branch_for_sale, cashier, created_ts in written:
+        sale_id = next_sale_id
+        next_sale_id += 1
+        sale_rows.append(dict(
+            id=sale_id, invoice_number=f"INV-{today.year}-{inv_counter}", branch_id=branch_for_sale.id,
+            shift_id=shift.id if shift else None, customer_id=cust.id if cust else None, cashier_id=cashier.id,
+            subtotal=subtotal, discount_amount=discount, tax_amount=0.0, total_amount=total_amount,
+            total_cost=total_cost, amount_paid=total_amount, change_amount=0.0, payment_method=pm,
+            status="completed", loyalty_points_earned=int(total_amount // 20) if cust else 0, created_at=created_ts,
+        ))
         if shift is not None and pm == "cash":
             cash_in_shift[shift.id] = cash_in_shift.get(shift.id, 0.0) + total_amount
-        for m, batch, qty in sold_from:
-            db.add(
-                StockMovement(
-                    medicine_id=m.id,
-                    batch_id=batch.id,
-                    branch_id=branch_for_sale.id,
-                    movement_type="sale",
-                    **ledger_row(m, -qty),
-                    **movement_cost(m.purchase_price, m),
-                    reference_type="SALE",
-                    reference_id=sale.id,
-                    reason=f"POS Sale {sale.invoice_number} (FEFO)",
-                    user_id=cashier.id,
-                    created_at=created_ts,
-                )
-            )
+        for m, batch, qty, line_total in built:
+            item_rows.append(dict(
+                id=next_item_id, sale_id=sale_id, medicine_id=m.id, batch_id=batch.id,
+                medicine_name_en=m.name_en, medicine_name_ar=m.name_ar, batch_number=batch.batch_number,
+                quantity=qty, unit="box", tablets_per_box=tablets_per_box(m),
+                tablets_per_strip=max(1, m.tablets_per_strip or 1), unit_price=m.selling_price,
+                unit_cost=m.purchase_price, discount_amount=0.0, line_total=line_total,
+            ))
+            next_item_id += 1
+            movement_rows.append(dict(
+                id=next_move_id, medicine_id=m.id, batch_id=batch.id, branch_id=branch_for_sale.id,
+                movement_type="sale", **ledger_row(m, -qty), **movement_cost(m.purchase_price, m),
+                reference_type="SALE", reference_id=sale_id, reason=f"POS Sale INV-{today.year}-{inv_counter} (FEFO)",
+                user_id=cashier.id, created_at=created_ts,
+            ))
+            next_move_id += 1
+        inv_counter += 1
+
+    db.bulk_insert_mappings(Sale, sale_rows)
+    db.bulk_insert_mappings(SaleItem, item_rows)
+    db.bulk_insert_mappings(StockMovement, movement_rows)
     db.flush()
 
     # Initialize atomic sequence counters above seeded values
@@ -748,10 +727,10 @@ def seed_database(db: Session) -> dict:
     maadi_day = today - timedelta(days=2)
     maadi_drawer = shift_by_day.get((b_maadi.id, maadi_day))  # the drawer the fridge calibration was paid out of
     expenses = [
-        Expense(branch_id=b_main.id, category="rent", description="Main Branch Monthly Rent - Nasr City", amount=9000.0, payment_method="bank_transfer", expense_date=today.replace(day=1), reference_no="EXP-RENT-01", recorded_by=u_admin.id, created_at=datetime.combine(today.replace(day=1), time(10, 15))),
-        Expense(branch_id=b_main.id, category="utilities", description="Electricity, Refrigeration & Internet", amount=1800.0, payment_method="instapay", expense_date=today - timedelta(days=5), reference_no="EXP-UTL-02", recorded_by=u_admin.id, created_at=datetime.combine(today - timedelta(days=5), time(12, 5))),
-        Expense(branch_id=b_main.id, category="salaries", description="Pharmacists & Staff Payroll Advance", amount=30000.0, payment_method="bank_transfer", expense_date=today - timedelta(days=3), reference_no="EXP-SAL-03", recorded_by=u_admin.id, created_at=datetime.combine(today - timedelta(days=3), time(9, 45))),
-        Expense(branch_id=b_maadi.id, category="maintenance", description="Cold-chain Vaccine Fridge Calibration", amount=1200.0, payment_method="cash", expense_date=maadi_day, reference_no="EXP-MNT-04", recorded_by=u_inv.id,
+        Expense(branch_id=b_main.id, category="rent", description="Main Branch Monthly Rent - Nasr City", amount=12000.0, payment_method="bank_transfer", expense_date=today.replace(day=1), reference_no="EXP-RENT-01", recorded_by=u_admin.id, created_at=datetime.combine(today.replace(day=1), time(10, 15))),
+        Expense(branch_id=b_main.id, category="utilities", description="Electricity, Refrigeration & Internet", amount=2000.0, payment_method="instapay", expense_date=today - timedelta(days=5), reference_no="EXP-UTL-02", recorded_by=u_admin.id, created_at=datetime.combine(today - timedelta(days=5), time(12, 5))),
+        Expense(branch_id=b_main.id, category="salaries", description="Pharmacists & Staff Payroll Advance", amount=53000.0, payment_method="bank_transfer", expense_date=today - timedelta(days=3), reference_no="EXP-SAL-03", recorded_by=u_admin.id, created_at=datetime.combine(today - timedelta(days=3), time(9, 45))),
+        Expense(branch_id=b_maadi.id, category="maintenance", description="Cold-chain Vaccine Fridge Calibration", amount=1500.0, payment_method="cash", expense_date=maadi_day, reference_no="EXP-MNT-04", recorded_by=u_inv.id,
                 shift_id=maadi_drawer.id if maadi_drawer else None,
                 created_at=datetime.combine(maadi_day, time(11, 40)) if maadi_drawer else now),
     ]
