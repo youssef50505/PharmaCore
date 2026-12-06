@@ -244,6 +244,10 @@ export const POSCartTable: React.FC<Props> = ({
     if (!el) return;
     const check = () => setMoreColumns(el.scrollWidth - el.clientWidth > 4);
     check();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', check);
+      return () => window.removeEventListener('resize', check);
+    }
     const ro = new ResizeObserver(check);
     ro.observe(el);
     return () => ro.disconnect();
