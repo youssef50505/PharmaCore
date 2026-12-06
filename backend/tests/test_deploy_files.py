@@ -78,6 +78,21 @@ class CiWorkflow(unittest.TestCase):
         for name, job in self.jobs().items():
             self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
 
+    def test_the_postgres_suite_logs_a_lock_wait(self):
+        """A statement waiting on a lock is silent on a default postgres service: log_lock_waits is off.
+
+        A shard that hangs on a lock it never gets then produces a job log with nothing in it, which is
+        how a whole 30-minute shard used to pass with no evidence in it. The shard turns log_lock_waits on
+        cluster-wide before any test connects, with a one-second deadlock_timeout, so the waiting statement
+        and the backend holding the lock are printed into the job log while the shard is stuck.
+        """
+        job = self.jobs()["postgres-suite"]
+        self.assertIn("ALTER SYSTEM SET log_lock_waits = on", job,
+                      "the postgres suite runs without logging a lock wait")
+        self.assertIn("deadlock_timeout = '1s'", job,
+                      "the postgres suite leaves deadlock_timeout at its default minute")
+        self.assertIn("pg_reload_conf()", job, "the setting is written but never reloaded")
+
     # The only job allowed to narrow itself to an event: the nightly reporter runs after the matrix on the
     # scheduled run, and has nothing to do on a pull request or a merge.
     NIGHTLY_ONLY_JOBS = {"nightly-report"}
