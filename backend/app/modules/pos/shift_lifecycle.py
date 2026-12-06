@@ -75,7 +75,10 @@ def last_closed_shift(db: Session, register_id: int):
         db.query(Shift)
         .options(joinedload(Shift.closer))
         .filter(Shift.register_id == register_id, Shift.status == "closed", Shift.counted_cash.isnot(None))
-        .order_by(Shift.closed_at.desc(), Shift.id.desc())
+        # by id, not by closed_at: closed_at is nullable and the engines disagree on where NULLs sort (PostgreSQL
+        # first on DESC, SQLite last), so a closed row with no close time would be "the last count" on one engine
+        # and not the other. Ids are monotonic and every closed shift has one, so the id alone is engine-neutral.
+        .order_by(Shift.id.desc())
         .first()
     )
 
