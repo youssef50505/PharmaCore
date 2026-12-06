@@ -667,6 +667,7 @@
 | `self_permission_change_forbidden` | A user cannot change their own permissions (400). |
 | `permission_key_invalid` | Unknown permission keys (400). |
 | `permission_grant_exceeds_own` | A user can only grant permissions they hold (403). |
+| `permission_deny_exceeds_own` | A user can only add a deny they hold, and clear a deny they placed themselves (403). |
 | `hours_forbidden` | The user may not see this person's hours (403). |
 | `session_not_found` | No such work session (404). |
 | `session_time_future` | Session times cannot be in the future (400). |
