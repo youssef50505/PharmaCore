@@ -27,7 +27,7 @@ from app.core.config_checks import admin_password_problem, api_docs_enabled, blo
 from app.core.envvars import env_int
 from app.core.logging_setup import configure_logging
 from app.modules.platform.system_status import record_server_error
-from app.modules.platform.seed import _demo_enabled, seed_database
+from app.modules.platform.seed import _demo_enabled, demo_data_state, demo_seed_notice, seed_database
 
 BACKUP_SCHEDULER_TICK_SECONDS = 900
 
@@ -117,15 +117,18 @@ async def lifespan(app: FastAPI):
             logger.warning("could not clean old backup temp files", exc_info=True)
         db = SessionLocal()
         try:
-            seed_database(db)
+            seed_result = seed_database(db)
         finally:
             db.close()
+    notice = demo_seed_notice(seed_result)
+    if notice:  # the flag asked for demo data and the database already had some: say so, and say how to get it
+        logger.warning(notice)
     logger.info(
         "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
         "sqlite" if IS_SQLITE else "postgresql",
-        # the same reading the seeding decision above used: an unset variable means demo data is off, so
-        # this line must not tell an operator that demo accounts are on when they are not (#1563)
-        _demo_enabled(),
+        # what actually happened, not just the flag: an unset variable means demo data is off (#1563), and a flag
+        # that was set but could not be honoured says so here instead of claiming the demo accounts exist
+        demo_data_state(seed_result, _demo_enabled()),
         len(allowed_origins),
         "on",
     )
