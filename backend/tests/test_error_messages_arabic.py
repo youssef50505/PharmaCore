@@ -41,6 +41,10 @@ STATUS_LEVEL = {
 
 ARABIC = re.compile(r"[\u0600-\u06FF]")
 RAISE = re.compile(r'ApiError\(\s*(\d{3})\s*,\s*"([a-z0-9_]+)"\s*,\s*[f]?("""|\'|")(.*?)(?:"""|\'|")\s*[,)]', re.S)
+# a refusal whose sentence is built by a helper: the sentence is the helper's body, so the guard reads the Arabic there
+# instead of losing the code entirely (a code that drops out of the reachable set is a code nobody is guarding)
+RAISE_BY_HELPER = re.compile(r'ApiError\(\s*(\d{3})\s*,\s*"([a-z0-9_]+)"\s*,\s*([A-Za-z_][\w]*)\s*\(', re.S)
+DEF = re.compile(r"^def (\w+)\(", re.M)
 
 
 def _imported_modules(path: pathlib.Path) -> set[pathlib.Path]:
@@ -67,9 +71,18 @@ def reachable_raises() -> dict[str, list[tuple[int, str]]]:
         frontier = {m for path in frontier for m in _imported_modules(path)} - modules
     found: dict[str, list[tuple[int, str]]] = {}
     for path in modules:
-        for status, code, _quote, message in RAISE.findall(path.read_text()):
+        text = path.read_text()
+        for status, code, _quote, message in RAISE.findall(text):
             found.setdefault(code, []).append((int(status), message))
+        for status, code, helper in RAISE_BY_HELPER.findall(text):
+            found.setdefault(code, []).append((int(status), _helper_body(text, helper)))
     return found
+
+
+def _helper_body(module_text: str, helper: str) -> str:
+    """The body of the function that builds a refusal's sentence, or '' when it is not defined in that module."""
+    start = re.search(rf"^def {re.escape(helper)}\(.*?(?=^def |\Z)", module_text, re.S | re.M)
+    return start.group(0) if start else ""
 
 
 def frontend_codes() -> set[str]:

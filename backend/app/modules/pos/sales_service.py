@@ -231,6 +231,28 @@ _PACK_REFUSAL_AR = {
 }
 
 
+def _stock_refusal(med, have_tablets) -> str:
+    """The counter's refusal when the shelf cannot cover the invoice.
+
+    The pharmacist reads Arabic and the till shows this detail verbatim, so the sentence is Arabic and names the
+    medicine and how many tablets are actually there - the two things a cashier otherwise has to go and look up. The
+    server's own English sentence follows in brackets for an English client and for the logs (#1641)."""
+    name_ar = med.name_ar or med.name_en
+    return (f"{name_ar}: المخزون مش كفاية للفاتورة دي - فيه {have_tablets} قرص بس "
+            f"(العلب والشرايط والأقراص مع بعض). "
+            f"({med.name_en}: only {have_tablets} tablets in stock for this invoice "
+            f"(boxes + strips + tablets together).)")
+
+
+def _stock_conflict_refusal(med, exc: ValueError) -> str:
+    """The counter's refusal when the stock moved between the check and the deduction: a second till, or a count,
+    took the tablets first. Same premise as the stock refusal - the pharmacist reads Arabic, so the sentence is Arabic
+    and names the medicine, with the server's own English reason in brackets (#1641)."""
+    name_ar = med.name_ar or med.name_en
+    return (f"{name_ar}: المخزون اتغير أثناء البيع - حد تاني خد الكمية دي قبلك. راجع المتاح وحاول تاني. "
+            f"({med.name_en}: the stock changed during the sale. {exc})")
+
+
 def _pack_refusal(med, exc: ValueError) -> str:
     """The counter's refusal when the pack cannot be sold in the unit the till asked for.
 
@@ -370,7 +392,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             med_chk = active_meds[mid_chk]
             have_chk = serialize_medicine(med_chk, payload.branch_id)["available_tablets"]
             if need_chk > have_chk:
-                raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
+                raise ApiError(400, "stock_insufficient", _stock_refusal(med_chk, have_chk))
 
         # controlled medicines (narcotic/psychotropic) may not leave the till without the prescription they came with
         capture = payload.controlled_dispensing or {}
@@ -623,7 +645,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         deduct_tablets(batch, take_tabs, tpb, db=db)
                     except ValueError as exc:
                         db.rollback()
-                        raise ApiError(409, "stock_conflict", str(exc))
+                        raise ApiError(409, "stock_conflict", _stock_conflict_refusal(med, exc))
                     box_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
                     unit_cost = box_cost / D(tpb)
                     total_cost += money_round(unit_cost * D(take_tabs))
@@ -679,7 +701,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     atomic_deduct_batch(db, batch.id, take_qty)
                 except ValueError as exc:
                     db.rollback()
-                    raise ApiError(409, "stock_conflict", str(exc))
+                    raise ApiError(409, "stock_conflict", _stock_conflict_refusal(med, exc))
 
                 unit_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
                 unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
