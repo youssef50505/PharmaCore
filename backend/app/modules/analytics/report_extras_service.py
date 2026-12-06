@@ -19,11 +19,12 @@ from app.modules.analytics.report_export import pct_of
 from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
                                                   withheld_parts, withheld_total)
+from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
-from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, User
+from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift, ShiftHandover, User
 from app.core.permissions import can_see_profit, effective_roles
-from app.shared.services import D, build_excel_report, build_pdf_report, money_float, tablets_per_box_expr
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
@@ -76,6 +77,7 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
         by_cat["employer_insurance"] = employer
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
+    variance = finance_ledger.drawer_variance(db, first, last, branch_id)
     users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)
     if branch_id:
         users = users.filter(User.branch_id == branch_id)
@@ -87,9 +89,11 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     payroll_unrecorded = max(payroll_estimate - max(salaries_net - run_salaries, Decimal("0")), Decimal("0"))
     return {
         "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
-        "net_before_estimate": gross - opex,
+        # a drawer shortage is a cost of the month and an overage is income, exactly as the ledger books them
+        "net_before_estimate": gross - opex + variance["net"],
+        "drawer_variance": variance,
         "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
-        "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
+        "opex_by_category": by_cat, "opex": opex, "net": gross - opex + variance["net"] - payroll_unrecorded,
         "refunded_count": refunded_count, "refunded_total": refunded_total,
     }
 
@@ -114,6 +118,14 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
         "gross_profit": money_float(cur["gross"]), "gross_margin_pct": margin(cur["gross"], cur["revenue"]),
         "expenses": [{"category": k, "amount": money_float(v)} for k, v in sorted(cur["opex_by_category"].items(), key=lambda kv: kv[1], reverse=True)],
         "total_expenses": money_float(cur["opex"]), "net_profit": money_float(cur["net"]),
+        # its own line, not folded into expenses: the owner sees which drawer moved the profit
+        "drawer_variance": {
+            "shift_shortage": money_float(cur["drawer_variance"]["shift_shortage"]),
+            "shift_overage": money_float(cur["drawer_variance"]["shift_overage"]),
+            "handover_shortage": money_float(cur["drawer_variance"]["handover_shortage"]),
+            "handover_overage": money_float(cur["drawer_variance"]["handover_overage"]),
+            "net": money_float(cur["drawer_variance"]["net"]),
+        },
         "net_margin_pct": margin(cur["net"], cur["revenue"]),
         "info": {
             "refunded_count": cur["refunded_count"], "refunded_total": money_float(cur["refunded_total"]),
@@ -190,6 +202,16 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
     rows += [
         [t("Total operating expenses", "إجمالي المصروفات التشغيلية"), m(d["total_expenses"])],
         [t("Estimated payroll (not recorded as an expense yet), deducted", "مرتبات تقديرية (لم تسجل كمصروف) محسومة"), m(d["info"]["payroll_estimate_deducted"])],
+        # its own line: a drawer shortage is a cost of the month and an overage is income, both booked in the ledger
+        [t("Drawer variance (shortage is a cost, overage is income)", "فرق الصندوق (العجز مصروف والزيادة إيراد)"), m(d["drawer_variance"]["net"])],
+    ]
+    shortage = d["drawer_variance"]["shift_shortage"] + d["drawer_variance"]["handover_shortage"]
+    overage = d["drawer_variance"]["shift_overage"] + d["drawer_variance"]["handover_overage"]
+    if shortage:
+        rows.append([t("  Drawer shortage", "  عجز الصندوق"), m(shortage)])
+    if overage:
+        rows.append([t("  Drawer overage", "  زيادة الصندوق"), m(overage)])
+    rows += [
         [t("Net profit", "صافي الربح"), m(d["net_profit"])],
         [t("Net margin %", "هامش صافي الربح %"), f"{d['net_margin_pct']:.1f}"],
         [t("Tax collected (owed to the tax authority, not revenue)", "الضريبة المحصلة (مستحقة للدولة وليست إيرادا)"), m(d["info"]["tax_collected"])],
