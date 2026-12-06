@@ -197,16 +197,7 @@ class PosEdgeCaseTests(unittest.TestCase):
 
     def test_e12_race_for_the_last_box(self):
         m = self.make_med([(1, self.FUTURE, "active")])
-        results = []
-
-        def go():
-            results.append(self.sell(m, 1).status_code)
-
-        threads = [threading.Thread(target=go) for _ in range(6)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        results = self._race(6, lambda: self.sell(m, 1).status_code, what="last-box")
         self.assertEqual(sorted(results).count(200), 1, results)
         self.assertTrue(all(code in (200, 400, 409) for code in results), results)
         self.assertEqual(self.stock(m), 0)
@@ -409,13 +400,26 @@ class PosEdgeCaseTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["change_amount"], 0)
 
-    def _race(self, n, fn):
+    def _race(self, n, fn, what="request", limit=60):
+        """Fire n requests at once and wait for all of them, but never for ever.
+
+        The threads used to be non-daemon and joined with no bound, so one request waiting on a lock that
+        never came back held the interpreter open after the suite had finished: the shard sat silent until
+        the job's own timeout, and the log named nothing. Now a stuck request fails this test with the
+        thread named, and a daemon thread cannot keep the process alive after that failure.
+        """
         out = []
-        ts = [threading.Thread(target=lambda: out.append(fn())) for _ in range(n)]
+        ts = [threading.Thread(target=lambda: out.append(fn()), name=f"{what}-{i}", daemon=True) for i in range(n)]
         for t in ts:
             t.start()
         for t in ts:
-            t.join()
+            t.join(limit)
+        stuck = [t.name for t in ts if t.is_alive()]
+        if stuck:
+            raise AssertionError(
+                f"{len(stuck)} of {n} {what} threads were still waiting after {limit}s: {stuck}. "
+                "One of them is blocked on a lock that never came back."
+            )
         return out
 
     def test_e32_concurrent_refunds_of_one_sale(self):
