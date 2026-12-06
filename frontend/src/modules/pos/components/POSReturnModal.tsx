@@ -87,11 +87,17 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewKey]);
 
+  // Escape closes the dialog - but only while it is open: this component stays mounted with sale={null}, and a
+  // listener left on window would take every Escape on the screen and write state the cashier never asked for.
+  const open = !!sale;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    if (!open) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
+  }, [open]);
 
   if (!sale) return null;
 
