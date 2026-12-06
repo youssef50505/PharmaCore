@@ -29,16 +29,30 @@ def login(c, u, p):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
-def burst(fn, n=8):
+def burst(fn, n=8, what="request", limit=60):
+    """Fire n requests at once and wait for all of them, but never for ever.
+
+    A thread still waiting on a lock when the limit runs out used to hang this process until the CI job's
+    own timeout, which said nothing about which test or which thread was stuck. Now the burst fails with
+    the stuck thread named, and the threads are daemons so a stuck one cannot keep the interpreter alive
+    after that failure.
+    """
     out, gate = [], threading.Barrier(n)
 
     def go():
-        gate.wait()
+        gate.wait(timeout=limit)
         out.append(fn())
 
-    ts = [threading.Thread(target=go) for _ in range(n)]
+    ts = [threading.Thread(target=go, name=f"{what}-{i}", daemon=True) for i in range(n)]
     [t.start() for t in ts]
-    [t.join() for t in ts]
+    for t in ts:
+        t.join(limit)
+    stuck = [t.name for t in ts if t.is_alive()]
+    if stuck:
+        raise AssertionError(
+            f"{len(stuck)} of {n} {what} threads were still waiting after {limit}s: {stuck}. "
+            "One of them is blocked on a lock that never came back."
+        )
     return out
 
 
@@ -81,7 +95,7 @@ class RaceAdvanceTests(unittest.TestCase):
     def test_skip_burst_skips_once_and_adds_one_installment(self):
         a = self.make("skip-race")
         first = sorted(i["period"] for i in a["schedule"])[0]
-        res = burst(lambda: self.c.post(f"/api/advances/{a['id']}/skip", headers=self.h, json={"period": first, "reason": "r"}))
+        res = burst(lambda: self.c.post(f"/api/advances/{a['id']}/skip", headers=self.h, json={"period": first, "reason": "r"}), what="skip")
         codes = sorted(r.status_code for r in res)
         self.assertNotIn(500, codes, codes)
         self.assertEqual(codes.count(200), 1, codes)
@@ -93,7 +107,7 @@ class RaceAdvanceTests(unittest.TestCase):
 
     def test_cancel_burst_cancels_once(self):
         a = self.make("cancel-race", installments=2)
-        res = burst(lambda: self.c.post(f"/api/advances/{a['id']}/cancel", headers=self.h, json={"reason": "r"}))
+        res = burst(lambda: self.c.post(f"/api/advances/{a['id']}/cancel", headers=self.h, json={"reason": "r"}), what="cancel")
         codes = sorted(r.status_code for r in res)
         self.assertNotIn(500, codes, codes)
         self.assertEqual(codes.count(200), 1, codes)
@@ -108,7 +122,7 @@ class RaceAdvanceTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
-        res = burst(lambda: self.c.post("/api/advances/settle", headers=self.h, json={"period": period}))
+        res = burst(lambda: self.c.post("/api/advances/settle", headers=self.h, json={"period": period}), what="settle")
         self.assertNotIn(500, [r.status_code for r in res])
         counted = [r.json()["settled_installments"] for r in res]
         self.assertEqual(sum(counted), 1, counted)
