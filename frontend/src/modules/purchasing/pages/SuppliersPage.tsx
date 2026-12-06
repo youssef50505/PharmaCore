@@ -1096,20 +1096,20 @@ export const SuppliersPage: React.FC = () => {
                   {/* the route to the balance, line by line and in order: a supplier holding this sheet has to be able
                       to add it up. Every figure printed here is one of the four that make the closing number. */}
                   <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="statement-waterfall">
-                    <div className="flex justify-between"><span>{lang === 'ar' ? 'رصيد افتتاحي (الرصيد قبل أول مستند مطبوع تحت)' : 'Opening balance (before the first document below)'}</span><span className="tabular-nums" data-testid="statement-opening">{money(statement.opening_balance)}</span></div>
-                    <div className="flex justify-between"><span>{lang === 'ar' ? '+ مشتريات مستلمة (شاملة الضريبة)' : '+ Received purchases (VAT included)'}</span><span className="tabular-nums" data-testid="statement-purchases">{money(statement.total_purchased)}</span></div>
-                    <div className="flex justify-between"><span>{lang === 'ar' ? '- إشعارات دائن مطبقة' : '- Credit notes applied'}</span><span className="tabular-nums" data-testid="statement-credits">{money(Number(statement.credits_applied || 0))}</span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? 'رصيد افتتاحي (الرصيد قبل أول مستند مطبوع تحت)' : 'Opening balance (before the first document below)'}</span><span className="tabular-nums" data-testid="statement-opening"><span className="amount">{money(statement.opening_balance)}</span></span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? '+ مشتريات مستلمة (شاملة الضريبة)' : '+ Received purchases (VAT included)'}</span><span className="tabular-nums" data-testid="statement-purchases"><span className="amount">{money(statement.total_purchased)}</span></span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? '- إشعارات دائن مطبقة' : '- Credit notes applied'}</span><span className="tabular-nums" data-testid="statement-credits"><span className="amount">{money(Number(statement.credits_applied || 0))}</span></span></div>
                     {(statement.credit_notes || []).map((c: any) => (
                       <div key={c.id} className="flex justify-between text-slate-600 ps-4" data-testid={`statement-credit-${c.credit_number}`}>
                         <span className="font-mono">{c.credit_number}{c.created_at ? ` • ${formatDate(c.created_at, lang)}` : ''}</span>
-                        <span className="tabular-nums">{money(c.applied_amount)}</span>
+                        <span className="tabular-nums"><span className="amount">{money(c.applied_amount)}</span></span>
                       </div>
                     ))}
-                    <div className="flex justify-between"><span>{lang === 'ar' ? '- مدفوعات' : '- Payments'}</span><span className="tabular-nums" data-testid="statement-payments">{money(statement.total_paid)}</span></div>
+                    <div className="flex justify-between"><span>{lang === 'ar' ? '- مدفوعات' : '- Payments'}</span><span className="tabular-nums" data-testid="statement-payments"><span className="amount">{money(statement.total_paid)}</span></span></div>
                     {Math.abs(Number(statement.other_adjustments) || 0) > 0.004 && (
-                      <div className="flex justify-between"><span>{lang === 'ar' ? '+/- رصيد مرحّل على حساب المورد (مش شراء ولا دفع)' : '+/- Balance carried on the supplier account (not a purchase or a payment)'}</span><span className="tabular-nums" data-testid="statement-adjustments">{money(statement.other_adjustments)}</span></div>
+                      <div className="flex justify-between"><span>{lang === 'ar' ? '+/- رصيد مرحّل على حساب المورد (مش شراء ولا دفع)' : '+/- Balance carried on the supplier account (not a purchase or a payment)'}</span><span className="tabular-nums" data-testid="statement-adjustments"><span className="amount">{money(statement.other_adjustments)}</span></span></div>
                     )}
-                    <div className="flex justify-between font-extrabold text-sm border-t border-dashed border-slate-300 pt-1"><span>{lang === 'ar' ? '= الرصيد المستحق' : '= Balance due'}</span><span className="tabular-nums" data-testid="statement-due">{money(statement.balance_due)}</span></div>
+                    <div className="flex justify-between font-extrabold text-sm border-t border-dashed border-slate-300 pt-1"><span>{lang === 'ar' ? '= الرصيد المستحق' : '= Balance due'}</span><span className="tabular-nums" data-testid="statement-due"><span className="amount">{money(statement.balance_due)}</span></span></div>
                     {/* the same five figures written as one sum, so the reader can check the sheet without a calculator:
                         the numbers are the ones printed above, digits and sign, and nothing else is in them */}
                     {/* dir="ltr" because the line is a sum, not a sentence: in an RTL paragraph bidi reorders the
@@ -1136,8 +1136,8 @@ export const SuppliersPage: React.FC = () => {
                           <td className="py-1 font-mono">{p.po_number}</td>
                           <td className="py-1 whitespace-nowrap">{p.order_date ? formatDate(p.order_date, lang) : ''}</td>
                           <td className="py-1">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</td>
-                          <td className="py-1 tabular-nums">{money(p.total_amount)}</td>
-                          <td className="py-1 tabular-nums">{money(p.paid_amount)}</td>
+                          <td className="py-1 tabular-nums"><span className="amount">{money(p.total_amount)}</span></td>
+                          <td className="py-1 tabular-nums"><span className="amount">{money(p.paid_amount)}</span></td>
                         </tr>
                       ))}
                     </tbody>
@@ -1156,7 +1156,7 @@ export const SuppliersPage: React.FC = () => {
                             <td className="py-1 whitespace-nowrap">{p.paid_at ? formatDate(p.paid_at, lang) : ''}</td>
                             <td className="py-1">{PAY_METHOD_LABEL[p.payment_method] ? PAY_METHOD_LABEL[p.payment_method][lang === 'ar' ? 1 : 0] : p.payment_method}</td>
                             <td className="py-1 font-mono">{p.reference_no}</td>
-                            <td className="py-1 tabular-nums">{money(p.amount)}</td>
+                            <td className="py-1 tabular-nums"><span className="amount">{money(p.amount)}</span></td>
                           </tr>
                         ))}
                       </tbody>
@@ -1175,11 +1175,11 @@ export const SuppliersPage: React.FC = () => {
             <div className="grid grid-cols-3 gap-2 text-center text-xs">
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المشتريات' : 'Total Purchased'}</div>
-                <div className="font-extrabold text-sm mt-1">{money(statement.total_purchased)}</div>
+                <div className="font-extrabold text-sm mt-1"><span className="amount">{money(statement.total_purchased)}</span></div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'إجمالي المدفوع' : 'Total Paid'}</div>
-                <div className="font-extrabold text-sm mt-1">{money(statement.total_paid)}</div>
+                <div className="font-extrabold text-sm mt-1"><span className="amount">{money(statement.total_paid)}</span></div>
               </div>
               <div className="p-3 rounded-xl bg-slate-50">
                 <div className="text-slate-400">{lang === 'ar' ? 'الرصيد المستحق' : 'Balance Due'}</div>

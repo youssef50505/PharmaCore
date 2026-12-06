@@ -216,10 +216,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                         {it.sold_unit === 'strip' && it.sold_quantity != null
                           ? `(${formatNum(it.quantity, lang)} ${L('قرص', 'tablets')}) `
                           : ''}
-                        × {money(soldPrice)} ({L('تشغيلة', 'Batch')}: {it.batch_number})
+                        × <span className="amount">{money(soldPrice)}</span> ({L('تشغيلة', 'Batch')}: {it.batch_number})
                       </div>
                     </div>
-                    <div className="font-bold">{money(it.line_total)}</div>
+                    <div className="font-bold"><span className="amount">{money(it.line_total)}</span></div>
                   </div>
                   );
                 })}
@@ -227,41 +227,41 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
                 <div className="flex justify-between">
                   <span>{t('subtotal')}</span>
-                  <span>{money(sale.subtotal)}</span>
+                  <span><span className="amount">{money(sale.subtotal)}</span></span>
                 </div>
                 {sale.discount_amount > 0 && (
                   <div className="flex justify-between text-emerald-700">
                     <span>{t('discount')}</span>
-                    <span>-{money(sale.discount_amount)}</span>
+                    <span>-<span className="amount">{money(sale.discount_amount)}</span></span>
                   </div>
                 )}
                 <div className="flex justify-between text-sm font-extrabold pt-1">
                   <span>{t('total')}</span>
-                  <span>{money(sale.total_amount)}</span>
+                  <span><span className="amount">{money(sale.total_amount)}</span></span>
                 </div>
                 {sale.insurance && (
                   <>
                     <div className="flex justify-between text-sky-800">
                       <span>{L('تغطية', 'Covered by')} {L(sale.insurance.company_name_ar || sale.insurance.company_name_en, sale.insurance.company_name_en)} (<bdi dir="ltr">{formatPct(sale.insurance.coverage_pct, lang)}</bdi>)</span>
-                      <span>{money(sale.insurance.company_share)}</span>
+                      <span><span className="amount">{money(sale.insurance.company_share)}</span></span>
                     </div>
                     <div className="flex justify-between font-bold">
                       <span>{L('على العميل', 'Customer pays')}</span>
-                      <span>{money(sale.insurance.customer_share)}</span>
+                      <span><span className="amount">{money(sale.insurance.customer_share)}</span></span>
                     </div>
                   </>
                 )}
                 {(sale.wallet_fee || 0) > 0 && (
                   <div className="flex justify-between text-amber-700">
                     <span>{L('رسوم المحفظة', 'Wallet fee')}</span>
-                    <span>+{money(sale.wallet_fee)}</span>
+                    <span>+<span className="amount">{money(sale.wallet_fee)}</span></span>
                   </div>
                 )}
                 <div className="flex justify-between text-slate-500">
                   <span>
                     {L('المدفوع', 'Paid')} ({payLabel})
                   </span>
-                  <span>{money(sale.amount_paid)}</span>
+                  <span><span className="amount">{money(sale.amount_paid)}</span></span>
                 </div>
                 {/* A credit sale leaves part of the bill on the customer's account. Without this line the slip shows
                     the total and what he handed over, and leaves him to subtract: the customer who paid ten pounds
@@ -271,14 +271,14 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     <div className="flex justify-between font-bold" data-testid="on-account">
                       <span>{L('على الحساب', 'On account')}</span>
                       <span>
-                        {money(Number(sale.total_amount) - (Number(sale.amount_paid) - Number(sale.change_amount ?? 0)))}
+                        <span className="amount">{money(Number(sale.total_amount) - (Number(sale.amount_paid) - Number(sale.change_amount ?? 0)))}</span>
                       </span>
                     </div>
                   )}
                 {sale.cash_at_door && Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0) > 0.004 && (
                   <div className="flex justify-between font-bold">
                     <span>{L('يُحصَّل عند الباب', 'To collect at the door')}</span>
-                    <span>{money(Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0))}</span>
+                    <span><span className="amount">{money(Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0))}</span></span>
                   </div>
                 )}
                 <div className="flex justify-between text-slate-500">
