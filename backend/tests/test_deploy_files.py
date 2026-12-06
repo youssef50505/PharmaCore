@@ -165,6 +165,25 @@ class CiWorkflow(unittest.TestCase):
         for workflow in ("codeql.yml", "image-scan.yml"):
             self.assertIn(workflow, head)
 
+    def test_a_suite_shard_streams_its_output_and_bounds_each_test(self):
+        """A shard that hangs has to be diagnosable from its own log while it hangs.
+
+        The postgres shard used to run pytest with its output redirected into /tmp/pg_shard.log and tail
+        that file afterwards, so a shard stuck in a test showed an empty job log, and the tail never ran
+        because the job was killed first. The step now streams its output and each test carries a timeout,
+        so a hang names itself instead of spending the job's 30 minutes in silence.
+        """
+        job = self.jobs()["postgres-suite"]
+        self.assertIn("PYTHONUNBUFFERED=1", job, "the shard's output is buffered, so a hang prints nothing")
+        self.assertIn("| tee ", job, "the shard's output is not streamed into the job log")
+        self.assertNotRegex(
+            job, r"pytest[^\n]*>\s*/tmp/",
+            "pytest output is redirected into a file, so a hang shows nothing while it hangs",
+        )
+        self.assertRegex(job, r"--timeout=\d+", "the shard has no per-test timeout, so a hang eats the job timeout")
+        self.assertIn("pytest-timeout", (ROOT / "backend" / "requirements-dev.txt").read_text(),
+                      "the shard passes --timeout without installing pytest-timeout")
+
     def test_lint_runs_the_configured_ruff_rules(self):
         # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
         self.assertRegex(CI, r"ruff==\d+\.\d+\.\d+")

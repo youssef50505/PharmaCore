@@ -393,14 +393,18 @@ jobs:
         run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE pharmacore_suite_${{ matrix.shard }}"
       - name: Suite shard ${{ matrix.shard }} of 8 on PostgreSQL
         working-directory: backend
+        # Streamed, never redirected into a file and tailed afterwards: a shard that hangs has to show the
+        # test it hung in while it is hung. A redirect keeps the job log empty, and the tail never runs
+        # because the job is killed first, so a hang used to be undiagnosable from the log it produced.
+        # --timeout turns a hung test into its own named failure after five minutes instead of eating the
+        # job's 30-minute budget (pytest-timeout, in requirements-dev.txt).
         run: |
-          rc=0
+          set -o pipefail
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
-            python -m pytest $files -q > /tmp/pg_shard.log 2>&1 || rc=$?
-          tail -80 /tmp/pg_shard.log
-          exit ${rc:-0}
+            PYTHONUNBUFFERED=1 python -m pytest $files -v -rA --timeout=300 --timeout-method=signal 2>&1 \
+            | tee /tmp/pg_shard.log
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
