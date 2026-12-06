@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
+from app.models import ClaimSettlement, CustomerPayment, CustomerWriteOff, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
@@ -40,6 +40,10 @@ ACCOUNTS = {
     "4900": ("Sales returns", "مرتجعات المبيعات", "income"),
     "5000": ("Cost of goods sold", "تكلفة البضاعة المباعة", "expense"),
     "6100": ("Salaries", "المرتبات", "expense"),
+    "6110": ("Bad debt written off", "ديون معدومة", "expense"),
+    # A receivable the owner gave up collecting is a loss, not a payment: it belongs beside the operating expenses,
+    # with a name that says what it is (issue #1484, owner's choice of code and name).
+    "6110": ("Bad debt written off", "ديون معدومة", "expense"),
     "6150": ("Employer insurance share", "تأمينات الشركة (حصة صاحب العمل)", "expense"),
     "6200": ("Rent", "الإيجار", "expense"),
     "6300": ("Utilities", "المرافق", "expense"),
@@ -48,7 +52,15 @@ ACCOUNTS = {
     "6600": ("Cash drawer shortage", "عجز الصندوق", "expense"),
     "6900": ("Other expenses", "مصروفات أخرى", "expense"),
 }
-EXPENSE_ACCOUNT = {"salaries": "6100", "rent": "6200", "utilities": "6300", "marketing": "6400", "maintenance": "6500"}
+EXPENSE_ACCOUNT = {"salaries": "6100", "rent": "6200", "utilities": "6300", "marketing": "6400", "maintenance": "6500",
+                   # a debt the owner gave up collecting (issue #1484)
+                   "bad_debt": "6110"}
+
+
+RECEIVABLE_ACCOUNT = "1100"
+# The category of the expense a customer debt write-off leaves behind (issue #1484): a loss against the receivable,
+# never against a money account - nothing was paid and nothing was collected.
+BAD_DEBT_CATEGORY = "bad_debt"
 
 
 # A stock write-off is not a payment: nothing left a drawer or a bank, a box left the shelf. Its expense row carries
@@ -256,6 +268,19 @@ def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
     return out
 
 
+def _customer_write_off_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Debt the owner gave up collecting: the loss once, and the receivable off the books (issue #1484).
+
+    Booked whether or not a branch is asked for: a customer is the pharmacy's, not a branch's, and the decision is the
+    owner's. The same branch-scoping question is open for supplier credit notes (#1494)."""
+    out: list[dict] = []
+    for w in db.query(CustomerWriteOff).filter(CustomerWriteOff.created_at >= lo, CustomerWriteOff.created_at < hi).all():
+        a = _dec(w.amount)
+        out.append(_entry(w.created_at.date(), "customer_write_off", f"Customer #{w.customer_id} debt written off",
+                          [("6110", a, ZERO), ("1100", ZERO, a)]))
+    return out
+
+
 def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """Insurance company settlements, in the account the money arrived in."""
     out: list[dict] = []
@@ -287,6 +312,14 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     for e in eq.all():
         a = _dec(e.amount)
         account = EXPENSE_ACCOUNT.get(e.category, "6900")
+        if e.category == BAD_DEBT_CATEGORY:
+            # Checked before the payment method on purpose: a write-off and a stock loss both move no money (both
+            # are booked with payment_method "internal"), so only the category says which asset came off the books -
+            # the receivable, not the shelf. Money the pharmacy decided not to collect: the loss, and the receivable
+            # it was. A money account here would say cash or a bank paid it, which is the opposite of what happened.
+            out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category} (debt written off)",
+                              [(account, a, ZERO), (RECEIVABLE_ACCOUNT, ZERO, a)]))
+            continue
         if (e.payment_method or "") == STOCK_LOSS_METHOD:
             # Stock lost off the shelf: the loss is real and inventory is what it came out of. Crediting a money
             # account here was wrong twice over - it moved money that never moved and left 1200 holding stock the
@@ -481,6 +514,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_supplier_payment_entries(db, lo, hi, branch_id))
     out.extend(_supplier_credit_entries(db, lo, hi, branch_id))
     out.extend(_customer_payment_entries(db, lo, hi, branch_id))
+    out.extend(_customer_write_off_entries(db, lo, hi, branch_id))
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
     out.extend(_stock_loss_entries(db, lo, hi, branch_id))

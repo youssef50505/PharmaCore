@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     AdvanceInstallment,
+    AuditLog,
     Attendance,
     Branch,
     CashOutRequest,
@@ -120,10 +121,44 @@ def _sales_stock(db: Session):
     return mismatch, sorted(items_seen - moved_sales)
 
 
+def _customer_balance_gaps(db: Session) -> tuple[list[int], list[int]]:
+    """Customers whose stored debt the recorded movements do not explain, split by whether a hand edit accounts for it.
+
+    A balance with no movement behind it is money the pharmacy cannot show anyone an invoice for: a debt that lost its
+    documents (a purged branch, #1449) or one cleared by hand from the customer screen (#1484). The second is a
+    legitimate act the owner performed and the audit log already records, so it is a warning; anything else is an
+    error, because nothing on file says why the card says what it says.
+
+    Returns (unexplained_ids, hand_edited_ids)."""
+    from app.modules.customers.account_service import _movements
+    from app.shared.services import D
+
+    edited = {r[0] for r in db.query(AuditLog.entity_id)
+              .filter(AuditLog.action == "CUSTOMER_UPDATED", AuditLog.details.like("%Debt balance changed by hand%"))
+              .limit(20000).all()}
+    # A hand edit can take a balance to zero, and zero is exactly the dangerous end: the card says nothing is owed and
+    # the books still carry the receivable. So the customers to look at are those with a balance AND those the audit log
+    # says were edited by hand, not only the first set.
+    with_balance = {r[0] for r in db.query(Customer.id).filter(Customer.debt_balance != 0).limit(5000).all()}
+    candidates = sorted(with_balance | {int(e) for e in edited if str(e).isdigit()})[:5000]
+    unexplained, hand_edited = [], []
+    for cid in candidates:
+        c = db.get(Customer, cid)
+        if c is None:
+            continue
+        explained = sum((m[6] - m[7] for m in _movements(db, cid)), D(0))
+        gap = D(c.debt_balance) - explained
+        if abs(gap) < D("0.01"):
+            continue
+        (hand_edited if str(cid) in edited else unexplained).append(cid)
+    return unexplained, hand_edited
+
+
 def run_checks(db: Session) -> list[dict]:
     day_ago = clock.now() - timedelta(days=1)
     three_days = clock.now() - timedelta(days=3)
     bad_sum, bad_count, no_sched = _advance_sums(db)
+    unexplained_balances, hand_edited_balances = _customer_balance_gaps(db)
     sale_bad_total, sale_bad_lines = _sales_money(db)
     sale_stock_bad, sale_no_movement = _sales_stock(db)
     checks = [
@@ -176,6 +211,8 @@ def run_checks(db: Session) -> list[dict]:
         ("sales_lines_dont_add_up", "error", "Sales whose subtotal is not the sum of their lines", "فواتير مجموعها مش بيساوي مجموع بنودها", sale_bad_lines),
         ("sales_stock_mismatch", "error", "Sales whose lines and stock movements disagree", "فواتير بنودها مش مطابقة لحركة المخزون", sale_stock_bad),
         ("sales_without_stock_movement", "warning", "Sales with lines but no stock movement (stock may not have been deducted)", "فواتير ليها بنود من غير حركة مخزون (ممكن المخزون ما اتخصمش)", sale_no_movement),
+        ("customers_balance_unexplained", "error", "Customer balances no movement explains", "أرصدة عملاء مش مشروحة بأي حركة", unexplained_balances),
+        ("customers_balance_hand_edited", "warning", "Customer balances a hand edit changed (the audit log records it)", "أرصدة عملاء اتغيرت باليد (مسجلة في سجل التدقيق)", hand_edited_balances),
         ("customers_negative_debt", "error", "Customers with a negative debt balance", "عملاء رصيد مديونيتهم بالسالب", _ids(db, Customer.id, Customer.debt_balance < 0)),
         ("suppliers_negative_balance", "warning", "Suppliers with a negative balance due (overpaid)", "موردين رصيدهم بالسالب (مدفوع زيادة)", _ids(db, Supplier.id, Supplier.balance_due < 0)),
     ]
