@@ -1,7 +1,7 @@
 """A sale line keeps the unit the cashier rang.
 
-Revision ID: 0082_sale_item_sold_unit
-Revises: 0081_customer_write_offs
+Revision ID: 0083_sale_item_sold_unit
+Revises: 0082_return_request_sale
 Create Date: 2026-12-06
 
 A strip sale was stored only in tablets, so the printed slip read `12 tablets | 1.52 | 18.25`: it did not multiply out
@@ -13,13 +13,13 @@ Existing rows keep NULL, which means "not recorded": the receipt prints them exa
 deleted or recalculated.
 
 Idempotent: a column that already exists is left alone.
-Rollback: `alembic downgrade 0081_customer_write_offs` drops the three columns and leaves the data as it is.
+Rollback: `alembic downgrade 0082_return_request_sale` drops the three columns and leaves the data as it is.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0082_sale_item_sold_unit"
-down_revision = "0081_customer_write_offs"
+revision = "0083_sale_item_sold_unit"
+down_revision = "0082_return_request_sale"
 branch_labels = None
 depends_on = None
 
