@@ -23,6 +23,7 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, Medicine, MedicineBatch, Notification  # noqa: E402
 from app.modules.catalog import medicines_service  # noqa: E402
+from app.modules.inventory.stock_service import reorder_suggestions  # noqa: E402
 from app.modules.platform.alerts import scan_alerts  # noqa: E402
 from app.shared.services import serialize_medicine  # noqa: E402
 
@@ -106,6 +107,18 @@ class NeverStockedPageTests(unittest.TestCase):
             db.close()
         self.assertFalse(row["is_low_stock"], row)
         self.assertNotIn("OTHERBRANCH", self.names(branch_id=1))
+
+    def test_the_reorder_list_does_not_suggest_a_never_stocked_medicine(self):
+        """A medicine with no batch rows has no sales history, so a suggestion for it cannot be demand-driven;
+        after a catalogue import the list would otherwise be the whole catalogue."""
+        db = SessionLocal()
+        try:
+            rows = reorder_suggestions(db, None, clock.today())
+        finally:
+            db.close()
+        names = sorted(r["name_en"] for r in rows)
+        self.assertNotIn("NEVER", names)
+        self.assertIn("LOW", names)   # a medicine below its minimum with real stock stays, so the list is not empty
 
     def test_the_bell_and_the_page_agree(self):
         db = SessionLocal()
