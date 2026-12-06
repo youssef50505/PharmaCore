@@ -86,6 +86,33 @@ describe('ShiftsPage close summary', () => {
   });
 });
 
+describe('ShiftsPage drawer breakdown: cash paid to the authority', () => {
+  it('names the cash the drawer paid the authority, so the line adds up to the expected cash', async () => {
+    const shift: any = {
+      id: 6, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر',
+      can_close: true, members: [], handovers: [], opening_cash: 1000,
+      figures: { sales_total: 0, invoices: 0, by_method: [], expected_cash: 650, cash_sales: 0, cash_refunds: 0,
+        cash_expenses: 0, cash_supplier_payments: 0, cash_statutory_settlements: 350 },
+      by_person: [],
+    };
+    const user = { id: 1, username: 'admin', full_name_en: 'T', full_name_ar: 'ت', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/users')) return Promise.resolve(json(200, []));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    await waitFor(() => expect(screen.getByTestId('drawer-breakdown')).toBeTruthy());
+    const line = screen.getByTestId('drawer-breakdown').textContent || '';
+    expect(line).toMatch(/authority/i);
+    expect(line).toContain('350.00');
+    // the expected cash the same card prints, so the line can be added up to it
+    expect(document.body.textContent).toContain('650.00');
+  });
+});
+
 describe('ShiftsPage drawer by person', () => {
   const mk = (role: string, withTable: boolean) => {
     const shift: any = {
