@@ -178,7 +178,7 @@ export const ExpirationsPage: React.FC = () => {
               <th className="px-2.5 xl:px-4 py-3 text-start whitespace-nowrap">{lang === 'ar' ? 'تاريخ الصلاحية' : 'Expiry Date'}</th>
               <th className="px-2.5 xl:px-4 py-3 text-center whitespace-nowrap">{lang === 'ar' ? 'الكمية (علب + أقراص)' : 'Qty (boxes + tablets)'}</th>
               {showCost && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'قيمة التكلفة' : 'Cost Value'}</th>}
-              {canAct && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>}
+              {canAct && <th className="px-2.5 xl:px-4 py-3 text-end whitespace-nowrap sticky end-0 z-10 bg-slate-50 border-s border-slate-200">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -210,8 +210,8 @@ export const ExpirationsPage: React.FC = () => {
                 </td>
                 {showCost && <td className="px-2.5 xl:px-4 py-3 text-end font-semibold whitespace-nowrap tabular-nums">{money(b.cost_value)}</td>}
                 {canAct && (
-                  <td className="px-2.5 xl:px-4 py-3 text-end">
-                    <div className="inline-flex gap-1">
+                  <td className="px-2.5 xl:px-4 py-3 text-end sticky end-0 z-10 bg-white border-s border-slate-100">
+                    <div className="inline-flex items-center justify-end gap-1.5">
                       <button
                         onClick={() => handleAction(b.id, 'return_supplier')}
                         className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
