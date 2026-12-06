@@ -52,7 +52,8 @@ class SupplierStatementReconcilesTests(unittest.TestCase):
             db.commit()
             cls.supplier_id = sup.id
             # no opening row was ever recorded: the 8,200.00 on the account predates every document printed below,
-            # so it prints in the adjustments line and the credit note gets a line of its own
+            # so it prints in the line the sheet calls "balance carried on the supplier account", and the credit
+            # note gets a line of its own
             med = db.query(Medicine).first()
             # a received order: 10 boxes at 1,130.00 net = 11,300.00 plus 1,130.00 invoice VAT = 12,430.00 owed
             po = PurchaseOrder(po_number="PO-STMT-1", supplier_id=sup.id, branch_id=1, status="received",

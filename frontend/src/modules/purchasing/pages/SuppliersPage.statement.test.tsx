@@ -50,7 +50,7 @@ describe('SuppliersPage statement', () => {
     expect(note.textContent).toContain('٤٬٣٠٠');
   });
 
-  it('names a hand-typed balance as an other adjustment in English', async () => {
+  it('names a hand-typed balance as the balance carried on the account, in English', async () => {
     localStorage.setItem('pharmacore_lang', 'en');
     localStorage.setItem('pharmacore_token', 'tok');
     mockFetch({ ...BASE_STATEMENT, opening_balance: 0, other_adjustments: 4300 });
@@ -59,7 +59,7 @@ describe('SuppliersPage statement', () => {
     await user.click(await screen.findByRole('button', { name: /Suppliers & Payables/ }));
     await user.click(await screen.findByRole('button', { name: /Statement/ }));
     const note = await screen.findByRole('note', { name: /Balance breakdown/i });
-    expect(note.textContent).toMatch(/Other adjustments/i);
+    expect(note.textContent).toMatch(/Balance carried on the supplier account/i);
     expect(note.textContent).toContain('4,300');
   });
 });
