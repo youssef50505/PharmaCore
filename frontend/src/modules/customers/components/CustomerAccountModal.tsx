@@ -40,6 +40,8 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   }, [customer.id, tick]);
 
   const owed = st?.current_debt_balance ?? 0;
+  // what the listed movements do not explain: the printed column has to carry it to reach the debt itself
+  const printGap = st ? Math.round((st.current_debt_balance - st.closing_balance) * 100) / 100 : 0;
   const canPay = !!user && hasAnyRole(user.role, ['admin', 'pharmacist', 'assistant', 'cashier']);
   const isOwner = isOwnerRole(user?.role);
   const [limit, setLimit] = useState(customer.credit_limit != null ? String(customer.credit_limit) : '');
@@ -131,10 +133,18 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                   ))}
                 </tbody>
               </table>
+              {/* The paper has to end on the number the pharmacist collects. When the listed movements do not
+                  reach the customer's actual debt (an older balance, a manual edit), a bridge row carries the
+                  difference, so the column still adds up to the closing row - the same rows the PDF prints. */}
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
-                <div className="flex justify-between font-bold"><span>{pick('Closing balance', 'الرصيد الختامي')}</span><span className="tabular-nums">{money(st.closing_balance)}</span></div>
-                <div className="flex justify-between font-extrabold text-sm"><span>{pick('Owes now', 'المديونية الحالية')}</span><span className="tabular-nums">{money(st.current_debt_balance)}</span></div>
-                {st.unreconciled !== 0 && <div className="text-amber-800">{pick('Includes an unexplained older balance or manual edit of', 'يشمل رصيدًا قديمًا أو تعديلًا يدويًا غير موضح بقيمة')} <b className="tabular-nums">{money(st.unreconciled)}</b></div>}
+                {printGap !== 0 && (
+                  <div data-testid="print-bridge" className="flex justify-between text-amber-800">
+                    <span>{pick('Balance not shown by the movements above', 'رصيد مش موضح في الحركات اللي فوق')}</span>
+                    <span className="tabular-nums">{money(printGap)}</span>
+                  </div>
+                )}
+                <div data-testid="print-closing" className="flex justify-between font-extrabold text-sm"><span>{pick('Balance due', 'الرصيد المستحق')}</span><span className="tabular-nums">{money(st.current_debt_balance)}</span></div>
+                {st.unreconciled !== 0 && <div className="text-amber-800">{pick('Part of this debt is an older balance or a manual edit no movement explains.', 'جزء من المديونية رصيد قديم أو تعديل يدوي مش موضح بحركة.')}</div>}
               </div>
               <div className="border-t border-dashed border-slate-300 pt-6 flex justify-between text-slate-500">
                 <span>{pick('Customer signature', 'توقيع العميل')}: ................</span>
