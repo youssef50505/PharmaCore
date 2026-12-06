@@ -68,7 +68,10 @@ def line_price(
 @router.get("/api/sales/{sale_id}/receipt/pdf")
 def download_sale_receipt_pdf(
     sale_id: int,
+    lang: str = Query(default="en", pattern="^(ar|en)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return sales_service.download_sale_receipt_pdf(sale_id=sale_id, db=db, current_user=current_user)
+    """The slip the customer keeps. `lang=ar` prints the Arabic one: the shop is Arabic-first, and the customer
+    reading it at home is not reading English (#1497)."""
+    return sales_service.download_sale_receipt_pdf(sale_id=sale_id, db=db, current_user=current_user, lang=lang)

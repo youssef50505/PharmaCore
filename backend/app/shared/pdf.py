@@ -30,6 +30,7 @@ def _resolve_font_dir() -> Path:
 
 _FONT_DIR = _resolve_font_dir()
 _FONT_READY: Optional[bool] = None
+_AR_READY: Optional[bool] = None
 
 
 def _register_fonts() -> bool:
@@ -45,6 +46,25 @@ def _register_fonts() -> bool:
         except Exception:
             _FONT_READY = False
     return _FONT_READY
+
+
+def _register_arabic_fonts() -> bool:
+    """Register the Arabic-capable family (Amiri, OFL: Arabic and Latin in one file).
+
+    DejaVuSans, the Latin family above, carries no Arabic glyph at all, so an Arabic slip printed with it came out
+    with the letters missing whatever the string said: the font was the defect, not the translation (#1497).
+    """
+    global _AR_READY
+    if _AR_READY is None:
+        font_dir = _resolve_font_dir() if (getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")) else _FONT_DIR
+        try:
+            pdfmetrics.registerFont(TTFont("PCAr", str(font_dir / "Amiri-Regular.ttf")))
+            pdfmetrics.registerFont(TTFont("PCAr-Bold", str(font_dir / "Amiri-Bold.ttf")))
+            pdfmetrics.registerFontFamily("PCAr", normal="PCAr", bold="PCAr-Bold")
+            _AR_READY = True
+        except Exception:
+            _AR_READY = False
+    return _AR_READY
 
 
 def shape_ar(text: str) -> str:
@@ -95,11 +115,17 @@ class RtlParagraph(Paragraph):
         return Paragraph.wrap(self, availWidth, availHeight)
 
 
-def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
-    use_font = _register_fonts()
+def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
+                     notes: Optional[List[str]] = None) -> bytes:
+    latin_font = _register_fonts()
+    ar_font = lang == "ar" and _register_arabic_fonts()
+    use_font = latin_font or ar_font
     rtl = lang == "ar" and use_font
-    base_font = "PCSans" if use_font else "Helvetica"
-    bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
+    if ar_font:
+        base_font, bold_font = "PCAr", "PCAr-Bold"
+    else:
+        base_font = "PCSans" if latin_font else "Helvetica"
+        bold_font = "PCSans-Bold" if latin_font else "Helvetica-Bold"
     buf = io.BytesIO()
     wide = len(headers) >= 9  # payroll/attendance sheets: landscape and smaller type so headers do not wrap
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4) if wide else A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
@@ -148,6 +174,13 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         )
     )
     elements.append(table)
+    if notes:
+        # lines under the table, in the report's language and alignment: the receipt's customer, its on-account
+        # amount and the balance that customer now stands at (#1497)
+        note_style = ParagraphStyle("n", parent=styles["Normal"], fontName=base_font, fontSize=9, leading=13, alignment=align)
+        elements.append(Spacer(1, 12))
+        for note in notes:
+            elements.append(para(note, note_style))
     doc.build(elements)
     return buf.getvalue()
 
@@ -161,67 +194,96 @@ def unit_qty(quantity, unit) -> str:
     return f"{quantity} {one if quantity == 1 else many}"
 
 
-def _sale_receipt_rows(sale) -> List[List[str]]:
-    """The receipt's table rows (the PDF builder and the tests share them)."""
+_RECEIPT_ROWS_AR = {
+    "subtotal": "الإجمالي الفرعي", "discount": "الخصم", "tax": "الضريبة", "total": "الإجمالي",
+    "wallet_fee": "رسوم المحفظة", "insurer": "تغطية التأمين", "customer_share": "على العميل",
+    "paid": "المدفوع / الباقي", "on_account": "على الحساب", "collected": "المحصّل عند الباب",
+    "to_collect": "يُحصَّل عند الباب", "refunded_cash": "المرتجع نقدًا", "debt_cancelled": "دين ملغي",
+}
+_UNIT_WORDS_AR = {"box": ("علبة", "علب"), "strip": ("شريط", "شرايط"), "tablet": ("قرص", "أقراص")}
+
+
+def _unit_qty_ar(quantity, unit) -> str:
+    one, many = _UNIT_WORDS_AR.get((unit or "box").strip().lower(), (unit or "box", unit or "box"))
+    return f"{quantity} {one if quantity == 1 else many}"
+
+
+def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
+    """The receipt's table rows (the PDF builder and the tests share them), in the caller's language."""
+    ar = lang == "ar"
+
+    def lab(key: str, en: str) -> str:
+        return _RECEIPT_ROWS_AR[key] if ar else en
+
+    def unit(quantity, u) -> str:
+        return _unit_qty_ar(quantity, u) if ar else unit_qty(quantity, u)
+
+    def name(it) -> str:
+        return (getattr(it, "medicine_name_ar", "") or it.medicine_name_en) if ar else it.medicine_name_en
+
+    money_tail = " ج.م" if ar else " EGP"
     rows = [
         [
-            it.medicine_name_en,
+            name(it),
             it.batch_number or "-",
-            unit_qty(it.quantity, getattr(it, "unit", None)),
+            unit(it.quantity, getattr(it, "unit", None)),
             f"{it.unit_price:.2f}",
             f"{it.line_total:.2f}",
         ]
         for it in sale.items
     ]
-    rows.append(["", "", "", "Subtotal", f"{sale.subtotal:.2f}"])
+    rows.append(["", "", "", lab("subtotal", "Subtotal"), f"{sale.subtotal:.2f}"])
     if sale.discount_amount > 0:
-        rows.append(["", "", "", "Discount", f"-{sale.discount_amount:.2f}"])
+        rows.append(["", "", "", lab("discount", "Discount"), f"-{sale.discount_amount:.2f}"])
     if sale.tax_amount > 0:
-        rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
+        rows.append(["", "", "", lab("tax", "Tax"), f"{sale.tax_amount:.2f}"])
+    rows.append(["", "", "", lab("total", "TOTAL"), f"{sale.total_amount:.2f}{money_tail}"])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
         # line the receipt shows the customer handing over more than the total with nothing explaining the extra
-        rows.append(["", "", "", "Wallet fee", f"{wallet_fee:.2f}"])
+        rows.append(["", "", "", lab("wallet_fee", "Wallet fee"), f"{wallet_fee:.2f}"])
     claim = getattr(sale, "claim", None)
     if claim is not None:
-        rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
-        rows.append(["", "", "", "Customer share", f"{claim.customer_share:.2f}"])
-        rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+        company = claim.company
+        company_name = ((getattr(company, "name_ar", "") or company.name_en) if ar else company.name_en) if company else ""
+        rows.append(["", "", "", f"{lab('insurer', 'Insurer share')} ({company_name}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
+        rows.append(["", "", "", lab("customer_share", "Customer share"), f"{claim.customer_share:.2f}"])
+        rows.append(["", "", "", lab("paid", "Customer paid / Change"), f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
     else:
-        rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+        rows.append(["", "", "", lab("paid", "Paid / Change"), f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
     # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
     # rail the sale is stored under (its largest leg) and the customer's card payment appears nowhere
     legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
             if (p.method or "") != "insurance" and D(p.amount) > 0]
     if len(legs) > 1:
         for method, amount in legs:
-            rows.append(["", "", "", method.capitalize(), f"{amount:.2f}"])
+            label = _AR_PAYMENT.get(method.lower(), method) if ar else method.capitalize()
+            rows.append(["", "", "", label, f"{amount:.2f}"])
     if claim is None and sale.payment_method == "credit":
         # a credit sale leaves part of the bill on the customer's account: the receipt says how much, instead of
         # leaving him to subtract what he paid from the total
         owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
         if owed > 0:
-            rows.append(["", "", "", "On account", f"{owed:.2f}"])
+            rows.append(["", "", "", lab("on_account", "On account"), f"{owed:.2f}"])
     if getattr(sale, "cash_at_door", False) and (sale.delivery_status or "") not in ("failed", "cancelled"):
         # the driver collects this invoice at the door: the paper has to say how much he must bring back, and once
         # it is delivered, what he actually collected and the shortfall the customer now owes
         total = D(sale.total_amount)
         collected = max(Decimal("0"), D(sale.delivery_collected or 0))
         if sale.delivery_status == "delivered":
-            rows.append(["", "", "", "Collected at the door", f"{collected:.2f}"])
+            rows.append(["", "", "", lab("collected", "Collected at the door"), f"{collected:.2f}"])
             if total - collected > 0 and sale.payment_method != "credit":  # a credit sale already shows its debt above
-                rows.append(["", "", "", "On account", f"{total - collected:.2f}"])
+                rows.append(["", "", "", lab("on_account", "On account"), f"{total - collected:.2f}"])
         else:
-            rows.append(["", "", "", "To collect at the door", f"{max(Decimal('0'), total - collected):.2f}"])
+            rows.append(["", "", "", lab("to_collect", "To collect at the door"), f"{max(Decimal('0'), total - collected):.2f}"])
     if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
         # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
         # and the receipt shows both (NULL on older rows: their split is not known)
         cancelled = D(sale.refund_debt_cancelled)
-        rows.append(["", "", "", "Refunded in cash", f"{D(sale.total_amount) - cancelled:.2f}"])
+        rows.append(["", "", "", lab("refunded_cash", "Refunded in cash"), f"{D(sale.total_amount) - cancelled:.2f}"])
         if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+            rows.append(["", "", "", lab("debt_cancelled", "Debt cancelled"), f"{cancelled:.2f}"])
     return rows
 
 
@@ -283,12 +345,83 @@ def payment_label(sale) -> str:
     return (sale.payment_method or "cash").upper()
 
 
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
-    rows = _sale_receipt_rows(sale)
+_RECEIPT_AR = {
+    "suffix": "إيصال بيع",
+    "headers": ["الدواء", "التشغيلة", "الكمية", "السعر (ج.م)", "الإجمالي (ج.م)"],
+    "invoice": "فاتورة", "date": "التاريخ", "payment": "الدفع", "status": "الحالة",
+    "customer": "العميل", "on_account": "على الحساب", "balance": "الرصيد الحالي على العميل", "egp": "ج.م",
+}
+_AR_PAYMENT = {"cash": "نقدي", "card": "فيزا", "instapay": "إنستاباي", "wallet": "محفظة", "credit": "آجل",
+               "insurance": "تأمين"}
+_AR_STATUS = {"completed": "مكتملة", "refunded": "مرتجعة", "partially_refunded": "مرتجعة جزئيًا",
+              "cancelled": "ملغاة", "void": "ملغاة", "pending": "معلقة"}
+
+
+def _ar_payment(sale) -> str:
+    """The rails a sale was paid on, in Arabic, the way the header line prints them in English."""
+    legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
+            if (p.method or "") != "insurance" and D(p.amount) > 0]
+    if len(legs) > 1:
+        return " + ".join(_AR_PAYMENT.get(method.lower(), method) for method, _ in legs)
+    method = (sale.payment_method or "cash").lower()
+    return _AR_PAYMENT.get(method, method)
+
+
+def _credit_notes(sale, lang: str) -> List[str]:
+    """What a credit slip says beyond this invoice: who owes it, and what the account stands at.
+
+    The balance is the customer's balance now, which is the truth at print time; on a reprint of an old invoice it is
+    labelled as the current balance rather than presented as the day of the sale (#1497).
+    """
+    customer = getattr(sale, "customer", None)
+    if customer is None:
+        return []
+    on_account = max(D("0"), D(sale.total_amount) - D(sale.amount_paid))
+    if (sale.payment_method or "") != "credit" and on_account <= 0:
+        return []
+    ar = lang == "ar"
+    name = ((getattr(customer, "name_ar", "") or customer.name_en) if ar
+            else (customer.name_en or getattr(customer, "name_ar", "")))
+    phone = (customer.phone or "").strip()
+    notes = [f"{_RECEIPT_AR['customer']}: {name}" + (f" — {phone}" if phone else "")] if ar \
+        else [f"Customer: {name}" + (f" — {phone}" if phone else "")]
+    if on_account > 0:
+        notes.append(f"{_RECEIPT_AR['on_account']}: {on_account:.2f} {_RECEIPT_AR['egp']}" if ar
+                     else f"On account: {on_account:.2f} EGP")
+    balance = getattr(customer, "debt_balance", None)
+    if balance is not None:
+        notes.append(f"{_RECEIPT_AR['balance']}: {D(balance):.2f} {_RECEIPT_AR['egp']}" if ar
+                     else f"Balance on the customer now: {D(balance):.2f} EGP")
+    return notes
+
+
+def receipt_text(sale: Sale, settings: dict[str, str], lang: str = "en") -> dict:
+    """Every word the printed sale receipt carries, in the language the caller asked for.
+
+    Split out from the PDF so the sentences can be tested without parsing a document: what a customer keeps has to
+    name the shop, the rail, and on a credit sale the customer and the balance (#1497).
+    """
+    ar = lang == "ar"
+    name_en = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
+    name = (settings.get("pharmacy_name_ar") or name_en) if ar else name_en
+    when = sale.created_at.strftime("%Y-%m-%d %H:%M")
+    if ar:
+        status = _AR_STATUS.get((sale.status or "").lower(), sale.status or "")
+        subtitle = (f"{_RECEIPT_AR['invoice']}: {sale.invoice_number} | {_RECEIPT_AR['date']}: {when} | "
+                    f"{_RECEIPT_AR['payment']}: {_ar_payment(sale)} | {_RECEIPT_AR['status']}: {status}")
+        return {"title": f"{name} — {_RECEIPT_AR['suffix']}", "subtitle": subtitle,
+                "headers": list(_RECEIPT_AR["headers"]), "rows": _sale_receipt_rows(sale, "ar"),
+                "notes": _credit_notes(sale, "ar")}
     subtitle = (
-        f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
+        f"Invoice: {sale.invoice_number} | Date: {when} | "
         f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
     )
-    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows)
+    return {"title": f"{name} — Sales Receipt", "subtitle": subtitle,
+            "headers": ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"],
+            "rows": _sale_receipt_rows(sale, "en"), "notes": _credit_notes(sale, "en")}
+
+
+def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], lang: str = "en") -> bytes:
+    text = receipt_text(sale, settings, lang)
+    return build_pdf_report(text["title"], text["subtitle"], text["headers"], text["rows"], lang=lang,
+                            notes=text["notes"])
