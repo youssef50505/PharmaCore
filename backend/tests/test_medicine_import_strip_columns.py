@@ -183,10 +183,11 @@ def test_an_imported_strip_sells_and_the_receipt_names_the_unit(api):
         rows = _sale_receipt_rows(db.query(Sale).filter(Sale.id == body["id"]).first())
     finally:
         db.close()
-    # The line is priced and stocked in the base unit: a strip is 12 tablets, at a twelfth of the box price. The
-    # receipt prints that base count ("12 tablets"); naming the unit the customer actually bought ("1 strip") needs
-    # the sold unit kept on the line, which the sale path collapses today - reported separately, not pinned here.
+    # The receipt names the unit the cashier rang, with the tablet count beside it (#1497, merged as #1560), and
+    # prices the row per unit rung so the row multiplies out: one strip at 18.25 is 18.25. This test used to pin the
+    # older paper - "12 tablets" at "1.52" a tablet - and said in this comment that naming the unit was reported
+    # separately rather than pinned; #1560 is that report, so the two expectations follow it.
     line = rows[0]
-    assert line[0] == "Panadol" and line[2] == "12 tablets", rows
-    assert line[3] == "1.52", f"a strip is a twelfth of the 18.25 box, got {line[3]}"
+    assert line[0] == "Panadol" and line[2] == "1 strip (12 tablets)", rows
+    assert line[3] == "18.25", f"one strip of a 2-strip box is half the 36.50 box, got {line[3]}"
     assert line[4] == "18.25", f"one strip of a 2-strip box is half the box price, got {line[4]}"
