@@ -491,6 +491,23 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if not collect_at_door and (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
             raise ApiError(400, "payment_insufficient", "Amount paid is less than total amount.")
 
+        # Only cash can be handed back as change. A card, wallet or instapay leg above the bill books money the shop
+        # never received - 100.00 by card on a 68.00 invoice posts a 100.00 card row and prints 32.00 of change for a
+        # rail that cannot give it - so those legs must be covered by what is owed. Cash keeps the right to overpay.
+        if not collect_at_door:
+            legs = split_legs if split_legs is not None else [(payload.payment_method, paid_dec)]
+            non_cash = money_round(sum((amt for m, amt in legs if m != "cash"), Decimal("0")))
+            if non_cash > amount_due:
+                raise ApiError(
+                    400,
+                    "payment_overpay_not_cash",
+                    f"مينفعش الكارت أو المحفظة أو الإنستاباي يدفعوا أكتر من الفاتورة: المدفوع بيهم {money_float(non_cash):.2f} ج.م"
+                    f" والفاتورة {money_float(amount_due):.2f} ج.م. الكاش بس هو اللي بيرجع منه باقي، فخلي المبلغ غير النقدي"
+                    f" {money_float(amount_due):.2f} ج.م أو أقل والباقي ادفعه كاش. "
+                    f"(Card, wallet and instapay cannot be paid above the bill: {money_float(non_cash):.2f} EGP against"
+                    f" {money_float(amount_due):.2f} EGP. Only cash can overpay and take change.)",
+                )
+
         # the legacy payment_method stays meaningful for old reports: the largest leg of a split
         eff_method = payload.payment_method if split_legs is None else max(split_legs, key=lambda leg: leg[1])[0]
         if claim_plan:  # a return refunds the customer the way they paid, never to the insurer
