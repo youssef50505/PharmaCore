@@ -123,8 +123,8 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
         with SessionLocal() as db:
             item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one().id
         row = self.return_one(sale_id, item_id, "strip", 1)
-        self.assertEqual(row[1], "strip")
-        self.assertEqual((row[2], row[3], row[4]), ("1", "18.25", "18.25"))
+        self.assertEqual(row[2], "strip")
+        self.assertEqual((row[3], row[4], row[5]), ("1", "18.25", "18.25"))
 
     def test_a_strip_returned_from_a_box_sale_prints_the_strips_own_price(self):
         """A box line's stored price is the box's: the row used to print "strip | 1 | 36.50 | 18.25"."""
@@ -132,7 +132,7 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
         with SessionLocal() as db:
             item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one().id
         row = self.return_one(sale_id, item_id, "strip", 1)
-        self.assertEqual((row[1], row[2], row[3], row[4]), ("strip", "1", "18.25", "18.25"))
+        self.assertEqual((row[2], row[3], row[4], row[5]), ("strip", "1", "18.25", "18.25"))
 
     def test_every_return_row_multiplies_out_to_its_own_amount(self):
         """The rule for a printed slip: price x quantity = amount, on a box, a strip and a tablet return alike."""
@@ -141,8 +141,8 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
             item_id = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one().id
         for unit, qty in (("strip", 1), ("tablet", 3)):
             row = self.return_one(sale_id, item_id, unit, qty)
-            printed = Decimal(row[3]) * Decimal(row[2])
-            self.assertEqual(printed.quantize(Decimal("0.01")), Decimal(row[4]),
+            printed = Decimal(row[4]) * Decimal(row[3])
+            self.assertEqual(printed.quantize(Decimal("0.01")), Decimal(row[5]),
                              f"{unit} row does not multiply out: {row}")
 
     def test_a_line_sold_before_the_unit_was_recorded_prints_as_it_did(self):
@@ -156,6 +156,52 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
         row = self.row(sale_id)
         self.assertEqual(row[2], "12 tablets")   # the old behaviour, not a crash
         self.assertEqual(row[3], "1.52")
+
+    def test_a_fractional_unit_price_prints_at_the_precision_that_multiplies_out(self):
+        """INV-2026-1064: a tablet at 1.9167, twelve of them, an amount of 23.00.
+
+        Printed at two decimals the row read 1.92 x 12 = 23.04 against a printed 23.00, with no discount line to
+        bridge the four piastres. The stored figures are the reported ones; only the printed price may change."""
+        sale_id = self.sell("tablet", 12)
+        with SessionLocal() as db:
+            line = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one()
+            line.sold_unit, line.sold_quantity, line.sold_unit_price = "tablet", 12, 1.9167
+            line.unit_price, line.line_total = 1.9167, 23.00
+            db.commit()
+        row = self.row(sale_id)
+        printed_price, printed_amount = Decimal(row[3]), Decimal(row[4])
+        self.assertEqual((printed_price * Decimal(12)).quantize(Decimal("0.01")), printed_amount,
+                         f"the printed row does not multiply out: {row}")
+        self.assertEqual(printed_price, Decimal("1.9167"), f"the row still prints the rounded price: {row}")
+
+    def add_batch(self, number, quantity):
+        with SessionLocal() as db:
+            db.add(MedicineBatch(medicine_id=self.med_id, branch_id=1, batch_number=number, quantity=quantity,
+                                 loose_units=0, purchase_price=25, selling_price=36.50,
+                                 expiry_date=clock.today() + timedelta(days=400)))
+            db.commit()
+
+    def test_a_return_across_two_batches_prints_each_batch(self):
+        """Two lines of the same medicine at the same price are only distinguishable on the voucher by their batch."""
+        self.add_batch("SU-2", 5)
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 1000,
+            "items": [{"medicine_id": self.med_id, "quantity": 7, "unit": "box"}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        sale_id = r.json()["id"]
+        with SessionLocal() as db:
+            items = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).order_by(SaleItem.id).all()
+            wanted = [{"sale_item_id": it.id, "quantity": it.quantity, "unit": "box"} for it in items]
+        self.assertGreaterEqual(len(wanted), 2, "the sale did not split across the two batches")
+        r = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h, json={"items": wanted})
+        self.assertEqual(r.status_code, 200, r.text)
+        with SessionLocal() as db:
+            ret = db.query(SaleReturn).filter(SaleReturn.id == r.json()["id"]).one()
+            rows = _return_receipt_rows(ret)[:len(wanted)]
+        batches = [row[1] for row in rows]
+        self.assertEqual(len(batches), 2, rows)
+        self.assertTrue(all(batches), f"a return line prints no batch: {rows}")
+        self.assertEqual(len(set(batches)), 2, f"two return lines print the same batch: {rows}")
 
 
 if __name__ == "__main__":

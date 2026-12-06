@@ -306,6 +306,9 @@ class SaleReturnItem(Base):
     sale_return = relationship("SaleReturn", back_populates="items")
     sale_item = relationship("SaleItem", back_populates="return_items")
     medicine = relationship("Medicine")
+    # which lot physically came back: the return voucher prints it, so two lines of the same medicine at the same
+    # price on different batches stay distinguishable on the paper an inspector reads
+    batch = relationship("MedicineBatch")
 
 
 class HeldInvoice(Base):

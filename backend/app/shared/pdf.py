@@ -184,9 +184,30 @@ def sold_unit_qty(it) -> str:
 
 
 def sold_unit_price_text(it) -> str:
-    """The price of one unit as rung, so the printed row multiplies out to its own line total."""
+    """The price of one unit as rung, at the precision that makes the printed row multiply out.
+
+    A tablet line of a 36.50 box is 1.5208 a tablet. Printed as 1.52, twelve tablets read 18.24 against an amount of
+    18.25, and the customer is left holding a slip that does not add up. The stored figures are right, so the paper
+    prints the price at the precision that makes its own row true; a line whose amount carries a discount cannot be
+    made true by precision, and that one keeps its two decimals."""
     price = getattr(it, "sold_unit_price", None)
-    return f"{D(str(price)):.2f}" if price is not None else f"{it.unit_price:.2f}"
+    if price is None:
+        return f"{it.unit_price:.2f}"  # a line sold before the unit was recorded prints exactly as it did
+    per = D(str(price))
+    q = D(str(getattr(it, "sold_quantity", None) or getattr(it, "quantity", None) or 0))
+    amount = D(str(it.line_total or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    two = per.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if q <= 0 or (two * q).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == amount:
+        return f"{two:.2f}"
+    four = per.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if (four * q).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == amount:
+        return f"{four:.4f}"
+    # a price stored already rounded (1.52 for a tablet of a 36.50 box) cannot be made true by printing it wider:
+    # the row's own share is what the customer paid per unit, and that one multiplies out
+    share = (amount / q).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    if (share * q).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == amount:
+        return f"{share:.4f}"
+    return f"{two:.2f}"
 
 
 def _sale_receipt_rows(sale) -> List[List[str]]:
@@ -282,11 +303,18 @@ def refund_unit_price_text(amount, quantity) -> str:
     return f"{per.quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP):.4f}"
 
 
+def return_batch_number(i) -> str:
+    """The lot that physically came back, printed on the voucher so a line can be matched to a batch."""
+    batch = getattr(i, "batch", None)
+    return (getattr(batch, "batch_number", "") or "") if batch is not None else ""
+
+
 def _return_receipt_rows(ret) -> List[List[str]]:
     """The return receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             i.medicine.name_en if i.medicine else "",
+            return_batch_number(i),
             i.unit or "box",
             str(i.quantity),
             refund_unit_price_text(i.amount, i.quantity),
@@ -294,22 +322,22 @@ def _return_receipt_rows(ret) -> List[List[str]]:
         ]
         for i in ret.items
     ]
-    rows.append(["", "", "", "Refund total", f"{ret.refund_amount:.2f} EGP"])
+    rows.append(["", "", "", "", "Refund total", f"{ret.refund_amount:.2f} EGP"])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
-        rows.append(["", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
+        rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:
         # paid-then-returned: the customer gets back what he actually paid; only the still-unpaid remainder
         # cancelled debt, and the receipt shows both (NULL on older rows: their split is not known)
         cancelled = D(ret.debt_part)
-        rows.append(["", "", "", "Refunded in cash", f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
+        rows.append(["", "", "", "", "Refunded in cash", f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
         if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+            rows.append(["", "", "", "", "Debt cancelled", f"{cancelled:.2f}"])
     return rows
 
 
 def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
     pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
+    headers = ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
     rows = _return_receipt_rows(ret)
     invoice = ret.sale.invoice_number if ret.sale else ""
     subtitle = (
