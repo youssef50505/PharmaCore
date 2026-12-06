@@ -173,12 +173,19 @@ def main():
     call("POST", f"/shifts/{shift_id}/close", {"counted_cash": 110.0})
     ok("shift opened, one cash sale written, shift closed")
 
-    # 7) the stock really moved: the sale must have taken the unit off the batch
-    after = call("GET", f"/medicines/{medicine_id}")
-    left = after.get("available_quantity") if isinstance(after, dict) else None
-    if left is not None and int(left) != 9:
+    # 7) the stock really moved: the sale must have taken the unit off the batch. Read it back from the catalogue
+    #    list, which is the shape a screen actually uses; /api/medicines/{id} is a PUT-only route, so a GET there is
+    #    a 405 and proves nothing about stock.
+    rows = call("GET", "/medicines?search=PW-0001&branch_id=1")
+    row = next((r for r in rows if r.get("barcode") == "PW-0001"), None) if isinstance(rows, list) else None
+    if row is None:
+        fail(f"the medicine is missing from its own search: {rows}")
+    left = row.get("available_quantity")
+    if left is None:
+        fail(f"the catalogue row does not say what is available, so the stock move cannot be proven: {row}")
+    if int(left) != 9:
         fail(f"stock after one sale is {left}, wanted 9")
-    ok("stock went from 10 to 9")
+    ok("stock went from 10 to 9, read back from the catalogue")
 
     # 8) a setting saves and reads back: the settings page is the first thing an owner changes
     call("PUT", "/settings", {"settings": {"near_expiry_days": "45"}})
@@ -199,7 +206,7 @@ def main():
     bad = call("POST", "/medicines", {"name_en": "no barcode"}, expect=(400, 422))
     if not (isinstance(bad, dict) and (bad.get("detail") or bad.get("code"))):
         fail(f"an invalid medicine answered {bad}, wanted a detail or a code")
-    call("GET", "/medicines/999999", expect=(404,))
+    call("GET", "/suppliers/999999/statement", expect=(404,))
     ok("an invalid write and a missing row are both named refusals")
 
     print("PRODUCTION-WALK-OK")

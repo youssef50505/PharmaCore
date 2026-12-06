@@ -95,6 +95,15 @@ class DeployProductionConfig(unittest.TestCase):
         for deep in ('"/pos"', '"/medicines"', "/assets/"):
             self.assertIn(deep, walk, f"the production walk no longer checks {deep}")
 
+    def test_the_walk_reads_stock_back_from_a_route_that_exists(self):
+        """The first walk read GET /api/medicines/{id}, which only exists as PUT: against the real stack it died on a
+        405 after the sale had already gone through, so the one assertion that proves stock moved proved nothing.
+        The catalogue list is the shape a screen uses, and it is where the available quantity comes from."""
+        walk = (ROOT / "deploy" / "production_walk.py").read_text(encoding="utf-8")
+        self.assertNotIn('call("GET", f"/medicines/{medicine_id}")', walk, "that route is PUT-only: a GET is a 405")
+        self.assertIn("/medicines?search=", walk, "read the medicine back from the catalogue list")
+        self.assertIn("available_quantity", walk, "the stock-moved assertion is the one with value: keep it")
+
     def test_upgrade_doc_matches_alembic_reality(self):
         # The stack HAS Alembic (migrations/ 0001..) and app/safe_upgrade.py; the doc must not
         # still say "until we add Alembic" and must point updates at safe_upgrade.
