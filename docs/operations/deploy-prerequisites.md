@@ -33,21 +33,17 @@ pg_restore --version
 Install the matching client (`postgresql-client-16` on Debian/Ubuntu, `postgresql16` on RHEL-family,
 `postgres:16` images ship the matching client), or point `PATH` at the server's own `bin` directory.
 
-## 2. `pg_trgm` (postgresql-contrib) for the search indexes
+## 2. `pg_trgm` (postgresql-contrib) for the fast search indexes
 
-The schema creates trigram search indexes, so the `pg_trgm` extension has to be installable on the
-server. Without it the app refuses to build the schema rather than building half of it:
+The schema prefers trigram search indexes, which need the `pg_trgm` extension. It is optional: when the
+server has no contrib package, or the app's role may not create extensions, the migration completes and
+the search columns get plain btree indexes instead, so search stays correct and only gets slower on a
+large table. The migration logs a warning naming what to install.
 
-```
-RuntimeError: pg_trgm is not available on this PostgreSQL server, so the search indexes cannot be
-created. Install the postgresql-contrib package (or your provider's equivalent), then run the
-migration again.
-```
-
-That message comes from `backend/app/shared/search_indexes.py`. Install `postgresql-contrib` at the
-server's major version, and make sure the app's role can create the extension (superuser, or
-`CREATE EXTENSION pg_trgm;` run once by an administrator), or have it installed ahead of the first
-migration.
+Install `postgresql-contrib` at the server's major version, and make sure the app's role can create the
+extension (superuser, or `CREATE EXTENSION pg_trgm;` run once by an administrator), to get the trigram
+indexes. A server that gains contrib later converges on the next schema build: the plain index is
+dropped when the trigram one is created.
 
 Check it:
 
@@ -55,12 +51,12 @@ Check it:
 psql "$DATABASE_URL" -tAc "select name, default_version from pg_available_extensions where name='pg_trgm'"
 ```
 
-One row means it is available. No row means the contrib package is missing, and the first schema build
-or migration will stop with the error above.
+One row means it is available and the trigram indexes are built. No row means the contrib package is
+missing: the install still completes, with plain btree indexes on the search columns, and the migration
+log carries the warning.
 
 ## Where these were found
 
 Both were hit while auditing CRUD behaviour against a real PostgreSQL 16 server (see the audit on the
-API surface). The version mismatch produced the 500s above; the missing contrib package produced the
-schema-build refusal. Neither was a code defect, which is why they are documented here rather than
-filed as bugs.
+API surface). The version mismatch produced the 500s above. The missing contrib package used to abort the
+schema build; since #1544 the install completes and search falls back to plain indexes.

@@ -47,7 +47,7 @@ Decisions and sources:
 - Offset paging with a stable `ORDER BY name_en, id` (ties broken by id so pages never overlap). Keyset paging would be faster on very deep pages, but a pharmacy list is searched, not scrolled to row 40,000, and it would change the API shape. Response body stays a plain list; the total is in `X-Total-Count` (exposed in CORS).
 - Trigram GIN indexes serve `ILIKE '%term%'` (https://www.postgresql.org/docs/current/pgtrgm.html). Extension needs a UTF-8 aware collation: in the plain `C` locale pg_trgm ignores non-ASCII, so Arabic would silently skip the index. The test database must be created with `lc_collate`/`lc_ctype` `C.UTF-8` or `en_US.UTF-8`.
 - Terms shorter than 3 characters cannot use a trigram index; PostgreSQL falls back to a scan, which is still correct.
-- Migration 0009 fails with a clear message if `pg_trgm` is not available; SQLite is untouched. Fresh PostgreSQL installs get the indexes through `create_all` too.
+- Migration 0009 and the `create_all` hook build the trigram indexes when `pg_trgm` can be created, and plain btree indexes on the same columns when it cannot (no contrib, or a role that may not create extensions), so the install never dies over an optional extension; SQLite is untouched. Fresh PostgreSQL installs get the indexes through `create_all` too.
 - Repro: `DATABASE_URL=... python scripts/perf_search.py`.
 
 ## What is left

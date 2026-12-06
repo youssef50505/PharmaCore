@@ -623,6 +623,30 @@ jobs:
           psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
           python -m alembic upgrade head
           test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
+      - name: Alembic drill on a PostgreSQL without contrib (pg_trgm absent)
+        # The service above is postgres:16, which ships contrib, so it cannot reproduce the install that used to
+        # fail: a server installed without postgresql-contrib aborted the baseline revision and the operator's
+        # first command died (#1544). Remove the extension's files from a throwaway server so
+        # pg_available_extensions has no pg_trgm, and require the whole schema build to finish.
+        working-directory: backend
+        run: |
+          set -e
+          docker run -d --name pg_nocontrib -e POSTGRES_PASSWORD=pharmacore -e POSTGRES_DB=pharmacore \
+            -p 5433:5432 postgres:16 > /dev/null
+          for i in $(seq 1 60); do docker exec pg_nocontrib pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          docker exec pg_nocontrib rm -f \
+            /usr/share/postgresql/16/extension/pg_trgm.control \
+            /usr/share/postgresql/16/extension/pg_trgm--*.sql
+          docker restart pg_nocontrib > /dev/null
+          for i in $(seq 1 60); do docker exec pg_nocontrib pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          test -z "$(docker exec pg_nocontrib psql -U postgres -tAc "SELECT 1 FROM pg_available_extensions WHERE name = 'pg_trgm'")"
+          docker exec pg_nocontrib psql -U postgres -q -c "CREATE DATABASE mig_nocontrib"
+          DATABASE_URL=postgresql://postgres:pharmacore@127.0.0.1:5433/mig_nocontrib python -m alembic upgrade head
+          # the install completed, and the search columns still carry a usable index
+          test "$(docker exec pg_nocontrib psql -U postgres -d mig_nocontrib -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")" -gt 50
+          test "$(docker exec pg_nocontrib psql -U postgres -d mig_nocontrib -tAc "SELECT count(*) FROM pg_indexes WHERE indexname LIKE '%_search'")" -ge 9
+          test "$(docker exec pg_nocontrib psql -U postgres -d mig_nocontrib -tAc "SELECT count(*) FROM pg_indexes WHERE indexname LIKE '%_trgm'")" = "0"
+          docker rm -f pg_nocontrib > /dev/null
 
   postgres-api-soak:
     # Main-only: the POS load test is a soak (ten terminals for two minutes against a real PostgreSQL), not a
