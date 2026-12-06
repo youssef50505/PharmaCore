@@ -272,7 +272,11 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
     bills what the customer agreed to and the sale posts without a price_changed refusal.
     """
     if quantity is None or quantity <= 0:
-        raise ApiError(400, "quantity_invalid", "Quantity must be greater than zero.")
+        raise ApiError(
+            400,
+            "quantity_invalid",
+            "الكمية لازم تكون أكبر من صفر. (Quantity must be greater than zero.)",
+        )
     med = db.query(Medicine).filter(Medicine.id == medicine_id, Medicine.is_active == True).first()
     if not med:
         raise ApiError(404, "medicine_not_found", f"Medicine #{medicine_id} not found.")
@@ -302,7 +306,11 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
 
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
     if not payload.items:
-        raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
+        raise ApiError(
+            400,
+            "sale_cart_empty",
+            "الفاتورة فاضية: ضيف صنف واحد على الأقل قبل ما تحصّل. (Cart cannot be empty.)",
+        )
     if payload.payment_method not in SALE_PAYMENT_METHODS:
         raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay, wallet or credit.")
     split_legs = None
@@ -324,7 +332,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         raise ApiError(400, "insurance_not_at_door", "An insured sale cannot be collected at the door.")
     if payload.payment_method == "credit" and not payload.customer_id:
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
-        raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
+        raise ApiError(
+            400,
+            "credit_needs_customer",
+            "البيع الآجل بيتسجل دين على العميل، فلازم عميل مسجّل. اختار العميل أو خلّي الدفع كاش. "
+            "(A credit sale needs a registered customer.)",
+        )
 
     if not in_own_branch(current_user, payload.branch_id):
         raise ApiError(403, "branch_forbidden", "The user may only sell in their own branch.")
@@ -375,7 +388,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         for item in payload.items:
             pair = (item.medicine_id, (item.unit or "box").lower())
             if pair in seen_pairs:
-                raise ApiError(400, "sale_duplicate_line", "Each medicine can appear once per unit on the invoice. Add the quantities together.")
+                raise ApiError(
+                    400,
+                    "sale_duplicate_line",
+                    "الصنف ده متكرر مرتين بنفس الوحدة في الفاتورة: اجمع الكميات في سطر واحد. "
+                    "(Each medicine can appear once per unit on the invoice. Add the quantities together.)",
+                )
             seen_pairs.add(pair)
         active_meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_({i.medicine_id for i in payload.items}), Medicine.is_active == True).all()}
         for item in payload.items:
@@ -403,7 +421,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         sale_med_ids = {item.medicine_id for item in payload.items}
         for mid in capture:
             if mid not in sale_med_ids:
-                raise ApiError(400, "medicine_not_in_sale", "This medicine is not on that sale.")
+                raise ApiError(
+                    400,
+                    "medicine_not_in_sale",
+                    "الصنف ده مش على الفاتورة دي: راجع الفاتورة أو ضيف الصنف الأول. "
+                    "(This medicine is not on that sale.)",
+                )
             if mid not in controlled_meds:
                 raise ApiError(400, "medicine_not_controlled", "This medicine is not marked as a controlled drug.")
         # Lock medicines in a canonical order (medicine_id, then unit): FEFO allocation takes a row lock on
@@ -536,7 +559,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         # split tenders must cover the bill in full; only a standalone credit sale may be paid in part
         if not collect_at_door and (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
-            raise ApiError(400, "payment_insufficient", "Amount paid is less than total amount.")
+            raise ApiError(
+                400,
+                "payment_insufficient",
+                f"المدفوع {paid_dec:.2f} جنيه أقل من إجمالي الفاتورة ({amount_due:.2f} جنيه)، والناقص "
+                f"{amount_due - paid_dec:.2f} جنيه. كمّل الناقص أو قسّم المبلغ على أكتر من طريقة دفع. "
+                f"(Amount paid is less than total amount.)",
+            )
 
         # the legacy payment_method stays meaningful for old reports: the largest leg of a split
         eff_method = payload.payment_method if split_legs is None else max(split_legs, key=lambda leg: leg[1])[0]

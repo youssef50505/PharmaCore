@@ -86,7 +86,12 @@ def record_dispensing(payload, db: Session, current_user: User) -> dict:
     if not sale or not in_own_branch(current_user, sale.branch_id):
         raise ApiError(404, "sale_not_found", "Sale not found.")
     if not db.query(SaleItem.id).filter(SaleItem.sale_id == sale.id, SaleItem.medicine_id == med.id).first():
-        raise ApiError(400, "medicine_not_in_sale", "This medicine is not on that sale.")
+        raise ApiError(
+            400,
+            "medicine_not_in_sale",
+            "الصنف ده مش على الفاتورة دي: راجع الفاتورة أو ضيف الصنف الأول. "
+            "(This medicine is not on that sale.)",
+        )
     if db.query(ControlledDispensing.id).filter(ControlledDispensing.sale_id == sale.id, ControlledDispensing.medicine_id == med.id).first():
         raise ApiError(400, "dispensing_already_recorded", "The prescription details for this sale and medicine are already recorded.")
     row = ControlledDispensing(

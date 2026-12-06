@@ -880,7 +880,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
             unit = (line.unit or "box").lower()
             if unit not in ("box", "strip", "tablet"):
-                raise ApiError(400, "quantity_invalid", "Unit must be box, strip or tablet.")
+                raise ApiError(
+                400,
+                "quantity_invalid",
+                "الوحدة لازم تكون علبة أو شريط أو قرص. (Unit must be box, strip or tablet.)",
+            )
             tpb = tablets_per_box(med)
             strips = max(1, med.strips_per_box or 1)
             if unit == "strip" and strips <= 1:
