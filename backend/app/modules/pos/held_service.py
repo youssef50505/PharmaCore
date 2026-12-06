@@ -254,6 +254,12 @@ def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict
         "note": row.note or "",
         "item_count": int(row.item_count or 0),
         "estimated_total": money_float(D(row.estimated_total or 0)),
+        # the money the cart was parked with, so a resumed cart comes back on the method the customer was told
+        # instead of on the till's default. `sale_payload` is not the place for it: the server rewrites that
+        # payload's amount_paid to the customer's share for everything but a credit sale.
+        "payment_method": (payload.get("payment_method") or "cash"),
+        "amount_paid": money_float(D(payload.get("amount_paid") or 0)),
+        "payments": payload.get("payments") or [],
         "items": items_out,
         "estimate": cart_out,
         "created_by": _person(db.get(User, row.created_by) if row.created_by else None),
