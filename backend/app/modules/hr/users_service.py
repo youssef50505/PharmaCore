@@ -3,6 +3,7 @@ salary history). No HTTP here: `api/users.py` keeps the paths, the capability gu
 
 Moved out of the router unchanged (a pure move)."""
 import json
+from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
