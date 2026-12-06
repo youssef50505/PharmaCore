@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_medsales_"))
@@ -417,3 +417,86 @@ class TaxedReturnReportTests(unittest.TestCase):
         self.assertEqual(Decimal(str(row["revenue"])), Decimal("68.00"))
         self.assertEqual(Decimal(str(row["profit"])), Decimal("16.00"))
         self.assertEqual(row["units_sold"], 1)
+
+
+
+class MultiLineReturnRoundingTests(unittest.TestCase):
+    """A return spread over several lines (#1456 review): the net is computed once for the return and allocated
+    over its lines, so the report ties to the ledger exactly. Scaling each line on its own rounds three times and
+    lands a piaster over: 33.33 / 33.33 / 33.34 of a 100.00 refund on a 155.04 invoice with 19.04 tax is 87.72,
+    not 87.73."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_database(db)
+            cls.end = clock.today() - timedelta(days=400)
+            cls.d1 = cls.end - timedelta(days=6)
+            b = db.query(Branch).first()
+            u = db.query(User).filter(User.username == "admin").first()
+            meds = []
+            for n, line in enumerate((45.33, 45.33, 45.34), start=1):
+                m = Medicine(name_en=f"Line {n}", name_ar=f"line {n}", barcode=f"ML{n}", purchase_price=line / 2,
+                             selling_price=line, strips_per_box=1, tablets_per_strip=1, min_stock=0, is_active=True)
+                db.add(m)
+                db.flush()
+                meds.append((m, line))
+            # 136.00 subtotal, 14% VAT: 19.04 tax, 155.04 total
+            s = Sale(invoice_number="ML-1", branch_id=b.id, cashier_id=u.id, subtotal=136.0, total_amount=155.04,
+                     tax_amount=19.04, total_cost=68.0, status="completed", payment_method="cash", created_at=_at(cls.d1))
+            db.add(s)
+            db.flush()
+            items = []
+            for m, line in meds:
+                it = SaleItem(sale_id=s.id, medicine_id=m.id, medicine_name_en=m.name_en, medicine_name_ar=m.name_ar,
+                              quantity=1, unit="box", unit_price=line, unit_cost=line / 2, line_total=line)
+                db.add(it)
+                db.flush()
+                items.append((it, m))
+            # 100.00 handed back across the three lines: 87.72 net + 12.28 tax
+            ret = SaleReturn(sale_id=s.id, branch_id=b.id, user_id=u.id, refund_method="cash",
+                             refund_amount=100.0, reason="qc", created_at=_at(cls.d1, 12))
+            db.add(ret)
+            db.flush()
+            for (it, m), amount in zip(items, (33.33, 33.33, 33.34)):
+                db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=m.id, unit="box",
+                                      unit_price=amount, quantity=1, amount=amount))
+            db.commit()
+        cls.client = TestClient(app)
+        r = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert r.status_code == 200, r.text
+        cls.tok = r.json()["access_token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def report(self):
+        r = self.client.get(f"/api/reports/sales-by-medicine?date_from={self.d1}&date_to={self.end}",
+                            headers={"Authorization": f"Bearer {self.tok}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_a_three_line_return_nets_to_the_ledger_exactly(self):
+        d = self.report()
+        with SessionLocal() as db:
+            lo = datetime.combine(self.d1, datetime.min.time())
+            hi = datetime.combine(self.end + timedelta(days=1), datetime.min.time())
+            led = acct_totals(sale_effects(db, lo, hi))
+        # 136.00 sold net of tax, 87.72 of it handed back: 48.28. The ledger carries the tax share unrounded
+        # (12.2807...), so the tie is to the piaster: the report rounds, and must round to the ledger's own figure.
+        penny = Decimal("0.01")
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("48.28"))
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), led["revenue"].quantize(penny, rounding=ROUND_HALF_UP))
+        self.assertEqual(Decimal(str(d["totals"]["profit"])),
+                         (led["revenue"] - led["cogs"]).quantize(penny, rounding=ROUND_HALF_UP))
+
+    def test_the_returned_part_is_split_over_the_lines_without_a_lost_piaster(self):
+        rows = {r["name_en"]: Decimal(str(r["revenue"])) for r in self.report()["rows"]}
+        # each line keeps its own sold value minus its share of the 87.72 net; the shares are 29.24 three times
+        self.assertEqual(rows["Line 1"], Decimal("16.09"))
+        self.assertEqual(rows["Line 2"], Decimal("16.09"))
+        self.assertEqual(rows["Line 3"], Decimal("16.10"))
+        self.assertEqual(sum(rows.values()), Decimal("48.28"))
