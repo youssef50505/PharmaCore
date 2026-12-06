@@ -503,9 +503,14 @@ export class SidecarManager extends EventEmitter {
     const upgrade = await this.runSafeUpgradeIfNeeded(cfg, spec, env);
     if (this.isSuperseded(generation)) return;
     if (upgrade.ran && !upgrade.ok) {
-      const msg =
-        `Database upgrade did not finish (code ${upgrade.code ?? 'unknown'}), so the engine was not started to protect your data. ` +
-        `Your data was not changed; the latest backup is in ${this.opts.dirs.backupDir}. Details: ${this.opts.backendLogger.filePath}`;
+      // The upgrade step exits 1 for a failed backup and for a stopped migration, and only the second one leaves a
+      // backup behind. Promising one in both cases is a notice that disagrees with the disk.
+      const backupFailed = /STOP: the backup failed/i.test(this.output.tail(200));
+      const msg = backupFailed
+        ? `The backup before the upgrade did not finish, so nothing was upgraded and the engine was not started. ` +
+          `Your data was not changed and no new backup was taken. Details: ${this.opts.backendLogger.filePath}`
+        : `Database upgrade did not finish (code ${upgrade.code ?? 'unknown'}), so the engine was not started to protect your data. ` +
+          `Your data was not changed; the latest backup is in ${this.opts.dirs.backupDir}. Details: ${this.opts.backendLogger.filePath}`;
       this.opts.logger.error(msg);
       this.failWith('upgrade', msg, { apiUrl: localUrl }, { exitCode: upgrade.code });
       throw new UpgradeBlockedError(msg);

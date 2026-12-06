@@ -278,3 +278,46 @@ describe('Engine health check', () => {
     expect((await httpHealthCheck(otherUrl, 2000)).system).toBe('Unrelated Router UI');
   });
 });
+
+describe('the notice an operator reads when the backup step is what failed', () => {
+  it('does not tell them a backup exists when none was taken', async () => {
+    const dirs = makeDirs();
+    const statuses: DesktopEngineStatus[] = [];
+    let pidCounter = 7000;
+    const mgr = new SidecarManager({
+      isPackaged: false,
+      resourcesPath: dirs.userData,
+      repoRoot: dirs.userData,
+      appVersion: '2.0.0',
+      dirs,
+      secretKey: 'e'.repeat(48),
+      logger: new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'desktop') }),
+      backendLogger: new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') }),
+      platform: 'win32',
+      envSource: {},
+      healthCheckFn: async () => ({ ok: false, latencyMs: 2 }),
+      sleepFn: async () => {},
+      spawnFn: (_cmd, args) => {
+        const proc = new FakeChildProcess(++pidCounter);
+        if (args.includes('app.modules.platform.safe_upgrade')) {
+          setImmediate(() => {
+            proc.stdout.write('database: existing, revision: 0017, newest: 0019\n');
+            proc.stdout.write('STOP: the backup failed (disk full). Nothing was changed. Fix the backup first, then run this again.\n');
+            proc.emit('exit', 1, null);
+          });
+        }
+        return proc as unknown as ChildProcess;
+      },
+    });
+    mgr.on('status', (s: DesktopEngineStatus) => statuses.push(s));
+    fs.writeFileSync(path.join(dirs.dataDir, 'pharmacore.db'), 'sqlite-content');
+
+    await mgr.start(DEFAULT_CONFIG).catch(() => undefined);
+
+    const failed = statuses.filter((s) => s.state === 'error').pop();
+    expect(failed).toBeTruthy();
+    expect(failed?.failure?.kind).toBe('backup_failed');
+    expect(failed?.lastError ?? '').not.toMatch(/latest backup is in/i);
+    expect(failed?.lastError ?? '').toMatch(/no new backup was taken/i);
+  });
+});

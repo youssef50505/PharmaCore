@@ -31,6 +31,7 @@ export type EngineFailureKind =
   | 'schema_out_of_date'
   | 'database_newer'
   | 'upgrade_blocked'
+  | 'backup_failed'
   | 'port_in_use'
   | 'database_unreachable'
   | 'config_refused'
