@@ -301,13 +301,18 @@ def _has_history(db: Session, customer_id: int) -> bool:
     return db.query(PartyOpeningBalance.id).filter_by(kind="customer", party_id=customer_id).first() is not None
 
 
+_INACTIVE_DETAIL = f"This customer has {_HISTORY_HOLDS}; the card was set inactive instead of deleted."
+
+
 def delete_customer(db: Session, current_user: User, customer_id: int, if_match: Optional[str]) -> dict:
-    """Remove a duplicate card, and only a duplicate card.
+    """Remove a duplicate card; a card that holds anything real is set inactive instead.
 
     A pharmacy ends up with the same person twice - a mistyped number, an import, a cashier in a hurry - and
-    without a delete the person's debt and history stay split between two cards for good. A card with an
-    invoice, a payment, a policy or money owed is not a duplicate: deleting it would take the invoices the
-    pharmacy reports on with it, so that is refused and the refusal says why."""
+    without a way to clear the duplicate the person's debt and history stay split between two cards for good.
+    A card with an invoice, a payment, a policy, an opening balance or money owed is not a duplicate: it is an
+    account the pharmacy reports on. It is never deleted, not even here - it is set inactive, which takes it
+    out of the customers list and leaves every invoice it holds readable. Both outcomes answer 200; `status`
+    says which one happened, and the detail says why."""
     if not has_role(current_user, "admin", "pharmacist"):
         raise ApiError(403, "customer_delete_forbidden", "Your role cannot delete customers.")
     with WRITE_LOCK:
@@ -316,10 +321,13 @@ def delete_customer(db: Session, current_user: User, customer_id: int, if_match:
             raise ApiError(404, "customer_not_found", "Customer not found.")
         if not if_match_ok(if_match, customer_etag(cust)):
             raise ApiError(412, "customer_changed_elsewhere", PRECONDITION_DETAIL)
-        if D(cust.debt_balance) != 0 or _has_history(db, customer_id):
-            raise ApiError(409, "customer_has_history",
-                           f"This customer has {_HISTORY_HOLDS}; the card cannot be deleted.")
         name = cust.name_en or cust.name_ar or str(customer_id)
+        if D(cust.debt_balance) != 0 or _has_history(db, customer_id):
+            cust.is_active = False
+            log_audit(db, "CUSTOMER_DEACTIVATED", "customer", str(customer_id),
+                      f"Deactivated customer {name} instead of deleting a card with history", user=current_user)
+            db.commit()
+            return {"status": "inactive", "id": customer_id, "detail": _INACTIVE_DETAIL}
         log_audit(db, "CUSTOMER_DELETED", "customer", str(customer_id), f"Deleted customer {name}", user=current_user)
         db.delete(cust)
         db.commit()

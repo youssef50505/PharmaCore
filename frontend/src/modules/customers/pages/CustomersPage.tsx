@@ -123,18 +123,25 @@ export const CustomersPage: React.FC = () => {
 
   const methodLabel = (m: string) => ({ cash: pick('Cash', 'كاش'), card: pick('Card', 'كارت'), instapay: pick('InstaPay', 'إنستا باي'), wallet: pick('Wallet', 'محفظة') } as Record<string, string>)[m] || m;
 
-  // A duplicate card (the same person added twice) has to be removable, or their debt and history stay
-  // split for good. A card with an invoice, a payment or an insurance policy is refused by the server.
+  // A duplicate card (the same person added twice) has to be clearable, or their debt and history stay
+  // split for good. A card holding an invoice, a payment or an insurance policy is never deleted - the
+  // server sets it inactive instead, and answers which of the two happened.
   const deleteCustomer = (c: any) => {
     const who = customerRecordName(c, lang);
     const ok = window.confirm(pick(
-      `Delete ${who}? Only a card with no invoices, payments or insurance can be deleted.`,
-      `مسح ${who}؟ بيت مسح كارت مفيهوش فواتير ولا دفعات ولا تأمين بس.`));
+      `Remove ${who}? A card with no invoices, payments or insurance is deleted. A card that has any of them is set inactive instead, and its invoices stay.`,
+      `إزالة ${who}؟ الكارت اللي مفيهوش فواتير ولا دفعات ولا تأمين بيتمسح. الكارت اللي عليه أي حاجة من دول بيتوقف بدل ما يتمسح، وفواتيره بتفضل زي ما هي.`));
     if (!ok) return;
     return guard(async () => {
       try {
-        await apiRequest(`/api/customers/${c.id}`, { method: 'DELETE' });
-        notify(pick('Customer deleted', 'اتمسح العميل'));
+        const res: any = await apiRequest(`/api/customers/${c.id}`, { method: 'DELETE' });
+        if (res?.status === 'inactive') {
+          notify(pick(
+            `${who} has invoices or payments on file, so the card was set inactive instead of deleted. The invoices are still there.`,
+            `${who} عليه فواتير أو دفعات مسجلة، فالكارت اتعمله إيقاف بدل ما يتمسح. الفواتير زي ما هي.`));
+        } else {
+          notify(pick('Customer deleted', 'اتمسح العميل'));
+        }
         load();
       } catch (err: any) {
         notify(err.message, 'error');

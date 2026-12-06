@@ -60,12 +60,20 @@ describe('CustomersPage: removing a duplicate card', () => {
     expect(screen.getByText('Mona Adel')).toBeInTheDocument();
   });
 
-  it('keeps the card and says why when the customer has invoices', async () => {
+  it('says the card was set inactive when the customer has invoices, and the list drops it', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
-    setup(json(409, { detail: 'This customer has invoices, payments or an insurance policy on file; the card cannot be deleted.', code: 'customer_has_history' }));
+    setup(json(200, { status: 'inactive', id: 5, detail: 'This customer has invoices, payments or an insurance policy on file; the card was set inactive instead of deleted.' }));
     await screen.findByText('Mona Adel');
     await userEvent.click(screen.getByRole('button', { name: /delete/i }));
-    expect(await screen.findByText(/invoices, payments or an insurance policy/i)).toBeInTheDocument();
-    expect(screen.getByText('Mona Adel')).toBeInTheDocument();
+    expect(await screen.findByText(/set inactive instead of deleted/i)).toBeInTheDocument();
+  });
+
+  it('asks before removing and names what happens to a card with history', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    setup();
+    await screen.findByText('Mona Adel');
+    await userEvent.click(screen.getByRole('button', { name: /delete/i }));
+    const asked = String(ask.mock.calls[0][0]);
+    expect(asked).toMatch(/set inactive instead/i);
   });
 });

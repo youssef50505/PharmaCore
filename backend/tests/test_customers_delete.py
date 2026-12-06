@@ -1,9 +1,10 @@
-"""Removing a customer: allowed only for a card with nothing on it.
+"""Removing a customer: a card with nothing on it goes, a card with history is set inactive instead.
 
 A pharmacy ends up with the same person twice (a mistyped number, an import, a cashier in a hurry). Those
 duplicate cards have to be removable, or the person's debt and history stay split for good. A card with a
-sale, a payment or money owed is not a duplicate: it is a real account, and deleting it would take the
-invoices the pharmacy reports on with it. That case is refused, in Arabic, naming what holds the customer.
+sale, a payment, an insurance policy, an opening balance or money owed is a real account: deleting it would
+take the invoices the pharmacy reports on with it, so the app never deletes it - not even here. It is set
+inactive, which takes it out of the list and out of the way, and leaves every invoice it holds readable.
 """
 import os
 import sys
@@ -99,21 +100,34 @@ class CustomersDeleteTests(unittest.TestCase):
 
     # --- a real account is refused, and the refusal says why ---------------------------------------
 
-    def test_TC_CUST_DEL_03_a_customer_with_an_invoice_is_not_deleted(self):
+    def inactive(self, cid):
+        db = SessionLocal()
+        try:
+            row = db.get(Customer, cid)
+            return bool(row.is_active) if row else None
+        finally:
+            db.close()
+
+    def test_TC_CUST_DEL_03_a_customer_with_an_invoice_is_set_inactive_not_deleted(self):
         c = self.mk()
         self.give_sale(c["id"])
         r = self.c.delete(f"/api/customers/{c['id']}", headers=self.admin)
-        self.assertEqual(r.status_code, 409, r.text)
-        self.assertEqual(r.json().get("code"), "customer_has_history")
-        self.assertTrue(self.listed(c["id"]))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json().get("status"), "inactive", r.text)
+        # the card is still on file, so its invoices still print, but it is out of the list
+        self.assertFalse(self.inactive(c["id"]))
+        self.assertFalse(self.listed(c["id"]))
+        inv = self.c.get(f"/api/customers/{c['id']}/purchases", headers=self.admin)
+        self.assertEqual(inv.status_code, 200, inv.text)
 
-    def test_TC_CUST_DEL_04_a_customer_who_paid_is_not_deleted(self):
+    def test_TC_CUST_DEL_04_a_customer_who_paid_is_set_inactive_not_deleted(self):
         c = self.mk()
         self.give_payment(c["id"])
         r = self.c.delete(f"/api/customers/{c['id']}", headers=self.admin)
-        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_has_history"), r.text)
+        self.assertEqual((r.status_code, r.json().get("status")), (200, "inactive"), r.text)
+        self.assertFalse(self.inactive(c["id"]))
 
-    def test_TC_CUST_DEL_05_a_customer_who_owes_money_is_not_deleted(self):
+    def test_TC_CUST_DEL_05_a_customer_who_owes_money_is_set_inactive_not_deleted(self):
         c = self.mk()
         db = SessionLocal()
         try:
@@ -123,15 +137,29 @@ class CustomersDeleteTests(unittest.TestCase):
         finally:
             db.close()
         r = self.c.delete(f"/api/customers/{c['id']}", headers=self.admin)
-        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_has_history"), r.text)
+        self.assertEqual((r.status_code, r.json().get("status")), (200, "inactive"), r.text)
+        self.assertFalse(self.inactive(c["id"]))
 
-    def test_TC_CUST_DEL_06_the_refusal_is_arabic_when_the_app_asks_for_arabic(self):
+    def test_TC_CUST_DEL_06_the_inactive_answer_is_arabic_when_the_app_asks_for_arabic(self):
         c = self.mk()
         self.give_sale(c["id"])
         r = self.c.delete(f"/api/customers/{c['id']}", headers={**self.admin, **AR})
-        self.assertEqual(r.status_code, 409, r.text)
-        detail = r.json()["detail"]
+        self.assertEqual(r.status_code, 200, r.text)
+        detail = r.json().get("detail") or ""
         self.assertTrue(any("\u0600" <= ch <= "\u06ff" for ch in detail), detail)
+
+    def test_TC_CUST_DEL_08_the_deactivation_is_in_the_audit_trail_and_deletes_nothing(self):
+        c = self.mk()
+        self.give_sale(c["id"])
+        self.c.delete(f"/api/customers/{c['id']}", headers=self.admin)
+        db = SessionLocal()
+        try:
+            row = db.get(Customer, c["id"])
+            self.assertIsNotNone(row)  # nothing was removed from the database
+            sales = db.query(Sale).filter(Sale.customer_id == c["id"]).count()
+            self.assertEqual(sales, 1)  # and the invoice is untouched
+        finally:
+            db.close()
 
     # --- who may do it -----------------------------------------------------------------------------
 

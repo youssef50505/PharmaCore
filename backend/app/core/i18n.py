@@ -264,8 +264,8 @@ EXACT: dict[str, str] = {
     "Customer name cannot be empty.": "اسم العميل مينفعش يكون فاضي.",
     "Phone must be 4 to 40 characters: digits, spaces, + - ( ).": "رقم التليفون لازم يكون من 4 لـ 40 خانة: أرقام ومسافات و + - ( ).",
     "A customer with this phone number already exists.": "في عميل بنفس رقم التليفون ده مسجل بالفعل.",
-    "This customer has invoices, payments or an insurance policy on file; the card cannot be deleted.":
-        "العميل ده عليه فواتير أو دفعات أو وثيقة تأمين مسجلة؛ مينفعش يتمسح.",
+    "This customer has invoices, payments or an insurance policy on file; the card was set inactive instead of deleted.":
+        "العميل ده عليه فواتير أو دفعات أو وثيقة تأمين مسجلة؛ اتعمله إيقاف بدل ما يتمسح، وفواتيره زي ما هي.",
     "Your role cannot delete customers.": "دورك مش مسموح له يمسح عملاء.",
     "Your role cannot add customers.": "دورك مش مسموح له يضيف عملاء.",
     "Your role cannot see the customers list.": "دورك مش مسموح له يشوف قائمة العملاء.",

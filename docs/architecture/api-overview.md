@@ -500,6 +500,7 @@
 | `customer_merge_preview_required` | The merge carries no preview snapshot; preview it first (400). |
 | `customer_merge_stale` | One of the two cards changed after the preview; preview again (409). |
 | `customer_merge_inactive_card` | One of the two cards is inactive; there is nothing to join (409). |
+| `customer_delete_forbidden` | This role cannot remove customers (403). |
 | `customer_address_required` | Customer address cannot be empty (400). |
 | `payment_amount_invalid` | Payment amount must be at least 0.01 (400). |
 | `customer_create_forbidden` | This role cannot add customers (403). |
