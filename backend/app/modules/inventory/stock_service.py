@@ -194,8 +194,19 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     return suggestions
 
 
-def overview_batch_row(b: MedicineBatch, today: date) -> dict:
-    return {
+def overview_batch_row(b: MedicineBatch, today: date, show_cost: bool = True) -> dict:
+    """One batch as the inventory page lists it.
+
+    The row carries the loose tablets of an opened box and the row's own cost value, both from the same helper the
+    expirations page uses (_batch_cost -> _expiry_cost): the screen used to multiply `quantity * purchase_price`
+    itself, so a batch of 2 boxes plus 5 loose tablets printed 200 in a row while the card above it counted 250, and
+    a batch whose boxes were all opened printed 0.00 for stock that is physically on the shelf.
+
+    A role that sells without seeing costs gets no `purchase_price` and no `cost_value` at all - the fields are left
+    out rather than sent as 0, which would print as a real (and false) number on any report built from this payload.
+    """
+    tpb = tablets_per_box(b.medicine) if b.medicine is not None else 1
+    row = {
         "id": b.id,
         "medicine_id": b.medicine_id,
         "medicine_name_en": b.medicine.name_en if b.medicine else "",
@@ -210,11 +221,18 @@ def overview_batch_row(b: MedicineBatch, today: date) -> dict:
         "expiry_date": b.expiry_date.isoformat(),
         "days_left": (b.expiry_date - today).days,
         "quantity": b.quantity,
+        # an opened box holds no whole boxes but still holds tablets: both numbers travel, each with its unit
+        "loose_units": b.loose_units or 0,
+        "loose_unit": "tablet",
+        "units_per_box": tpb,
         "initial_quantity": b.initial_quantity,
-        "purchase_price": b.purchase_price,
         "selling_price": batch_sell_price(b),
         "status": "expired" if (b.expiry_date <= today and b.status == "active") else b.status,
     }
+    if show_cost:
+        row["purchase_price"] = b.purchase_price
+        row["cost_value"] = money_float(_expiry_cost(b.quantity, b.loose_units, tpb, b.purchase_price))
+    return row
 
 
 def movement_row(mv: StockMovement) -> dict:
@@ -329,7 +347,7 @@ def inventory_overview(
     return {
         "valuation": valuation,
         "reorder_suggestions": suggestions,
-        "batches": [overview_batch_row(b, today) for b in page],
+        "batches": [overview_batch_row(b, today, show_cost=can_see_cost(current_user)) for b in page],
         "batches_total": total,
         "movements": [movement_row(mv) for mv in recent_movements(db, branch_id)],
     }

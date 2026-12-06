@@ -3,7 +3,7 @@ import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { matchesSearch } from '@/shared/lib/searchText';
-import { parseCount } from '@/shared/lib/countInput';
+import { digitsToAscii, parseCount } from '@/shared/lib/countInput';
 import { MedicineItem } from '@/shared/types';
 import { LoadError } from '@/shared/ui/LoadError';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -96,7 +96,7 @@ export const TransfersPage: React.FC = () => {
         <label className="text-xs text-slate-600">{pick('To branch', 'إلى فرع')}
           <select value={toId} onChange={(e) => setTo(Number(e.target.value))} className={sel}>{active.filter((b) => b.id !== fromId).map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}</select></label>
         <label className="text-xs text-slate-600">{unit === 'box' ? pick('Quantity (boxes)', 'الكمية (علب)') : pick('Quantity (tablets)', 'الكمية (أقراص)')}
-          <input type="text" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} className={sel} /></label>
+          <input type="text" inputMode="numeric" value={qty} onChange={(e) => setQty(digitsToAscii(e.target.value))} className={sel} /></label>
         <label className="text-xs text-slate-600">{pick('Unit', 'الوحدة')}
           <select aria-label={pick('Unit', 'الوحدة')} value={unit} onChange={(e) => setUnit(e.target.value === 'tablet' ? 'tablet' : 'box')} className={sel}>
             <option value="box">{pick('boxes', 'علب')}</option>
