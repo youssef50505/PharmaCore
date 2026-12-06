@@ -40,6 +40,18 @@ def _piasters(v) -> float:
     return float(Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _money(v) -> str:
+    """Money in the fixture is a fixed two-decimal string, never a JSON number.
+
+    SQLite hands a money column back as a float and Postgres as a Decimal, so the same sale answered 68.0 on
+    one engine and 68 on the other and the committed file matched only the engine that generated it (the
+    postgres suite failed on it). A fixture that depends on which engine wrote it is not a fixture: every
+    money value is quantized and written as text, so both engines produce the same bytes and the comparison
+    is string equality.
+    """
+    return str(Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
 # One case is one basket and one payment shape. `cart` is what the cashier typed (boxes, strips,
 # tablets and one line discount); `payment` is what the payment panel held. Everything else is
 # optional: a customer with loyalty points, an invoice discount, an insurance policy, a split tender
@@ -362,20 +374,24 @@ def build_fixture() -> dict:
         body["branch_id"] = branch_id
         sale = post(body)
         share = (sale.get("insurance") or {}).get("company_share")
+        inputs = _inputs_for(case, body, share)
         cases.append({
             "name": case["name"],
             "why": case["why"],
-            "medicines": case["medicines"],
-            "cart": case["cart"],
-            "inputs": _inputs_for(case, body, share),
+            "medicines": [{"selling_price": _money(m["selling_price"]),
+                           "strips_per_box": m["strips_per_box"],
+                           "tablets_per_strip": m["tablets_per_strip"]} for m in case["medicines"]],
+            "cart": [{**line, "discount": _money(line.get("discount", 0.0))} for line in case["cart"]],
+            "inputs": {k: (_money(v) if k in ("invoiceDiscount", "splitWallet", "splitOther", "insuranceShare") else v)
+                       for k, v in inputs.items()},
             "server": {
-                "subtotal": sale["subtotal"],
-                "discount_amount": sale["discount_amount"],
-                "tax_amount": sale["tax_amount"],
-                "total_amount": sale["total_amount"],
-                "wallet_fee": sale["wallet_fee"],
-                "company_share": share,
-                "customer_due": _piasters(sale["total_amount"] - (share or 0.0) + sale["wallet_fee"]),
+                "subtotal": _money(sale["subtotal"]),
+                "discount_amount": _money(sale["discount_amount"]),
+                "tax_amount": _money(sale["tax_amount"]),
+                "total_amount": _money(sale["total_amount"]),
+                "wallet_fee": _money(sale["wallet_fee"]),
+                "company_share": _money(share) if share is not None else None,
+                "customer_due": _money(Decimal(str(sale["total_amount"])) - Decimal(str(share or 0)) + Decimal(str(sale["wallet_fee"]))),
             },
         })
     return {"about": ABOUT, "cases": cases}

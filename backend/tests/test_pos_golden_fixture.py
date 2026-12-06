@@ -38,6 +38,21 @@ class PosGoldenFixtureTests(unittest.TestCase):
             "pos_golden.json is stale: run `python scripts/generate_pos_golden.py` and commit the diff",
         )
 
+    def test_every_money_value_is_a_fixed_two_decimal_string(self):
+        # SQLite answers 68.0 where Postgres answers 68: the fixture is written and compared as fixed decimal
+        # text so both engines produce the same bytes (the postgres suite failed on a float/int split once)
+        fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        money = ("subtotal", "discount_amount", "tax_amount", "total_amount", "wallet_fee", "customer_due")
+        for case in fixture["cases"]:
+            with self.subTest(case=case["name"]):
+                for key in money:
+                    self.assertIsInstance(case["server"][key], str, key)
+                    self.assertRegex(case["server"][key], r"^\d+\.\d{2}$", key)
+                self.assertIsInstance(case["inputs"]["invoiceDiscount"], str)
+                for med in case["medicines"]:
+                    self.assertIsInstance(med["selling_price"], str)
+                    self.assertRegex(med["selling_price"], r"^\d+\.\d{2}$")
+
     def test_every_case_carries_the_numbers_both_sides_compare(self):
         fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
         self.assertGreaterEqual(len(fixture["cases"]), 12, "the fixture lost cases")
@@ -55,10 +70,10 @@ class PosGoldenFixtureTests(unittest.TestCase):
         # leaves the fixture the till can drift back to 1.00 without a test noticing.
         fixture = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
         halves = [c for c in fixture["cases"]
-                  if c["inputs"]["taxRatePct"] == 10 and c["server"]["subtotal"] == 10.05]
+                  if c["inputs"]["taxRatePct"] == 10 and c["server"]["subtotal"] == "10.05"]
         self.assertEqual(len(halves), 1, "the half-piaster tax case is missing")
-        self.assertEqual(halves[0]["server"]["tax_amount"], 1.01)
-        self.assertEqual(halves[0]["server"]["total_amount"], 11.06)
+        self.assertEqual(halves[0]["server"]["tax_amount"], "1.01")
+        self.assertEqual(halves[0]["server"]["total_amount"], "11.06")
 
 
 if __name__ == "__main__":

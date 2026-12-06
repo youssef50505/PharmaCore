@@ -8,20 +8,33 @@ import { computeTotals, TotalsInput } from '@/modules/pos/lib/posMath';
 // server's own answer for each basket. The till repeats the same money maths in the browser to show
 // a total before the sale is posted; if the two drift the cashier asks for a total the server
 // refuses (payment_insufficient) with nothing on screen to explain it (#1411, #1420).
+//
+// Money in the fixture is fixed two-decimal text, not a JSON number: SQLite answers 68.0 where
+// Postgres answers 68, and the fixture has to be the same file whichever engine generated it.
 interface GoldenCase {
   name: string;
   why: string;
-  medicines: { selling_price: number; strips_per_box: number; tablets_per_strip: number }[];
-  cart: { medicine: number; boxes: number; strips: number; tabs: number; discount: number }[];
-  inputs: Omit<TotalsInput, 'amountPaid'>;
+  medicines: { selling_price: string; strips_per_box: number; tablets_per_strip: number }[];
+  cart: { medicine: number; boxes: number; strips: number; tabs: number; discount: string }[];
+  inputs: {
+    invoiceDiscount: string;
+    redeemPoints: number;
+    paymentMethod: string;
+    cap: number;
+    taxRatePct: number;
+    walletFeePct: number;
+    insuranceShare?: string;
+    splitWallet?: string;
+    splitOther?: string;
+  };
   server: {
-    subtotal: number;
-    discount_amount: number;
-    tax_amount: number;
-    total_amount: number;
-    wallet_fee: number;
-    company_share: number | null;
-    customer_due: number;
+    subtotal: string;
+    discount_amount: string;
+    tax_amount: string;
+    total_amount: string;
+    wallet_fee: string;
+    company_share: string | null;
+    customer_due: string;
   };
 }
 
@@ -32,6 +45,7 @@ const fixture = JSON.parse(readFileSync('../backend/tests/fixtures/pos_golden.js
 };
 
 const piasters = (v: number) => Math.round(v * 100) / 100;
+const money = (v: string | number) => Number(v);
 
 describe('computeTotals agrees with the server on the golden fixture', () => {
   it('reads the generated fixture, not a hand-edited copy', () => {
@@ -45,7 +59,7 @@ describe('computeTotals agrees with the server on the golden fixture', () => {
         (m, i) =>
           ({
             id: i + 1,
-            selling_price: m.selling_price,
+            selling_price: money(m.selling_price),
             strips_per_box: m.strips_per_box,
             tablets_per_strip: m.tablets_per_strip,
             available_quantity: 2000,
@@ -57,18 +71,30 @@ describe('computeTotals agrees with the server on the golden fixture', () => {
         boxes: l.boxes,
         strips: l.strips,
         tabs: l.tabs,
-        discount: l.discount,
+        discount: money(l.discount),
       }));
-
       // '' is the till's "paid exactly what is due": the fixture is about the bill, not the tender
-      const t = computeTotals(cart, { ...c.inputs, amountPaid: '' });
+      const inputs: TotalsInput = {
+        amountPaid: '',
+        invoiceDiscount: money(c.inputs.invoiceDiscount),
+        redeemPoints: c.inputs.redeemPoints,
+        paymentMethod: c.inputs.paymentMethod,
+        cap: c.inputs.cap,
+        taxRatePct: c.inputs.taxRatePct,
+        walletFeePct: c.inputs.walletFeePct,
+        ...(c.inputs.insuranceShare !== undefined ? { insuranceShare: money(c.inputs.insuranceShare) } : {}),
+        ...(c.inputs.splitWallet !== undefined ? { splitWallet: money(c.inputs.splitWallet) } : {}),
+        ...(c.inputs.splitOther !== undefined ? { splitOther: money(c.inputs.splitOther) } : {}),
+      };
 
-      expect(piasters(t.netLines)).toBe(c.server.subtotal);
-      expect(piasters(t.taxAmount)).toBe(c.server.tax_amount);
-      expect(piasters(t.totalDue)).toBe(c.server.total_amount);
-      expect(piasters(t.walletFee)).toBe(c.server.wallet_fee);
+      const t = computeTotals(cart, inputs);
+
+      expect(piasters(t.netLines)).toBe(money(c.server.subtotal));
+      expect(piasters(t.taxAmount)).toBe(money(c.server.tax_amount));
+      expect(piasters(t.totalDue)).toBe(money(c.server.total_amount));
+      expect(piasters(t.walletFee)).toBe(money(c.server.wallet_fee));
       // what the customer hands over: their share of the bill plus the wallet fee
-      expect(piasters(t.amountDue)).toBe(c.server.customer_due);
+      expect(piasters(t.amountDue)).toBe(money(c.server.customer_due));
     });
   }
 });

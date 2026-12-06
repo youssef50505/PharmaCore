@@ -6,7 +6,7 @@
       "why": "the plain case: one box at the shelf price",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -17,11 +17,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -29,13 +29,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 0,
-        "total_amount": 68,
-        "wallet_fee": 0.0,
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "0.00",
+        "total_amount": "68.00",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 68.0
+        "customer_due": "68.00"
       }
     },
     {
@@ -43,7 +43,7 @@
       "why": "tax on the discounted net, added to the total",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -54,11 +54,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -66,13 +66,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 9.52,
-        "total_amount": 77.52,
-        "wallet_fee": 0.0,
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "9.52",
+        "total_amount": "77.52",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 77.52
+        "customer_due": "77.52"
       }
     },
     {
@@ -80,7 +80,7 @@
       "why": "10.05 at 10% is 1.005: the server's half-up is 1.01, float maths in the till gave 1.00 (#1411)",
       "medicines": [
         {
-          "selling_price": 10.05,
+          "selling_price": "10.05",
           "strips_per_box": 1,
           "tablets_per_strip": 1
         }
@@ -91,11 +91,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -103,13 +103,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 10.05,
-        "discount_amount": 0,
-        "tax_amount": 1.01,
-        "total_amount": 11.06,
-        "wallet_fee": 0.0,
+        "subtotal": "10.05",
+        "discount_amount": "0.00",
+        "tax_amount": "1.01",
+        "total_amount": "11.06",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 11.06
+        "customer_due": "11.06"
       }
     },
     {
@@ -117,7 +117,7 @@
       "why": "a 10.00 box of three strips prices a strip at 3.33, so three strips are 9.99",
       "medicines": [
         {
-          "selling_price": 10.0,
+          "selling_price": "10.00",
           "strips_per_box": 3,
           "tablets_per_strip": 1
         }
@@ -128,11 +128,11 @@
           "boxes": 0,
           "strips": 3,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -140,13 +140,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 9.99,
-        "discount_amount": 0,
-        "tax_amount": 1.4,
-        "total_amount": 11.39,
-        "wallet_fee": 0.0,
+        "subtotal": "9.99",
+        "discount_amount": "0.00",
+        "tax_amount": "1.40",
+        "total_amount": "11.39",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 11.39
+        "customer_due": "11.39"
       }
     },
     {
@@ -154,7 +154,7 @@
       "why": "three units on one line, priced one by one and rounded once at the end",
       "medicines": [
         {
-          "selling_price": 100.0,
+          "selling_price": "100.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -165,11 +165,11 @@
           "boxes": 1,
           "strips": 2,
           "tabs": 3,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -177,13 +177,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 123,
-        "discount_amount": 0,
-        "tax_amount": 17.22,
-        "total_amount": 140.22,
-        "wallet_fee": 0.0,
+        "subtotal": "123.00",
+        "discount_amount": "0.00",
+        "tax_amount": "17.22",
+        "total_amount": "140.22",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 140.22
+        "customer_due": "140.22"
       }
     },
     {
@@ -191,7 +191,7 @@
       "why": "3.33 off a 10.00 box leaves 6.67, and the tax is charged on the 6.67",
       "medicines": [
         {
-          "selling_price": 10.0,
+          "selling_price": "10.00",
           "strips_per_box": 1,
           "tablets_per_strip": 1
         }
@@ -202,11 +202,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 3.33
+          "discount": "3.33"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -214,13 +214,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 6.67,
-        "discount_amount": 0,
-        "tax_amount": 0.93,
-        "total_amount": 7.6,
-        "wallet_fee": 0.0,
+        "subtotal": "6.67",
+        "discount_amount": "0.00",
+        "tax_amount": "0.93",
+        "total_amount": "7.60",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 7.6
+        "customer_due": "7.60"
       }
     },
     {
@@ -228,12 +228,12 @@
       "why": "two lines with their own discounts, then a discount on the whole invoice",
       "medicines": [
         {
-          "selling_price": 100.0,
+          "selling_price": "100.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         },
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -244,18 +244,18 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 10.0
+          "discount": "10.00"
         },
         {
           "medicine": 1,
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 3.33
+          "discount": "3.33"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 5.0,
+        "invoiceDiscount": "5.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -263,13 +263,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 154.67,
-        "discount_amount": 5,
-        "tax_amount": 20.95,
-        "total_amount": 170.62,
-        "wallet_fee": 0.0,
+        "subtotal": "154.67",
+        "discount_amount": "5.00",
+        "tax_amount": "20.95",
+        "total_amount": "170.62",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 170.62
+        "customer_due": "170.62"
       }
     },
     {
@@ -277,7 +277,7 @@
       "why": "points are 0.50 each and come off the same net the tax is charged on",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -288,11 +288,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 1.0,
+        "invoiceDiscount": "1.00",
         "redeemPoints": 4,
         "paymentMethod": "cash",
         "cap": 100,
@@ -300,13 +300,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 3,
-        "tax_amount": 9.1,
-        "total_amount": 74.1,
-        "wallet_fee": 0.0,
+        "subtotal": "68.00",
+        "discount_amount": "3.00",
+        "tax_amount": "9.10",
+        "total_amount": "74.10",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 74.1
+        "customer_due": "74.10"
       }
     },
     {
@@ -314,7 +314,7 @@
       "why": "the fee is 1% of what the wallet settles, on top of the taxed total",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -325,11 +325,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "wallet",
         "cap": 100,
@@ -337,13 +337,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 9.52,
-        "total_amount": 77.52,
-        "wallet_fee": 0.78,
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "9.52",
+        "total_amount": "77.52",
+        "wallet_fee": "0.78",
         "company_share": null,
-        "customer_due": 78.3
+        "customer_due": "78.30"
       }
     },
     {
@@ -351,7 +351,7 @@
       "why": "the fee is on the part the wallet leg settles, never on the whole bill",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -362,27 +362,27 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
         "taxRatePct": 14.0,
         "walletFeePct": 1.0,
-        "splitWallet": 40.0,
-        "splitOther": 38.52
+        "splitWallet": "40.00",
+        "splitOther": "38.52"
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 9.52,
-        "total_amount": 77.52,
-        "wallet_fee": 0.39,
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "9.52",
+        "total_amount": "77.52",
+        "wallet_fee": "0.39",
         "company_share": null,
-        "customer_due": 77.91
+        "customer_due": "77.91"
       }
     },
     {
@@ -390,7 +390,7 @@
       "why": "the company's share comes off the bill and the customer pays the rest",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -401,26 +401,26 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
         "taxRatePct": 14.0,
         "walletFeePct": 1.0,
-        "insuranceShare": 38.76
+        "insuranceShare": "38.76"
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 9.52,
-        "total_amount": 77.52,
-        "wallet_fee": 0.0,
-        "company_share": 38.76,
-        "customer_due": 38.76
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "9.52",
+        "total_amount": "77.52",
+        "wallet_fee": "0.00",
+        "company_share": "38.76",
+        "customer_due": "38.76"
       }
     },
     {
@@ -428,7 +428,7 @@
       "why": "the wallet fee is on the customer's share, not on the whole invoice",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -439,26 +439,26 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "wallet",
         "cap": 100,
         "taxRatePct": 14.0,
         "walletFeePct": 1.0,
-        "insuranceShare": 38.76
+        "insuranceShare": "38.76"
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 9.52,
-        "total_amount": 77.52,
-        "wallet_fee": 0.39,
-        "company_share": 38.76,
-        "customer_due": 39.15
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "9.52",
+        "total_amount": "77.52",
+        "wallet_fee": "0.39",
+        "company_share": "38.76",
+        "customer_due": "39.15"
       }
     },
     {
@@ -466,27 +466,27 @@
       "why": "many lines and units together: every rounding lands on one total",
       "medicines": [
         {
-          "selling_price": 12.35,
+          "selling_price": "12.35",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         },
         {
-          "selling_price": 7.77,
+          "selling_price": "7.77",
           "strips_per_box": 5,
           "tablets_per_strip": 10
         },
         {
-          "selling_price": 33.3,
+          "selling_price": "33.30",
           "strips_per_box": 2,
           "tablets_per_strip": 15
         },
         {
-          "selling_price": 5.55,
+          "selling_price": "5.55",
           "strips_per_box": 1,
           "tablets_per_strip": 1
         },
         {
-          "selling_price": 199.99,
+          "selling_price": "199.99",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -497,39 +497,39 @@
           "boxes": 3,
           "strips": 2,
           "tabs": 5,
-          "discount": 1.25
+          "discount": "1.25"
         },
         {
           "medicine": 1,
           "boxes": 2,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         },
         {
           "medicine": 2,
           "boxes": 1,
           "strips": 0,
           "tabs": 4,
-          "discount": 0.5
+          "discount": "0.50"
         },
         {
           "medicine": 3,
           "boxes": 7,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         },
         {
           "medicine": 4,
           "boxes": 1,
           "strips": 1,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -537,13 +537,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 350.5,
-        "discount_amount": 0,
-        "tax_amount": 49.07,
-        "total_amount": 399.57,
-        "wallet_fee": 0.0,
+        "subtotal": "350.50",
+        "discount_amount": "0.00",
+        "tax_amount": "49.07",
+        "total_amount": "399.57",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 399.57
+        "customer_due": "399.57"
       }
     },
     {
@@ -551,7 +551,7 @@
       "why": "the smallest basket with a rounding boundary: 0.005 of tax rounds up to 0.01",
       "medicines": [
         {
-          "selling_price": 0.05,
+          "selling_price": "0.05",
           "strips_per_box": 1,
           "tablets_per_strip": 1
         }
@@ -562,11 +562,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "cash",
         "cap": 100,
@@ -574,13 +574,13 @@
         "walletFeePct": 1.0
       },
       "server": {
-        "subtotal": 0.05,
-        "discount_amount": 0,
-        "tax_amount": 0.01,
-        "total_amount": 0.06,
-        "wallet_fee": 0.0,
+        "subtotal": "0.05",
+        "discount_amount": "0.00",
+        "tax_amount": "0.01",
+        "total_amount": "0.06",
+        "wallet_fee": "0.00",
         "company_share": null,
-        "customer_due": 0.06
+        "customer_due": "0.06"
       }
     },
     {
@@ -588,7 +588,7 @@
       "why": "the fee follows the shop setting, not the till's default 1%",
       "medicines": [
         {
-          "selling_price": 68.0,
+          "selling_price": "68.00",
           "strips_per_box": 10,
           "tablets_per_strip": 10
         }
@@ -599,11 +599,11 @@
           "boxes": 1,
           "strips": 0,
           "tabs": 0,
-          "discount": 0.0
+          "discount": "0.00"
         }
       ],
       "inputs": {
-        "invoiceDiscount": 0.0,
+        "invoiceDiscount": "0.00",
         "redeemPoints": 0,
         "paymentMethod": "wallet",
         "cap": 100,
@@ -611,13 +611,13 @@
         "walletFeePct": 2.5
       },
       "server": {
-        "subtotal": 68,
-        "discount_amount": 0,
-        "tax_amount": 0,
-        "total_amount": 68,
-        "wallet_fee": 1.7,
+        "subtotal": "68.00",
+        "discount_amount": "0.00",
+        "tax_amount": "0.00",
+        "total_amount": "68.00",
+        "wallet_fee": "1.70",
         "company_share": null,
-        "customer_due": 69.7
+        "customer_due": "69.70"
       }
     }
   ]
