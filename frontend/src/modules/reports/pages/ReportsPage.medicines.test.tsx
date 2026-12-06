@@ -87,7 +87,8 @@ describe('ReportsPage on-screen sales by medicine table', () => {
     renderPage();
     const table = await screen.findByTestId('sales-by-medicine-table');
     const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent || '');
-    expect(heads).toContain('الإيراد');
+    // the column now says what it includes: revenue without the VAT the summary above carries (#1445)
+    expect(heads).toContain('الإيراد (من غير الضريبة)');
     expect(heads).not.toContain('الربح');
     expect(table.textContent).toContain('بنادول');
   });
