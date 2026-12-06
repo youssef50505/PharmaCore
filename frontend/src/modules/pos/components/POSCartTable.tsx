@@ -113,8 +113,12 @@ const CartRow = React.memo(function CartRow({
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'strips', v); }}
           {...(isLast && stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
           data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
+          title={stripsOk(line.medicine) ? undefined : L('الدواء ده مش متعبّأ شرائط (عدد الشرائط في العلبة ١) - عدّل مقاس العلبة من شاشة الأدوية لو المفروض يتباع بالشريط', 'This medicine is not packed in strips (1 strip per box). Set its pack on the Medicines screen to sell by strip.')}
           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
         />
+        {!stripsOk(line.medicine) && (
+          <span className="block text-[9px] leading-tight text-slate-400">{L('مفيش شرائط', 'no strips')}</span>
+        )}
       </td>
       <td className="px-2 py-1.5 text-center">
         <input
@@ -126,8 +130,12 @@ const CartRow = React.memo(function CartRow({
           onFocus={(e) => e.target.select()}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'tabs', v); }}
           data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
+          title={tabletsOk(line.medicine) ? undefined : L('الشريط فيه قرص واحد بس - عدّل عدد الأقراص في الشريط من شاشة الأدوية لو المفروض يتباع بالقرص', 'This strip holds a single tablet. Set tablets per strip on the Medicines screen to sell by tablet.')}
           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
         />
+        {!tabletsOk(line.medicine) && (
+          <span className="block text-[9px] leading-tight text-slate-400">{L('قرص واحد', 'one tablet')}</span>
+        )}
       </td>
       <td className="px-2 py-1.5 text-end">
         {quoted ? (
