@@ -13,6 +13,7 @@ DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
 COMPOSE = (ROOT / "docker-compose.yml").read_text()
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
 CODEQL = (ROOT / ".github" / "workflows" / "codeql.yml").read_text()
+NIGHTLY = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
 NGINX = (ROOT / "frontend" / "nginx.conf").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 
@@ -151,6 +152,32 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("ci-nightly", job)
         self.assertIn("gh issue create", job)
         self.assertIn("gh issue close", job)
+
+    def test_the_nightly_workflow_files_an_issue_when_it_fails_and_closes_it_when_it_passes(self):
+        """A red night is too quiet to be the only trace of it.
+
+        The 2026-12-05 scheduled run failed the whole backend suite and nothing said so until the morning, so the
+        night now opens an issue with the failing jobs, the commit and the run, and the first night that passes
+        closes it again. It carries its own label: ci.yml's nightly-report closes every open issue labelled
+        ci-nightly, and two workflows sharing one label would close each other's failure while it is still red.
+        """
+        body = NIGHTLY.split("\njobs:\n", 1)[1]
+        blocks = dict(re.findall(r"(?m)^  ([A-Za-z][\w-]*):\n(.*?)(?=^  [A-Za-z][\w-]*:\n|\Z)", body, re.S))
+        reporters = [text for text in blocks.values() if "gh issue create" in text]
+        self.assertTrue(reporters, "nightly.yml has no job that files an issue when the night fails")
+        job = reporters[0]
+        self.assertRegex(job, r"(?m)^    if: .*always\(\)", "the reporter must run even when a job it needs failed")
+        self.assertRegex(job, r"(?m)^      issues: write")
+        self.assertIn("toJSON(needs)", job, "the issue must name the jobs that failed")
+        self.assertIn("gh issue close", job, "a passing night has to close the issue it opened")
+        labels = set(re.findall(r"--label ([A-Za-z0-9_.-]+)", job))
+        self.assertTrue(labels, "the reporter names no label, so its issue cannot be found again")
+        self.assertNotIn("ci-nightly", labels,
+                         "the nightly workflow needs its own label, or ci.yml's reporter closes its issue")
+        needs = re.search(r"(?m)^    needs:\s*(\[.*\])\s*$", job)
+        self.assertIsNotNone(needs, "the reporter has to depend on the night's jobs, or it cannot see them fail")
+        for dep in ("backend-full", "restore-drill", "dependency-audit"):
+            self.assertIn(dep, needs.group(1), f"the nightly reporter does not watch '{dep}'")
 
     def test_a_push_to_main_gets_its_own_run_and_is_not_cancelled_by_the_next_merge(self):
         """Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all."""

@@ -71,3 +71,37 @@ jobs:
         continue-on-error: true
         working-directory: frontend
         run: npm audit --audit-level=high
+
+  nightly-report:
+    # A red night is easy to miss: the 2026-12-05 scheduled run failed the whole backend suite and the first
+    # anyone heard of it was the morning. A failing night opens an issue labelled nightly-deep with the failing
+    # jobs, the commit and the run, and the first night that passes closes it again. The label is its own, not
+    # ci-nightly: ci.yml's nightly-report closes every open issue carrying that label, so two workflows sharing
+    # one label would close each other's failure while it is still red.
+    if: always() && github.event_name == 'schedule'
+    needs: [backend-full, restore-drill, dependency-audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open the issue when the night failed, close it when it passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          gh label create nightly-deep --color B60205 --description "Nightly dependency, restore drill or full suite failure on main" 2>/dev/null || true
+          failed=$(printf '%s' "$RESULTS" | jq -r 'to_entries | map(select(.value.result != "success" and .value.result != "skipped")) | map("\(.key) (\(.value.result))") | join(", ")')
+          if [ -n "$failed" ]; then
+            gh issue create --title "Nightly deep checks failed on main" --label nightly-deep \
+              --body "$(printf 'The nightly dependency audit, restore drill or full backend suite failed.\n\nFailed jobs: %s\nCommit: %s\nRun: %s\n\nThis issue closes itself on the first night that passes.' "$failed" "$SHA" "$RUN_URL")"
+          else
+            for number in $(gh issue list --label nightly-deep --state open --json number --jq '.[].number' 2>/dev/null || true); do
+              gh issue close "$number" --comment "Nightly deep checks passed on $SHA: $RUN_URL"
+            done
+          fi
