@@ -4,7 +4,7 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -77,6 +77,8 @@ def _returned_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> l
                  SaleItem.unit)
         .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
         .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .outerjoin(Sale, Sale.id == SaleItem.sale_id)
+        .add_columns(Sale.total_amount, Sale.tax_amount)
         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
     )
     if scope.branch_id:
@@ -91,7 +93,7 @@ def _returned_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> l
     for i in range(0, len(line_ids), 500):  # the sale lines that were returned against, for their own pack
         lines.update({l.id: l for l in db.query(SaleItem).filter(SaleItem.id.in_(line_ids[i:i + 500])).all()})
     out: list[dict] = []
-    for line_id, mid, unit, qty, amount, unit_cost, en, ar, line_unit in ret_rows:
+    for line_id, mid, unit, qty, amount, unit_cost, en, ar, line_unit, sale_total, sale_tax in ret_rows:
         med = meds.get(mid)
         if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price per box
             per = unit_cost_share(med.purchase_price or 0, "box", med, unit) if med else Decimal("0")
@@ -115,8 +117,14 @@ def _returned_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> l
             else:
                 per_unit = 1
             basis_qty, basis_unit = int(qty or 0) * per_unit, "tablet"
+        # What the customer was handed back is tax-inclusive, and already has the invoice discount off it, while
+        # every revenue figure here is net of tax: taking the amount as it stands takes the VAT of the returned line
+        # off revenue a second time. The sale's own split gives this return's tax-exclusive share, to the piaster.
+        paid = D(sale_total or 0)
+        revenue = (D(amount or 0) * (paid - D(sale_tax or 0)) / paid) if paid > 0 else D(amount or 0)
         out.append({"medicine_id": mid, "name_en": en or (med.name_en if med else ""), "name_ar": ar or (med.name_ar if med else ""),
-                    "unit": basis_unit, "qty": basis_qty, "revenue": D(amount or 0), "cost": cost})
+                    "unit": basis_unit, "qty": basis_qty,
+                    "revenue": revenue.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "cost": cost})
     return out
 
 
