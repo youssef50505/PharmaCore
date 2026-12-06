@@ -2,15 +2,34 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider, useApp } from '@/shared/state/AppContext';
-import { MedicinesPage } from '@/modules/catalog/pages/MedicinesPage';
 import { json } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
-const MED = { id: 5, name_en: 'Panadol', name_ar: 'بنادول', brand_name: '', barcode: '1', category: 'General', total_stock: 10, min_stock: 2, purchase_price: 1, selling_price: 2, margin_percent: 50, is_active: true, available_quantity: 5, expired_quantity: 0, is_low_stock: false, batches: [], active_ingredient: '', storage_requirements: '', manufacturer: '' };
 
-function ToastProbe() {
+/**
+ * A dialog as the app builds them: a full-screen overlay whose first child is the panel. The placement only reads
+ * that shape, so the fixture is the whole contract, and this test stays inside shared/ instead of importing a page.
+ */
+function DialogFixture({ open }: { open: boolean }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl w-full max-w-2xl p-6">
+        <h3>Dialog title</h3>
+        <button type="button">Save</button>
+      </div>
+    </div>
+  );
+}
+
+function Probe({ dialogOpen }: { dialogOpen: boolean }) {
   const { notify } = useApp();
-  return <button onClick={() => notify('رسالة تجريبية', 'success')}>toast</button>;
+  return (
+    <>
+      <button onClick={() => notify('رسالة تجريبية', 'success')}>toast</button>
+      <DialogFixture open={dialogOpen} />
+    </>
+  );
 }
 
 const DIALOG_RECT = { top: 80, left: 200, width: 600, height: 600, right: 800, bottom: 680, x: 200, y: 80, toJSON: () => ({}) };
@@ -37,30 +56,24 @@ describe('toasts and dialogs', () => {
     localStorage.setItem('pharmacore_lang', 'ar');
     localStorage.setItem('pharmacore_token', 'tok');
     vi.restoreAllMocks();
-    vi.stubGlobal('fetch', vi.fn((url: string) => {
-      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
-      return Promise.resolve(json(200, []));
-    }));
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(json(200, []))));
   });
 
   it('keeps the toast in the corner, below every dialog, when no dialog is open', async () => {
-    render(<AppProvider><ToastProbe /><MedicinesPage /></AppProvider>);
-    await screen.findByText('بنادول');
+    render(<AppProvider><Probe dialogOpen={false} /></AppProvider>);
     fireEvent.click(screen.getByRole('button', { name: 'toast' }));
 
     const toast = await screen.findByRole('status');
     expect(toast).toHaveAttribute('data-toast-layer', 'corner');
-    const overlays = Array.from(document.querySelectorAll('.fixed.inset-0'));
-    for (const overlay of overlays) {
+    // the corner layer is the one below every overlay: nothing on screen can cover it, so a dialog would sit on top
+    for (const overlay of Array.from(document.querySelectorAll('.fixed.inset-0'))) {
       expect(zIndexOf(overlay), String(overlay.className)).toBeGreaterThan(zIndexOf(toast));
     }
   });
 
   it('shows the toast inside the open dialog, readable and clear of the action row', async () => {
     stubDialogLayout();
-    render(<AppProvider><ToastProbe /><MedicinesPage /></AppProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: /إضافة دواء/ }));
+    render(<AppProvider><Probe dialogOpen /></AppProvider>);
     fireEvent.click(screen.getByRole('button', { name: 'toast' }));
 
     const toast = await screen.findByRole('status');
@@ -68,6 +81,7 @@ describe('toasts and dialogs', () => {
 
     const overlay = document.querySelector('.fixed.inset-0') as HTMLElement;
     expect(zIndexOf(toast)).toBeGreaterThan(zIndexOf(overlay));
+    // full strength: no dimming class, so the pharmacist can read it against the panel
     expect(toast.className).not.toMatch(/opacity/);
 
     const top = Number.parseFloat(toast.style.top);
