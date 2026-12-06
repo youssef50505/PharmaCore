@@ -3,6 +3,9 @@ import { ERROR_MESSAGES } from '@/shared/api/errorMessages';
 import { INVENTORY_ERRORS } from './inventoryErrors';
 const API_BASE = '';
 
+// Arabic script: the one test that decides whether a server sentence is already written for the counter (#1641)
+const ARABIC_SCRIPT = /[\u0600-\u06FF]/;
+
 // How long a write may take before the client gives up on it and says the server took too long. The money
 // writers bound their own wait on a held record well inside this number (backend/app/shared/dedupe.py,
 // SERIALIZE_WAIT_SECONDS), so their named message arrives first instead of the generic one, which tells a
@@ -173,6 +176,8 @@ export async function apiRequest<T = any>(
   if (!res.ok) {
     let msg = '';
     let code = '';
+    // the server's own sentence, kept before any of the lines below replace it (see the end of this block)
+    let serverDetail = '';
     try {
       const data = await res.json();
       if (data?.detail) {
@@ -195,6 +200,7 @@ export async function apiRequest<T = any>(
     } catch {
       // ignore json parse error
     }
+    serverDetail = msg;
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
@@ -237,6 +243,11 @@ export async function apiRequest<T = any>(
     if (code === 'register_forbidden') {
       msg = say('إضافة درج جديد للمالك بس.', 'Only the owner can add a cash drawer.');
     }
+    // The server owns the sentence (#1641). When its detail is already Arabic it is the one that names the medicine,
+    // the batch or the amount, and every line above is the fallback for a code whose detail is not Arabic - so a rule
+    // that reads the detail rather than guessing which sentences look specific. A code whose detail is English gets an
+    // Arabic detail on the server, not an override here.
+    if (serverDetail && ARABIC_SCRIPT.test(serverDetail)) msg = serverDetail;
     if (!msg) {
       // Arabic-friendly fallback when the server gave no readable detail
       msg = res.status >= 500

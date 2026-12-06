@@ -128,6 +128,26 @@ describe('stale 401 after a user switch', () => {
     await expect(apiRequest('/api/x')).rejects.toThrow('الكمية غير كافية');
   });
 
+  it('shows the server refusal, not the table line, when the detail is already Arabic and names the medicine', async () => {
+    // the till's own line for stock_insufficient carries no medicine and no number, so a cashier who reads it has to
+    // go and count the shelf; the server's Arabic sentence names both (#1641)
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, {
+      detail: 'بانادول: فيه 42 قرص بس في المخزون للفاتورة دي (علب + شرايط + أقراص مع بعض). (Panadol: only 42 tablets in stock for this invoice.)',
+      code: 'stock_insufficient',
+    }));
+    await expect(apiRequest('/api/sales', { method: 'POST', body: '{}' }))
+      .rejects.toThrow('بانادول: فيه 42 قرص بس في المخزون للفاتورة دي');
+  });
+
+  it('still uses the table line when the server detail is not Arabic', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, {
+      detail: 'Panadol: only 42 tablets in stock for this invoice.',
+      code: 'stock_insufficient',
+    }));
+    await expect(apiRequest('/api/sales', { method: 'POST', body: '{}' }))
+      .rejects.toThrow('الكمية المطلوبة أكبر من المتاح في التشغيلة.');
+  });
+
   it('adds one Idempotency-Key to money-moving POSTs only, and keeps a caller-supplied key', async () => {
     (fetch as any).mockImplementation(async () => jsonResponse(200, { ok: true }));
     await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
