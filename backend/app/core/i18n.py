@@ -310,6 +310,8 @@ EXACT: dict[str, str] = {
     "The same medicine appears twice in the price list.": "نفس الدواء ظاهر مرتين في قائمة الأسعار.",
     "This supplier has no price for that medicine.": "المورد ده ماله سعر للدواء ده.",
     "Cannot receive an already-expired medicine batch.": "مينفعش تستلم تشغيلة دواء منتهية الصلاحية.",
+    "Cannot add an already-expired medicine batch.": "مينفعش تضيف تشغيلة دواء منتهية الصلاحية.",
+    "This batch is disposed, returned or under recall; its expiry cannot be changed.": "التشغيلة دي متعدمة أو مرتجعة أو عليها سحب، فمينفعش يتغير تاريخ صلاحيتها.",
     "Supplier is already active.": "المورد ده شغال بالفعل.",
     "Supplier is already deactivated.": "المورد ده موقوف بالفعل.",
     "This batch was not supplied by this supplier.": "التشغيلة دي مش من المورد ده.",

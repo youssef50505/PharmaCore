@@ -311,10 +311,20 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertEqual(post(batch_number="PN", quantity=1, purchase_price=-1).status_code, 422)
 
     def test_med_52_batch_already_expired_goes_to_expired_not_available(self):
+        """A batch cannot be created already expired any more: POST refuses it with the same code the purchase path
+        uses (batch_expired, issue #1448). Expired stock still has to exist in the shop, so it gets there by being
+        created live and then corrected to its real date, and from that moment it is expired and not available."""
         m = self.new().json()
-        r = self.c.post("/api/medicines/batches", headers=self.h["admin"], json={
-            "medicine_id": m["id"], "branch_id": self.branch, "batch_number": "EXP-1", "expiry_date": EXP(0), "quantity": 4, "purchase_price": 1})
-        self.assertEqual(r.status_code, 200, r.text)
+        body = {"medicine_id": m["id"], "branch_id": self.branch, "batch_number": "EXP-1", "expiry_date": EXP(0), "quantity": 4, "purchase_price": 1}
+        refused = self.c.post("/api/medicines/batches", headers=self.h["admin"], json=body)
+        self.assertEqual((refused.status_code, refused.json().get("code")), (400, "batch_expired"), refused.text)
+
+        ok = self.c.post("/api/medicines/batches", headers=self.h["admin"], json={**body, "expiry_date": EXP(90)})
+        self.assertEqual(ok.status_code, 200, ok.text)
+        bid = ok.json()["id"]
+        fixed = self.c.patch(f"/api/medicines/batches/{bid}", headers=self.h["admin"], json={"expiry_date": EXP(0)})
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()["status"], "expired")
         got = self.c.get(f"/api/medicines/barcode/{m['barcode']}", headers=self.h["admin"]).json()
         self.assertEqual((got["available_quantity"], got["expired_quantity"]), (0, 4))
 
