@@ -455,6 +455,44 @@ def _replay(db: Session, key: Optional[str], sale_id: Optional[int]) -> Optional
     return _serialize_return(prior)
 
 
+def _wanted_lines(payload: SaleReturnCreate) -> dict:
+    """What the counter asked to come back, keyed by sale item: the unit and quantity of each line."""
+    wanted: dict = {}
+    for line in payload.items:
+        if line.quantity <= 0:
+            raise ApiError(400, "return_quantity_invalid", "A return line needs at least one unit.")
+        unit = (getattr(line, "unit", "") or "").strip().lower()
+        if unit not in ("", "box", "strip", "tablet"):
+            raise ApiError(400, "return_unit_invalid", "A return is in boxes, strips or tablets.")
+        wanted.setdefault(line.sale_item_id, []).append((unit, int(line.quantity)))
+    return wanted
+
+
+def _return_rails(db: Session, sale: Sale, refund_total: Decimal, company_part: Decimal, refunded_before: Decimal):
+    """How this return goes back per rail on a split-tender sale, allocated on the net already returned before it
+    (None when the sale paid one way and its own method applies)."""
+    prior_company = sum((D(r.company_part or 0) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+    return split_return_rails(sale, refund_total, company_part, refunded_before - prior_company)
+
+
+def _return_debt_part(db: Session, sale: Sale, refund_total: Decimal, alloc: Optional[Decimal] = None,
+                      exclude_return_id: Optional[int] = None) -> Decimal:
+    """The part of a refund that cancels debt instead of leaving the drawer: the still-unpaid remainder of a credit
+    sale (or of a short door collection). Debt the customer already paid is not cancelled - it comes back as cash."""
+    if not sale.customer_id or D(sale.total_amount) <= 0:
+        return Decimal("0")
+    if not (sale.payment_method == "credit" or getattr(sale, "cash_at_door", False)):
+        return Decimal("0")
+    if sale.payment_method == "credit":
+        open_debt = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale))
+    else:
+        open_debt = max(Decimal("0"), expected_cash(sale, net_returns=False) - D(sale.delivery_collected or 0))
+    open_debt = max(Decimal("0"), open_debt - debt_cancelled(db, sale, exclude_return_id=exclude_return_id))
+    if alloc is None:
+        alloc = debt_paid_allocation(db, sale, exclude_return_id=exclude_return_id)
+    return min(refund_total, max(Decimal("0"), open_debt - alloc))
+
+
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None) -> dict:
     """Give back items of one sale."""
     key = clean_idempotency_key(idem_key, payload.idempotency_key)
@@ -478,15 +516,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         refuse_unremitted_delivery_cash(db, sale)
         refund_shift = require_open_shift(db, sale.branch_id, current_user)
 
-        wanted: dict = {}
-        for line in payload.items:
-            if line.quantity <= 0:
-                raise ApiError(400, "return_quantity_invalid", "A return line needs at least one unit.")
-            unit = (getattr(line, "unit", "") or "").strip().lower()
-            if unit not in ("", "box", "strip", "tablet"):
-                raise ApiError(400, "return_unit_invalid", "A return is in boxes, strips or tablets.")
-            wanted.setdefault(line.sale_item_id, []).append((unit, int(line.quantity)))
-        plan = _plan_sale_refund(db, sale, wanted)
+        plan = _plan_sale_refund(db, sale, _wanted_lines(payload))
 
         refund_total = sum((a for *_, a in plan), Decimal("0"))
         refunded_before = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
@@ -502,8 +532,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             reason=(payload.reason or "")[:255],
             idempotency_key=key,
         )
-        rails = split_return_rails(sale, refund_total, company_part, refunded_before - sum(
-            (D(r.company_part or 0) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0")))
+        rails = _return_rails(db, sale, refund_total, company_part, refunded_before)
         if rails:
             ret.rails = json.dumps(rails)
             ret.refund_method = max(rails, key=lambda m: rails[m])  # the label of the biggest rail; the split is in rails
@@ -577,12 +606,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     # paid-then-returned: debt payments the customer already made come back as cash; only the
                     # still-unpaid remainder cancels debt. The split is stored on the return so later payments
                     # cannot move past drawer figures.
-                    if sale.payment_method == "credit":
-                        open_debt = max(Decimal("0"), D(sale.total_amount) - credit_down_payment(sale))
-                    else:
-                        open_debt = max(Decimal("0"), expected_cash(sale, net_returns=False) - D(sale.delivery_collected or 0))
-                    open_debt = max(Decimal("0"), open_debt - debt_cancelled(db, sale, exclude_return_id=ret.id))
-                    debt_part = min(refund_total, max(Decimal("0"), open_debt - alloc))
+                    debt_part = _return_debt_part(db, sale, refund_total, alloc=alloc, exclude_return_id=ret.id)
                     ret.debt_part = money_float(debt_part)
                     # debt_part also marks the door cash that never reached the drawer, but only a delivered-short order
                     # put a debt on the customer: a failed/cancelled one must not reduce an unrelated debt
@@ -610,6 +634,48 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         db.commit()
         db.refresh(ret)
         return _serialize_return(ret)
+
+def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
+    """What a return would hand back, before it is recorded: the same plan and the same split create_return stores,
+    with nothing written.
+
+    The counter needs the split while the customer is still at the window, not after the money left the drawer: on an
+    insured invoice the company's share of the returned line is not the customer's money, and debt the customer has
+    already paid comes back as cash instead of cancelling debt. Running the real calculation inside a savepoint and
+    rolling it back is what keeps the screen from drifting from the figures the return records."""
+    sale = db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id == sale_id).first()
+    if not sale:
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's invoice is not visible to staff
+    if sale.status != "completed":
+        raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
+    refuse_while_with_driver(sale.order_type, sale.delivery_status)
+    refuse_unremitted_delivery_cash(db, sale)
+    wanted = _wanted_lines(payload)
+
+    savepoint = db.begin_nested()
+    try:
+        plan = _plan_sale_refund(db, sale, wanted)
+        refund_total = sum((a for *_, a in plan), Decimal("0"))
+        refunded_before = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+        company_part = insurance_service.reverse_for_return(sale, refund_total, refunded_before)  # undone by the rollback
+        rails = _return_rails(db, sale, refund_total, company_part, refunded_before)
+        debt_part = _return_debt_part(db, sale, refund_total)
+    finally:
+        savepoint.rollback()  # a preview reads the claim's reversal and the return plan; it must not keep either
+
+    net = max(Decimal("0"), refund_total - company_part - debt_part)
+    method = max(rails, key=lambda m: rails[m]) if rails else (sale.payment_method or "cash")
+    return {
+        "sale_id": sale.id,
+        "refund_amount": money_float(refund_total),
+        "company_part": money_float(company_part),
+        "debt_part": money_float(debt_part),
+        "net_to_customer": money_float(net),
+        "refund_method": method,
+        "rails": {m: money_float(v) for m, v in rails.items()} if rails else None,
+    }
 
 
 REFUND_METHODS = ("cash", "card", "instapay", "wallet")

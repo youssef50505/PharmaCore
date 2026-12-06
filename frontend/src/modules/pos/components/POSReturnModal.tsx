@@ -7,6 +7,14 @@ import { SaleRecord } from '@/shared/types';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { digitsToAscii } from '@/shared/lib/countInput';
 
+/** What the server will post for a return: its own split of the money (see POST /api/sales/{id}/return-preview). */
+export interface ReturnSplit {
+  refund_amount: number;
+  company_part: number;
+  debt_part: number;
+  net_to_customer: number;
+}
+
 export interface POSReturnModalProps {
   sale: SaleRecord | null;
   onClose: () => void;
@@ -22,6 +30,8 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   // the unit each line is being handed back in: a customer who bought a box often brings two strips of it
   const [returnUnit, setReturnUnit] = useState<Record<number, string>>({});
   const [returnReason, setReturnReason] = useState('');
+  // The money split the server will record, and the exact request it belongs to (see the effect below).
+  const [preview, setPreview] = useState<{ key: string; split: ReturnSplit | null; failed: boolean } | null>(null);
   const returnGuard = useSubmitGuard();
   // One stable key per invoice being returned: a retry after a dropped
   // connection replays the SAME key so the backend dedupes instead of
@@ -35,6 +45,48 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     idemKeyRef.current = newIdempotencyKey();
   }, [sale?.id]);
 
+  // The lines being returned right now, and the request they make. The answer is keyed to this, so a split
+  // computed for two boxes cannot stay on screen after the cashier changes the quantity: a stale figure is the
+  // same defect as a made-up one.
+  const previewLines = sale
+    ? Object.entries(returnQty)
+        .filter(([, q]) => q > 0)
+        .map(([id, q]) => ({
+          sale_item_id: Number(id),
+          quantity: q,
+          unit: returnUnit[Number(id)] || sale.items.find((it) => it.id === Number(id))?.unit || 'box',
+        }))
+    : [];
+  const previewKey = `${sale?.id ?? 0}:${JSON.stringify(previewLines)}`;
+
+  // The split is the server's own: on an insured invoice the company's share of the returned line is not the
+  // customer's money, and debt the customer has already paid comes back as cash instead of cancelling debt. Asking
+  // the server as the quantity changes keeps the figure on screen the same one the return will record.
+  useEffect(() => {
+    if (previewLines.length === 0) {
+      setPreview(null);
+      return;
+    }
+    const key = previewKey;
+    let alive = true;
+    const timer = setTimeout(() => {
+      apiRequest(`/api/sales/${sale?.id}/return-preview`, { method: 'POST', body: JSON.stringify({ items: previewLines }) })
+        .then((r: any) => {
+          if (!alive) return;
+          const ok = r && typeof r.refund_amount === 'number';
+          setPreview({ key, split: ok ? r : null, failed: !ok });
+        })
+        .catch(() => {
+          if (alive) setPreview({ key, split: null, failed: true });
+        });
+    }, 200);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey]);
+
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', k);
@@ -42,6 +94,13 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   }, [onClose]);
 
   if (!sale) return null;
+
+  // Only the answer for the lines on screen counts. While it is missing the counter shows no split and the
+  // confirm button stays shut: a return hands money out of a drawer, and the old fallback printed the screen's
+  // own arithmetic - on an insured sale of 100.00 it said 100.00 to the customer where the server posts 34.00.
+  const split = preview && preview.key === previewKey ? preview.split : null;
+  const splitFailed = !!(preview && preview.key === previewKey && preview.failed);
+  const canConfirm = previewLines.length > 0 && !!split;
 
   // Units are counted in tablets throughout: a line sold as boxes still has to allow two strips back.
   const boxTabs = (it: SaleRecord['items'][number]) => Math.max(1, it.tablets_per_box || 1);
@@ -87,6 +146,11 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
       });
     if (lines.length === 0) {
       notify(L('اختار كمية للمرتجع', 'Pick a quantity to return'), 'error');
+      return;
+    }
+    if (!canConfirm) {
+      // no server split for these lines: the drawer figure would be the screen's guess, so nothing goes out
+      notify(L('استنى أرقام السيرفر للتقسيم قبل التأكيد', 'Wait for the server\'s split before confirming'), 'error');
       return;
     }
     return returnGuard(async () => {
@@ -205,18 +269,48 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
         />
         <div className="mt-4 flex items-center justify-between">
           <div className="text-sm space-y-0.5" data-testid="return-preview">
-            {creditSale ? (
+            {split ? (
               <>
                 <div>
-                  {L('كاش للعميل', 'Cash back')}: <b data-testid="preview-cash">{money(cashBack)}</b>
+                  {L('المرتجع', 'Refund')}: <b data-testid="preview-refund">{money(split.refund_amount)}</b>
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  {L('إلغاء مديونية', 'Debt cancelled')}: <b data-testid="preview-debt">{money(debtCancelled)}</b>
+                {split.company_part > 0 && (
+                  <div className="text-[11px] text-sky-800" data-testid="preview-insurer">
+                    {L('حصة التأمين', 'Insurer share')}: <b>-{money(split.company_part)}</b>
+                  </div>
+                )}
+                {split.debt_part > 0 && (
+                  <div className="text-[11px] text-slate-500" data-testid="preview-debt">
+                    {L('منها إلغاء مديونية', 'Of it debt cancelled')}: <b>{money(split.debt_part)}</b>
+                  </div>
+                )}
+                <div>
+                  {L('اللي بيطلع للعميل', 'Cash to customer')}: <b data-testid="preview-net">{money(split.net_to_customer)}</b>
                 </div>
               </>
+            ) : splitFailed ? (
+              <>
+                <div className="text-[11px] text-rose-700" data-testid="preview-unavailable">
+                  {L('السيرفر ما ردّش بتقسيم المرتجع. غيّر الكمية أو اقفل وافتح المرتجع تاني — مش هينفع يتأكد من غير أرقامه.',
+                     'The server did not answer with the split. Change the quantity or reopen the return; it cannot be confirmed without its figures.')}
+                </div>
+                <div className="text-[11px] text-slate-500" data-testid="preview-estimate">
+                  {L('تقدير غير مؤكد', 'Unconfirmed estimate')}: {L('المرتجع', 'Refund')} <b>{money(returnRefund)}</b>
+                  {creditSale && (
+                    <>
+                      {' · '}{L('كاش', 'Cash')} <b>{money(cashBack)}</b>
+                      {' · '}{L('إلغاء مديونية', 'Debt cancelled')} <b>{money(debtCancelled)}</b>
+                    </>
+                  )}
+                </div>
+              </>
+            ) : previewLines.length === 0 ? (
+              <div className="text-[11px] text-slate-400">
+                {L('اختار كمية عشان يظهر تقسيم المرتجع', 'Pick a quantity to see the split')}
+              </div>
             ) : (
-              <div>
-                {L('المبلغ المسترد', 'Refund')}: <b>{money(returnRefund)}</b>
+              <div className="text-[11px] text-slate-500" data-testid="preview-pending">
+                {L('بيتم جلب التقسيم من السيرفر...', 'Getting the split from the server...')}
               </div>
             )}
           </div>
@@ -231,7 +325,8 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
             <button
               type="button"
               onClick={submitReturn}
-              className="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+              disabled={!canConfirm}
+              className="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {L('تأكيد المرتجع', 'Confirm return')}
             </button>
