@@ -176,7 +176,10 @@ def _phone_owner(db: Session, phone: str, own_id: Optional[int] = None) -> Optio
     key = phone_key(phone)
     if not key:
         return None
-    q = db.query(Customer).filter(Customer.phone_key == key, Customer.is_active == True)  # noqa: E712
+    # NULL is_active is an old row that predates the flag: it is a customer, not a deleted one, so the number
+    # on it must still be found (a card the check cannot see is a duplicate the pharmacist creates by accident).
+    q = db.query(Customer).filter(Customer.phone_key == key,
+                                  or_(Customer.is_active == True, Customer.is_active.is_(None)))  # noqa: E712
     if own_id is not None:
         q = q.filter(Customer.id != own_id)
     return q.order_by(Customer.id).first()

@@ -11,10 +11,13 @@ the unique constraint from `customers.phone`, leaving a plain index for the sear
 Idempotent: an existing column or index is left alone, and the backfill only fills empty keys.
 Rollback: `alembic downgrade 0079_perm_deny_by` drops the column and restores the unique index.
 """
-import re
-
 from alembic import op
 import sqlalchemy as sa
+
+# The one normaliser, imported rather than copied: a second copy is how a backfill and the service drift apart,
+# and a drifted backfill stores a key the service never looks for. `app.shared.search.phone_key` is the function
+# the model's before_insert/before_update listener and the customer lookup both use.
+from app.shared.search import phone_key
 
 revision = "0080_customer_phone_key"
 down_revision = "0079_perm_deny_by"
@@ -30,17 +33,6 @@ def _indexes(bind) -> dict:
     return {i["name"]: i for i in sa.inspect(bind).get_indexes("customers")}
 
 
-def _key(phone: str) -> str:
-    """The same normalisation the service uses (kept here so a migration does not import the app)."""
-    d = re.sub(r"\D", "", phone or "")
-    if d.startswith("00"):
-        d = d[2:]
-    if d.startswith("20") and len(d) in (12, 13):
-        rest = d[2:]
-        d = rest if rest.startswith("0") else "0" + rest
-    return d
-
-
 def upgrade() -> None:
     bind = op.get_bind()
     if "phone_key" not in _columns(bind):
@@ -48,7 +40,7 @@ def upgrade() -> None:
 
     rows = bind.execute(sa.text("SELECT id, phone FROM customers")).fetchall()
     for cid, phone in rows:
-        key = _key(phone)
+        key = phone_key(phone)
         if key:
             bind.execute(sa.text("UPDATE customers SET phone_key = :k WHERE id = :i AND (phone_key IS NULL OR phone_key = '')"),
                          {"k": key, "i": cid})
