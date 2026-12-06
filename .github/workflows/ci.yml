@@ -398,12 +398,16 @@ jobs:
         # because the job is killed first, so a hang used to be undiagnosable from the log it produced.
         # --timeout turns a hung test into its own named failure after five minutes instead of eating the
         # job's 30-minute budget (pytest-timeout, in requirements-dev.txt).
+        # -s: pytest's fd capture redirects file descriptor 2 to a temp file for the length of each test, so a
+        # faulthandler dump (tests/conftest.py) written to stderr during a hang lands in that temp file and is
+        # thrown away with it. Anything a hung or killed test printed was being lost the same way. No capture,
+        # no loss: the stack and the last output reach the job log while the job is still alive.
         run: |
           set -o pipefail
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
-            PYTHONUNBUFFERED=1 python -m pytest $files -v -rA --timeout=300 --timeout-method=signal 2>&1 \
+            PYTHONUNBUFFERED=1 python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal 2>&1 \
             | tee /tmp/pg_shard.log
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and

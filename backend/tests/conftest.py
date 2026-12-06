@@ -10,6 +10,7 @@ per-file runs CI does:
   to a temp folder, or to the module's own TEST_BACKUP_DIR if it declares one;
 * the DB-backed login throttle (login_throttle table) is cleared before every module.
 """
+import faulthandler
 import os
 import sys
 import tempfile
@@ -198,3 +199,27 @@ def pytest_collection_modifyitems(config, items):
         reason = SQLITE_ONLY_MODULES.get(item.module.__name__.split(".")[-1])
         if reason:
             item.add_marker(pytest.mark.skip(reason=f"SQLite-only test ({reason})"))
+
+# --- Stall instrumentation ---------------------------------------------------
+# A test can hang below Python: inside a database driver, a C extension, or a socket read that never
+# returns. pytest-timeout's signal handler cannot fire there, because the signal is only handled once the
+# interpreter is running Python bytecode again. The job log then ends at the test name with nothing after
+# it, which is exactly what happened in shard 5 (#1374). faulthandler dumps every thread's stack, and the C
+# frame the main thread is blocked in, straight to the real stderr on a timer, so the next stall of that
+# shape names its own location instead of costing a run.
+#
+# On by default. PHARMACORE_TEST_STALL_DUMP_SECONDS=0 turns it off for a run that is deliberately slow.
+_STALL_DUMP_SECONDS = int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "300"))
+# The real stderr, never pytest's captured one: a captured stream is buffered in Python, and a process
+# killed at its wall never flushes it.
+_STALL_STREAM = sys.__stderr__ or sys.stderr
+
+
+def pytest_configure(config):
+    if _STALL_DUMP_SECONDS > 0:
+        faulthandler.enable(file=_STALL_STREAM)
+        faulthandler.dump_traceback_later(_STALL_DUMP_SECONDS, repeat=True, file=_STALL_STREAM)
+
+
+def pytest_unconfigure(config):
+    faulthandler.cancel_dump_traceback_later()
