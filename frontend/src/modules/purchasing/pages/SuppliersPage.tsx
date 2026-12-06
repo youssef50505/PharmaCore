@@ -39,6 +39,10 @@ export const SuppliersPage: React.FC = () => {
   const [openOrders, setOpenOrders] = useState<any[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  // The first load is not the same thing as an empty supplier book: a slow or failed engine used to look
+  // like "no suppliers", which invites a pharmacist to add a duplicate supplier.
+  const [loadingSuppliers, setLoadingSuppliers] = useState(true);
+  const [suppliersLoadError, setSuppliersLoadError] = useState<string | null>(null);
 
   const [supModal, setSupModal] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -71,23 +75,33 @@ export const SuppliersPage: React.FC = () => {
     const poMeta: { total?: number } = {};
     const supMeta: { total?: number } = {};
     const supQs = supQuery.trim() ? `&q=${encodeURIComponent(supQuery.trim())}` : '';
-    const [sups, pos, open, meds, agingData] = await Promise.all([
-      // one page, and the server says how many suppliers match so the page can say when it is not showing all of them
-      apiRequest<any[]>(`/api/suppliers?include_inactive=true&limit=1000${supQs}`, {}, supMeta),
-      // newest orders, one page at a time; "load more" below the list fetches the rest
-      apiRequest<any[]>(`/api/purchases?${branchQs}limit=200`, {}, poMeta),
-      // every order that is still open, so the pending KPI is exact even when the list is paged
-      apiRequest<any[]>(`/api/purchases?${branchQs}status=pending,partial&limit=1000`),
-      fetchAllMedicines<MedicineItem>(),
-      canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
-    ]);
-    setSuppliers(sups);
-    setSuppliersTotal(supMeta.total ?? sups.length);
-    setOrders(pos);
-    setOrdersTotal(poMeta.total ?? pos.length);
-    setOpenOrders(open);
-    setMedicines(meds);
-    if (agingData) setAging(agingData);
+    setLoadingSuppliers(true);
+    setSuppliersLoadError(null);
+    try {
+      const [sups, pos, open, meds, agingData] = await Promise.all([
+        // one page, and the server says how many suppliers match so the page can say when it is not showing all of them
+        apiRequest<any[]>(`/api/suppliers?include_inactive=true&limit=1000${supQs}`, {}, supMeta),
+        // newest orders, one page at a time; "load more" below the list fetches the rest
+        apiRequest<any[]>(`/api/purchases?${branchQs}limit=200`, {}, poMeta),
+        // every order that is still open, so the pending KPI is exact even when the list is paged
+        apiRequest<any[]>(`/api/purchases?${branchQs}status=pending,partial&limit=1000`),
+        fetchAllMedicines<MedicineItem>(),
+        canManage ? apiRequest<any>('/api/purchases/payables-aging').catch(() => null) : Promise.resolve(null),
+      ]);
+      setSuppliers(sups);
+      setSuppliersTotal(supMeta.total ?? sups.length);
+      setOrders(pos);
+      setOrdersTotal(poMeta.total ?? pos.length);
+      setOpenOrders(open);
+      setMedicines(meds);
+      if (agingData) setAging(agingData);
+    } catch (err: any) {
+      // Any of the page's requests failing leaves the screen without its data; say so and offer a retry
+      // instead of showing the empty-supplier-book message.
+      setSuppliersLoadError(err?.message || pick('The engine did not answer.', 'المحرك لم يستجب.'));
+    } finally {
+      setLoadingSuppliers(false);
+    }
   };
 
   const loadMoreOrders = async () => {
@@ -533,7 +547,34 @@ export const SuppliersPage: React.FC = () => {
         </div>
       </div>
 
-      {tab === 'orders' ? (
+      {/* The first load is not an empty book: while it is in flight, or after it failed, the page says so
+          instead of showing an empty orders or suppliers list. */}
+      {loadingSuppliers && suppliers.length === 0 && orders.length === 0 ? (
+        <div
+          role="status"
+          aria-busy="true"
+          data-testid="suppliers-loading"
+          className="bg-white rounded-2xl border border-slate-200 p-6 flex items-center justify-center gap-2 text-sm text-slate-500"
+        >
+          <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-teal-600" />
+          <span>{pick('Loading suppliers and purchase orders…', 'جارٍ تحميل الموردين وأوامر الشراء…')}</span>
+        </div>
+      ) : suppliersLoadError && suppliers.length === 0 && orders.length === 0 ? (
+        <div
+          data-testid="suppliers-load-error"
+          className="bg-white rounded-2xl border border-rose-200 p-6 text-center text-sm text-rose-700 space-y-2"
+        >
+          <div>{pick('Could not load suppliers and purchase orders', 'تعذّر تحميل الموردين وأوامر الشراء')}: {suppliersLoadError}</div>
+          <button
+            type="button"
+            data-testid="suppliers-retry"
+            onClick={() => { void load(); }}
+            className="px-3 py-1.5 rounded-lg border border-rose-200 hover:bg-rose-50 text-[11px] font-bold text-rose-700 cursor-pointer"
+          >
+            {pick('Try again', 'جرّب تاني')}
+          </button>
+        </div>
+      ) : tab === 'orders' ? (
         <div className="space-y-3">
           {orders.length === 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-400">

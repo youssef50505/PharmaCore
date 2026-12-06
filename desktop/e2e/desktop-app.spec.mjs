@@ -620,8 +620,15 @@ async function run() {
     await step('Verify Suppliers & Purchase Orders screen', async () => {
       activeScreen = 'suppliers';
       await navigateSidebar(page, 'suppliers');
-      const body = await page.locator('#main-content').innerText();
-      assert.ok(body.includes('ابن سينا') || body.includes('Ibnsina'), 'Seeded suppliers not visible');
+      // The list arrives from the engine after the screen mounts. Wait for the seeded supplier by name
+      // instead of reading the screen blind: a slow engine used to look like an empty supplier book.
+      const suppliersPane = page.locator('#main-content');
+      try {
+        await suppliersPane.getByText(/ابن سينا|Ibnsina/).first().waitFor({ state: 'visible', timeout: 10000 });
+      } catch {
+        const seen = await suppliersPane.innerText();
+        assert.fail(`Seeded suppliers not visible. Screen showed: ${seen.replace(/\s+/g, ' ').slice(0, 600)}`);
+      }
       verifiedScreens.push('suppliers');
     });
 
