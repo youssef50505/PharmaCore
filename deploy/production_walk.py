@@ -56,6 +56,18 @@ def call(method, path, body=None, token=True, expect=(200, 201)):
         fail(f"{method} {url} -> {status} but the body is not JSON: {text[:200]}")
 
 
+def page(path):
+    """A page through the web origin: the SPA shell, not an API answer."""
+    url = BASE + path
+    try:
+        with urllib.request.urlopen(url, timeout=30) as res:
+            return res.status, res.headers.get("content-type", ""), res.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers.get("content-type", ""), exc.read().decode("utf-8", "replace")
+    except urllib.error.URLError as exc:
+        fail(f"GET {url} unreachable: {exc}")
+
+
 def fail(message):
     print("PRODUCTION-WALK-FAIL: " + message, file=sys.stderr)
     raise SystemExit(1)
@@ -96,6 +108,23 @@ def main():
     ):
         call("GET", path)
     ok("every first-day page answers on an empty database")
+
+    # 3b) the till is a single page app served by nginx: a bookmark or a refresh on a deep link must come back
+    #     with the app shell, and that shell must be the built bundle. A 404 here is a pharmacist locked out of
+    #     the till on Monday morning; an index pointing at /src/ is a dev server, not a production build.
+    for deep in ("/", "/pos", "/medicines"):
+        status, ctype, body = page(deep)
+        if status != 200:
+            fail(f"GET {deep} -> {status}, wanted 200 (the SPA fallback is what makes a bookmark work)")
+        if "text/html" not in ctype:
+            fail(f"GET {deep} answered {ctype!r}, wanted text/html: nginx is not serving the app shell")
+        if '<div id="root"' not in body:
+            fail(f"GET {deep} served a page without the app root element")
+        if "/assets/" not in body:
+            fail(f"GET {deep} served an index that does not load the built bundle (/assets/): a dev index in production")
+        if "/src/main" in body:
+            fail(f"GET {deep} served the dev entry (/src/main): this is not a production build")
+    ok("deep links (/pos, /medicines) and / all serve the built app shell")
 
     # 4) a medicine with its opening stock: the form a new pharmacy fills in first
     expiry = (date.today() + timedelta(days=365)).isoformat()

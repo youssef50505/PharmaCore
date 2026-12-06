@@ -67,6 +67,17 @@ class DeployProductionConfig(unittest.TestCase):
         for path in ("/medicines", "/customers", "/shifts/open", "/sales", "/security/backup", "/settings"):
             self.assertIn(path, text, f"the production walk no longer touches {path}")
 
+    def test_the_single_page_app_fallback_is_pinned(self):
+        """The built frontend ships with an empty API base: every call is same-origin, and every deep link
+        (/pos, a bookmark, a refresh) has to come back with the app shell. Both are nginx rules, so both are
+        pinned here as well as exercised by deploy/production_walk.py against the running stack."""
+        nginx = (ROOT / "frontend" / "nginx.conf").read_text()
+        self.assertRegex(nginx, r"location\s+/api/\s*\{[^}]*proxy_pass\s+http://api:8000", "nginx must proxy /api")
+        self.assertIn("try_files $uri /index.html", nginx, "nginx must fall back to the SPA shell")
+        walk = (ROOT / "deploy" / "production_walk.py").read_text(encoding="utf-8")
+        for deep in ('"/pos"', '"/medicines"', "/assets/"):
+            self.assertIn(deep, walk, f"the production walk no longer checks {deep}")
+
     def test_upgrade_doc_matches_alembic_reality(self):
         # The stack HAS Alembic (migrations/ 0001..) and app/safe_upgrade.py; the doc must not
         # still say "until we add Alembic" and must point updates at safe_upgrade.
