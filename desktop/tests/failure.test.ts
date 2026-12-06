@@ -37,6 +37,23 @@ describe('TailBuffer', () => {
   });
 });
 
+describe('a packaged install that never received an engine', () => {
+  // The installer can be built without the frozen engine, and then the shell used to try a `python` from PATH and
+  // classify whatever happened afterwards. On a customer's PC that is either no Python at all or somebody else's,
+  // and both end on a screen whose first step is "run the installer again" - advice that cannot work, because the
+  // installer never contained an engine.
+  it('names the install as incomplete instead of blaming a missing interpreter', () => {
+    const f = buildEngineFailure({ ...base, message: 'This installation has no engine.', logTail: '', installIncomplete: true });
+    expect(f.kind).toBe('install_incomplete');
+    expect(f.title.en).toMatch(/incomplete/i);
+    expect(f.title.ar).toContain('غير مكتمل');
+    expect(f.steps.en.join(' ')).toMatch(/download the PharmaCore installer again/i);
+    expect(f.steps.en.join(' ')).not.toMatch(/run the installer again/i);
+    expect(f.canRunUpgrade).toBe(false);
+    expect(f.dataUntouched).toBe(true);
+  });
+});
+
 describe('the upgrade screen and the backup it promises', () => {
   // safe_upgrade exits 1 for two different reasons: the backup step failed, or a migration stopped. Only the
   // second one leaves a backup behind. The screen used to say "a backup exists" for both, so the moment an

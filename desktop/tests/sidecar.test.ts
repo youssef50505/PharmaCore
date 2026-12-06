@@ -321,3 +321,38 @@ describe('the notice an operator reads when the backup step is what failed', () 
     expect(failed?.lastError ?? '').toMatch(/no new backup was taken/i);
   });
 });
+
+describe('a packaged install with no engine inside it', () => {
+  it('does not try a python from PATH, and says the installation is incomplete', async () => {
+    const dirs = makeDirs();
+    const statuses: DesktopEngineStatus[] = [];
+    let spawned = 0;
+    const mgr = new SidecarManager({
+      isPackaged: true,
+      resourcesPath: dirs.userData,
+      repoRoot: dirs.userData,
+      appVersion: '2.0.0',
+      dirs,
+      secretKey: 'f'.repeat(48),
+      logger: new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'desktop') }),
+      backendLogger: new RotatingFileLogger({ filePath: resolveLogFilePath(dirs.logDir, 'backend') }),
+      platform: 'win32',
+      envSource: {},
+      healthCheckFn: async () => ({ ok: false, latencyMs: 2 }),
+      sleepFn: async () => {},
+      spawnFn: () => {
+        spawned += 1;
+        return new FakeChildProcess(9000) as unknown as ChildProcess;
+      },
+    });
+    mgr.on('status', (s: DesktopEngineStatus) => statuses.push(s));
+
+    await mgr.start(DEFAULT_CONFIG).catch(() => undefined);
+
+    const failed = statuses.filter((s) => s.state === 'error').pop();
+    expect(failed).toBeTruthy();
+    expect(failed?.failure?.kind).toBe('install_incomplete');
+    expect(spawned, 'nothing may be spawned: the interpreter on PATH is not ours and its dependencies are not installed').toBe(0);
+    expect(failed?.failure?.steps.en.join(' ')).not.toMatch(/run the installer again/i);
+  });
+});

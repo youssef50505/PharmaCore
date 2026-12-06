@@ -206,7 +206,7 @@ export class SidecarManager extends EventEmitter {
     phase: 'upgrade' | 'start' | 'running',
     message: string,
     patch: Partial<DesktopEngineStatus>,
-    extra: { exitCode?: number | null; portInUse?: boolean } = {}
+    extra: { exitCode?: number | null; portInUse?: boolean; installIncomplete?: boolean } = {}
   ): void {
     const failure = buildEngineFailure({
       message,
@@ -214,6 +214,7 @@ export class SidecarManager extends EventEmitter {
       phase,
       exitCode: extra.exitCode,
       portInUse: extra.portInUse,
+      installIncomplete: extra.installIncomplete,
       backupDir: this.opts.dirs.backupDir,
       logFile: this.opts.backendLogger.filePath,
     });
@@ -250,6 +251,18 @@ export class SidecarManager extends EventEmitter {
       }
     }
     return this.opts.platform === 'win32' ? 'python' : 'python3';
+  }
+
+  /**
+   * A packaged install must carry its own engine. Without it the shell used to run the bundled Python source on
+   * whatever interpreter PATH offered, which on a customer's PC is either no Python at all or somebody else's
+   * without our dependencies: one crashes on spawn, the other on import. Neither can be recovered from inside the
+   * app, and the screen that followed told the owner to run the same installer again, which never had an engine in
+   * it. So a packaged build refuses before spawning anything and says the installation is incomplete.
+   */
+  private incompleteInstallReason(spec: LaunchSpec): string | null {
+    if (!this.opts.isPackaged || spec.kind === 'frozen') return null;
+    return 'This installation is incomplete: PharmaCore was installed without its engine, so nothing was started. Your data was not opened or changed.';
   }
 
   resolveLaunchSpec(cfg: DesktopConfig): LaunchSpec {
@@ -423,6 +436,12 @@ export class SidecarManager extends EventEmitter {
     const spec = this.resolveLaunchSpec(cfg);
     const env = this.buildEnv(cfg);
     const apiUrl = getActiveApiTarget(cfg);
+    const incomplete = this.incompleteInstallReason(spec);
+    if (incomplete) {
+      this.opts.logger.error(incomplete);
+      this.failWith('upgrade', incomplete, { apiUrl }, { installIncomplete: true });
+      return { ok: false, error: incomplete };
+    }
     this.emitStatus({ state: 'starting', mode: 'local', apiUrl, pid: undefined, restarts: 0, lastError: undefined, failure: undefined });
     const result = await this.runSafeUpgradeIfNeeded(cfg, spec, env, { force: true });
     if (result.ok) return { ok: true, code: result.code };
@@ -487,6 +506,13 @@ export class SidecarManager extends EventEmitter {
     const spec = this.resolveLaunchSpec(cfg);
     const env = this.buildEnv(cfg);
     const localUrl = `http://127.0.0.1:${cfg.localPort}`;
+
+    const incomplete = this.incompleteInstallReason(spec);
+    if (incomplete) {
+      this.opts.logger.error(incomplete);
+      this.failWith('start', incomplete, { apiUrl: localUrl }, { installIncomplete: true });
+      throw new Error(incomplete);
+    }
 
     // Something already answers on our port: a second engine would die on bind, and the window would
     // talk to the wrong process. Say so instead of reporting a healthy engine that is not ours.
