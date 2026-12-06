@@ -1,16 +1,105 @@
-/** Inventory refusals, said in the reader's language: [Arabic, English] per server error code. */
+/**
+ * Refusals raised by the inventory, catalog and purchasing modules, said in the reader's language:
+ * [Arabic, English] per server error code.
+ *
+ * A code that arrives without an entry here shows the server's own English sentence to an Arabic-first
+ * pharmacist, with no next step. `backend/tests/test_area_error_codes_have_arabic.py` fails when a code these
+ * modules raise has neither Arabic in its own message nor an entry in this map, so a new code cannot reach a
+ * counter without its two sentences.
+ */
 export const INVENTORY_ERRORS: Record<string, [string, string]> = {
+  // stock and stocktake
   stock_insufficient: ['الكمية المطلوبة أكبر من المتاح في التشغيلة.', 'That is more than the batch has in stock.'],
   batch_not_active: ['مينفعش تضيف مخزون على تشغيلة منتهية أو معدومة أو مرتجعة.', 'Stock cannot be added to an expired, disposed or returned batch.'],
   batch_not_found: ['التشغيلة دي مش موجودة.', 'Batch not found.'],
   batch_mismatch: ['التشغيلة دي مش تابعة للدواء والفرع المختارين.', 'This batch does not belong to that medicine and branch.'],
   batch_empty: ['التشغيلة دي رصيدها صفر بالفعل.', 'The batch already has zero stock.'],
+  batch_changed: ['رصيد التشغيلة اتغير وإنت بتشتغل، حدّث وكرر.', 'The batch stock changed while you were working. Refresh and try again.'],
   use_supplier_return: ['مرتجع المورد بيتسجل من صفحة المورد عشان إشعار الدائن يتعمل.', 'Return stock to a supplier from the supplier page, so the credit note is booked.'],
   movement_type_invalid: ['نوع الحركة مش مدعوم.', 'Unsupported movement type.'],
   stocktake_empty: ['اكتب كمية لتشغيلة واحدة على الأقل.', 'Enter a count for at least one batch.'],
   stocktake_duplicate_batch: ['نفس التشغيلة موجودة مرتين في الجرد بكميات مختلفة.', 'The same batch appears twice in the count with different quantities.'],
+  stocktake_needs_approval: ['الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', "This count differs by more than the owner's limit. Send it as a stock count so the owner can approve it."],
+  count_not_awaiting_approval: ['الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).'],
+  stocktake_not_found: ['الجرد ده مش موجود، حدّث الصفحة.', 'That stocktake does not exist. Refresh.'],
   count_empty: ['اعمل سكان لصنف واحد على الأقل قبل اعتماد الجرد.', 'Scan at least one item before applying the count.'],
   count_not_found: ['الجرد ده مش موجود.', 'Stock count not found.'],
+  count_not_open: ['الجرد ده مش مفتوح خلاص، ابدأ جرد جديد.', 'That stock count is no longer open. Start a new count.'],
+  branch_required: ['اختار الفرع اللي هيتجرد.', 'Choose the branch to count.'],
+  medicine_barcode_not_found: ['مفيش دواء بالباركود ده، راجع الباركود أو ابحث بالاسم.', 'No medicine found matching this barcode.'],
   medicine_not_found: ['مفيش دواء بالباركود ده.', 'No medicine has this barcode.'],
   branch_forbidden: ['تقدر تشتغل في فرعك بس.', 'You can only work in your own branch.'],
+  branch_invalid: ['الفرع مش موجود أو مش مفعّل.', 'That branch does not exist or is inactive.'],
+  branch_unlinked: ['حسابك مش مربوط بفرع، كلّم المالك.', 'Your account is not linked to a branch. Ask the owner.'],
+  // transfers
+  transfer_not_found: ['التحويل ده مش موجود، حدّث الصفحة.', 'That transfer does not exist. Refresh.'],
+  transfer_not_in_transit: ['التحويل ده مش في الطريق، حدّث الصفحة وشوف حالته.', 'That transfer is not in transit. Refresh and check its status.'],
+  // stock ledger
+  date_range_invalid: ['تاريخ البداية لازم يكون قبل تاريخ النهاية.', 'The start date must be before the end date.'],
+  date_range_too_long: ['المدة أطول من سنتين، قلل الفترة.', 'The period is longer than two years. Shorten it.'],
+  // shortages
+  shortage_item_required: ['اكتب اسم الصنف الناقص.', 'Type the name of the missing item.'],
+  shortage_not_found: ['طلب النقص ده مش موجود، حدّث الصفحة.', 'That shortage request does not exist. Refresh.'],
+  shortage_status_invalid: ['حالة الطلب مش معروفة، اختار من القائمة.', 'That shortage status is not valid. Pick one from the list.'],
+  // recalls
+  batch_number_required: ['اكتب رقم التشغيلة.', 'Type the batch number.'],
+  recall_already_open: ['التشغيلة دي فيها سحب مفتوح بالفعل.', 'That lot already has an open recall.'],
+  recall_already_closed: ['السحب ده مقفول بالفعل.', 'That recall is already closed.'],
+  recall_not_found: ['السحب ده مش موجود، حدّث الصفحة.', 'That recall does not exist. Refresh.'],
+  // catalogue
+  medicine_barcode_taken: ['فيه دواء تاني بنفس الباركود.', 'Another medicine already has this barcode.'],
+  medicine_inactive: ['الدواء ده متوقف، فعّله الأول قبل ما تضيف تشغيلة.', 'This medicine is inactive. Reactivate it before adding a batch.'],
+  medicine_changed_elsewhere: ['حد عدّل الدواء ده في نفس الوقت، حدّث الصفحة وشوف التغيير.', 'Someone else changed this medicine at the same time. Refresh and check.'],
+  medicine_not_controlled: ['الدواء ده مش متسجل كمادة خاضعة للرقابة.', 'This medicine is not marked as a controlled drug.'],
+  medicine_not_in_sale: ['الدواء ده مش على الفاتورة دي.', 'This medicine is not on that sale.'],
+  sale_not_found: ['الفاتورة دي مش موجودة.', 'Sale not found.'],
+  dispensing_already_recorded: ['بيانات الروشتة للفاتورة والدواء دول متسجلة بالفعل.', 'The prescription details for this sale and medicine are already recorded.'],
+  batch_dates_invalid: ['تاريخ الانتهاء لازم يكون بعد تاريخ الإنتاج.', 'The expiry date must be after the manufacture date.'],
+  batch_duplicate: ['فيه تشغيلة بنفس الرقم للدواء ده في الفرع ده.', 'A batch with that number already exists for this medicine at this branch.'],
+  batch_recalled: ['التشغيلة دي تحت سحب من السوق، مينفعش تتضاف. مفيش حاجة اتستوردت.', 'That lot is under an open recall and cannot be added. Nothing was imported.'],
+  supplier_not_found: ['المورد ده مش موجود، اختار مورد من القائمة.', 'That supplier does not exist. Pick one from the list.'],
+  medicine_image_not_found: ['مفيش صورة للدواء ده.', 'This medicine has no image.'],
+  medicine_image_invalid: ['بيانات الصورة مش سليمة، جرّب صورة تانية.', 'The image data is not valid. Try another image.'],
+  medicine_image_type_invalid: ['الصورة لازم تكون JPEG أو PNG أو WebP.', 'The image must be a JPEG, PNG or WebP.'],
+  medicine_image_too_large: ['الصورة كبيرة، لازم تبقى أقل من 100 كيلوبايت بعد التصغير.', 'The image is too large: it must be under 100 KB after resizing.'],
+  // CSV import
+  csv_too_large: ['ملف الـCSV أكبر من 5 ميجا، قسّمه أو قلّل الصفوف.', 'The CSV is over 5 MB. Split it or remove rows.'],
+  csv_encoding_invalid: ['الملف لازم يكون UTF-8، احفظه من إكسل بصيغة CSV UTF-8.', 'The file must be UTF-8. Save it from Excel as CSV UTF-8.'],
+  csv_columns_missing: ['الصف الأول لازم يكون فيه عمود barcode وعمود name_en.', 'The first row needs a barcode column and a name_en column.'],
+  csv_negative_values: ['فيه سعر أو كمية بالسالب في الملف، صحّح الصف.', 'A price or quantity in the file is negative. Fix that row.'],
+  csv_price_too_large: ['فيه سعر كبير أوي في الملف، راجع الصف.', 'A price in the file is too large. Check that row.'],
+  csv_duplicate_barcode: ['نفس الباركود متكرر في الملف أكتر من مرة.', 'The same barcode appears more than once in the file.'],
+  // purchase orders
+  purchasing_forbidden: ['مالكش صلاحية الشراء، كلّم المالك يديك صلاحية.', 'You do not have purchasing access. Ask the owner to grant it.'],
+  page_forbidden: ['مالكش صلاحية صفحة الموردين.', 'You do not have access to the suppliers page.'],
+  po_empty: ['أمر الشراء لازم يكون فيه صنف واحد على الأقل.', 'A purchase order needs at least one item.'],
+  po_already_cancelled: ['أمر الشراء ده ملغي بالفعل.', 'That purchase order is already cancelled.'],
+  po_not_awaiting_approval: ['أمر الشراء ده مش في انتظار موافقة.', 'That purchase order is not waiting for approval.'],
+  po_awaiting_approval: ['أمر الشراء فوق حد الموافقة، لازم المالك يوافق عليه الأول.', 'The order is above the approval limit. The owner has to approve it first.'],
+  po_receive_empty: ['مفيش حاجة تستلمها، حدد صنف واحد على الأقل.', 'Nothing to receive. Name at least one item.'],
+  po_status_invalid: ['أمر الشراء في حالة مش بتسمح بالاستلام، راجع حالته.', 'The purchase order is in a state that cannot be received. Check its status.'],
+  po_item_not_found: ['الصنف ده مش في أمر الشراء، حدّث الصفحة.', 'That item is not on the purchase order. Refresh.'],
+  po_receive_exceeds_remaining: ['الكمية أكبر من الباقي في أمر الشراء، قللها للباقي.', 'That is more than what is still on order. Lower it to the remainder.'],
+  po_has_payments: ['مينفعش تلغي أمر شراء اتدفع منه، رجّع الدفعة الأول أو كمّل الاستلام.', 'A purchase order with payments cannot be cancelled. Refund the payment first or finish receiving.'],
+  po_stock_moved: ['مينفعش تلغي أمر شراء تشغيلاته اتباعت أو اتحركت.', 'A purchase order whose stock already sold or moved cannot be cancelled.'],
+  po_wrong_supplier: ['أمر الشراء ده لمورد تاني.', 'That purchase order belongs to a different supplier.'],
+  po_nothing_received: ['مفيش استلام على أمر الشراء ده، استلم الأول قبل الدفع.', 'Nothing has been received on that order. Receive first, then pay.'],
+  purchase_order_not_found: ['أمر الشراء ده مش موجود، حدّث الصفحة.', 'That purchase order does not exist. Refresh.'],
+  batch_expired: ['التشغيلة دي منتهية، مينفعش تستلمها.', 'That batch has expired and cannot be received.'],
+  // suppliers
+  supplier_inactive: ['المورد ده متوقف، فعّله الأول قبل ما تعدّل أسعاره.', 'This supplier is inactive. Reactivate it before changing prices.'],
+  supplier_already_inactive: ['المورد ده متوقف بالفعل.', 'That supplier is already inactive.'],
+  supplier_already_active: ['المورد ده مفعّل بالفعل.', 'That supplier is already active.'],
+  supplier_changed_elsewhere: ['حد عدّل المورد ده في نفس الوقت، حدّث الصفحة.', 'Someone else changed this supplier. Refresh.'],
+  supplier_has_balance: ['عليه مديونية، سدّد الرصيد الأول قبل ما توقفه.', 'It still has a balance. Settle it before deactivating.'],
+  supplier_no_balance: ['المورد ده ملوش رصيد مستحق، مفيش حاجة تتسدّد.', 'This supplier has no balance to pay.'],
+  supplier_price_not_found: ['المورد ده ملوش سعر للدواء ده.', 'This supplier has no price for that medicine.'],
+  price_list_duplicate_medicine: ['نفس الدواء متكرر مرتين في قائمة الأسعار.', 'The same medicine appears twice in the price list.'],
+  batch_wrong_supplier: ['التشغيلة دي مش من المورد ده، راجع أمر الشراء.', 'That batch did not come from this supplier. Check the purchase order.'],
+  batch_not_returnable: ['التشغيلة دي مش نشطة، مينفعش ترجعها للمورد.', 'That batch is not active and cannot be returned.'],
+  batch_quantity_insufficient: ['الكمية أكبر من اللي في التشغيلة، قللها.', 'That is more than the batch holds. Lower it.'],
+  credit_note_not_found: ['إشعار الدائن ده مش موجود.', 'That credit note does not exist.'],
+  payment_amount_too_small: ['أقل مبلغ للدفع 0.01 جنيه.', 'The smallest payment is 0.01 EGP.'],
+  payment_exceeds_balance: ['المبلغ أكبر من المستحق للمورد، قلله للرصيد.', 'That is more than the supplier is owed. Lower it to the balance.'],
+  payment_exceeds_po_balance: ['المبلغ أكبر من الباقي على أمر الشراء ده.', 'That is more than what is still owed on that purchase order.'],
 };

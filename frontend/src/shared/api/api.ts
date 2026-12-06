@@ -207,12 +207,6 @@ export async function apiRequest<T = any>(
       msg = say('أكتر من درج مفتوح في الفرع. اشتغل من درج أنت عضو فيه، أو اقفل واحد منهم الأول.',
         'More than one drawer is open in this branch. Work from a drawer you are a member of, or close one first.');
     }
-    if (code === 'stocktake_needs_approval') {
-      msg = say('الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', 'This count differs by more than the owner\'s limit. Send it as a stock count so the owner can approve it.');
-    }
-    if (code === 'count_not_awaiting_approval') {
-      msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
-    }
     if (code === 'delivery_not_delivered') msg = say('السائق بيسلّم الكاش بعد ما الطلب يتعلّم متسلّم.', 'The driver hands the cash over after the order is marked delivered.');
     if (code === 'delivery_no_cash_due') msg = say('فلوس الطلب ده اتاخدت على الكاشير، مفيش حاجة تتسلّم.', 'This order was paid at the register; there is nothing to hand over.');
     if (code === 'delivery_shortfall_needs_customer') msg = say('السائق خد أقل من الفاتورة والطلب ملوش عميل يتسجل عليه الفرق. أضف عميل للطلب أو حصّل المبلغ كامل.', 'The driver took less than the bill and this order has no customer to carry the difference. Add a customer or take the full amount.');
