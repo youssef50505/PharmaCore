@@ -75,6 +75,12 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     employer = employer_insurance_total(employer_insurance_parts(db, first, last, branch_id))
     if employer:
         by_cat["employer_insurance"] = employer
+    # stock lost by a manual adjustment or a stocktake: the ledger books it to 6900, so it is an expense of the month
+    # here too, read from the same entries rather than counted a second time (#1561). Stock found on the shelf is a
+    # negative loss and reduces the month's expenses, exactly as the ledger credits 6900.
+    stock_loss = finance_ledger.stock_loss(db, first, last, branch_id)["net"]
+    if stock_loss != Decimal("0"):
+        by_cat["stock_loss"] = by_cat.get("stock_loss", Decimal("0")) + stock_loss
     opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
     variance = finance_ledger.drawer_variance(db, first, last, branch_id)

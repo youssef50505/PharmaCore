@@ -501,6 +501,22 @@ def drawer_variance(db: Session, first: date, last: date, branch_id: Optional[in
             "net": shift_overage + handover_overage - shift_shortage - handover_shortage}
 
 
+def stock_loss(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> dict:
+    """The stock the ledger books as lost or found in the window: an adjustment in or out and a stocktake's net.
+
+    The same entries _stock_loss_entries posts (6900 against 1200), so the profit and loss can show the loss without
+    inventing a second definition of it. Positive is a loss, negative is stock found on the shelf. Damage and an
+    expired-batch disposal are not here: they carry an Expense, which the profit and loss already reads."""
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    net = ZERO
+    for entry in _stock_loss_entries(db, lo, hi, branch_id):
+        for account, debit, credit in entry["lines"]:
+            if account == "6900":
+                net += debit - credit
+    return {"net": net}
+
+
 def _handover_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """A drawer counted at a handover, posted on the day it was counted."""
     out: list[dict] = []
