@@ -88,6 +88,10 @@ class User(Base):
     perm_allow = Column(Text, default="[]")
     previous_role = Column(String(30), nullable=True)  # role before the 4-role merge, for reversal
     perm_deny = Column(Text, default="[]")
+    # Who placed each deny, as a JSON object {key: user id}. A manager may only take back a deny he
+    # placed himself; a key missing here (every deny written before this column existed) reads as
+    # "not a manager's", so only the owner can clear it.
+    perm_deny_by = Column(Text, default="{}")
     # Session version: tokens carry it as "tv" and a mismatch rejects the token.
     # Bumped when the password changes, so a password change ends every earlier session.
     token_version = Column(Integer, nullable=False, default=0)
