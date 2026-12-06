@@ -79,7 +79,17 @@ class OwnerKpiTests(unittest.TestCase):
         self.assertEqual(top[1]["user_id"], self.cash_id)
         self.assertEqual(top[1]["total"], 150.0)
         sv = d["shift_variance"]
-        self.assertEqual(sv["closed_shifts"], 2)
+        # the seeded trading month closes a drawer in every branch every day, and they all sit inside the eight-day
+        # window this figure covers; each was counted at its expected cash, so they add drawers but no variance
+        today0 = datetime.combine(clock.now().date(), datetime.min.time())
+        db = SessionLocal()
+        try:
+            seeded_closed = (db.query(Shift).filter(Shift.status == "closed", Shift.notes == "Demo history",
+                                                   Shift.closed_at >= today0 - timedelta(days=7),
+                                                   Shift.closed_at < today0 + timedelta(days=1)).count())
+        finally:
+            db.close()
+        self.assertEqual(sv["closed_shifts"], 2 + seeded_closed)
         self.assertEqual(sv["net_difference"], -5.0)
         self.assertEqual(sv["shifts_with_difference"], 2)
         self.assertEqual(sv["worst_difference"], -10.0)
