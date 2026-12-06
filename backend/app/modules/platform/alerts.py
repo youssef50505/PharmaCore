@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from app.core.permissions import effective_roles
-from app.shared.services import D, get_settings_dict, money_float
+from app.shared.services import D, get_settings_dict, money_float, stock_qty_label
 from app.core import clock
 
 RULE_KEYS = {
@@ -162,14 +162,15 @@ def _low_stock_alert(db: Session, bid: int, br, avail: dict, min_stock: dict, tp
     """One branch's low-stock notification, or nothing when no medicine in it is low."""
     bn_en, bn_ar = br.name_en, (br.name_ar or br.name_en)
     low = sorted(
-        # the message shows whole boxes down, like available_quantity on the medicines page
-        ((meds[mid], q // tpb_of[mid]) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid] * tpb_of[mid]),
+        # the count is said in the unit the rule counted, the way the page says it: a lot left as loose tablets is
+        # "(5 tablets)", never "(0)", which read as out of stock on the one surface that reaches a phone
+        ((meds[mid], q, tpb_of[mid]) for (b2, mid), q in avail.items() if b2 == bid and q <= min_stock[mid] * tpb_of[mid]),
         key=lambda t: (t[1], t[0][0]),
     )
     if not low:
         return 0
-    names_en = ", ".join(f"{m[0]} ({q})" for m, q in low[:5])
-    names_ar = "، ".join(f"{m[1]} ({q})" for m, q in low[:5])
+    names_en = ", ".join(f"{name[0]} ({stock_qty_label(q, per_box, 'en')})" for name, q, per_box in low[:5])
+    names_ar = "، ".join(f"{name[1]} ({stock_qty_label(q, per_box, 'ar')})" for name, q, per_box in low[:5])
     more = len(low) - 5
     return _upsert(
         db, category="low_stock", branch_id=bid, severity="warning",

@@ -253,6 +253,32 @@ def count_ar(n: int, one: str, two: str, few: str, many: str) -> str:
     return f"{n} {word}"
 
 
+def stock_qty_label(tablets: int, per_box: int, lang: str = "en") -> str:
+    """A stock count in the unit the low-stock rule counts, said the way the page says it.
+
+    The rule compares whole tablets, so a lot left as the loose tablets of an opened box is low; flooring that to whole
+    boxes printed "(0)" and read as out of stock. Whole boxes first, then the loose tablets, and only the part that
+    exists: "4 boxes", "5 tablets", "2 boxes, 5 tablets". The notification, the bell and the page then cannot disagree
+    about the same medicine.
+    """
+    per_box = max(1, int(per_box or 1))
+    tablets = max(0, int(tablets or 0))
+    boxes, loose = divmod(tablets, per_box)
+    if lang == "ar":
+        parts = []
+        if boxes:
+            parts.append(count_ar(boxes, "علبة", "علبتين", "علب", "علبة"))
+        if loose:
+            parts.append(count_ar(loose, "قرص", "قرصين", "أقراص", "قرص"))
+        return " و".join(parts) if parts else count_ar(0, "علبة", "علبتين", "علب", "علبة")
+    parts = []
+    if boxes:
+        parts.append(count_en(boxes, "box", "boxes"))
+    if loose:
+        parts.append(count_en(loose, "tablet", "tablets"))
+    return ", ".join(parts) if parts else "0 boxes"
+
+
 def tablets_per_box_expr():
     """tablets_per_box() in SQL: the pack size of a box, 1 when it is unknown, never 0."""
     return case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(

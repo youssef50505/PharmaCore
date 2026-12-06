@@ -50,11 +50,11 @@ class LooseTabletsAlertTests(unittest.TestCase):
         self.assertIsNotNone(self._scan(0))
 
     def test_opened_box_still_low_when_min_stock_above_one_box(self):
-        # min_stock 2 boxes = 40 tablets, only 7 loose tablets: at or below minimum, listed in whole boxes
-        # down - (0), the same convention as available_quantity on the medicines page
+        # min_stock 2 boxes = 40 tablets, only 7 loose tablets: at or below minimum, and the message says the 7
+        # tablets it counted - "(0)" read as out of stock on the surface that reaches a phone (#1342)
         note = self._scan(7)
         self.assertIsNotNone(note)
-        self.assertIn("(0)", note.message_en)
+        self.assertIn("(7 tablets)", note.message_en)
 
     def test_opened_box_not_low_when_loose_tablets_exceed_minimum(self):
         # min_stock 2 boxes = 40 tablets, 45 loose tablets (two opened boxes + 5): above the minimum
