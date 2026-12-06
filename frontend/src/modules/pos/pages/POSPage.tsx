@@ -1010,6 +1010,9 @@ export const POSPage: React.FC = () => {
 
   const holdCart = () => {
     if (!hasCart || heldSubmitting.current) return;
+    // the slip and the sale answer to the same money rules: a cart the sale would refuse cannot be parked and handed
+    // to the customer as the price. F6 reads this too, not only the button.
+    if (overCap || overSubtotal) { notify(L('الخصم عدّى الحد المسموح', 'The discount is over the allowed limit'), 'error'); return; }
     heldSubmitting.current = true;
     apiRequest<HeldInvoiceRow>('/api/held-invoices', { method: 'POST', body: JSON.stringify(holdBody()) })
       .then(() => {
@@ -1463,7 +1466,7 @@ export const POSPage: React.FC = () => {
                 <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">
                   <ScanBarcode className="w-4 h-4" /> {L('بحث', 'Search')} F2
                 </button>
-                <button onClick={holdCart} disabled={!hasCart} className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 disabled:opacity-40 cursor-pointer">
+                <button onClick={holdCart} disabled={!hasCart || overCap || overSubtotal} className="inline-flex items-center gap-1 opacity-90 hover:opacity-100 disabled:opacity-40 cursor-pointer">
                   <PauseCircle className="w-4 h-4" /> {L('تعليق', 'Hold')} F6
                 </button>
                 {hasCart && (

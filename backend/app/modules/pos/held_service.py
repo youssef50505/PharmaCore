@@ -27,7 +27,7 @@ from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, HeldInvoice, Medicine, User
 from app.models.insurance import CustomerPolicy, InsuranceCompany
 from app.modules.pos import insurance_service
-from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
+from app.modules.pos.counter_refusals import LOYALTY_POINT_VALUE, enforce_discount_caps, refuse_over_credit_limit
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, open_shift_for
 from app.shared.services import (
     D,
@@ -317,7 +317,21 @@ def hold(db: Session, payload, user: User) -> dict:
     # The parked slip is the price the customer was told, so the money rules answer to the same checks as the sale: a
     # cart the person parking it could never ring must not become a slip in a customer's hand. Stock is not one of
     # them - a short cart is an order waiting on a delivery, and the sale refuses it when it is rung.
-    enforce_discount_caps(user, D(cart["gross"]), D(cart["item_discounts"]) + D(cart["invoice_discount"]))
+    #
+    # The points on the slip are part of that price. The sale refuses a redemption past the customer's balance, and one
+    # that discounts more than the invoice is worth; the hold asks the same two questions while the customer is still
+    # at the counter, instead of parking a cart nobody can ring when he comes back for it.
+    loyalty_discount = Decimal("0")
+    if payload.customer_id and payload.redeem_loyalty_points > 0:
+        points_customer = db.get(Customer, payload.customer_id)
+        if points_customer is None:
+            raise ApiError(404, "customer_not_found", "Customer not found.")
+        if payload.redeem_loyalty_points > points_customer.loyalty_points:
+            raise ApiError(400, "loyalty_insufficient", "Insufficient customer loyalty points.")
+        loyalty_discount = money_round(D(payload.redeem_loyalty_points) * LOYALTY_POINT_VALUE)
+    enforce_discount_caps(
+        user, D(cart["gross"]), D(cart["item_discounts"]) + D(cart["invoice_discount"]), loyalty_discount
+    )
 
     with WRITE_LOCK:
         drawer = open_drawer_or_none(db, payload.branch_id, user)  # the drawer that parks it, when there is one
