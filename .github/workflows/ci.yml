@@ -21,6 +21,8 @@ on:
 # Every job below therefore runs on all three events. test_deploy_files.py enforces it.
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
 # commits): codeql.yml's analyze jobs (CodeQL scans the PR diff, nightly and weekly) and image-scan.yml.
+# stuck-run-watchdog.yml runs on its own 15-minute schedule instead: it cancels runs whose jobs have gone quiet,
+# because a job whose runner disappeared holds the queue and timeout-minutes cannot fire without a runner.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

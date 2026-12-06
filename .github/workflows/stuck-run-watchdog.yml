@@ -1,0 +1,44 @@
+name: Stuck run watchdog
+
+# A job whose runner goes away stays in_progress with no log lines and keeps holding the queue: on 2026-12-06
+# two such runs held every CI slot for two hours (runs 47620144718 and 47620125086), every log blob answered
+# 404, and nothing said which runner had them. Nothing on GitHub's side reaps those jobs, and timeout-minutes
+# cannot fire because the runner that would enforce it is gone.
+#
+# This sweep cancels a run by one of two rules, and the record says which one fired:
+#   rule 1  every job in progress has written no log line for 20+ minutes (the runners are gone);
+#   rule 2  the run is past 50 minutes (the longest job timeout, 30, plus a 20-minute margin) and still has jobs
+#           in progress, even when one of them is still writing (part of its runners are gone, so it can never
+#           finish - this is the shape main's run 47620214957 was in on 2026-12-06: 13 of 14 jobs silent for
+#           two hours, one still writing).
+# Neither rule touches a run younger than 20 minutes. Every cancellation is recorded on the ops issue - never
+# silently - and a run on main is cancelled like any other, with the record saying so.
+# See scripts/stuck_run_watchdog.py.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # cancel the stuck run
+  contents: read # read the sweep script
+  issues: write # record what was cancelled, and why
+
+concurrency:
+  group: stuck-run-watchdog
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+      - name: Sweep stuck runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OPS_ISSUE: "745"
+        run: python3 scripts/stuck_run_watchdog.py
