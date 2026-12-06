@@ -26,6 +26,7 @@ from app.core.security import log_audit
 from app.shared.services import (
     D,
     ledger_row,
+    has_batch_rows_expr,
     low_stock_expr,
     medicine_etag,
     money_float,
@@ -88,7 +89,12 @@ def list_medicines(
         # only the requested page is loaded and serialized instead of the whole catalogue. Loose tablets of
         # opened boxes count, and whole tablets on both sides means no division can flip a boundary.
         sellable = sellable_tablets(db, branch_id)
-        q = q.outerjoin(sellable, sellable.c.medicine_id == Medicine.id).filter(low_stock_expr(sellable))
+        q = (
+            q.outerjoin(sellable, sellable.c.medicine_id == Medicine.id)
+            # the bell's rule too (#188): a medicine with no batch rows is not low stock, or an imported catalogue
+            # would come back as "everything is below its minimum"
+            .filter(low_stock_expr(sellable, has_batch_rows_expr(db, branch_id)))
+        )
     ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
     # a short first page already IS the whole result set: the total is its length and the
