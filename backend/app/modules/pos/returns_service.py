@@ -887,7 +887,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # a box of one strip IS the box: reading a strip as a fraction of it would refund part of the pack
                 # and put part of a box back on the shelf, so it is refused like any unit the medicine is not sold in
                 raise ApiError(400, "return_unit_invalid",
-                               f"{med.name_en}: This medicine is not sold by strip.")
+                               f"{med.name_ar or med.name_en}: الدواء ده مش بيتباع بالشريط، رجّعه علبة أو حبة. "
+                               f"({med.name_en}: This medicine is not sold by strip.)")
             if unit == "strip":
                 default_price = D(med.selling_price) / D(strips)
             elif unit == "tablet":
