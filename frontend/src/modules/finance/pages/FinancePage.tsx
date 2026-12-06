@@ -244,7 +244,7 @@ export const FinancePage: React.FC = () => {
       )}
 
       {/* P&L Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200">
           <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'إجمالي الإيرادات' : 'Gross Revenue'}</div>
           <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">{M(pnl.revenue)}</div>
@@ -269,7 +269,7 @@ export const FinancePage: React.FC = () => {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
         <div className="bg-white p-3 rounded-2xl border border-slate-200">
           <div className="font-semibold text-slate-500">{lang === 'ar' ? 'هامش صافي الربح' : 'Net margin'}</div>
           <div className="text-lg font-extrabold mt-1">{P(pnl.net_margin_pct)}</div>
