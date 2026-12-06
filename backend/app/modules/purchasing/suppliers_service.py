@@ -5,6 +5,7 @@ from typing import Optional
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
+from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query, phone_digits_column, phone_like_patterns
 from app.core import clock
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
@@ -73,9 +74,23 @@ def list_suppliers(include_inactive: bool, db: Session, current_user: User,
     q = db.query(Supplier)
     if not (include_inactive and has_role(current_user, "admin", "inventory_manager")):
         q = q.filter(Supplier.is_active == True)
-    if search and search.strip():
-        pattern = f"%{search.strip()}%"
-        q = q.filter(or_(Supplier.name_en.ilike(pattern), Supplier.name_ar.ilike(pattern), Supplier.phone.ilike(pattern)))
+    term = normalize_query(search)
+    if term:
+        like = f"%{escape_like(term)}%"
+        like_ar = f"%{escape_like(fold_arabic(term))}%"  # Arabic spellings compare folded (أ/ا, ة/ه, ى/ي, tashkeel)
+        conds = [
+            Supplier.name_en.ilike(like, escape="\\"),
+            fold_arabic_column(Supplier.name_ar).ilike(like_ar, escape="\\"),
+            Supplier.phone.ilike(like, escape="\\"),
+        ]
+        # The same number typed any other way: without the spaces it was saved with, with +20, without the leading
+        # zero, or on an Arabic keyboard. Without this the pharmacist sees "no suppliers" and opens a second supplier
+        # on a number that is already on file, which splits the payable ledger.
+        phone_patterns = phone_like_patterns(term)
+        if phone_patterns:
+            digits_col = phone_digits_column(Supplier.phone)
+            conds += [digits_col.like(p, escape="\\") for p in phone_patterns]
+        q = q.filter(or_(*conds))
     total = q.count()
     page = DEFAULT_LIMIT if limit is None or limit <= 0 else min(limit, MAX_LIMIT)
     suppliers = q.order_by(Supplier.name_en.asc()).offset(max(offset, 0)).limit(page).all()
