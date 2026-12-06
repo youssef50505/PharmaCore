@@ -37,7 +37,9 @@ from app.core.security import in_own_branch, log_audit, log_denied
 from app.shared.services import D, money_float, money_round
 
 EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "purchase", "backup"}
-EXPENSE_PAYMENT_METHODS = {"cash", "bank_transfer", "instapay", "card", "wallet"}
+# "bank" is a payment straight from the bank account: the expense is booked against 1010 and the drawer is never
+# touched, so the shift's expected cash and the cash reconciliation stay about cash only.
+EXPENSE_PAYMENT_METHODS = {"cash", "bank", "bank_transfer", "instapay", "card", "wallet"}
 
 
 def _cash_received(db: Session, effects: list, since: datetime, until: datetime, branch_id: Optional[int]) -> Decimal:
