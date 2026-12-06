@@ -232,7 +232,7 @@ class CiWorkflow(unittest.TestCase):
         """
         job = self.jobs()["postgres-suite"]
         self.assertIn("PYTHONUNBUFFERED=1", job, "the shard's output is buffered, so a hang prints nothing")
-        self.assertIn("| tee ", job, "the shard's output is not streamed into the job log")
+        self.assertNotIn("| tee", job, "a pipe through tee block-buffers, so the runner sees the suite in bursts")
         self.assertNotRegex(
             job, r"pytest[^\n]*>\s*/tmp/",
             "pytest output is redirected into a file, so a hang shows nothing while it hangs",

@@ -434,9 +434,10 @@ jobs:
             -c "SELECT pg_reload_conf()"
       - name: Suite shard ${{ matrix.shard }} of 8 on PostgreSQL
         working-directory: backend
-        # Streamed, never redirected into a file and tailed afterwards: a shard that hangs has to show the
-        # test it hung in while it is hung. A redirect keeps the job log empty, and the tail never runs
-        # because the job is killed first, so a hang used to be undiagnosable from the log it produced.
+        # Straight into the job log: no pipe, no tee, no file. A shard that hangs has to show the test it
+        # hung in while it is hung. A redirect keeps the log empty and its tail never runs, because the job
+        # is killed first; `tee` is no better, because it block-buffers its own stdout, so the runner sees
+        # the suite in bursts and the last chunk is lost when the job is killed.
         # --timeout turns a hung test into its own named failure after five minutes instead of eating the
         # job's 30-minute budget (pytest-timeout, in requirements-dev.txt).
         # -s: pytest's fd capture redirects file descriptor 2 to a temp file for the length of each test, so a
@@ -447,13 +448,11 @@ jobs:
         # healthy shard here takes three to six minutes, so a healthy run never reaches it; a stall that used
         # to run to the wall gets its stack ten minutes in, with six minutes still left on the job.
         run: |
-          set -o pipefail
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
-            python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal 2>&1 \
-            | tee /tmp/pg_shard.log
+            python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
