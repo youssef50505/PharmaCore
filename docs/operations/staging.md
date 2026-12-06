@@ -12,10 +12,15 @@ pretend otherwise.
 2. `docker compose up -d --build` — the same compose file a real server uses, so the images, migrations and startup
    order are the production ones,
 3. waits for `/api/health`,
-4. runs `deploy/smoke.sh`: health with a real database check, admin login, an authenticated call, and a wrong password
-   rejected (proves auth is actually on),
-5. keeps `staging-stack.txt` (compose state + last 400 log lines) as an artifact, pass or fail,
-6. tears the stack down.
+4. runs `deploy/smoke.sh`: health with a real database check, admin login, an authenticated call, a wrong password
+   rejected (proves auth is actually on), then the write day (`deploy/write_day.py`): a received purchase order, a
+   cash sale, a return, the day's closing and its export, the trial balance, and a closed drawer. The stack boots
+   with `PHARMACORE_STRICT_CONFIG=1`, the same guard production runs with,
+5. checks the schema is still where the app expects it: `python -m app.modules.platform.safe_upgrade` inside the api
+   container has to answer "Already up to date", so an install cannot replay migrations over its own tables on the
+   next update,
+6. keeps `staging-stack.txt` (compose state + last 400 log lines) as an artifact, pass or fail,
+7. tears the stack down.
 
 The run is attached to the **`staging` GitHub Environment**, so it appears under the repository's Deployments, and
 anything added to that environment later (required reviewers, an environment secret, a URL) applies to it without

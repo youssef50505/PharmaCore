@@ -4,7 +4,9 @@
 #   docker compose up -d --build                      # http://localhost:8080
 #   docker compose --profile https up -d --build      # https://$DOMAIN (set DOMAIN in .env)
 #
-# CI builds this stack and runs deploy/smoke.sh against it (job compose-smoke in ci.yml; the https profile is not part of that run).
+# CI builds this stack and runs deploy/smoke.sh against it (job compose-smoke in ci.yml, a required check: health,
+# login, then a write day - stock in, a sale, a return, the closing and its export, a closed drawer - with
+# PHARMACORE_STRICT_CONFIG=1). The https profile is not part of that run.
 # See docs/deployment-docker.md.
 services:
   db:

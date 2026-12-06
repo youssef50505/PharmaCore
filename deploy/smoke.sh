@@ -5,6 +5,11 @@
 #
 # Defaults: BASE_URL=http://localhost:8080, ADMIN_PASSWORD from PHARMACORE_ADMIN_PASSWORD
 # or "admin123" (demo seed). Exits non-zero on the first failed check.
+#
+# Checks 1-6 are read-only. Check 7 is the write day (deploy/write_day.py): it creates a supplier, a
+# medicine, a customer, a purchase order, a receipt, a sale and a return in whatever database this stack
+# points at. That is the point in CI - a stack where every write answers 500 has to fail, and a read-only
+# smoke cannot see that. On a live pharmacy those are real rows, so skip it there with SMOKE_WRITE_DAY=0.
 set -euo pipefail
 
 BASE="${1:-http://localhost:8080}"
@@ -50,6 +55,16 @@ bad=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$API/api/auth/login" \
   -d '{"username":"admin","password":"definitely-wrong"}')
 [ "$bad" = "401" ] || fail "wrong password -> $bad (want 401)"
 echo "ok: wrong password rejected"
+
+# 7) the write day: open a drawer, receive stock, sell, return, read the closing and export it, close the
+# drawer, and check the books moved. Fixtures are created by the script, because production runs with
+# PHARMACORE_DEMO_DATA=0 and demo accounts are not there to borrow.
+if [ "${SMOKE_WRITE_DAY:-1}" = "0" ]; then
+  echo "skip: write day (SMOKE_WRITE_DAY=0)"
+else
+  command -v python3 >/dev/null 2>&1 || fail "the write day needs python3; install it or run with SMOKE_WRITE_DAY=0"
+  python3 "$(dirname "$0")/write_day.py" "$BASE" "$PASS" || fail "the write day failed (the FAIL line above names the step)"
+fi
 
 rm -f /tmp/pc_smoke_health.json /tmp/pc_smoke_login.json /tmp/pc_smoke_index.html
 echo "SMOKE-OK"

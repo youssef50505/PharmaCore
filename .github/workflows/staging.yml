@@ -45,7 +45,8 @@ jobs:
           PHARMACORE_SECRET_KEY=staging-secret-key-not-for-production
           PHARMACORE_ADMIN_PASSWORD=staging-admin-password
           PHARMACORE_DEMO_DATA=0
-          PHARMACORE_STRICT_CONFIG=0
+          # Same guard production runs with, so staging cannot be greener than a real install.
+          PHARMACORE_STRICT_CONFIG=1
           PHARMACORE_LOG_FORMAT=json
           DOMAIN=pharmacore.example.test
           ENV
