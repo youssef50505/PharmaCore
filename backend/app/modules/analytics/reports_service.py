@@ -28,6 +28,9 @@ from app.modules.analytics.reports_schemas import _Scope
 from app.modules.analytics.reports_refunds import (  # noqa: F401  moved out; the names stay importable from here
     _refund_adjustments, _refund_window, _refunded_invoice_items, _returned_items,
 )
+from app.modules.analytics.reports_medicine import (  # noqa: F401  moved out; the names stay importable from here
+    _medicine_totals, _tablets_per_box, medicine_leaders, medicine_rows, smallest_units,
+)
 
 
 def net_figures(rows: list[dict]) -> dict:
@@ -41,89 +44,6 @@ def net_figures(rows: list[dict]) -> dict:
 
 def sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     return net_figures(sale_effects(db, start, end, branch_id))
-
-
-def smallest_units(tpb_by_med: dict, medicine_id, box_qty, loose_qty) -> tuple[int, str]:
-    """Units are counted in the smallest sellable unit: a tablet when the medicine can be split, otherwise a box.
-    Loose sales (strip/tablet) are stored in tablets, box sales in boxes, so boxes are converted with tablets per box."""
-    tpb = tpb_by_med.get(medicine_id, 1)
-    if tpb > 1:
-        return int(box_qty or 0) * tpb + int(loose_qty or 0), "tablet"
-    return int(box_qty or 0) + int(loose_qty or 0), "box"
-
-
-def _medicine_totals(db: Session, scope: _Scope) -> dict:
-    """medicine_id -> {name_en, name_ar, box_qty, loose_qty, revenue, profit}: sold in the window minus refunds
-    made in the window. The sold part is one grouped query; refunds are few and handled in Python."""
-    q = scope.apply_sold(
-        db.query(
-            SaleItem.medicine_id,
-            SaleItem.medicine_name_en,
-            SaleItem.medicine_name_ar,
-            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", SaleItem.quantity), else_=0)).label("box_qty"),
-            func.sum(case((func.coalesce(SaleItem.unit, "box") == "box", 0), else_=SaleItem.quantity)).label("loose_qty"),
-            func.sum(SaleItem.line_total).label("revenue"),
-            func.sum(SaleItem.line_total - SaleItem.unit_cost * SaleItem.quantity).label("profit"),
-        )
-        .join(Sale, Sale.id == SaleItem.sale_id)
-    )
-    out: dict = {}
-    for r in q.group_by(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar).all():
-        t = out.setdefault(r.medicine_id, {"name_en": r.medicine_name_en, "name_ar": r.medicine_name_ar,
-                                           "box_qty": 0, "loose_qty": 0, "revenue": Decimal("0"), "profit": Decimal("0")})
-        t["box_qty"] += int(r.box_qty or 0)
-        t["loose_qty"] += int(r.loose_qty or 0)
-        t["revenue"] += D(r.revenue or 0)
-        t["profit"] += D(r.profit or 0)
-    for a in _refund_adjustments(db, scope):
-        t = out.setdefault(a["medicine_id"], {"name_en": a["name_en"], "name_ar": a["name_ar"],
-                                              "box_qty": 0, "loose_qty": 0, "revenue": Decimal("0"), "profit": Decimal("0")})
-        t["box_qty" if a["unit"] == "box" else "loose_qty"] -= a["qty"]
-        t["revenue"] -= a["revenue"]
-        t["profit"] -= a["revenue"] - a["cost"]
-    return out
-
-
-def _tablets_per_box(db: Session, medicine_ids=None) -> dict:
-    """Tablets in a box per medicine. With medicine_ids only those rows are read (a pharmacy with 100k medicines
-    sells a few thousand in a period); a medicine not in the result counts as 1 in smallest_units."""
-    q = db.query(Medicine.id, Medicine.strips_per_box, Medicine.tablets_per_strip)
-    if medicine_ids is None:
-        rows = q.all()
-    else:
-        ids = [i for i in medicine_ids if i is not None]
-        rows = []
-        for i in range(0, len(ids), 500):  # stay under the SQL parameter limit
-            rows.extend(q.filter(Medicine.id.in_(ids[i:i + 500])).all())
-    return {mid: max(1, spb or 1) * max(1, tps or 1) for mid, spb, tps in rows}
-
-
-def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
-    """Revenue, profit and units sold per medicine, net of refunds on the refund day."""
-    totals_by_med = _medicine_totals(db, scope)
-    tpb_by_med = _tablets_per_box(db, list(totals_by_med))
-    rows = []
-    for mid, t in totals_by_med.items():
-        units, unit_label = smallest_units(tpb_by_med, mid, t["box_qty"], t["loose_qty"])
-        rows.append({
-            "medicine_id": mid,
-            "name_en": t["name_en"],
-            "name_ar": t["name_ar"],
-            "units_sold": units,
-            "unit": unit_label,
-            "revenue": money_float(t["revenue"]),
-            "profit": money_float(t["profit"]),
-        })
-    return rows
-
-
-def medicine_leaders(db: Session, scope: _Scope, n: int = 8) -> tuple[list, list, list]:
-    """Most sold, least sold and highest profit medicines (n each): the same rows as medicine_rows."""
-    rows = medicine_rows(db, scope)
-    most = sorted(rows, key=lambda r: r["units_sold"], reverse=True)[:n]
-    least = sorted(rows, key=lambda r: r["units_sold"])[:n]
-    highest = sorted(rows, key=lambda r: round(r["profit"], 2), reverse=True)[:n]
-    return most, least, highest
 
 
 def employee_performance(db: Session, scope: _Scope) -> list[dict]:
