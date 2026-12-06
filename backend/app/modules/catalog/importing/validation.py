@@ -279,9 +279,19 @@ def _validate_lot(row: CleanRow, v: dict) -> None:
         if expiry or batch:
             _warn(row, "stock_ignored", "quantity", "No quantity on this row: the expiry date and batch number are ignored and no stock is added.")
         return
+    # A quantity is stock under a lot, and the lot number is the one printed on the pack: a recall looks stock
+    # up by that number, so a row without one would put units on the shelf that a recall of the printed lot
+    # cannot find. The row is refused, the same way a row with no expiry date is (#1462).
+    missing = False
     if expiry is None:
         _err(row, "missing_expiry", "expiry_date",
              "quantity needs an expiry date (expiry_date). Stock cannot be added without it.")
+        missing = True
+    if not batch:
+        _err(row, "missing_batch", "batch_number",
+             "quantity needs a batch number (batch_number): the lot printed on the pack is what a recall looks up.")
+        missing = True
+    if missing:
         return
     if expiry <= clock.today():
         _warn(row, "expiry_in_past", "expiry_date", f"expiry_date {expiry} has already passed: the stock is stored as expired and cannot be sold.")

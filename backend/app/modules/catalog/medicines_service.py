@@ -277,6 +277,11 @@ def _csv_stock_lot(row: dict, idx: int):
     batch = _csv_stock_cell(row, "batch_number")
     if len(batch) > 80:
         raise ApiError(400, "csv_numeric_invalid", f"Row {idx}: batch number is over 80 characters. / السطر {idx}: رقم التشغيلة أطول من 80 حرفًا.")
+    if not batch:
+        # the lot printed on the pack, never one this file makes up: a recall looks stock up by that number (#1462)
+        raise ApiError(400, "csv_batch_missing",
+                       f"Row {idx}: quantity {qty} needs a batch number (batch_number column). Nothing was imported. / "
+                       f"السطر {idx}: الكمية {qty} تحتاج رقم تشغيلة (عمود batch_number). لم يتم استيراد أي شيء.")
     return qty, expiry, batch
 
 
@@ -472,7 +477,7 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
         db.flush()  # the new medicines get their ids
         branch_id = current_user.branch_id or (db.query(Branch.id).order_by(Branch.id).scalar() or 1)
         for n, (med, qty, expiry, batch_no, _idx) in enumerate(lots, start=1):
-            number = batch_no or f"OPEN{clock.now().strftime('%y%m%d')}-{med.id}-{n}"
+            number = batch_no  # always the printed lot: _csv_stock_lot refuses a row without one (#1462)
             batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                     MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                     MedicineBatch.status == "active").first())

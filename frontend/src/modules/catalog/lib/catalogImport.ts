@@ -233,6 +233,7 @@ export const ISSUE_LABEL: Record<string, Pair> = {
   name_copied: { en: 'One name missing, the other is used', ar: 'اسم ناقص، اتستخدم الاسم التاني' },
   no_price: { en: 'No price, selling price is 0', ar: 'مفيش سعر، سعر البيع صفر' },
   missing_expiry: { en: 'Quantity without an expiry date, row skipped', ar: 'كمية من غير تاريخ صلاحية، الصف اتخطّى' },
+  missing_batch: { en: 'Quantity without a batch number, row skipped', ar: 'كمية من غير رقم تشغيلة، الصف اتخطّى' },
   stock_ignored: { en: 'No quantity, expiry and batch ignored', ar: 'مفيش كمية، الصلاحية والتشغيلة اتتجاهلوا' },
   stock_not_added: { en: 'Medicine exists: quantity not added', ar: 'الدوا موجود: الكمية متضافتش' },
   stock_cost_zero: { en: 'Stock added but purchase price is 0', ar: 'المخزون اتضاف بس سعر الشراء صفر' },
