@@ -25,6 +25,13 @@ class SaleStockErrorsAr(unittest.TestCase):
             self.assertTrue(any("؀" <= ch <= "ۿ" for ch in ar), ar)
         self.assertIn("Panadol Extra", translate_detail(cases[0]))
         self.assertIn("42", translate_detail(cases[0]))
+        # #1493: the till's sentence is about the invoice (every batch and unit together) and says what to do; the
+        # inventory sentence about one batch sent the cashier to lower a quantity on a sale that was fine
+        till = translate_detail(cases[0])
+        self.assertIn("المتاح للبيع", till)
+        self.assertIn("علب وشرايط وأقراص", till)
+        self.assertIn("قلّل الكمية", till)
+        self.assertIn("تحديث لقائمة الأدوية", till)
         self.assertIn("12", translate_detail(cases[2]))
 
     def test_medicines_page_strings(self):
