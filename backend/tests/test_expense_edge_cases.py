@@ -102,7 +102,9 @@ class ExpenseEdgeCases(unittest.TestCase):
 
     def test_unknown_values_answer_arabic(self):
         self.assertEqual(self.post(self.ar, category="nonsense").json()["detail"], "بند مصروف غير معروف.")
-        self.assertEqual(self.post(self.ar, payment_method="gold").json()["detail"], "طريقة دفع غير معروفة.")
+        # the expense path names the methods an expense accepts, not the sale's set, so its refusal is its own words
+        self.assertEqual(self.post(self.ar, payment_method="gold").json()["detail"],
+                         "طريقة دفع المصروف لازم تكون كاش أو بنك أو تحويل بنكي أو إنستا باي أو كارت أو محفظة.")
         self.assertEqual(self.post(self.ar, branch_id=99999).json()["detail"], "الفرع غير موجود.")
 
     def test_summary_period_edge_cases(self):
