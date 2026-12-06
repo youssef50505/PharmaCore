@@ -35,7 +35,11 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   // customer payment takes neither, payroll and finance take bank transfer and no credit): this line must not
   // enumerate methods it cannot know. #1568 splits the code; until then it names the situation and the next step.
   payment_method_invalid: { ar: 'طريقة الدفع دي مش مقبولة في العملية الحالية. اختار طريقة تانية من المتاحة في الشاشة.', en: 'That payment method is not accepted for this operation. Pick another one from the options on the screen.' },
-  quantity_invalid: { ar: 'الكمية أو الوحدة مش مقبولة: الكمية لازم تكون أكبر من صفر، والوحدة لازم تكون من اللي الصنف بيتباع بيها (علبة/شريط/قرص).', en: 'That quantity or unit is not accepted: the quantity must be above zero and the unit one the medicine is sold in (box, strip or tablet).' },
+  // one code, six raises in two modules: a quantity at or below zero, a unit the medicine is not sold in, and
+  // four f-string refusals that carry the allocation error (short stock, unknown unit) with the medicine's
+  // name. This line must not claim a cause it cannot know. #1568 splits the code; until then it names the
+  // situation and where to look.
+  quantity_invalid: { ar: 'الكمية أو الوحدة مش مقبولة في العملية دي. راجع الكمية المتاحة للصنف.', en: 'That quantity or unit is not accepted for this operation. Check how much of the medicine is available.' },
   refund_method_invalid: { ar: 'طريقة الاسترداد لازم تكون كاش أو كارت أو إنستاباي أو محفظة.', en: 'The refund method must be cash, card, instapay or wallet.' },
   refund_price_forbidden: { ar: 'سعر الاسترداد بيتحدد من الفاتورة الأصلية، مينفعش يتكتب.', en: 'The refund price comes from the original invoice and cannot be typed.' },
   return_batch_required: { ar: 'اختار الدفعة اللي بترجع.', en: 'Pick the batch being returned.' },
