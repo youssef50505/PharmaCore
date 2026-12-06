@@ -29,6 +29,7 @@ from app.models import (
     User,
 )
 from app.core.permissions import can_see_cost, effective_roles, has_role, is_owner
+from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
@@ -386,19 +387,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         invoice_disc = money_round(D(payload.discount_amount))
         combined_manual_discount = total_item_discounts + invoice_disc
-
-        # Enforce cashier 10% cap across BOTH item-level AND invoice-level discounts combined!
-        if "cashier" in effective_roles(current_user) and gross_subtotal > Decimal("0"):
-            if (combined_manual_discount / gross_subtotal) > Decimal("0.10"):
-                raise ApiError(403, "discount_cap_cashier", "Cashiers cannot apply combined discounts above 10%: a pharmacist or the owner has to ring this sale.")
-
-        # Pharmacists are capped at 20%; only admins may go higher. Nobody can discount more than the invoice is worth.
-        # every name the pharmacist role answers to, including the retired ones the startup merge may have left
-        if has_role(current_user, "pharmacist", "shift_manager", "inventory_manager") and gross_subtotal > Decimal("0"):
-            if (combined_manual_discount / gross_subtotal) > Decimal("0.20"):
-                raise ApiError(403, "discount_needs_admin", "Discounts above 20% need an admin.")
-        if combined_manual_discount + loyalty_discount > gross_subtotal:
-            raise ApiError(400, "discount_exceeds_total", "Total discount cannot exceed the invoice value.")
+        enforce_discount_caps(current_user, gross_subtotal, combined_manual_discount, loyalty_discount)
 
         total_invoice_discount = invoice_disc + loyalty_discount
         if total_invoice_discount > net_subtotal:
@@ -450,15 +439,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         # opt-in per-customer credit limit (NULL = unlimited): the unpaid part of a credit sale must not
         # push the customer's debt over it. Runs inside WRITE_LOCK, so the debt read is serialized.
-        if payload.payment_method == "credit" and customer is not None and customer.credit_limit is not None:
-            unpaid = max(Decimal("0"), total_amount - paid_dec)
-            if D(customer.debt_balance) + unpaid > D(customer.credit_limit):
-                raise ApiError(
-                    400,
-                    "credit_limit_exceeded",
-                    f"البيع الآجل ده هيعدّي حد الائتمان بتاع العميل (الحد {money_float(D(customer.credit_limit)):.2f} جنيه؛ الدين الحالي {money_float(D(customer.debt_balance)):.2f} جنيه). "
-                    f"(This credit sale exceeds the customer's credit limit ({money_float(D(customer.credit_limit)):.2f} EGP; current debt {money_float(D(customer.debt_balance)):.2f} EGP).)",
-                )
+        if payload.payment_method == "credit":
+            refuse_over_credit_limit(customer, total_amount - paid_dec)
 
         # split tenders must cover the bill in full; only a standalone credit sale may be paid in part
         if not collect_at_door and (split_legs is not None or payload.payment_method != "credit") and paid_dec < amount_due:
