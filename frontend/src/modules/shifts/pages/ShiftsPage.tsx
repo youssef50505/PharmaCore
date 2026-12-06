@@ -314,8 +314,8 @@ export const ShiftsPage: React.FC = () => {
                 <div className="p-4 rounded-2xl bg-teal-50 border border-teal-200">
                   <div className="text-xs text-teal-800 font-bold">{ar ? 'الكاش المتوقع في الدرج الآن' : 'Expected cash in the drawer now'}</div>
                   <div className="text-2xl sm:text-3xl font-extrabold text-teal-800 mt-1">{money(expected)}</div>
-                  <div className="text-[11px] text-teal-700 mt-1">
-                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)}{fig.cash_delivery_remittances > 0 ? <> + {ar ? 'تحصيلات التوصيل' : 'delivery collections'} {money(fig.cash_delivery_remittances)}</> : null}{fig.cash_debt_collections > 0 ? <> + {ar ? 'تحصيل ديون' : 'debt collections'} {money(fig.cash_debt_collections)}</> : null}{fig.cash_claim_settlements > 0 ? <> + {ar ? 'كاش شركات' : 'company cash'} {money(fig.cash_claim_settlements)}</> : null} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}
+                  <div className="text-[11px] text-teal-700 mt-1" data-testid="drawer-breakdown">
+                    {ar ? 'افتتاح' : 'Opening'} {money(shift.opening_cash)} + {ar ? 'مبيعات كاش' : 'cash sales'} {money(fig.cash_sales)}{fig.cash_delivery_remittances > 0 ? <> + {ar ? 'تحصيلات التوصيل' : 'delivery collections'} {money(fig.cash_delivery_remittances)}</> : null}{fig.cash_debt_collections > 0 ? <> + {ar ? 'تحصيل ديون' : 'debt collections'} {money(fig.cash_debt_collections)}</> : null}{fig.cash_claim_settlements > 0 ? <> + {ar ? 'كاش شركات' : 'company cash'} {money(fig.cash_claim_settlements)}</> : null} − {ar ? 'مرتجعات' : 'refunds'} {money(fig.cash_refunds)} − {ar ? 'مصروفات' : 'expenses'} {money(fig.cash_expenses + fig.cash_supplier_payments)}{(fig.cash_statutory_settlements || 0) > 0 ? <> − {ar ? 'مدفوع للتأمينات والضرائب' : 'paid to the authority'} {money(fig.cash_statutory_settlements)}</> : null}
                   </div>
                 </div>
               )}
