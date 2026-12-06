@@ -1,7 +1,7 @@
 """Return invoices: HTTP routes only. The rules live in `app.modules.pos.returns_service`."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -57,12 +57,14 @@ def download_return_receipt_pdf(
 
 @router.get("/api/returns")
 def list_returns(
+    response: Response,
     sale_id: Optional[int] = Query(default=None),
     limit: int = Query(default=60, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(RETURN_ROLES)),
 ):
-    return returns_service.list_returns(db, current_user, sale_id, limit)
+    return returns_service.list_returns(db, current_user, sale_id, limit, offset, response)
 
 
 class ReturnRequestDecision(BaseModel):

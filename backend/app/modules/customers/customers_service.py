@@ -7,6 +7,7 @@ from decimal import Decimal
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from fastapi import Response
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
@@ -73,14 +74,18 @@ def _customer_search_conditions(term: str) -> list:
     return conds
 
 
-def _customer_page(db: Session, search: str, limit: int, offset: int) -> list:
-    """One page of active customers matching `search`, name order with the id as tie-breaker."""
+def _customer_query(db: Session, search: str):
+    """Active customers matching `search`, name order with the id as tie-breaker (stable pages)."""
     q = db.query(Customer).filter(Customer.is_active == True)
     term = normalize_query(search)
     if term:
         q = q.filter(or_(*_customer_search_conditions(term)))
-    # id as the tie-breaker keeps pages stable when two customers share a name
-    return q.order_by(Customer.name_en.asc(), Customer.id.asc()).offset(offset).limit(limit).all()
+    return q.order_by(Customer.name_en.asc(), Customer.id.asc())
+
+
+def _customer_page(db: Session, search: str, limit: int, offset: int) -> list:
+    """One page of active customers matching `search`."""
+    return _customer_query(db, search).offset(offset).limit(limit).all()
 
 
 def _customer_sale_stats(db: Session, ids: list) -> tuple[dict, dict]:
@@ -132,7 +137,8 @@ def _customer_row(c, stats, refunded, can_view_clinical: bool) -> dict:
     }
 
 
-def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int) -> list:
+def list_customers(db: Session, current_user: User, search: str, limit: Optional[int], offset: int,
+                   response: Optional[Response] = None) -> list:
     """limit=None returns the whole list, which the POS picker filters client side."""
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_list_forbidden", "Your role cannot see the customers list.")
@@ -143,6 +149,8 @@ def list_customers(db: Session, current_user: User, search: str, limit: Optional
         limit = DEFAULT_LIMIT
     if limit < 1 or limit > MAX_LIMIT:
         raise ApiError(400, "limit_out_of_range", f"limit must be between 1 and {MAX_LIMIT}.")
+    if response is not None:
+        response.headers["X-Total-Count"] = str(_customer_query(db, search).count())
     customers = _customer_page(db, search, limit, offset)
     can_view_clinical = has_role(current_user, "admin", "pharmacist")
     totals, refunds = _customer_sale_stats(db, [c.id for c in customers])

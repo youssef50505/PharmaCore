@@ -2,12 +2,13 @@
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import require_capability
 from app.models import User
+from app.shared.pagination import MAX_LIMIT
 from app.modules.finance import finance_service as svc
 from app.schemas import ExpenseCreate
 
@@ -28,14 +29,17 @@ def finance_summary(
 
 @router.get("/api/finance/expenses")
 def list_expenses(
+    response: Response,
     branch_id: Optional[int] = Query(default=None),
     days: int = Query(default=30, ge=1, le=365),
     date_from: Optional[date] = Query(default=None),
     date_to: Optional[date] = Query(default=None),
+    limit: Optional[int] = Query(default=None, ge=1, le=MAX_LIMIT),  # no limit = the whole period, which the CSV export needs
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("finance")),
 ):
-    return svc.list_expenses(db, branch_id, days, date_from, date_to)
+    return svc.list_expenses(db, branch_id, days, date_from, date_to, limit, offset, response)
 
 
 @router.post("/api/finance/expenses")

@@ -1,7 +1,7 @@
 """Employees and user accounts: list, create, edit, permissions, salary history."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import WRITE_LOCK, get_db
@@ -17,12 +17,13 @@ router = APIRouter()
 
 @router.get("/api/users")
 def list_users(
+    response: Response,
     limit: int = Query(default=500, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_capability("view_staff")),
 ):
-    return svc.list_users(db, current_user, limit, offset)
+    return svc.list_users(db, current_user, limit, offset, response)
 
 
 @router.post("/api/users")
