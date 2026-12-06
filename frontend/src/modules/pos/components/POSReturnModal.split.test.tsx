@@ -49,7 +49,7 @@ const view = (sale: SaleRecord) =>
 
 const typeQty = async (n: string) => {
   const user = userEvent.setup();
-  const q = screen.getByDisplayValue('0');
+  const q = screen.getByRole('textbox', { name: /Return quantity|كمية المرتجع/ });
   await user.clear(q);
   await user.type(q, n);
 };
@@ -66,6 +66,49 @@ describe('POSReturnModal shows the split the return will record', () => {
     expect(screen.getByTestId('preview-refund')).toHaveTextContent('92.00');
     expect(calls).toHaveLength(1);
     expect(calls[0].body.items).toEqual([{ sale_item_id: 7, quantity: 2, unit: 'box' }]);
+  });
+
+  it('shows no split of its own and keeps confirm shut when the server never answers', async () => {
+    // an 80% insured sale of 100.00: the screen's own arithmetic would print the whole 100.00 to the customer
+    // where the server posts 34.00. With no server answer there is no figure to hand money out against.
+    localStorage.setItem('pharmacore_token', 'tok');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return json(200, { id: 1, username: 'p', full_name_en: 'P', full_name_ar: 'ص', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '' });
+      if (url.includes('/return-preview')) return Promise.reject(new TypeError('Failed to fetch'));
+      return json(200, []);
+    }));
+    view(INSURED);
+    await typeQty('2');
+
+    expect(await screen.findByTestId('preview-unavailable')).toBeInTheDocument();
+    expect(screen.queryByTestId('preview-net')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('preview-refund')).not.toBeInTheDocument();
+    // what the screen can work out itself is labelled as an estimate, never as the refund
+    expect(screen.getByTestId('preview-estimate')).toHaveTextContent(/Unconfirmed estimate/i);
+    expect(screen.getByRole('button', { name: /Confirm return/i })).toBeDisabled();
+  });
+
+  it('drops the split it had when the quantity changes, instead of showing the old money', async () => {
+    // the server answers per request: one box returns 46, two boxes 92
+    localStorage.setItem('pharmacore_token', 'tok');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return json(200, { id: 1, username: 'p', full_name_en: 'P', full_name_ar: 'ص', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '' });
+      if (url.includes('/return-preview')) {
+        const qty = JSON.parse(String(init.body)).items[0].quantity;
+        return json(200, { refund_amount: qty * 46, company_part: 0, debt_part: 0, net_to_customer: qty * 46 });
+      }
+      return json(200, []);
+    }));
+    view(CREDIT);
+    await typeQty('1');
+    await waitFor(() => expect(screen.getByTestId('preview-refund')).toHaveTextContent('46.00'));
+
+    await typeQty('2');
+    // the answer belongs to one box; the moment the quantity moves it is not this cart's money any more
+    expect(screen.queryByTestId('preview-refund')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Confirm return/i })).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId('preview-refund')).toHaveTextContent('92.00'));
+    expect(screen.getByRole('button', { name: /Confirm return/i })).toBeEnabled();
   });
 
   it('shows the debt the customer already paid coming back as cash, not as debt cancelled', async () => {

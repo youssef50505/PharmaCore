@@ -50,6 +50,7 @@ describe('POSReturnModal (POS-UI-09)', () => {
         if (failOnce) { failOnce = false; return Promise.reject(new TypeError('Failed to fetch')); }
         return Promise.resolve(json(200, { id: 5, return_number: 'RET-00005', refund_amount: 75 }));
       }
+      if (url.includes('/return-preview')) return Promise.resolve(json(200, { refund_amount: 50, company_part: 0, debt_part: 0, net_to_customer: 50 }));
       return Promise.resolve(json(200, []));
     }));
     localStorage.setItem('pharmacore_token', 'tok');
@@ -59,6 +60,8 @@ describe('POSReturnModal (POS-UI-09)', () => {
     await user.clear(q);
     await user.type(q, '1');
     const confirm = screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ });
+    // the counter may only confirm once the server has answered with its split for these lines
+    await screen.findByTestId('preview-refund');
     await user.click(confirm); // network drops: the return may have landed server-side
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
     await user.click(confirm); // the cashier retries the SAME return

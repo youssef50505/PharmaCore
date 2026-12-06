@@ -36,6 +36,8 @@ describe('POSReturnModal on a box line (partial unit)', () => {
         posts.push(JSON.parse(String(init.body)));
         return Promise.resolve(json(200, { id: 6, return_number: 'RET-00006', refund_amount: 20 }));
       }
+      // two strips of a 30-tablet box at 30.00: the server's own split for the lines on screen
+      if (url.includes('/return-preview')) return Promise.resolve(json(200, { refund_amount: 20, company_part: 0, debt_part: 0, net_to_customer: 20 }));
       return Promise.resolve(json(200, []));
     }));
     localStorage.setItem('pharmacore_token', 'tok');
@@ -50,7 +52,8 @@ describe('POSReturnModal on a box line (partial unit)', () => {
     await user.clear(q);
     await user.type(q, '2');
     // two strips is 20 of the 30 tablets: the whole box is 30.00, so 20.00 comes back
-    expect(screen.getByText(/20\.00/)).toBeInTheDocument();
+    // the server's split for the two strips arrives a beat after the quantity
+    expect(await screen.findByTestId('preview-refund')).toHaveTextContent('20.00');
 
     await user.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     expect(posts).toHaveLength(1);
