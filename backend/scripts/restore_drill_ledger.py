@@ -88,8 +88,11 @@ def build_source() -> None:
     call("POST", "/api/suppliers/payments", {"supplier_id": s1, "amount": 400, "method": "cash"})
     call("POST", "/api/shifts/open", {"branch_id": branch_id, "opening_cash": 5000})
     # sales: cash, card, and a credit sale to the customer
+    # the card leg pays its own bill: a card payment cannot be above the bill (#1486), and cash still can
+    card_due = call("GET", f"/api/sales/line-price?medicine_id={med_id}&branch_id={branch_id}&quantity=2")["line_total"]
     for pm in ("cash", "cash", "card"):
-        call("POST", "/api/sales", {"branch_id": branch_id, "items": [{"medicine_id": med_id, "quantity": 2}], "payment_method": pm, "amount_paid": 100000})
+        paid = card_due if pm == "card" else 100000
+        call("POST", "/api/sales", {"branch_id": branch_id, "items": [{"medicine_id": med_id, "quantity": 2}], "payment_method": pm, "amount_paid": paid})
     call("POST", "/api/sales", {"branch_id": branch_id, "items": [{"medicine_id": med_id, "quantity": 1}], "payment_method": "credit", "customer_id": c1, "amount_paid": 0})
     call("POST", "/api/finance/expenses", {"branch_id": branch_id, "category": "rent", "description": "drill rent", "amount": 300, "payment_method": "cash"})
 
