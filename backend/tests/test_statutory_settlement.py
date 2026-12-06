@@ -339,3 +339,100 @@ class StatutorySettlementDrawer(_Payroll):
         self.assertEqual(Decimal(str(after_sheet["reconciliation"]["net_cash_recorded"])),
                          Decimal(str(before_sheet["reconciliation"]["net_cash_recorded"])))
         self.assertEqual(after_sheet["statutory_settlements"], before_sheet["statutory_settlements"])
+
+
+class StatutorySettlementOutsideShifts(_Payroll):
+    """A cash remittance no drawer can own must name itself on the day sheet and unbalance the day, like an expense.
+
+    The critic's finding: the day's recorded cash fell by the remittance but the export showed no line for it and
+    `balanced` stayed true, while the same cash paid as an expense both named itself and unbalanced the day.
+    """
+    employer_pct = "0"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        # a clean day: the demo shop's own sales were written before any drawer existed, so they would leave the day
+        # unbalanced for a reason that is not under test here
+        from sqlalchemy import text
+        from app.core import clock
+        db = SessionLocal()
+        try:
+            lo = datetime.combine(clock.today(), datetime.min.time())
+            db.execute(text("DELETE FROM sale_items WHERE sale_id IN "
+                            "(SELECT id FROM sales WHERE branch_id = :b AND created_at >= :lo)"),
+                       {"b": cls.branch_id, "lo": lo})
+            db.execute(text("DELETE FROM sales WHERE branch_id = :b AND created_at >= :lo"),
+                       {"b": cls.branch_id, "lo": lo})
+            db.commit()
+        finally:
+            db.close()
+        r = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": cls.branch_id, "opening_cash": 1000})
+        assert r.status_code == 200, r.text
+        cls.shift_id = r.json()["id"]
+        # counted exactly, so the day balances until something is recorded outside the drawer
+        r = cls.c.post(f"/api/shifts/{cls.shift_id}/close", headers=cls.h, json={"counted_cash": 1000})
+        assert r.status_code == 200, r.text
+
+    def sheet(self):
+        from app.modules.pos.daily_closing_service import build_closing
+        from app.core import clock
+        db = self.session()
+        try:
+            return build_closing(db, clock.today(), self.branch_id)
+        finally:
+            db.close()
+
+    def export_rows(self, d):
+        from app.modules.pos.daily_closing_service import closing_export_rows
+        return closing_export_rows(d, ar=False)
+
+    def outside_cash_at_8(self, model, **fields):
+        """Cash written at 08:00, before the drawer opened at midday: no drawer can own it."""
+        from app.core import clock
+        db = self.session()
+        try:
+            db.add(model(branch_id=self.branch_id, shift_id=None, payment_method="cash",
+                         paid_at=datetime.combine(clock.today(), datetime.min.time()).replace(hour=8), **fields))
+            db.commit()
+        finally:
+            db.close()
+
+    def test_01_a_remittance_outside_every_shift_names_itself_and_unbalances_the_day(self):
+        from app.models import StatutorySettlement
+        before = self.sheet()
+        self.assertTrue(before["reconciliation"]["balanced"], before["reconciliation"])
+        self.outside_cash_at_8(StatutorySettlement, amount=200.0, insurance_amount=200.0, tax_amount=0.0,
+                               employer_amount=0.0, paid_by=self.admin_id)
+        after = self.sheet()
+        r = after["reconciliation"]
+        # the day's recorded cash falls by it, exactly as a cash expense would
+        self.assertEqual(Decimal(str(r["net_cash_recorded"])),
+                         Decimal(str(before["reconciliation"]["net_cash_recorded"])) - Decimal("200.00"))
+        # and it names itself in the reconciliation and on the export, instead of moving a total silently
+        self.assertEqual(Decimal(str(r["cash_statutory_settlements_outside_shifts"])), Decimal("200.00"))
+        rows = {row[0]: row for row in self.export_rows(after)}
+        self.assertIn("Cash remittances to the authority outside any shift", rows)
+        self.assertEqual(rows["Cash remittances to the authority outside any shift"][1], "200.00")
+        self.assertIn("Cash paid to the insurance and tax authority", rows)
+        self.assertEqual(rows["Cash paid to the insurance and tax authority"][1], "200.00")
+        # a day with cash recorded outside every drawer is not a balanced day
+        self.assertFalse(r["balanced"])
+
+    def test_02_the_same_cash_paid_as_an_expense_is_treated_the_same_way(self):
+        from app.models import Expense
+        from app.core import clock
+        db = self.session()
+        try:
+            db.add(Expense(branch_id=self.branch_id, shift_id=None, category="other", description="outside expense",
+                           amount=200.0, payment_method="cash", expense_date=clock.today(),
+                           created_at=datetime.combine(clock.today(), datetime.min.time()).replace(hour=8)))
+            db.commit()
+        finally:
+            db.close()
+        d = self.sheet()
+        r = d["reconciliation"]
+        self.assertEqual(Decimal(str(r["cash_expenses_outside_shifts"])), Decimal("200.00"))
+        self.assertFalse(r["balanced"])  # the same verdict the remittance got
+        rows = {row[0]: row for row in self.export_rows(d)}
+        self.assertEqual(rows["Cash expenses outside any shift"][1], "200.00")

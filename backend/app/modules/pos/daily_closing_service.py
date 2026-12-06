@@ -381,11 +381,15 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "cash_sales_outside_shifts": money_float(outside["cash_sales_out"]),
             "cash_expenses_outside_shifts": money_float(outside["cash_exp_out"]),
             "cash_supplier_payments_outside_shifts": money_float(outside["supplier_cash_out"]),
+            # cash paid to the authority that no drawer could own: it lowers the day like an expense written outside
+            # every shift, so it names itself here and it unbalances the day the same way
+            "cash_statutory_settlements_outside_shifts": money_float(outside["statutory_cash_out"]),
             # a day balances when every drawer was counted, nothing was recorded outside a shift, and the variance
             # the shifts left behind is fully explained by the corrections recorded on them
             "balanced": (drawers["open_count"] == 0 and drawers["reopened_open"] == 0
                          and abs(drawers["unexplained"]) < Decimal("0.005") and outside["cash_sales_out"] == 0
-                         and outside["cash_exp_out"] == 0 and outside["supplier_cash_out"] == 0 and bool(drawers["rows"])),
+                         and outside["cash_exp_out"] == 0 and outside["supplier_cash_out"] == 0
+                         and outside["statutory_cash_out"] == 0 and bool(drawers["rows"])),
         },
     }
 
@@ -406,6 +410,9 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
         [t("Supplier payments", "دفعات الموردين"), m(d["expenses"]["supplier_payments_total"]), ""],
+        # cash out to the insurance and tax authority: a cash-out of the day like an expense, so the sheet names it
+        [t("Cash paid to the insurance and tax authority", "كاش مدفوع للتأمينات والضرائب"),
+         m(d.get("statutory_settlements", {}).get("cash", 0)), str(d.get("statutory_settlements", {}).get("count", 0))],
     ]
     for sh in d["shifts"]:
         who = (sh["closed_by"]["ar"] or sh["closed_by"]["en"]) if ar else sh["closed_by"]["en"]
@@ -442,6 +449,8 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
         [t("Cash paid to suppliers outside any shift", "مدفوعات موردين كاش خارج أي شيفت"),
          m(r.get("cash_supplier_payments_outside_shifts", 0)), ""],
+        [t("Cash remittances to the authority outside any shift", "توريدات كاش للتأمينات والضرائب خارج أي شيفت"),
+         m(r.get("cash_statutory_settlements_outside_shifts", 0)), ""],
         [t("Company cash paid into a drawer", "كاش شركات دخل الدرج"), m(r.get("claim_settlements_cash", 0)), str(d.get("claim_settlements", {}).get("count", 0))],
     ]
     r = d["reconciliation"]
