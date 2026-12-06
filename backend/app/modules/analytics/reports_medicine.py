@@ -9,7 +9,7 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models import Medicine, Sale, SaleItem
-from app.modules.analytics.reports_refunds import _refund_adjustments
+from app.modules.analytics.reports_refunds import _discount_share_by_line, _refund_adjustments
 from app.modules.analytics.reports_schemas import _Scope
 from app.shared.services import D, money_float
 
@@ -23,9 +23,21 @@ def smallest_units(tpb_by_med: dict, medicine_id, box_qty, loose_qty) -> tuple[i
     return int(box_qty or 0) + int(loose_qty or 0), "box"
 
 
+def _discounted_lines(db: Session, scope: _Scope) -> list:
+    """The lines of the invoices discounted as a whole in the window. Only those need their invoice discount
+    spread over them, so the report reads the sale lines of a few invoices instead of every line sold."""
+    q = (
+        db.query(SaleItem.sale_id, SaleItem.id, SaleItem.medicine_id, SaleItem.line_total, Sale.discount_amount)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.discount_amount != 0)
+    )
+    return scope.apply_sold(q).order_by(SaleItem.sale_id, SaleItem.id).all()
+
+
 def _medicine_totals(db: Session, scope: _Scope) -> dict:
     """medicine_id -> {name_en, name_ar, box_qty, loose_qty, revenue, profit}: sold in the window minus refunds
-    made in the window. The sold part is one grouped query; refunds are few and handled in Python."""
+    made in the window, both net of the invoice-level discount the sale carried. The sold part is one grouped
+    query; the invoice discounts and the refunds are few and handled in Python."""
     q = scope.apply_sold(
         db.query(
             SaleItem.medicine_id,
@@ -46,6 +58,17 @@ def _medicine_totals(db: Session, scope: _Scope) -> dict:
         t["loose_qty"] += int(r.loose_qty or 0)
         t["revenue"] += D(r.revenue or 0)
         t["profit"] += D(r.profit or 0)
+    # A discount on the whole invoice is not on the lines, so it comes off them here: each line's share in
+    # proportion to its value, the last line taking the rounding rest, exactly as the ETA receipt and a refund
+    # split it. Without this the report counts money the shop never charged and disagrees with the summary.
+    discounted = _discounted_lines(db, scope)
+    shares = _discount_share_by_line([(sale_id, item_id, line, discount)
+                                      for sale_id, item_id, _mid, line, discount in discounted])
+    for _sale_id, item_id, mid, _line, _discount in discounted:
+        t = out.get(mid)  # a discounted line always belongs to a medicine the grouped query returned
+        if t is not None:
+            t["revenue"] -= shares[item_id]
+            t["profit"] -= shares[item_id]
     for a in _refund_adjustments(db, scope):
         t = out.setdefault(a["medicine_id"], {"name_en": a["name_en"], "name_ar": a["name_ar"],
                                               "box_qty": 0, "loose_qty": 0, "revenue": Decimal("0"), "profit": Decimal("0")})

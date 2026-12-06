@@ -122,8 +122,11 @@ class SalesByMedicineReportTests(unittest.TestCase):
             return acct_totals(sale_effects(db, lo, hi))
 
     def export(self, role="admin", lang="en", extra=""):
+        return self.export_window(self.d1, self.end, role=role, lang=lang, extra=extra)
+
+    def export_window(self, date_from, date_to, role="admin", lang="en", extra=""):
         r = self.client.get(f"/api/reports/export?report_type=sales_by_medicine&fmt=xlsx&lang={lang}"
-                            f"&date_from={self.d1}&date_to={self.end}{extra}",
+                            f"&date_from={date_from}&date_to={date_to}{extra}",
                             headers={"Authorization": f"Bearer {self.tok[role]}"})
         self.assertEqual(r.status_code, 200, r.text)
         ws = load_workbook(io.BytesIO(r.content)).active
@@ -193,6 +196,87 @@ class SalesByMedicineReportTests(unittest.TestCase):
         r = self.client.get(f"/api/reports/sales-by-medicine?date_from={self.d1}&date_to={self.end}&branch_id=999999",
                             headers={"Authorization": f"Bearer {self.tok['admin']}"})
         self.assertGreaterEqual(r.status_code, 400, r.text)
+
+    # --- an invoice discounted as a whole ----------------------------------------------------
+
+    def discounted_sale(self, day, invoice, lines, discount, tax=0.0, status="completed"):
+        """A sale discounted on the invoice, the way the till writes one: Sale.discount_amount carries the whole
+        discount, and every line keeps discount_amount 0 and its line_total before that discount."""
+        with SessionLocal() as db:
+            u = db.query(User).filter(User.username == "admin").first()
+            meds = {m.name_en: m for m in db.query(Medicine).all()}
+            subtotal = round(sum(line for _, _, line, _ in lines), 2)
+            s = Sale(invoice_number=invoice, branch_id=self.branch_id, cashier_id=u.id, subtotal=subtotal,
+                     discount_amount=discount, tax_amount=tax, total_amount=round(subtotal - discount + tax, 2),
+                     total_cost=round(sum(qty * cost for _, qty, _, cost in lines), 2), status=status,
+                     payment_method="cash", created_at=_at(day))
+            db.add(s)
+            db.flush()
+            for name, qty, line, cost in lines:
+                med = meds[name]
+                db.add(SaleItem(sale_id=s.id, medicine_id=med.id, medicine_name_en=med.name_en,
+                                medicine_name_ar=med.name_ar, quantity=qty, unit="box", unit_price=line / qty,
+                                unit_cost=cost, discount_amount=0.0, line_total=line))
+            db.commit()
+            return s.id
+
+    def test_an_invoice_discount_comes_off_the_medicines_it_was_given_on(self):
+        """The till writes an invoice-wide discount on the sale, not on its lines. Counting the bare line totals
+        shows money the shop never charged, and leaves the medicine rows disagreeing with the summary above them."""
+        day = self.end - timedelta(days=60)
+        self.discounted_sale(day, "MS-DISC-1", [("Amoxil 500", 2, 200.0, 60.0), ("Panadol", 1, 100.0, 100.0)],
+                             discount=10.0)
+        d = self.report(day, day)
+        rows = {r["name_en"]: r for r in d["rows"]}
+        # 10.00 over lines of 200 and 100 is 6.67 and 3.33: the last line takes the rounding rest, so the shares
+        # add up to the discount exactly, the way the ETA receipt and a refund already split it
+        self.assertEqual(Decimal(str(rows["Amoxil 500"]["revenue"])), Decimal("193.33"))
+        self.assertEqual(Decimal(str(rows["Panadol"]["revenue"])), Decimal("96.67"))
+        self.assertEqual(Decimal(str(rows["Amoxil 500"]["profit"])), Decimal("73.33"))  # 193.33 - 120 cost
+        self.assertEqual(Decimal(str(rows["Panadol"]["profit"])), Decimal("-3.33"))  # 96.67 - 100 cost
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("290.00"))
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), Decimal("70.00"))
+        led = self.ledger(day, day)
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), led["revenue"])
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), led["revenue"] - led["cogs"])
+        with SessionLocal() as db:
+            admin = db.query(User).filter(User.username == "admin").first()
+            an = reports_analytics(None, day, day, False, db, admin)
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal(str(an["summary"]["total_sales"])))
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), Decimal(str(an["summary"]["total_profit"])))
+        # the category chart and the profit leader are built from the same per-medicine totals, so they tie too
+        self.assertEqual(round(sum(c["revenue"] for c in an["category_breakdown"]), 2), 290.00)
+        self.assertEqual(round(sum(r["revenue"] for r in an["highest_profit"]), 2), 290.00)
+        self.assertEqual(round(sum(c["profit"] for c in an["category_breakdown"]), 2), 70.00)
+        # the sheet the accountant files is built from the same rows, so it has to carry the same total
+        grid = self.export_window(day, day)
+        total = next(row for row in grid if row and str(row[0]).startswith(("TOTAL", "Total")))
+        self.assertEqual(Decimal(str(total[3])), Decimal("290.00"))
+        self.assertEqual(Decimal(str(total[4])), Decimal("70.00"))
+
+    def test_a_discounted_invoice_refunded_in_full_nets_to_nothing(self):
+        """A full refund gives back what was paid, discount included. The sale comes off at the discounted value
+        and the refund takes back the same value, so the pair leaves no residue on the medicine page."""
+        day = self.end - timedelta(days=50)
+        sale_id = self.discounted_sale(day, "MS-DISC-2",
+                                       [("Amoxil 500", 1, 200.0, 60.0), ("Panadol", 1, 100.0, 100.0)],
+                                       discount=30.0)
+        with SessionLocal() as db:
+            db.query(Sale).filter(Sale.id == sale_id).update({"status": "refunded"})
+            med = db.query(Medicine).filter(Medicine.name_en == "Amoxil 500").one()
+            db.add(StockMovement(medicine_id=med.id, branch_id=self.branch_id, movement_type="REFUND",
+                                 quantity_change=1, reference_type="REFUND", reference_id=sale_id,
+                                 created_at=_at(day + timedelta(days=3), 11)))
+            db.commit()
+        d = self.report(day, day + timedelta(days=5))
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("0.00"))
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), Decimal("0.00"))
+        led = self.ledger(day, day + timedelta(days=5))
+        self.assertEqual(led["revenue"], Decimal("0.00"))
+        with SessionLocal() as db:
+            admin = db.query(User).filter(User.username == "admin").first()
+            an = reports_analytics(None, day, day + timedelta(days=5), False, db, admin)
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal(str(an["summary"]["total_sales"])))
 
     # --- who sees profit -------------------------------------------------------------------
 
