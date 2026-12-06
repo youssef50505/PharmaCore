@@ -175,6 +175,59 @@ def _safe_json_list(raw) -> list:
         return []
 
 
+def _user_row(u: User, current_user: User, sales_stats) -> dict:
+    """One employee as the list shows them: salary fields only for the owner, branch-scoped like the list."""
+    return {
+        "id": u.id,
+        "username": u.username,
+        "full_name_en": u.full_name_en,
+        "full_name_ar": u.full_name_ar,
+        "email": u.email,
+        "phone": u.phone,
+        "role": u.role,
+        "branch_id": u.branch_id,
+        "branch_name_en": u.branch.name_en if u.branch else "",
+        "branch_name_ar": u.branch.name_ar if u.branch else "",
+        "salary": u.salary if is_owner(current_user) else 0.0,
+        "allowance": (u.allowance or 0.0) if is_owner(current_user) else 0.0,
+        "shift_schedule": u.shift_schedule,
+        "weekly_off": u.weekly_off or "Friday",
+        "overtime_limit_hours": u.overtime_limit_hours if is_owner(current_user) else None,
+        "overtime_multiplier": u.overtime_multiplier if is_owner(current_user) else None,
+        "is_active": u.is_active,
+        "etag": user_etag(u),
+        **employment_view(u, current_user),
+        # Flags a non-admin account without a branch so the owner can fix it from the staff page.
+        "needs_branch": u.branch_id is None and not is_owner(u),
+        "perm_allow": sorted(parse_override_list(u.perm_allow)),
+        "perm_deny": sorted(parse_override_list(u.perm_deny)),
+        "last_login": u.last_login.isoformat() if u.last_login else None,
+        "has_pin": bool(u.pin_hash),
+        "sales_count": int(sales_stats[0] or 0),
+        "sales_total": money_float(D(sales_stats[1] or 0)) if is_owner(current_user) else 0.0,
+    }
+
+
+def get_user(db: Session, current_user: User, user_id: int) -> dict:
+    """One employee by id, in the shape the list returns, or 404.
+
+    The same branch scoping as the list: a shift manager reads his own branch, and an employee of another
+    branch is not found rather than forbidden, which is what the list already shows him.
+    """
+    q = db.query(User).options(joinedload(User.branch)).filter(User.id == user_id)
+    if not is_owner(current_user) and current_user.branch_id:
+        q = q.filter(User.branch_id == current_user.branch_id)
+    u = q.first()
+    if not u:
+        raise ApiError(404, "user_not_found", "User not found.")
+    n, total = (
+        db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.cashier_id == u.id, Sale.status == "completed")
+        .one()
+    )
+    return _user_row(u, current_user, (n, total))
+
+
 def list_users(db: Session, current_user: User, limit: int, offset: int) -> list:
     q = db.query(User).options(joinedload(User.branch))
     if not is_owner(current_user) and current_user.branch_id:
@@ -189,38 +242,7 @@ def list_users(db: Session, current_user: User, limit: int, offset: int) -> list
         .group_by(Sale.cashier_id).all()
     } if users else {}
     for u in users:
-        sales_stats = stats.get(u.id, (0, 0.0))
-        out.append(
-            {
-                "id": u.id,
-                "username": u.username,
-                "full_name_en": u.full_name_en,
-                "full_name_ar": u.full_name_ar,
-                "email": u.email,
-                "phone": u.phone,
-                "role": u.role,
-                "branch_id": u.branch_id,
-                "branch_name_en": u.branch.name_en if u.branch else "",
-                "branch_name_ar": u.branch.name_ar if u.branch else "",
-                "salary": u.salary if is_owner(current_user) else 0.0,
-                "allowance": (u.allowance or 0.0) if is_owner(current_user) else 0.0,
-                "shift_schedule": u.shift_schedule,
-                "weekly_off": u.weekly_off or "Friday",
-                "overtime_limit_hours": u.overtime_limit_hours if is_owner(current_user) else None,
-                "overtime_multiplier": u.overtime_multiplier if is_owner(current_user) else None,
-                "is_active": u.is_active,
-                "etag": user_etag(u),
-                **employment_view(u, current_user),
-                # Flags a non-admin account without a branch so the owner can fix it from the staff page.
-                "needs_branch": u.branch_id is None and not is_owner(u),
-                "perm_allow": sorted(parse_override_list(u.perm_allow)),
-                "perm_deny": sorted(parse_override_list(u.perm_deny)),
-                "last_login": u.last_login.isoformat() if u.last_login else None,
-                "has_pin": bool(u.pin_hash),
-                "sales_count": int(sales_stats[0] or 0),
-                "sales_total": money_float(D(sales_stats[1] or 0)) if is_owner(current_user) else 0.0,
-            }
-        )
+        out.append(_user_row(u, current_user, stats.get(u.id, (0, 0.0))))
     return out
 
 

@@ -66,3 +66,14 @@ def update_user_permissions(
 ):
     """Per-employee permission overrides on top of the role. Deny beats allow, allow beats the role default."""
     return svc.update_user_permissions(db, user_id, payload, current_user)
+
+
+@router.get("/api/users/{user_id}")
+def get_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_capability("view_staff")),
+):
+    """One employee by id, or 404. Declared after /{user_id}/salary-history so that path still wins."""
+    return svc.get_user(db, current_user, user_id)
+

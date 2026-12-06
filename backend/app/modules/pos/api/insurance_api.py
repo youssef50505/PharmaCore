@@ -55,3 +55,10 @@ def add_policy(customer_id: int, payload: CustomerPolicyIn, db: Session = Depend
 def update_policy(policy_id: int, payload: CustomerPolicyIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
                   if_match: Optional[str] = Header(default=None)):
     return insurance_service.update_policy(db, policy_id, payload, current_user, if_match)
+
+
+@router.get("/api/insurance/companies/{company_id}")
+def get_company(company_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """One insurance company by id, or 404. Declared after /{company_id}/statement and /settlements."""
+    return insurance_service.get_company(db, company_id, current_user)
+
