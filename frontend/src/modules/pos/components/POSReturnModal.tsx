@@ -161,6 +161,14 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           body: JSON.stringify({ items: lines, reason: returnReason }),
         });
         idemKeyRef.current = newIdempotencyKey();
+        if (res?.pending) {
+          // above the owner's approval limit: the return waits for the owner, so nothing was refunded and no stock moved
+          notify(L(`المرتجع فوق حد الموافقة (${money(res.total)} من الدرج). اتبعت للمالك للموافقة، ومفيش كاش خرج ولا مخزون رجع لسه.`,
+                   `The ${money(res.total)} that would leave the drawer is above the owner's limit. It was sent to the owner for approval; no cash has gone back and no stock has moved yet.`), 'success');
+          onClose();
+          onDone();
+          return;
+        }
         notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
         onClose();
         onDone(res);

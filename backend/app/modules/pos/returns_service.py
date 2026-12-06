@@ -493,8 +493,23 @@ def _return_debt_part(db: Session, sale: Sale, refund_total: Decimal, alloc: Opt
     return min(refund_total, max(Decimal("0"), open_debt - alloc))
 
 
-def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None) -> dict:
-    """Give back items of one sale."""
+def _limit_for_owner(db: Session, current_user: User, approved_by: Optional[User], cash_out: Decimal) -> Optional[Decimal]:
+    """The owner's return limit, when this return must wait for the owner: the limit if the cash that leaves the drawer
+    is above it and neither the owner nor the owner's approval is behind it, else None. Both return routes ask this
+    one question, so the limit means the same thing on the invoice and without one."""
+    threshold = cash_out_threshold(db)
+    if approved_by is None and threshold > 0 and cash_out > threshold and not is_owner(current_user):
+        return threshold
+    return None
+
+
+def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None,
+                  approved_by: Optional[User] = None, approved_cash: Optional[Decimal] = None) -> dict:
+    """Give back items of one sale.
+
+    Above the owner's limit a non-owner's return waits for the owner as a pending request, like the invoice-less
+    route. The limit is on the cash that leaves the drawer: the insurer's part and the part that cancels a customer's
+    debt never do. `approved_by` and `approved_cash` come only from the approval path."""
     key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
         replay = _replay(db, key, sale_id)
@@ -514,12 +529,46 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
         refuse_while_with_driver(sale.order_type, sale.delivery_status)
         refuse_unremitted_delivery_cash(db, sale)
-        refund_shift = require_open_shift(db, sale.branch_id, current_user)
+        refund_shift = (_refund_drawer(db, sale.branch_id, approved_by, current_user) if approved_by is not None
+                        else require_open_shift(db, sale.branch_id, current_user))
 
         plan = _plan_sale_refund(db, sale, _wanted_lines(payload))
 
         refund_total = sum((a for *_, a in plan), Decimal("0"))
         refunded_before = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
+        # what leaves the drawer: the refund less the insurer's part and the debt this return cancels (read-only here)
+        debt_before = Decimal("0")
+        if sale.customer_id and D(sale.total_amount) > 0 and (sale.payment_method == "credit" or getattr(sale, "cash_at_door", False)):
+            debt_before = _return_debt_part(db, sale, refund_total, alloc=debt_paid_allocation(db, sale))
+        cash_out = money_round(refund_total - insurance_service.company_part_of_return(sale, refund_total, refunded_before) - debt_before)
+        threshold = _limit_for_owner(db, current_user, approved_by, cash_out)
+        if threshold is not None:
+            request = ReturnApprovalRequest(
+                branch_id=sale.branch_id, sale_id=sale.id, refund_method=sale.payment_method or "cash",
+                reason=(payload.reason or "")[:255],
+                lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
+                total=money_float(cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
+            )
+            db.add(request)
+            db.flush()
+            log_audit(db, "RETURN_APPROVAL_REQUESTED", "return_approval_request", str(request.id),
+                      f"Return of {money_float(cash_out):.2f} EGP out of the drawer on invoice {sale.invoice_number} is above "
+                      f"{threshold:.2f}; waiting for the owner.", user=current_user, severity="warning")
+            db.commit()
+            return {"pending": True, "request_id": request.id, "total": money_float(cash_out),
+                    "threshold": money_float(threshold)}
+        if approved_by is not None and approved_cash is not None and cash_out != approved_cash:
+            log_audit(db, "RETURN_APPROVAL_BLOCKED", "sale", str(sale.id),
+                      f"Owner approval refused: approved at {money_float(approved_cash):.2f} EGP out of the drawer, the return "
+                      f"takes {money_float(cash_out):.2f} EGP now. Nothing was paid.", user=approved_by, severity="warning")
+            db.commit()
+            raise ApiError(
+                409, "return_request_amount_changed",
+                f"المرتجع ده اتوافق عليه بمبلغ {money_float(approved_cash):.2f} جنيه من الدرج، لكنه دلوقتي "
+                f"{money_float(cash_out):.2f} جنيه، فمفيش أي فلوس اتحركت. ارفضه واطلب مرتجع جديد. "
+                f"(This return was approved at {money_float(approved_cash):.2f} EGP out of the drawer but takes "
+                f"{money_float(cash_out):.2f} EGP now, so nothing was paid. Reject it and ask for a fresh return.)",
+            )
         company_part = insurance_service.reverse_for_return(sale, refund_total, refunded_before)  # the insurer's share of this refund
         ret = SaleReturn(
             sale_id=sale.id,
@@ -906,11 +955,10 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 )
 
         total = sum((money_round(p * q) for _, _, _, q, p, _, _ in plan), Decimal("0"))
-        approval_threshold = cash_out_threshold(db)
         # Above the owner's limit a non-owner's return waits for the owner: the till gets a pending request back
         # instead of a refusal, and nothing moves until the owner approves it. The approval path passes approved_by.
-        if (approved_by is None and approval_threshold > 0 and total > approval_threshold
-                and not is_owner(current_user)):
+        approval_threshold = _limit_for_owner(db, current_user, approved_by, total)
+        if approval_threshold is not None:
             request = ReturnApprovalRequest(
                 branch_id=branch_id, refund_method=method, reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
@@ -1031,6 +1079,7 @@ def _return_request_out(req: ReturnApprovalRequest, db: Session) -> dict:
     return {
         "id": req.id,
         "branch_id": req.branch_id,
+        "sale_id": req.sale_id,
         "status": req.status,
         "refund_method": req.refund_method,
         "reason": req.reason or "",
@@ -1094,6 +1143,22 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
         requester = db.get(User, req.requested_by)
         if requester is None:
             raise ApiError(409, "return_request_requester_missing", "The person who asked for this return no longer exists.")
+        if req.sale_id:
+            # a return against an invoice: priced by the invoice itself, so what the owner signs is the cash that leaves
+            # the drawer, and create_return refuses if that figure moved
+            sale_payload = SaleReturnCreate(items=json.loads(req.lines or "[]"), reason=req.reason or "",
+                                            idempotency_key=f"returnreq-{req.id}")
+            result = create_return(db, requester, req.sale_id, sale_payload, idem_key=f"returnreq-{req.id}",
+                                   approved_by=current_user, approved_cash=money_round(D(req.total)))
+            req.status, req.decided_by, req.decided_at = "approved", current_user.id, clock.now()
+            req.decision_note = (note or "").strip()[:255]
+            req.sale_return_id = result["id"]
+            log_audit(db, "RETURN_APPROVAL_APPROVED", "return_approval_request", str(req.id),
+                      f"Owner {current_user.username} approved return {result.get('return_number', result['id'])} on invoice "
+                      f"{result.get('invoice_number', '')} requested by {requester.username}: "
+                      f"{money_float(D(req.total)):.2f} EGP out of the drawer", user=current_user, severity="warning")
+            db.commit()
+            return {"id": req.id, "status": "approved", "sale_return": result}
         payload = ReturnInvoiceCreate(
             branch_id=req.branch_id, refund_method=req.refund_method or "cash", reason=req.reason or "",
             items=json.loads(req.lines or "[]"), idempotency_key=f"returnreq-{req.id}",
