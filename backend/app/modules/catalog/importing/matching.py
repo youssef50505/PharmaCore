@@ -31,6 +31,7 @@ class MedSnap:
     official_price: Optional[Decimal] = None
     min_stock: int = 15
     is_active: bool = True
+    has_stock: bool = False  # a batch with tablets left in it: its pack is what those tablets are counted in
 
     @property
     def gtin_effective(self) -> str:

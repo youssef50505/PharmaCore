@@ -7,13 +7,14 @@ import json
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.security import log_audit
-from app.models import CatalogImportRun, Medicine, MedicinePriceHistory
+from app.models import CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory
 from app.modules.catalog.importing import executor
 from app.modules.catalog.importing.matching import MedSnap
 from app.modules.catalog.importing.planner import Plan, plan_catalog, plan_price_list
@@ -45,6 +46,10 @@ def _dec(v) -> Optional[Decimal]:
 
 def load_snapshots(db: Session) -> list[MedSnap]:
     out = []
+    # a medicine that still has tablets on the shelf keeps its pack: changing it would re-pack the shelf in the app
+    # while every ledger row keeps the pack it was written with (#1477)
+    with_stock = {mid for (mid,) in db.query(MedicineBatch.medicine_id).filter(
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0)).distinct()}
     for m in db.query(Medicine).all():
         out.append(MedSnap(
             id=m.id, name_en=m.name_en or "", name_ar=m.name_ar or "", brand_name=m.brand_name or "",
@@ -55,7 +60,7 @@ def load_snapshots(db: Session) -> list[MedSnap]:
             requires_prescription=bool(m.requires_prescription), storage_requirements=m.storage_requirements or "",
             purchase_price=_dec(m.purchase_price) or Decimal("0"), selling_price=_dec(m.selling_price) or Decimal("0"),
             official_price=_dec(m.official_price), min_stock=m.min_stock if m.min_stock is not None else 15,
-            is_active=bool(m.is_active)))
+            is_active=bool(m.is_active), has_stock=m.id in with_stock))
     return out
 
 

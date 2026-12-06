@@ -432,6 +432,7 @@
 | `batch_dates_invalid` | Expiry date must be after manufacture date (400). |
 | `batch_number_required` | Batch number is empty (400). |
 | `batch_duplicate` | The batch number already exists for this medicine and branch (400). |
+| `pack_change_with_stock` | The medicine still holds stock, so its pack size cannot be changed (400). |
 | `batch_not_found` | No such batch (404). |
 | `stocktake_not_found` | No such stocktake (404). |
 | `batch_mismatch` | The batch does not belong to that medicine and branch (400). |

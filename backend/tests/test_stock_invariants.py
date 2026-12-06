@@ -187,8 +187,15 @@ class StockInvariants(unittest.TestCase):
         R = random.Random(seed)
         self.sales = []
         self.call("POST", "/api/shifts/open", {"branch_id": 1, "opening_cash": 100})
-        for m in range(1, 6):
-            self.assertEqual(self.call("PUT", f"/api/medicines/{m}", {"strips_per_box": 3, "tablets_per_strip": 10}).status_code, 200)
+        # the pack cannot change through the API while a medicine holds stock (#1477), and the seed's medicines do:
+        # the fixture writes the columns directly so the run starts from one known pack
+        db = SessionLocal()
+        try:
+            for m in range(1, 6):
+                db.query(Medicine).filter(Medicine.id == m).update({"strips_per_box": 3, "tablets_per_strip": 10})
+            db.commit()
+        finally:
+            db.close()
         base_gap, base_sup = self.ledger_gaps(), self.supplier_state()
         ops = [self.op_sale] * 4 + [self.op_return] * 2 + [self.op_po] * 2 + [self.op_transfer] * 2 + [self.op_adjust] * 2 + \
               [self.op_stocktake, self.op_dispose, self.op_recall, self.op_batch]

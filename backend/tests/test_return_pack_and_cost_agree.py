@@ -85,6 +85,21 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         r = self.c.put(f"/api/medicines/{med_id}", headers=self.h, json=fields)
         self.assertEqual(r.status_code, 200, r.text)
 
+    def _set_pack_in_db(self, med_id, strips_per_box, tablets_per_strip):
+        """A pack that differs from the one the shelf was received in.
+
+        The API refuses a pack change while stock is held (#1477), and these cases sell a box before correcting the
+        pack - the state a shop reaches from stock received before the rule, or from the importer. The snapshot rule
+        has to hold for that stock either way, so the fixture writes the columns the way that state exists.
+        """
+        db = SessionLocal()
+        try:
+            db.query(Medicine).filter(Medicine.id == med_id).update(
+                {"strips_per_box": strips_per_box, "tablets_per_strip": tablets_per_strip})
+            db.commit()
+        finally:
+            db.close()
+
     def _return(self, sale_id, line_id, qty, unit):
         return self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h,
                            json={"items": [{"sale_item_id": line_id, "quantity": qty, "unit": unit}],
@@ -149,7 +164,7 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         med_id = self._med("AGREE-PACK")
         sale = self._sell_one_box(med_id)
         line_id = sale["items"][0]["id"]
-        self._edit(med_id, strips_per_box=2, tablets_per_strip=10)  # 20 tablets a box now
+        self._set_pack_in_db(med_id, 2, 10)  # 20 tablets a box now
         ledger_before = self._ledger_return_cost()
 
         r = self._return(sale["id"], line_id, 10, "tablet")
@@ -199,7 +214,7 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         med_id = self._med("AGREE-UNITS")
         sale = self._sell_one_box(med_id)
         line_id = sale["items"][0]["id"]
-        self._edit(med_id, strips_per_box=2, tablets_per_strip=8)
+        self._set_pack_in_db(med_id, 2, 8)
         sold_before = self._units_sold(med_id)
 
         r = self._return(sale["id"], line_id, 1, "strip")

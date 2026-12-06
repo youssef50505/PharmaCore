@@ -615,6 +615,21 @@ def _commit_new_medicine(db: Session) -> None:
         raise ApiError(400, "medicine_barcode_taken", "A medicine with this barcode already exists.") from exc
 
 
+PACK_CHANGE_DETAIL = (
+    "This medicine still holds stock, so its pack size cannot be changed: the shelf would be counted in the new pack "
+    "while the ledger keeps the old one, and the difference would read as a loss that never happened. "
+    "Sell or write off the remaining stock first, then change the pack."
+)
+
+
+def _medicine_holds_stock(db: Session, medicine_id: int) -> bool:
+    """Any batch with tablets left in it - boxes or loose ones - is counted in the medicine's pack as it is today."""
+    return db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == medicine_id,
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
+    ).first() is not None
+
+
 def update_medicine(db: Session, current_user: User, medicine_id: int, payload: MedicineUpdate, if_match: Optional[str]) -> dict:
     with WRITE_LOCK:
         med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
@@ -631,6 +646,10 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         for key in ("name_ar", "brand_name"):
             if isinstance(update_data.get(key), str):
                 update_data[key] = strip_invisible(update_data[key]).strip()
+        pack_fields = ("strips_per_box", "tablets_per_strip")
+        if any(f in update_data and update_data[f] != getattr(med, f, None) for f in pack_fields) \
+                and _medicine_holds_stock(db, medicine_id):
+            raise ApiError(400, "pack_change_with_stock", PACK_CHANGE_DETAIL)
         price_changes = [
             f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
             for field in ("selling_price", "purchase_price")

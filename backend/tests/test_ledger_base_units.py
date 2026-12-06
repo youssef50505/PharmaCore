@@ -57,6 +57,21 @@ class PackChangeKeepsHistory(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def _set_stock(self, quantity):
+        """Empty or refill the shelf without a movement, so the assertions below see only the sale rows."""
+        db = SessionLocal()
+        try:
+            db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med_id).update({"quantity": quantity})
+            db.commit()
+        finally:
+            db.close()
+
+    def _put_pack(self):
+        got = self.c.get(f"/api/medicines/{self.med_id}", headers=self.h)
+        etag = got.headers.get("etag") or got.headers.get("ETag")
+        return self.c.put(f"/api/medicines/{self.med_id}", headers={**self.h, **({"If-Match": etag} if etag else {})},
+                          json={"strips_per_box": 3, "tablets_per_strip": 10})
+
     def _history(self):
         r = self.c.get(f"/api/medicines/{self.med_id}/history", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
@@ -69,11 +84,18 @@ class PackChangeKeepsHistory(unittest.TestCase):
         before = self._history()
         self.assertEqual([(t, q, u) for _i, t, q, u in before], [("sale", -2, 1)])  # a box-only medicine: a box is one unit
 
-        got = self.c.get(f"/api/medicines/{self.med_id}", headers=self.h)
-        etag = got.headers.get("etag") or got.headers.get("ETag")
-        r = self.c.put(f"/api/medicines/{self.med_id}", headers={**self.h, **({"If-Match": etag} if etag else {})},
-                       json={"strips_per_box": 3, "tablets_per_strip": 10})
+        # the pack cannot change while any of it is still on the shelf (#1477): the shelf would be counted in the new
+        # pack while these rows keep the old one, and the difference would read as shrinkage that never happened
+        refused = self._put_pack()
+        self.assertEqual((refused.status_code, refused.json().get("code")), (400, "pack_change_with_stock"), refused.text)
+        self.assertEqual(self._history(), before)  # a refused edit posts nothing
+
+        # with the shelf empty the same edit goes through, and rows already posted keep their number and their stamp.
+        # The shelf is emptied in the table, not by a sale, so this test posts no movement of its own.
+        self._set_stock(0)
+        r = self._put_pack()
         self.assertEqual(r.status_code, 200, r.text)
+        self._set_stock(5)  # stock arrives again, now in the corrected pack
 
         self.assertEqual(self._history(), before)  # unchanged: same numbers, same stamp
 
