@@ -132,7 +132,7 @@ describe('DeliveryPage i18n and RTL', () => {
     expect(screen.queryByText(/والكاش لسه معاه/)).toBeNull();
   });
 
-  it('says a server refusal from its code in the screen language, not the fixed server sentence', async () => {
+  it('shows the server refusal when the server says it in Arabic, not the table line', async () => {
     const order = ORDER('assigned');
     vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, mk('delivery')));
@@ -141,8 +141,8 @@ describe('DeliveryPage i18n and RTL', () => {
     }));
     render(<AppProvider><DeliveryPage /></AppProvider>);
     await userEvent.click(await screen.findByRole('button', { name: 'بدء التوصيل' }));
-    expect(await screen.findByText('الخطوة دي مش مسموحة في حالة الطلب الحالية.')).toBeInTheDocument();
-    expect(screen.queryByText('نص من السيرفر')).toBeNull();
+    expect(await screen.findByText('نص من السيرفر')).toBeInTheDocument();
+    expect(screen.queryByText('الخطوة دي مش مسموحة في حالة الطلب الحالية.')).toBeNull();
   });
 });
 
