@@ -9,15 +9,8 @@ import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { paymentMethodLabel } from '@/shared/lib/paymentMethodLabels';
 import { isOwnerRole } from '@/shared/lib/roles';
-
-const methodLabel: Record<string, { en: string; ar: string }> = {
-  cash: { en: 'Cash', ar: 'كاش' },
-  card: { en: 'Card', ar: 'كارت' },
-  instapay: { en: 'InstaPay', ar: 'إنستاباي' },
-  wallet: { en: 'Wallet', ar: 'محفظة' },
-  credit: { en: 'Credit', ar: 'آجل' },
-};
 
 const isResponsible = (shift: any, id: number) => !!(shift?.members || []).find((m: any) => m.id === id && m.is_responsible);
 
@@ -310,7 +303,7 @@ export const ShiftsPage: React.FC = () => {
                 <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'مبيعات الشفت' : 'Shift sales'}</div><div className="font-extrabold whitespace-nowrap">{money(fig.sales_total)}</div></div>
                 <div className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{ar ? 'عدد الفواتير' : 'Invoices'}</div><div className="font-extrabold">{fig.invoices}</div></div>
                 {fig.by_method.map((m: any) => (
-                  <div key={m.method} className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</div><div className="font-bold">{money(m.amount)}</div></div>
+                  <div key={m.method} className="p-3 rounded-xl bg-slate-50"><div className="text-[11px] text-slate-500">{paymentMethodLabel(m.method, ar ? 'ar' : 'en')}</div><div className="font-bold">{money(m.amount)}</div></div>
                 ))}
               </div>
               {isOwner && expected !== undefined && (
@@ -541,7 +534,7 @@ export const ShiftsPage: React.FC = () => {
               <div className="flex justify-between"><span>{ar ? 'قفل' : 'Closed'}</span><span>{fmtDT(slip.closed_at)} • {pick(slip.closed_by.en, slip.closed_by.ar)}</span></div>
               <div className="flex justify-between"><span>{ar ? 'عدد الفواتير' : 'Invoices'}</span><span>{slip.invoices}</span></div>
               <div className="flex justify-between font-bold"><span>{ar ? 'إجمالي المبيعات' : 'Total sales'}</span><span>{money(slip.sales_total)}</span></div>
-              {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</span><span>{money(m.amount)}</span></div>)}
+              {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{paymentMethodLabel(m.method, ar ? 'ar' : 'en')}</span><span>{money(m.amount)}</span></div>)}
             </div>
             {slipDoorCash > 0 && (
               <div className="flex justify-between" data-testid="slip-delivery-cash"><span>{ar ? 'تحصيلات التوصيل' : 'Delivery collections'}</span><span>{money(slipDoorCash)}</span></div>

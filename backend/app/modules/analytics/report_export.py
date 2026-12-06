@@ -18,6 +18,7 @@ from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
+from app.shared.payment_method_labels import payment_method_label
 from app.shared.services import D, money_float, tablets_per_box_expr
 
 SALES_EXPORT_CAP = 5000
@@ -87,7 +88,8 @@ _AR_TITLES = {
 _AR_NOTIF_CATEGORY = {"low_stock": "نواقص", "expiry": "الصلاحية", "payables_overdue": "مستحقات الموردين", "shift_difference": "درج الشيفت", "security": "الأمان", "system": "النظام", "backup": "النسخ الاحتياطي", "purchase": "المشتريات"}
 _AR_SEVERITY = {"info": "معلومة", "warning": "تحذير", "critical": "حرج"}
 _AR_VALUES = {
-    "cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي",
+    # payment methods are not here: they come from app.shared.payment_method_labels, the one table the app's
+    # screens read too, so a sheet and a slip cannot spell the same method two ways (or print the key in English)
     "completed": "مكتملة", "refunded": "مرتجعة", "pending": "قيد الانتظار", "partial": "جزئي",
     "received": "تم الاستلام", "cancelled": "ملغاة", "No records found": "لا توجد بيانات",
     # the selling unit a per-medicine row is counted in (the sheet's Unit column): an Arabic sheet says it in Arabic
@@ -165,6 +167,17 @@ class ExportRequest:
 
     def value(self, x) -> str:
         return _AR_VALUES.get(x, x) if self.ar else x
+
+    def payment_method(self, m: str) -> str:
+        """The method as the sheet's reader says it, from the one table shared with the app's screens (the slip,
+        the customer statement) and held to this one by test_payment_method_labels. A method the table does not
+        know is printed as stored rather than blank.
+
+        A stock write-off puts `internal` in this column although nothing was paid: it has no method, so its Arabic
+        note stays with the other sheet values (the table above) and is not a payment label."""
+        if self.ar and m in _AR_VALUES:
+            return _AR_VALUES[m]
+        return payment_method_label(m, ar=self.ar)
 
     def expense_category(self, cat: str) -> str:
         return AR_EXPENSE_CATEGORY.get(cat, cat) if self.ar else cat
@@ -395,7 +408,7 @@ def _sales_rows(req: ExportRequest, shown: list, ret_prof: dict, win: dict) -> l
             s.invoice_number,
             s.created_at.strftime("%Y-%m-%d %H:%M"),
             req.name(s.cashier, "full_name_en", "full_name_ar"),
-            req.value(s.payment_method),
+            req.payment_method(s.payment_method),
             f"{s.total_amount:.2f}",
             _money(profit(s, False)),
             _money(profit(s, True)),
@@ -639,7 +652,7 @@ def _financial_sheet(req: ExportRequest) -> Sheet:
         period = req.range_title(start, end)
     expenses = query.order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     rows = [
-        [e.expense_date.isoformat(), req.name(e.branch), req.expense_category(e.category), e.description, req.value(e.payment_method), f"{e.amount:.2f}"]
+        [e.expense_date.isoformat(), req.name(e.branch), req.expense_category(e.category), e.description, req.payment_method(e.payment_method), f"{e.amount:.2f}"]
         for e in expenses
     ]
     if expenses:
