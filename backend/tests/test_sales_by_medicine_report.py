@@ -344,3 +344,76 @@ class SalesByMedicineReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaxedReturnReportTests(unittest.TestCase):
+    """A partial return on a taxed invoice (#1456): the refund hands back what the customer paid, tax included, so
+    the report must take only the net of it off revenue - the same net the P&L and the ledger book - or it comes out
+    short by the VAT on every returned line."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_database(db)
+            cls.end = clock.today() - timedelta(days=400)
+            cls.d1 = cls.end - timedelta(days=6)
+            b = db.query(Branch).first()
+            u = db.query(User).filter(User.username == "admin").first()
+            m = Medicine(name_en="Taxed 68", name_ar="خاضع ٦٨", barcode="TAX1", purchase_price=52.0, selling_price=68.0,
+                         strips_per_box=1, tablets_per_strip=1, min_stock=0, is_active=True)
+            db.add(m)
+            db.flush()
+            # 2 boxes at 68.00, 14% VAT: subtotal 136.00, tax 19.04, total 155.04, cost 104.00
+            s = Sale(invoice_number="TX-1", branch_id=b.id, cashier_id=u.id, subtotal=136.0, total_amount=155.04,
+                     tax_amount=19.04, total_cost=104.0, status="completed", payment_method="cash", created_at=_at(cls.d1))
+            db.add(s)
+            db.flush()
+            item = SaleItem(sale_id=s.id, medicine_id=m.id, medicine_name_en=m.name_en, medicine_name_ar=m.name_ar,
+                            quantity=2, unit="box", unit_price=68.0, unit_cost=52.0, line_total=136.0)
+            db.add(item)
+            db.flush()
+            # 1 of the 2 boxes comes back: 68.00 net + 9.52 tax = 77.52 handed back
+            ret = SaleReturn(sale_id=s.id, branch_id=b.id, user_id=u.id, refund_method="cash",
+                             refund_amount=77.52, reason="qc", created_at=_at(cls.d1, 12))
+            db.add(ret)
+            db.flush()
+            db.add(SaleReturnItem(return_id=ret.id, sale_item_id=item.id, medicine_id=m.id, unit="box",
+                                  unit_price=77.52, quantity=1, amount=77.52))
+            db.commit()
+        cls.client = TestClient(app)
+        r = cls.client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        assert r.status_code == 200, r.text
+        cls.tok = r.json()["access_token"]
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def report(self):
+        r = self.client.get(f"/api/reports/sales-by-medicine?date_from={self.d1}&date_to={self.end}",
+                            headers={"Authorization": f"Bearer {self.tok}"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def ledger(self):
+        with SessionLocal() as db:
+            lo = datetime.combine(self.d1, datetime.min.time())
+            hi = datetime.combine(self.end + timedelta(days=1), datetime.min.time())
+            return acct_totals(sale_effects(db, lo, hi))
+
+    def test_the_tax_inside_a_return_comes_off_once(self):
+        d = self.report()
+        led = self.ledger()
+        # 155.04 sold - 77.52 handed back = 77.52, of which 9.52 is tax: 68.00 revenue, 52.00 cost, 16.00 profit
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), Decimal("68.00"))
+        self.assertEqual(Decimal(str(d["totals"]["revenue"])), led["revenue"])
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), led["revenue"] - led["cogs"])
+        self.assertEqual(Decimal(str(d["totals"]["profit"])), Decimal("16.00"))
+
+    def test_the_medicine_row_carries_the_same_net(self):
+        row = next(r for r in self.report()["rows"] if r["name_en"] == "Taxed 68")
+        self.assertEqual(Decimal(str(row["revenue"])), Decimal("68.00"))
+        self.assertEqual(Decimal(str(row["profit"])), Decimal("16.00"))
+        self.assertEqual(row["units_sold"], 1)
