@@ -11,6 +11,7 @@ DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
 COMPOSE = (ROOT / "docker-compose.yml").read_text()
 DOC = (ROOT / "docs" / "deployment-docker.md").read_text()
 ENV_EXAMPLE = (ROOT / ".env.example").read_text()
+CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
 
 
 def _api_block() -> str:
@@ -39,6 +40,18 @@ class DeployProductionConfig(unittest.TestCase):
         api = _api_block()
         self.assertIn("PHARMACORE_STRICT_CONFIG: ${PHARMACORE_STRICT_CONFIG:-1}", api)
         self.assertIn("PHARMACORE_STRICT_CONFIG", ENV_EXAMPLE)
+
+    def test_the_compose_smoke_boots_the_production_default(self):
+        """The one job that builds the real stack must boot it the way a pharmacy runs it.
+
+        It used to write PHARMACORE_STRICT_CONFIG=0, so the fail-fast checks that stop a server starting on a
+        weak secret, demo data or DEBUG logs never ran against the running stack, and the stack was proven in a
+        configuration nobody deploys. The docs switch follows the same flag, so the job also proves the
+        interactive API pages are off rather than assuming it."""
+        job = CI.split("\n  compose-smoke:", 1)[1].split("\n  nightly-report:", 1)[0]
+        self.assertIn("PHARMACORE_STRICT_CONFIG=1", job, "the production stack must boot with strict config on")
+        self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", job)
+        self.assertIn("/openapi.json", job, "the job must prove the interactive API pages are off in production")
 
     def test_upgrade_doc_matches_alembic_reality(self):
         # The stack HAS Alembic (migrations/ 0001..) and app/safe_upgrade.py; the doc must not
