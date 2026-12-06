@@ -216,6 +216,7 @@ def pytest_collection_modifyitems(config, items):
 # connections are disposed before the next module's DDL, so a finished module cannot leave a lock behind.
 import re as _re  # noqa: E402
 import time as _time  # noqa: E402
+import warnings as _warnings  # noqa: E402
 
 from sqlalchemy import text as _text  # noqa: E402
 from sqlalchemy.exc import OperationalError as _OperationalError  # noqa: E402
@@ -254,27 +255,52 @@ def may_terminate_stale_backends(database) -> bool:
 
 
 def terminate_stale_backends() -> int:
-    """Terminate every other idle session on this shard's own database. Returns how many were terminated."""
+    """Terminate every other idle session on this shard's own database. Returns how many were terminated.
+
+    Each one terminated is reported as a warning naming its pid, its database and the statement it was sitting
+    on. Terminating makes a leak harmless, which also makes it silent: the file that made it goes on leaking and
+    nothing ever says so. The warning is what keeps a leak visible now that nothing hangs on it (#1374).
+    """
     if not _PG_URL or not _TERMINATE_STALE:
         return 0
+    leaked, killed, terminated = {}, [], 0
     try:
         with _db.engine.connect() as conn:
             database = conn.execute(_text("SELECT current_database()")).scalar()
             if not may_terminate_stale_backends(database):
                 return 0
-            terminated = int(conn.execute(_text(
-                "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity"
+            leaked = {row[0]: row for row in conn.execute(_text(
+                "SELECT pid, datname, state, left(coalesce(query, ''), 160) FROM pg_stat_activity"
                 " WHERE datname = current_database()"
                 "   AND pid <> pg_backend_pid()"
                 "   AND backend_type = 'client backend'"
                 "   AND state LIKE 'idle%'"
-            )).scalar() or 0)
+            )).all()}
+            if leaked:
+                # the same guards again in the statement that kills, so a session that started work in between
+                # is left alone: only what is still idle at the moment of the kill is terminated
+                killed = conn.execute(_text(
+                    "SELECT pid, pg_terminate_backend(pid) FROM pg_stat_activity"
+                    " WHERE pid = ANY(:pids)"
+                    "   AND datname = current_database()"
+                    "   AND backend_type = 'client backend'"
+                    "   AND state LIKE 'idle%'"
+                ), {"pids": list(leaked)}).all()
+                terminated = sum(1 for _pid, was_killed in killed if was_killed)
             conn.commit()
     except Exception:  # a cleanup that cannot run must never be the reason a test fails
         return 0
     if terminated:
         SCHEMA_STATS["terminated_backends"] += terminated
         _dispose_engine()  # the pool may still hold the dead sockets; let it reconnect lazily
+        for pid, was_killed in killed:
+            if was_killed and pid in leaked:
+                _pid, datname, state, query = leaked[pid]
+                _warnings.warn(
+                    f"terminated a leaked session before drop_all: pid {pid} on {datname} ({state}) was "
+                    f"sitting on: {query or '(no statement)'}",
+                    stacklevel=2,
+                )
     return terminated
 
 

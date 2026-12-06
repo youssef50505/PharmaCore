@@ -13,6 +13,7 @@ import os
 import threading
 import time
 import unittest
+import warnings
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
@@ -76,6 +77,35 @@ class LockWaitIsBounded(unittest.TestCase):
         started = time.time()
         Base.metadata.create_all(bind=engine)
         self.assertLess(time.time() - started, 30)
+
+    def test_a_terminated_leak_is_reported_with_its_pid_database_and_statement(self):
+        """Terminating the leak makes it harmless, which makes it silent: the log has to name it (#1374)."""
+        import conftest  # the suite's own conftest, already loaded by pytest
+
+        leak = engine.connect()
+        try:
+            leak.execute(text("BEGIN"))
+            # the pid first, then the statement the session is left sitting on, so the warning has to report the
+            # latter: pg_stat_activity.query is the most recent statement, not the one that took the lock
+            leak_pid = leak.execute(text("SELECT pg_backend_pid()")).scalar()
+            leak.execute(text("SELECT count(*) FROM medicines"))  # AccessShareLock, abandoned on purpose
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                terminated = conftest.terminate_stale_backends()
+        finally:
+            try:
+                leak.close()
+            except Exception:  # it was terminated, so closing it is allowed to be noisy
+                pass
+
+        self.assertGreaterEqual(terminated, 1, "the leaked session was not terminated at all")
+        lines = [str(warning.message) for warning in caught]
+        self.assertTrue(any(f"pid {leak_pid}" in line for line in lines),
+                        f"nothing named the pid {leak_pid} that was terminated: {lines}")
+        self.assertTrue(any("pharmacore_suite" in line for line in lines),
+                        f"nothing named the database the leak was on: {lines}")
+        self.assertTrue(any("medicines" in line for line in lines),
+                        f"nothing named the statement the leaked session was sitting on: {lines}")
 
     def test_a_leaked_idle_transaction_cannot_block_the_schema_reset(self):
         """The leak that caused the stall is cleared before the drop, not waited out after it (#1374).
