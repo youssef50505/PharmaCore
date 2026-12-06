@@ -1,12 +1,16 @@
 """Validation for system settings. A bad value here can break sales (wallet fee) or hide alerts, so
-every known key is checked before anything is saved. Unknown keys stay allowed (other pages store
-their own flags) but must have a safe name and a bounded size."""
+every known key is checked before anything is saved. A key the app has no place for is refused: an
+unknown key used to be accepted and answered 200, stored as a new row the settings page then shows as
+a real setting, while the key the owner meant to change kept its old value - so a typo like `tax_rat`
+looked saved and the tax rate never moved. A key is accepted when it has a validator, when another
+page owns it (the receipt logo, a user's alert mutes), or when it is already stored, so a flag an
+earlier page created never becomes unsavable."""
 from __future__ import annotations
 
 import json
 import re
 from decimal import Decimal, InvalidOperation
-from typing import Callable
+from typing import Callable, Optional
 
 MAX_KEYS = 60
 MAX_VALUE_LEN = 400_000  # the receipt logo is a data URL
@@ -158,17 +162,35 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
 _KEY = re.compile(r"^[a-z0-9_]{1,60}$")
 _HIDE = {"pharmacy_logo"}  # too big to write into the audit trail
 
+# Keys the app stores that carry no validator of their own: the receipt logo (a data URL, bounded by
+# MAX_VALUE_LEN) and one alert-mute list per user, written by the alerts module.
+KNOWN_UNVALIDATED = frozenset(_HIDE)
+MUTE_KEY_PREFIX = "alert_mute_user_"
 
-def validate_settings(incoming: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
-    """Returns (clean values, errors by key)."""
+
+def is_known_setting(key: str) -> bool:
+    """A key the app has a place for: one with a validator, one another page owns, or a per-user mute list."""
+    return key in VALIDATORS or key in KNOWN_UNVALIDATED or key.startswith(MUTE_KEY_PREFIX)
+
+
+def validate_settings(incoming: dict[str, str], stored_keys: Optional[set[str]] = None) -> tuple[dict[str, str], dict[str, str]]:
+    """Returns (clean values, errors by key).
+
+    `stored_keys` are the keys already in the database: a key that is stored stays writable even if this
+    module does not know it, so a flag some page created earlier never becomes unsavable."""
     clean: dict[str, str] = {}
     errors: dict[str, str] = {}
     if len(incoming) > MAX_KEYS:
         return {}, {"_": f"too many settings in one request (max {MAX_KEYS})"}
+    known = stored_keys or set()
     for key, raw in incoming.items():
         value = "" if raw is None else str(raw)
         if not _KEY.match(key):
             errors[key] = "invalid setting name"
+            continue
+        if not is_known_setting(key) and key not in known:
+            # A typo must not answer 200: the owner would believe the setting he meant had been saved.
+            errors[key] = "unknown setting name"
             continue
         if len(value) > MAX_VALUE_LEN:
             errors[key] = "value is too large"
