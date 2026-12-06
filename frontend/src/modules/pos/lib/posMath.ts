@@ -65,9 +65,15 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const netLines = Math.max(0, grossSubtotal - lineDiscounts);
   const loyaltyDiscount = i.redeemPoints * 0.5;
   const manualDiscount = lineDiscounts + i.invoiceDiscount;
-  const discountPct = grossSubtotal > 0 ? (manualDiscount / grossSubtotal) * 100 : 0;
-  const overCap = discountPct > i.cap + 0.0001;
-  const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
+  const discountPct = grossSubtotal > 0 ? (manualDiscount / grossSubtotal) * 100 : 0; // shown to the cashier
+  // The cap is the server's question, asked the server's way: it compares manual/gross > cap/100 in exact
+  // decimals, so the till compares the piaster amounts instead of a float ratio with a tolerance. A tolerance
+  // let a discount a hair over the cap (100.31 of 1003.09 is 10.0000997%) through the screen, and the sale then
+  // died at F9 with the server's refusal after the cashier had quoted the price to the customer.
+  const manualCents = Math.round(manualDiscount * 100);
+  const grossCents = Math.round(grossSubtotal * 100);
+  const overCap = grossCents > 0 && manualCents * 100 > grossCents * i.cap;
+  const overSubtotal = Math.round((i.invoiceDiscount + loyaltyDiscount) * 100) > Math.round(netLines * 100);
   // Same order as the server: tax on the discounted net, then the wallet fee on the customer's share of the taxed total.
   const taxable = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
   const taxAmount = fixed2((taxable * (i.taxRatePct ?? 0)) / 100);
