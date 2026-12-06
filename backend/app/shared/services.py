@@ -1,5 +1,6 @@
 import io
 import re
+from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
 from sqlalchemy import and_, case, func, inspect, or_, select, update
@@ -394,6 +395,37 @@ def _excel_rows(ws, rows: List[List], text_cols: List[int]) -> None:
         ws.append(out)
 
 
+_ISO_DATE_CELL = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_STAMP_CELL = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?$")
+
+
+def _excel_date_cells(ws, text_cols: List[int]) -> None:
+    """A date column holds real dates, not text that looks like one.
+
+    The owner opens an export to sort and add up. A date written as "2026-12-06" sorts as text, and a sheet sorted by
+    a day/month/year string puts 01/12 before 30/11. The cell becomes a date value formatted day/month/year, so it
+    sorts and filters as a date and still reads the way the rest of the paper reads.
+
+    A code column is declared text so a leading zero survives, and the date column of a report is often declared text
+    for the same reason, so the column list cannot decide this: a cell that is exactly an ISO date or stamp is a date,
+    and no invoice number, batch number or barcode is shaped that way.
+    """
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            if not isinstance(cell.value, str):
+                continue
+            text = cell.value.strip()
+            try:
+                if _ISO_DATE_CELL.match(text):
+                    cell.value = datetime.strptime(text, "%Y-%m-%d")
+                    cell.number_format = "dd/mm/yyyy"
+                elif _ISO_STAMP_CELL.match(text):
+                    cell.value = datetime.fromisoformat(text.replace("T", " "))
+                    cell.number_format = "dd/mm/yyyy hh:mm"
+            except ValueError:
+                continue
+
+
 def _excel_money_columns(ws, money_cols: List[int]) -> None:
     """#,##0.00 on the money columns, numbers only."""
     for i in money_cols:
@@ -418,7 +450,8 @@ def build_excel_report(
     money_cols: Optional[List[int]] = None,
     text_cols: Optional[List[int]] = None,
 ) -> bytes:
-    """money_cols are formatted #,##0.00. text_cols (barcodes, batch numbers, invoice numbers) stay text."""
+    """money_cols are formatted #,##0.00, a date cell becomes a real date, and text_cols (barcodes, batch numbers,
+    invoice numbers) stay text."""
     money_cols = money_cols or []
     text_cols = text_cols or []
     wb = Workbook()
@@ -428,6 +461,7 @@ def build_excel_report(
         ws.sheet_view.rightToLeft = True
     _excel_header(ws, headers)
     _excel_rows(ws, rows, text_cols)
+    _excel_date_cells(ws, text_cols)
     _excel_money_columns(ws, money_cols)
     _excel_autosize(ws)
     buf = io.BytesIO()
