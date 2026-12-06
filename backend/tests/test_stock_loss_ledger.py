@@ -129,8 +129,10 @@ class StockLossLedgerTests(unittest.TestCase):
                 batch = db.query(MedicineBatch).filter(MedicineBatch.id == m.batch_id).first()
                 pack = Decimal(str(m.units_per_box or 1))
                 total += Decimal(str(m.quantity_change)) * Decimal(str(batch.purchase_price)) / pack
+                # the stamp is the box price over the pack at four decimals (tablet_cost's rule): two decimals
+                # would not multiply back to the box price for a 24-tablet box
                 self.assertEqual(Decimal(str(m.unit_cost_per_tablet)),
-                                 (Decimal(str(batch.purchase_price)) / pack).quantize(Decimal("0.01")),
+                                 (Decimal(str(batch.purchase_price)) / pack).quantize(Decimal("0.0001")),
                                  f"movement #{m.id} cost stamp disagrees with its batch")
             return money_round(total), len(rows)
 

@@ -185,8 +185,9 @@ class ExpirationsEdgeTests(unittest.TestCase):
         try:
             moves = db.query(StockMovement).filter(StockMovement.batch_id == bid, StockMovement.movement_type == "disposal").all()
             self.assertEqual(len(moves), 1)
-            self.assertEqual(moves[0].quantity_change, -7)
             batch = db.get(MedicineBatch, bid)
+            pack = max(1, batch.medicine.strips_per_box or 1) * max(1, batch.medicine.tablets_per_strip or 1)
+            self.assertEqual(moves[0].quantity_change, -7 * pack, "the ledger counts tablets, the batch counts boxes")
             expenses = db.query(Expense).filter(Expense.description.contains(batch.batch_number)).all()
             self.assertEqual(len(expenses), 1)
             self.assertAlmostEqual(expenses[0].amount, 35.0, places=2)
