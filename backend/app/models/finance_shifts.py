@@ -243,8 +243,15 @@ class StatutorySettlement(Base):
     actually left, the three parts are what it closed, and the ledger posts Dr 2200 / Dr 2210 / Dr 2220 for them and
     Cr the drawer or the bank for the total, dated the day the money moved."""
     __tablename__ = "statutory_settlements"
-    __table_args__ = (*db_constraints.value_checks("statutory_settlements"),
-                      Index("ix_statutory_settlements_paid_at", "paid_at"))
+    # The guards are declared here and not in db_constraints.VALUE_CHECKS: revisions 0023 and 0030 read that dict and
+    # run before this table exists, so a new table in it breaks every downgrade roundtrip. The table is new, so there is
+    # no old data to scan; fresh installs get the CHECKs from create_all and existing ones from revision 0078.
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_statutory_settlements_amount_positive"),
+        CheckConstraint("insurance_amount >= 0 AND tax_amount >= 0 AND employer_amount >= 0",
+                        name="ck_statutory_settlements_parts_non_negative"),
+        Index("ix_statutory_settlements_paid_at", "paid_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)
