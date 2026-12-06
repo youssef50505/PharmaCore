@@ -674,7 +674,9 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
         "cash_outs": cash_outs(db, shift),
         # the staff copy shows what was sold and handed back, never what the drawer should hold
-        "returns_total": fig["cash_refunds"], "top_items": slip_top_items(db, shift),
+        # the shift's returns as the shift screen and the day sheet count them (the whole refund); the drawer's own cash
+        # refunds stay a separate line for the owner's copy
+        "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
     }
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
