@@ -15,13 +15,13 @@ NULL on every payment made before this revision: nothing is posted for those, so
 moves.
 
 Idempotent: a column that already exists is left alone.
-Rollback: `alembic downgrade 0076_payroll_books_columns` drops both columns and leaves every row as it is.
+Rollback: `alembic downgrade 0074_credit_note_unit` drops both columns and leaves every row as it is.
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0077_employer_insurance"
-down_revision = "0076_payroll_books_columns"
+down_revision = "0074_credit_note_unit"
 branch_labels = None
 depends_on = None
 
