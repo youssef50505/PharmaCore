@@ -16,6 +16,7 @@ from app.modules.analytics.report_export import (
     build_sheet,
     excel_title,
     finish_sheet,
+    paper_rows,
     pct_of,
     report_period,
 )
@@ -566,7 +567,7 @@ def export_report(report_type: str, fmt: str, branch_id: Optional[int], month: O
     req = ExportRequest(db=db, user=current_user, ar=ar, branch_id=branch_id, month=month, date_from=date_from, date_to=date_to)
     title, subtitle, sheet = finish_sheet(build_sheet(report_type, req), report_type, ar)
     if fmt == "pdf":
-        data = build_pdf_report(title, subtitle, sheet.headers, sheet.rows, lang=lang)
+        data = build_pdf_report(title, subtitle, sheet.headers, paper_rows(sheet, ar), lang=lang)
         return Response(
             content=data,
             media_type="application/pdf",

@@ -49,3 +49,20 @@ def test_a_figure_cell_prints_larger_and_a_date_does_not():
         assert _is_figure(figure), figure
     for word in ("٠٦/١٢/٢٠٢٦", "شيفت #1", "PO-2026-0042", "نقدي", ""):
         assert not _is_figure(word), word
+
+
+def test_the_export_centre_prints_its_period_and_money_for_a_reader():
+    """An export's subtitle carried an ISO range and its money columns the Latin point; the xlsx keeps both as built."""
+    from app.modules.analytics.report_export import Sheet, paper_rows, period_text
+
+    assert period_text("2026-11-01 إلى 2026-12-06", True) == "٠١/١١/٢٠٢٦ إلى ٠٦/١٢/٢٠٢٦"
+    assert period_text("2026-11-01 to 2026-12-06", False) == "01/11/2026 to 06/12/2026"
+
+    sheet = Sheet(["Date", "Total (EGP)", "Margin %"], [["2026-12-06 17:12", "1,519.50", "36.5"]],
+                  money_cols=[1], text_cols=[0])
+    paper = paper_rows(sheet, True)
+    assert paper[0][0] == "٠٦/١٢/٢٠٢٦ ١٧:١٢"
+    assert paper[0][1] == "١٬٥١٩٫٥٠"
+    assert paper[0][2] == "٣٦٫٥"
+    # the spreadsheet keeps the row as built: its money column becomes a number, not Arabic-Indic text
+    assert paper_rows(sheet, False)[0][1] == "1,519.50"
