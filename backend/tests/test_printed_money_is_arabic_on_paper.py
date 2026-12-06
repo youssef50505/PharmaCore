@@ -39,3 +39,13 @@ def test_counts_and_percentages_use_the_paper_digits():
     assert document_digits("5", AR) == "٥"
     assert document_digits("36.5", AR) == "٣٦.٥"
     assert document_digits("5", EN) == "5"
+
+
+def test_a_figure_cell_prints_larger_and_a_date_does_not():
+    """A count is read before the word beside it: ٥ (a circle) and ٠ (a dot) must be different shapes at print size."""
+    from app.shared.pdf import _is_figure
+
+    for figure in ("٥", "٠", "١٬٥٥٣٫١٥", "17.8", "-96,973.45", "+5.00", "٣٦٫٥ %"):
+        assert _is_figure(figure), figure
+    for word in ("٠٦/١٢/٢٠٢٦", "شيفت #1", "PO-2026-0042", "نقدي", ""):
+        assert not _is_figure(word), word

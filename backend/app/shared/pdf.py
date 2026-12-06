@@ -95,6 +95,15 @@ class RtlParagraph(Paragraph):
         return Paragraph.wrap(self, availWidth, availHeight)
 
 
+_FIGURE = re.compile(r"^\s*[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*%?\s*$")
+
+
+def _is_figure(cell) -> bool:
+    """A number, a count or a percentage: the cells that print in the larger figure style. A date keeps the normal
+    size, since its slashes make it a word rather than a figure."""
+    return bool(_FIGURE.match(str(cell)))
+
+
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
     use_font = _register_fonts()
     rtl = lang == "ar" and use_font
@@ -109,6 +118,11 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     sub_style = ParagraphStyle("s", parent=styles["Normal"], fontName=base_font, alignment=align)
     cell_style = ParagraphStyle("c", parent=styles["Normal"], fontName=base_font, fontSize=7.5 if wide else 8.5, leading=10 if wide else 11, alignment=align)
     head_style = ParagraphStyle("h", parent=cell_style, fontName=bold_font, fontSize=7.5 if wide else 9, textColor=colors.white)
+    # A figure is read before the word beside it: at 8.5pt Arabic-Indic ٥ (a small circle) and ٠ (a dot) are the same
+    # shape, so a closing sheet's count column can be read as "no sales" on a day with five. A numeric cell prints
+    # larger and semibold, the same idea as the screen's amount style.
+    num_style = ParagraphStyle("n", parent=cell_style, fontName=bold_font, fontSize=10.5 if wide else 12,
+                               leading=13 if wide else 15)
 
     def fmt(x) -> str:
         return _escape(shape_ar(x) if rtl else x)
@@ -127,7 +141,7 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         Spacer(1, 14),
     ]
     head = [para(h, head_style) for h in headers]
-    body = [[para(c, cell_style) for c in r] for r in rows]
+    body = [[para(c, num_style if _is_figure(c) else cell_style) for c in r] for r in rows]
     if rtl:
         head.reverse()
         for r in body:
