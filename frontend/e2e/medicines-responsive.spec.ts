@@ -71,15 +71,25 @@ test('the add-drug dialog keeps its actions and title on screen at 1366x768', as
 
   const after = await page.evaluate(() => {
     const panel = document.querySelector('div.max-w-2xl') as HTMLElement;
-    const form = panel.querySelector('form') as HTMLElement;
-    form.scrollTop = form.scrollHeight; // scroll the fields to the end
+    const scroller = panel.querySelector('form > div') as HTMLElement;
+    scroller.scrollTop = scroller.scrollHeight; // scroll the fields to the end
     const title = panel.querySelector('h3') as HTMLElement;
     const save = Array.from(panel.querySelectorAll('button')).find((b) =>
       /^(Save|حفظ)$/.test((b.textContent || '').trim())
     ) as HTMLElement;
-    return { titleTop: Math.round(title.getBoundingClientRect().top), saveBottom: Math.round(save.getBoundingClientRect().bottom), viewport: window.innerHeight };
+    const footer = panel.querySelector('form > div:last-child') as HTMLElement;
+    return {
+      titleTop: Math.round(title.getBoundingClientRect().top),
+      saveBottom: Math.round(save.getBoundingClientRect().bottom),
+      viewport: window.innerHeight,
+      footerIsLast: footer === panel.querySelector('form > *:last-child'),
+      footerGap: Math.round(panel.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom),
+    };
   });
   // scrolling the fields moves neither the title nor the actions off screen
   expect(after.titleTop).toBeGreaterThanOrEqual(0);
   expect(after.saveBottom).toBeLessThanOrEqual(after.viewport);
+  // the actions are the last thing in the panel: nothing scrolls underneath them
+  expect(after.footerIsLast).toBe(true);
+  expect(after.footerGap).toBe(0);
 });
