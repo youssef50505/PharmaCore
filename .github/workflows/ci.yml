@@ -37,6 +37,11 @@ on:
 # commits): codeql.yml's analyze jobs (CodeQL scans the PR diff, nightly and weekly) and image-scan.yml.
 # stuck-run-watchdog.yml runs on its own 15-minute schedule instead: it cancels runs whose jobs have gone quiet,
 # because a job whose runner disappeared holds the queue and timeout-minutes cannot fire without a runner.
+#
+# The tip guard below is how a per-commit run stays honest without paying for itself: a run whose head is no
+# longer main's tip skips its jobs instead of taking 28 runners, so the queue drains instead of growing. Every
+# job is gated on it, and that is the one job-level `if:` allowed here: it never names an event, so the matrix
+# still expands and every required context still appears on the commit.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -45,8 +50,60 @@ permissions:
   contents: read
 
 jobs:
+  tip-guard:
+    # Decides, before any of the jobs below take a runner, whether this run is building a commit that is still the
+    # tip of main. A push to main keeps its own concurrency group keyed by the commit (see the header), so a queued
+    # run is never cancelled by the next merge; the cost of that is a queue full of runs for heads nobody will ship.
+    # On 2026-12-06, 13 of 26 queued runs were for heads that were no longer the tip: about 364 queued jobs of work
+    # on trees that would never be released. This job answers in seconds, from the live remote, and every other job
+    # is gated on its answer.
+    #
+    # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved the
+    # answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning and the race.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      is_tip: ${{ steps.guard.outputs.is_tip }}
+    steps:
+      - name: Runner
+        run: echo "runner=$RUNNER_NAME job=$GITHUB_JOB started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Is this head still the tip?
+        id: guard
+        run: >-
+          python backend/scripts/ci_tip_guard.py
+          --repo "$GITHUB_REPOSITORY" --branch main --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+
+  superseded:
+    # Runs only when the tip guard says this head is no longer main. It exists so a superseded run cannot be read as
+    # a green build of that commit: its job list shows this row by name, and the step summary says it in words.
+    # GitHub cannot rename a run after it starts (`run-name:` is evaluated at creation, before the tip is known, and
+    # no API updates it), so the job name and the summary are the loudest signal available.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner
+        run: echo "runner=$RUNNER_NAME job=$GITHUB_JOB started=$(date -u +%FT%TZ)"
+      - name: This head is not the tip of main, so the matrix is skipped
+        run: |
+          echo "::warning title=Superseded head::this run builds a commit that is no longer the tip of main; its jobs are skipped"
+          {
+            echo "## SUPERSEDED: this head is no longer the tip of main"
+            echo
+            echo "Every other job of this run was skipped instead of taking a runner. The newer head contains this"
+            echo "one, and the newer head's own run does the full suite."
+            echo
+            echo "- this run's head: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   secret-scan:
     # Scans the working tree and the whole git history for tokens, keys and passwords (values are redacted in the log).
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,10 +118,13 @@ jobs:
           ./gitleaks version
       - name: Scan the full history
         run: ./gitleaks detect --source . --config .gitleaks.toml --redact --no-banner --verbose
+
   migration-head:
     # A branch can be green on every test and still land main with two alembic heads, where
     # `alembic upgrade head` refuses and a deploy stops at the migration step. Standard library only, so it
     # costs about a second, and it runs on every merge for that reason.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -80,6 +140,8 @@ jobs:
   dependency-audit:
     # Known-vulnerability gate for pinned dependencies. pip-audit and npm audit block on any high finding
     # (the Electron 45 bump cleared the old electron/extract-zip findings).
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -104,6 +166,7 @@ jobs:
       - name: npm audit (frontend)
         working-directory: frontend
         run: npm audit --audit-level=high
+
   backend-312:
     # The backend suite, sharded across runners. One pytest process uses one core, so the old shape (two
     # half-suites inside one job) could never go faster than the runner's core count: the two halves
@@ -113,6 +176,8 @@ jobs:
     # The required check names stay the same, because each required name is a fan-in job that needs every
     # shard of its Python version (see "backend (py3.12)" below).
     name: backend tests (py3.12 shard ${{ matrix.shard }}/4)
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -154,13 +219,15 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit ${rc:-0}
+
   backend-313:
     # 3.13 is the shipped version (Dockerfile and single-version jobs). 3.12 stays as the supported floor
     # and must also pass. The suite runs 1.35x faster on 3.13, so it needs three shards, not four.
     # Main-only: it runs on every push to main and nightly, minutes after the merge, and the pull request lane
     # keeps the required py3.12 suite. Three shards plus the fan-in are a third of a PR's jobs.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
     name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
+    needs: [tip-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -194,6 +261,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit ${rc:-0}
+
   backend-py312:
     # Required check name, kept exactly as branch protection knows it. The tests are the four shards
     # above; this job exists so the required context is the AND of them, and it is skipped (not green)
@@ -206,6 +274,7 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - run: echo backend py3.12 shards passed, all four
+
   backend-py313:
     # Main-only for the same reason as backend-313: it fans in over jobs that do not run on a pull request.
     if: github.event_name != 'pull_request'
@@ -219,6 +288,8 @@ jobs:
       - run: echo backend py3.13 shards passed, all three
 
   frontend:
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -238,7 +309,10 @@ jobs:
         working-directory: frontend
       - name: Enforce frontend bundle size budget (limits live in scripts/check-bundle-budget.mjs)
         run: node scripts/check-bundle-budget.mjs
+
   frontend-tests:
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -254,7 +328,10 @@ jobs:
         working-directory: frontend
       - run: npm run test
         working-directory: frontend
+
   desktop:
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -281,9 +358,12 @@ jobs:
           test -f dist/main.js
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
+
   desktop-resilience:
     # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
     # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -338,7 +418,10 @@ jobs:
         env:
           PHARMACORE_E2E_NO_SANDBOX: "1"
         run: xvfb-run -a node e2e/desktop-app.spec.mjs
+
   e2e:
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -395,6 +478,7 @@ jobs:
           path: frontend/playwright-report
           retention-days: 7
           if-no-files-found: ignore
+
   postgres-suite:
     # The PostgreSQL half of the merge path, split into separate jobs. It used to be one job running five
     # streams on four cores (three pytest thirds, the alembic drill, and API smoke plus POS soak): the
@@ -402,6 +486,8 @@ jobs:
     # own runner and its own postgres service, so nothing shares a database or a port and the wall time is
     # the slowest stream. Every test and every drill still runs.
     name: postgres suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
     # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
@@ -474,9 +560,12 @@ jobs:
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
+
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -530,12 +619,14 @@ jobs:
           psql -d mig_v201 -c "INSERT INTO customers (name_en, phone, debt_balance) VALUES ('v201', '01000000001', 12.5)"
           python -m alembic upgrade head
           test "$(psql -d mig_v201 -tAc "SELECT count(*) FROM customers WHERE name_en = 'v201' AND debt_balance = 12.5")" = "1"
+
   postgres-api-soak:
     # Main-only: the POS load test is a soak (ten terminals for two minutes against a real PostgreSQL), not a
     # per-commit check. It runs on every push to main and nightly.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
     # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
     # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
+    needs: [tip-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -580,6 +671,8 @@ jobs:
   compose-smoke:
     # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it.
     # Not in branch protection yet: prove it stable first, then require it.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

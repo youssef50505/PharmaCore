@@ -1,9 +1,11 @@
 """Deployment files stay consistent: the API image's pg client matches the database image, the API runs as a
 non-root user with a healthcheck, data, backups and the database each have a named volume, and the CI workflow installs
 what each job runs and stays bounded, and the web server sends one set of security headers."""
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +18,7 @@ CODEQL = (ROOT / ".github" / "workflows" / "codeql.yml").read_text()
 NIGHTLY = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
 STAGING = (ROOT / ".github" / "workflows" / "staging.yml").read_text()
 NGINX = (ROOT / "frontend" / "nginx.conf").read_text()
+GUARD_SCRIPT = (ROOT / "backend" / "scripts" / "ci_tip_guard.py").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 
 
@@ -53,6 +56,11 @@ class CiWorkflow(unittest.TestCase):
     # The five names branch protection requires. The two backend names are fan-in jobs over the suite
     # shards, so a shard that fails leaves its required name skipped instead of green.
     REQUIRED_CHECKS = ("backend (py3.12)", "backend (py3.13)", "frontend", "frontend-tests", "desktop")
+
+    # The one job-level condition allowed besides the allow-lists below: the tip guard. It never names an event,
+    # so the matrix still expands and every required context still appears on the commit; what it skips is the
+    # work on a head that is no longer main, and that run says so in its own job list.
+    TIP_GATE = "needs.tip-guard.outputs.is_tip == 'true'"
 
     def jobs(self) -> dict[str, str]:
         body = CI.split("\njobs:\n", 1)[1]
@@ -147,6 +155,10 @@ class CiWorkflow(unittest.TestCase):
                 self.assertIsNotNone(condition, f"'{name}' should run only on the schedule")
                 self.assertIn("github.event_name == 'schedule'", condition.group(1))
                 continue
+            if name == "superseded":
+                self.assertIsNotNone(condition, "the superseded job has no condition, so it runs every time")
+                self.assertIn("needs.tip-guard.outputs.is_tip != 'true'", condition.group(1))
+                continue
             if name in self.MAIN_ONLY_JOBS:
                 self.assertIsNotNone(condition, f"'{name}' is listed as main-only but has no condition")
                 self.assertIn(
@@ -160,11 +172,50 @@ class CiWorkflow(unittest.TestCase):
                     f"'{name}' is main-only and ci.yml's header does not say so",
                 )
                 continue
-            self.assertIsNone(
-                condition,
-                f"CI job '{name}' narrows itself ({condition.group(1) if condition else ''}), so a push to "
-                "main skips it and its matrix never expands",
+            if condition is None:
+                continue
+            self.assertEqual(
+                condition.group(1),
+                self.TIP_GATE,
+                f"CI job '{name}' narrows itself ({condition.group(1)}), so a push to main skips it and its "
+                "matrix never expands",
             )
+            self.assertIn("tip-guard", job, f"CI job '{name}' gates on the tip guard without depending on it")
+
+    def test_a_superseded_main_push_skips_its_jobs_instead_of_taking_runners(self):
+        """A queued run for a head that is no longer main must not take the full matrix.
+
+        The per-commit concurrency group means a queued push run is never cancelled by the next merge, which is
+        what keeps every commit's checks honest. The cost is a queue full of runs for heads nobody will ship: on
+        2026-12-06, 13 of 26 queued runs were for heads that were no longer the tip, about 364 queued jobs on trees
+        that would never be released. The tip guard answers from the live remote in seconds and every job that takes
+        a runner is gated on it, so a superseded run reports its work as skipped, not as a green build.
+        """
+        jobs = self.jobs()
+        guard = jobs["tip-guard"]
+        self.assertRegex(guard, r"(?m)^    outputs:\n      is_tip: \$\{\{ steps\.\w+\.outputs\.is_tip \}\}$")
+        self.assertIn("backend/scripts/ci_tip_guard.py", guard, "the guard job runs no guard")
+        self.assertIn('--sha "$GITHUB_SHA"', guard, "the guard does not compare the commit this run is building")
+        self.assertIn('--event "$GITHUB_EVENT_NAME"', guard, "the guard cannot tell a push from a pull request")
+        self.assertIn("ls-remote", GUARD_SCRIPT, "the guard does not read the live remote")
+        self.assertNotIn("origin/main", GUARD_SCRIPT, "the guard compares against the checkout it is building")
+
+        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312", "backend-py313"}
+        for name, job in jobs.items():
+            if "runs-on:" not in job or name in ungated:
+                continue
+            self.assertIn(self.TIP_GATE, job, f"CI job '{name}' takes a runner without checking the tip")
+            needs = re.search(r"(?m)^    needs: \[(.*)\]$", job)
+            self.assertIsNotNone(needs, f"CI job '{name}' gates on the tip guard but depends on nothing")
+            self.assertIn("tip-guard", needs.group(1),
+                          f"CI job '{name}' gates on the tip guard but does not depend on it")
+        # The fan-ins need no condition of their own: a skipped shard skips the job that needs it.
+        for name, shard in (("backend-py312", "backend-312"), ("backend-py313", "backend-313")):
+            self.assertIn(shard, jobs[name], f"'{name}' is no longer a fan-in over {shard}")
+
+        superseded = jobs["superseded"]
+        self.assertIn("SUPERSEDED", superseded, "a superseded run has nothing in it that says so")
+        self.assertIn("GITHUB_STEP_SUMMARY", superseded, "a superseded run writes no summary")
 
     def test_every_required_check_is_backed_by_real_work(self):
         """A required check that runs nothing is worse than a missing one: it reports green about nothing.
@@ -182,6 +233,12 @@ class CiWorkflow(unittest.TestCase):
                 continue
             deps = re.findall(r"[\w.-]+", need.group(1))
             self.assertTrue(deps, f"required check '{name}' has an empty needs list")
+            # The tip guard decides whether this run does its work at all. It is not a test job, so it is not what
+            # a fan-in is checked against; a check that depends on it still has to fan in over the suite.
+            deps = [dep for dep in deps if dep != "tip-guard"]
+            if not deps:
+                self.assertRegex(job, r"(?m)^\s+(?:- )?run: ", f"required check '{name}' runs nothing")
+                continue
             for dep in deps:
                 self.assertIn(dep, jobs, f"'{name}' needs unknown job '{dep}'")
                 self.assertIn("pytest", jobs[dep], f"'{name}' fans in over '{dep}', which runs no tests")
@@ -500,6 +557,70 @@ class ShellScripts(unittest.TestCase):
         creates = [c for c in calls if "issue create" in c]
         self.assertEqual(len(creates), 1)
         self.assertIn("backend-full (failure)", creates[0])
+
+
+class CiTipGuard(unittest.TestCase):
+    """The tip guard fails open: anything it cannot establish means "run the full suite"."""
+
+    SCRIPT = ROOT / "backend" / "scripts" / "ci_tip_guard.py"
+    TIP = "a" * 40
+    OLD = "b" * 40
+
+    def run_guard(self, git_output, sha=TIP, event="push", git_exit=0):
+        """Run the guard with a stub `git` that prints `git_output`; return (outputs, summary)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = Path(tmp) / "bin"
+            bindir.mkdir()
+            stub = bindir / "git"
+            stub.write_text("#!/bin/sh\ncat <<'OUT'\n%s\nOUT\nexit %d\n" % (git_output, git_exit))
+            stub.chmod(0o755)
+            out, summary = Path(tmp) / "out", Path(tmp) / "summary"
+            out.write_text("")
+            summary.write_text("")
+            env = {**os.environ, "PATH": "%s:%s" % (bindir, os.environ["PATH"]),
+                   "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+            env.pop("GITHUB_ACTIONS", None)
+            proc = subprocess.run([sys.executable, str(self.SCRIPT), "--repo", "owner/repo", "--branch", "main",
+                                   "--sha", sha, "--event", event],
+                                  capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return out.read_text(), summary.read_text()
+
+    def test_the_tip_runs_the_suite_and_a_superseded_head_skips_it(self):
+        outputs, summary = self.run_guard("%s\trefs/heads/main" % self.TIP)
+        self.assertIn("is_tip=true", outputs)
+        self.assertIn("is the tip", summary)
+        outputs, summary = self.run_guard("%s\trefs/heads/main" % self.OLD)
+        self.assertIn("is_tip=false", outputs, "a superseded head would take the full matrix")
+        self.assertIn("SUPERSEDED", summary, "a superseded head says nothing in its summary")
+
+    def test_a_failed_fetch_runs_the_suite(self):
+        outputs, _ = self.run_guard("fatal: unable to access the repository", git_exit=128)
+        self.assertIn("is_tip=true", outputs, "a failed fetch skipped the suite instead of running it")
+
+    def test_a_missing_main_ref_runs_the_suite(self):
+        outputs, _ = self.run_guard("")
+        self.assertIn("is_tip=true", outputs, "a missing main ref skipped the suite")
+
+    def test_an_unparsable_answer_runs_the_suite(self):
+        answers = (
+            "fatal: could not read from remote repository",
+            "not-a-sha\trefs/heads/main",
+            "%s\trefs/heads/main" % ("a" * 39),
+            "%s\trefs/heads/main\n%s\trefs/heads/main" % (self.TIP, self.OLD),
+        )
+        for answer in answers:
+            outputs, _ = self.run_guard(answer)
+            self.assertIn("is_tip=true", outputs, "an unparsable answer (%r) skipped the suite" % answer[:40])
+
+    def test_a_head_that_is_not_a_sha_runs_the_suite(self):
+        outputs, _ = self.run_guard("%s\trefs/heads/main" % self.TIP, sha="deadbeef")
+        self.assertIn("is_tip=true", outputs, "an unparsable run head skipped the suite")
+
+    def test_a_pull_request_or_a_scheduled_run_is_never_gated(self):
+        for event in ("pull_request", "schedule"):
+            outputs, _ = self.run_guard("%s\trefs/heads/main" % self.OLD, event=event)
+            self.assertIn("is_tip=true", outputs, "a %s run was gated on the tip of main" % event)
 
 
 if __name__ == "__main__":
