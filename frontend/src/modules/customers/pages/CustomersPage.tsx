@@ -41,6 +41,7 @@ export const CustomersPage: React.FC = () => {
   const [importOpen, setImportOpen] = useState(false);
   const [historyCust, setHistoryCust] = useState<any>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
   const nextHistorySignal = useAbortSignal();
@@ -114,12 +115,15 @@ export const CustomersPage: React.FC = () => {
     const signal = nextHistorySignal();
     setHistoryCust(c);
     setPurchases([]);
+    setHistoryFailed(false);
     try {
       const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`, { signal });
       if (signal.aborted) return;
       setPurchases(rows);
     } catch (err: any) {
       if (err?.name === 'AbortError' || signal.aborted) return;
+      // an empty list here is not "this customer never bought anything": say the list could not be read
+      setHistoryFailed(true);
       notify(err.message, 'error');
     }
   };
@@ -333,7 +337,15 @@ export const CustomersPage: React.FC = () => {
                   </div>
                 </div>
               ))}
-              {purchases.length === 0 && <div className="text-center text-slate-400 text-xs py-6">{pick('No purchase invoices yet.', 'مفيش فواتير شراء لسه.')}</div>}
+              {historyFailed && (
+                <div data-testid="history-failed" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 space-y-2">
+                  <div>{pick('Could not read this customer\'s purchase history.', 'مش قادرين نقرا سجل مشتريات العميل.')}</div>
+                  <button type="button" onClick={() => openHistory(historyCust)} className="px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-bold cursor-pointer">
+                    {pick('Try again', 'جرّب تاني')}
+                  </button>
+                </div>
+              )}
+              {!historyFailed && purchases.length === 0 && <div className="text-center text-slate-400 text-xs py-6">{pick('No purchase invoices yet.', 'مفيش فواتير شراء لسه.')}</div>}
             </div>
           </div>
         </div>
