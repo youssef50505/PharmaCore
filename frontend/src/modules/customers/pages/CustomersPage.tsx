@@ -43,6 +43,7 @@ export const CustomersPage: React.FC = () => {
   const [purchases, setPurchases] = useState<any[]>([]);
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
+  const nextHistorySignal = useAbortSignal();
   const [form, setForm] = useState({
     name_en: '',
     phone: '',
@@ -108,14 +109,24 @@ export const CustomersPage: React.FC = () => {
   const methodLabel = (m: string) => ({ cash: pick('Cash', 'كاش'), card: pick('Card', 'كارت'), instapay: pick('InstaPay', 'إنستا باي'), wallet: pick('Wallet', 'محفظة') } as Record<string, string>)[m] || m;
 
   const openHistory = async (c: any) => {
+    // A slow answer for the customer opened first must not land in the list of the customer opened next:
+    // the header would name one customer over another customer's invoices. Each open drops the last request.
+    const signal = nextHistorySignal();
     setHistoryCust(c);
     setPurchases([]);
     try {
-      const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`);
+      const rows = await apiRequest<any[]>(`/api/customers/${c.id}/purchases`, { signal });
+      if (signal.aborted) return;
       setPurchases(rows);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) return;
       notify(err.message, 'error');
     }
+  };
+
+  const closeHistory = () => {
+    nextHistorySignal();
+    setHistoryCust(null);
   };
 
   return (
@@ -302,7 +313,7 @@ export const CustomersPage: React.FC = () => {
               <h3 className="font-bold">
                 {customerRecordName(historyCust, lang)} — {lang === 'ar' ? 'سجل المشتريات' : 'Purchases'}
               </h3>
-              <button onClick={() => setHistoryCust(null)} aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}><X className="w-5 h-5" /></button>
+              <button onClick={closeHistory} aria-label={lang === 'ar' ? 'إغلاق' : 'Close'}><X className="w-5 h-5" /></button>
             </div>
             <div className="space-y-3">
               {purchases.map((p) => (
