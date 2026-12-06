@@ -87,8 +87,16 @@ export const basketKey = (salt: string, body: unknown): string => {
   }
   return `${salt}-${h.toString(16).padStart(8, '0')}`;
 };
-// Max combined discount (% of the invoice) by role. Matches the server rule for cashiers (10%).
-const DISCOUNT_CAP: Record<string, number> = { assistant: 10, pharmacist: 20, admin: 100 };
+/** Max combined discount (% of the invoice) a role may give on screen, mirroring the server's
+ *  enforce_discount_caps: an assistant (the retired "cashier" name answers to it) 10%, a pharmacist and the retired
+ *  shift/inventory manager names 20%, the owner no cap. A role missing from the table used to fall through to the
+ *  cashier's 10%, so a shift manager was held to a stricter cap on screen than the server applies - the till refused
+ *  a discount the server would have taken, and the way out was to call an admin. */
+export const discountCapFor = (role?: string | null): number => {
+  if (isOwnerRole(role)) return 100;
+  if (role === 'pharmacist' || role === 'shift_manager' || role === 'inventory_manager') return 20;
+  return 10;
+};
 
 /** A change the server found under a resumed cart, in both languages, with the figures it is about. */
 type HeldNotice = { code: string; message_ar: string; message_en: string; blocking?: boolean; old_coverage_pct?: number; new_coverage_pct?: number; old_customer_share?: number; customer_share?: number };
@@ -812,7 +820,7 @@ export const POSPage: React.FC = () => {
   const creditOn = paymentMethod === 'credit' && !splitOn; // credit is a whole-sale method; the server refuses a credit leg
   // '' means "paid exactly what is due" for every other method; on a credit sale it means nothing paid yet
   const paidInput = splitOn ? String(legsTotal(legs)) : creditOn && amountPaid.trim() === '' ? '0' : amountPaid;
-  const cap = isOwnerRole(user?.role) ? 100 : (DISCOUNT_CAP[user?.role || 'assistant'] ?? 10);  // the server puts no cap on an owner-role account
+  const cap = discountCapFor(user?.role);  // the server's own caps, by role
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
   const taxRatePct = Number(shop.tax_rate) || 0;
   const walletFeePct = Number(shop.wallet_fee_pct) || 1;
