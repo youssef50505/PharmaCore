@@ -19,15 +19,17 @@ const med = (id: number, name: string, barcode: string): MedicineItem => ({
 const MED = med(10, 'Ibuprofen', '111');
 const MED2 = med(11, 'Augmentin', '222');
 
-/** The server: every POST /api/sales records the key it was sent, and the first `dropFirst` of them never answer
- *  (the sale may well have been saved - that is the case these tests are about). */
+/** The server: every POST /api/sales records the key it was sent, the first `dropFirst` of them never answer
+ *  (the sale may well have been saved - that is the case these tests are about), and every line-price call is
+ *  counted, so a test can wait for the price the till asked for instead of guessing when the answer arrives. */
 function stubServer(opts: { dropFirst?: number } = {}) {
   const keys: string[] = [];
+  const priced: string[] = [];
   let posts = 0;
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     const method = (init?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-    if (url.includes('/api/sales/line-price')) return Promise.resolve(linePriceAnswer(url, [MED, MED2]));
+    if (url.includes('/api/sales/line-price')) { priced.push(url); return Promise.resolve(linePriceAnswer(url, [MED, MED2])); }
     if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED, MED2]));
     if (url.includes('/api/sales') && method === 'POST') {
       posts += 1;
@@ -39,7 +41,7 @@ function stubServer(opts: { dropFirst?: number } = {}) {
     if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
     return Promise.resolve(json(200, []));
   }));
-  return keys;
+  return { keys, priced };
 }
 
 const renderPOS = async () => {
@@ -54,11 +56,23 @@ const scan = async (code: string) => {
   fireEvent.keyDown(input, { key: 'Enter' });
 };
 
-// F9 now waits for the server's price for the line (the till does not ring up an unconfirmed figure), so the
-// test waits for the row to stop showing the pending mark before pressing it - the same thing a cashier sees.
-const complete = async () => {
-  await waitFor(() => expect(screen.queryAllByText('…')).toHaveLength(0));
-  fireEvent.keyDown(window, { key: 'F9' });
+// The till asks the server for the price of a line and refuses F9 until that answer is in, so a test cannot press
+// F9 on a schedule of its own. Waiting for the pending mark was not enough: the mark is not on the first paint, so
+// that wait passed before the price had even been asked for, F9 was refused, no sale ever left the till, and the
+// test then failed looking for a network error that nothing had triggered. It passed alone and went red under load,
+// because load is what widens that gap. This waits for the price answer, then rings the sale until the request
+// actually leaves - the only signal that the price has settled and the sale is really on its way.
+const complete = async (server: { keys: string[]; priced: string[] }, expectedKeys: number) => {
+  // the price is the server's to give, so wait for the answer the stub actually sent
+  await waitFor(() => expect(server.priced.length).toBeGreaterThan(0));
+  // then ring the sale until the request leaves: F9 is refused while the price is still on its way, and the
+  // request itself is the only signal that the price has settled. Firing the key outside waitFor matters - an
+  // event fired inside it runs in the same act() queue the answer arrives through, and the two wait on each other.
+  for (let attempt = 0; attempt < 40 && server.keys.length < expectedKeys; attempt += 1) {
+    fireEvent.keyDown(window, { key: 'F9' });
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  expect(server.keys).toHaveLength(expectedKeys);
 };
 
 describe('the till\'s Idempotency-Key follows the basket', () => {
@@ -69,36 +83,34 @@ describe('the till\'s Idempotency-Key follows the basket', () => {
   });
 
   it('a changed basket gets a new key, so a used key never refuses a different sale for good', async () => {
-    const keys = stubServer({ dropFirst: 1 });
+    const server = stubServer({ dropFirst: 1 });
     await renderPOS();
     await scan('111');
-    await complete();
+    await complete(server, 1);
     // the sale may have been saved and the answer lost: the cart stays, and the till is told to check the list
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
-    await waitFor(() => expect(keys).toHaveLength(1));
+    expect(server.keys).toHaveLength(1);
 
     // the pharmacist checks the list, sees the invoice, clears the cart and rings a different basket
     await scan('222');
-    await complete();
-    await waitFor(() => expect(keys).toHaveLength(2));
-    expect(keys[1]).not.toBe(keys[0]);
+    await complete(server, 2);
+    expect(server.keys[1]).not.toBe(server.keys[0]);
   });
 
   it('a reload keeps the key of the basket it restores, so the same basket replays instead of selling twice', async () => {
-    const keys = stubServer({ dropFirst: 1 });
+    const server = stubServer({ dropFirst: 1 });
     await renderPOS();
     await scan('111');
-    await complete();
+    await complete(server, 1);
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
-    await waitFor(() => expect(keys).toHaveLength(1));
+    expect(server.keys).toHaveLength(1);
 
     // the window closes and reopens: the draft comes back looking unsent
     cleanup();
     await renderPOS();
     await screen.findByLabelText(/Ibuprofen - الشرائط/);
-    await complete();
-    await waitFor(() => expect(keys).toHaveLength(2));
+    await complete(server, 2);
     // the server has seen this key before, so it answers with the sale it already recorded instead of a second one
-    expect(keys[1]).toBe(keys[0]);
+    expect(server.keys[1]).toBe(server.keys[0]);
   });
 });
