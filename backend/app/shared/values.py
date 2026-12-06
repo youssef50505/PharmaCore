@@ -2,7 +2,7 @@
 payment terms, and the CSV cell guard. Kept apart from the ORM helpers in services.py so modules that only need
 these values (the PDF and Excel builders) can import them without the database side."""
 import re
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_HALF_UP
 
 
 TWOPLACES = Decimal("0.01")
@@ -30,8 +30,13 @@ def money_round(val: Decimal) -> Decimal:
 
 
 def allocate_money(total, weights) -> list[Decimal]:
-    """Split `total` (money, 2 decimals) over `weights` in proportion to their size, the last share taking the
-    rounding rest so the shares always add up to `total` exactly.
+    """Split `total` (money, 2 decimals) over `weights` in proportion to their size, to the piaster.
+
+    Largest remainder: every share is its exact proportional amount cut down to whole piasters, and the piasters left
+    over go to the shares with the biggest fractional part. So the shares always add up to `total` exactly AND no share
+    is pushed above the line it belongs to. The old rule let the last line take "the rest", which is fine while the
+    rest is small and goes negative when the amount is under a piaster per line: 0.06 over twelve 1.00 lines gave
+    eleven 0.01 shares and a twelfth of -0.05, so one medicine read 1.05 against a 1.00 line (issue #1504).
 
     An amount carried on a whole invoice rather than on its lines is split this way everywhere it is read: the
     ETA receipt, the refund a return pays back, and the per-medicine reports."""
@@ -40,13 +45,18 @@ def allocate_money(total, weights) -> list[Decimal]:
     total = money_round(D(total))
     if total == 0 or weight_sum == 0:
         return [Decimal("0") for _ in weights]
-    parts: list[Decimal] = []
-    given = Decimal("0")
-    for i, w in enumerate(weights):
-        share = money_round(total - given) if i == len(weights) - 1 else money_round(total * w / weight_sum)
-        parts.append(share)
-        given += share
-    return parts
+    # Work in whole piasters: exact shares as Decimals, then the integer part of each, then hand out what is left.
+    cents = int((total / TWOPLACES).to_integral_value(rounding=ROUND_HALF_UP))
+    exact = [Decimal(cents) * w / weight_sum for w in weights]
+    # toward zero, so a credit spread over lines behaves like a charge
+    whole = [int(e.to_integral_value(rounding=ROUND_DOWN)) for e in exact]
+    left = cents - sum(whole)
+    # Biggest fractional part first; on a tie the bigger line, then the earlier one, so the result is deterministic.
+    order = sorted(range(len(weights)), key=lambda i: (-abs(exact[i] - whole[i]), -weights[i], i))
+    step = 1 if left > 0 else -1
+    for i in order[:abs(left)]:  # |left| is always under the number of lines: each fraction is under one piaster
+        whole[i] += step
+    return [Decimal(w) * TWOPLACES for w in whole]
 
 
 def money_float(val: Decimal) -> float:
