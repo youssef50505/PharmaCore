@@ -40,16 +40,17 @@ test('admin can open and close a shift', async ({ page }) => {
     await expect(page.getByText('Shift is open')).toBeVisible({ timeout: 15_000 });
   }
 
-  // close with any counted amount; give a reason so a mismatch is accepted
-  await page.locator('label', { hasText: 'Counted cash' }).locator('input').fill('100');
+  // Count an amount no drawer can expect, so the close is a mismatch and the rule "a shortage or surplus needs a
+  // written reason" is exercised on every run. The reason field is not optional: if it is gone, this test fails.
+  await page.locator('label', { hasText: 'Counted cash' }).locator('input').fill('987654');
   const reasonInput = page.locator('label', { hasText: 'Reason for the shortage' }).locator('input');
-  await reasonInput.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => null);
-  if (await reasonInput.isVisible().catch(() => false)) {
-    await reasonInput.fill('e2e smoke close');
-  }
+  await expect(reasonInput).toBeVisible({ timeout: 5_000 });
+  await reasonInput.fill('e2e smoke close');
   await page.getByRole('button', { name: 'Close shift' }).click();
 
   await expect(page.getByText('Shift closed')).toBeVisible({ timeout: 15_000 });
+  // the slip carries the reason that was written, so the reason reached the server and came back
+  await expect(page.getByTestId('closing-slip')).toContainText('e2e smoke close');
   await expect(page.getByText('No shift is open')).toBeVisible();
 });
 
