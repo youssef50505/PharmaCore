@@ -100,6 +100,29 @@ CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
 # delete /tmp/pharmacore-e2e.db first if it exists
 ```
 
+### When the config cannot boot its own servers
+
+The config starts the backend with `python3 -m uvicorn`. If that `python3` is not the project venv, the run dies before
+the first test with `No module named uvicorn`, which reads like a broken config rather than the wrong interpreter.
+Start both servers yourself from the venv and Playwright reuses them (it only refuses to reuse under `CI=true`):
+
+```bash
+rm -f /tmp/pharmacore-e2e.db*          # see the next section
+cd backend && source ~/venv/bin/activate   # or wherever the project venv lives
+PHARMACORE_DEMO_DATA=1 DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+cd frontend && npm run dev &
+# wait for http://127.0.0.1:8000/docs and http://127.0.0.1:5173 to answer, then
+npx playwright test e2e/<spec>
+```
+
+### A leftover database from an older schema blocks startup
+
+The app refuses to run against a schema older than the code, on purpose: a `/tmp/pharmacore-e2e.db` left behind by an
+earlier branch stops the server with `SchemaOutOfDate` and names the missing columns (for example
+`sale_items.sold_unit`, `sale_items.sold_quantity`, `sale_items.sold_unit_price`). Nothing is written to the database.
+Delete the file and the app creates and seeds a fresh one; do not point `safe_upgrade` at a throwaway e2e database.
+
 ## PostgreSQL smoke (opt-in)
 
 `tests/test_smoke_postgres.py` covers the main flows against a real Postgres: login, shift open, cash sale (FEFO), shift close, payroll month report, and a real `pg_dump` backup. It is skipped unless `PHARMACORE_TEST_PG` points at a scratch database (same convention as `tests/test_backup_postgres.py`):
