@@ -26,7 +26,7 @@ from app.models import (
     User,
 )
 from app.core.permissions import can_see_profit
-from app.shared.services import D, money_float, serialize_medicine, tablets_per_box_expr
+from app.shared.services import D, has_batch_rows_expr, money_float, serialize_medicine, tablets_per_box_expr
 
 
 def month_starts(today: date, count: int = 6) -> list[date]:
@@ -313,6 +313,9 @@ def _stock_kpis(db, branch_id, today):
         db.query(Medicine.id.label("med_id"), avail_expr.label("avail"))
         .outerjoin(MedicineBatch, and_(MedicineBatch.medicine_id == Medicine.id, sellable_cond))
         .filter(Medicine.is_active == True)
+        # the bell's rule too (#188): a medicine with no batch rows is not low stock, or an imported catalogue
+        # would read as "everything is below its minimum" on this card while the bell stays silent
+        .filter(has_batch_rows_expr(db, branch_id))
         .group_by(Medicine.id, Medicine.min_stock)
         .having(avail_expr <= Medicine.min_stock * tpb)
     )
