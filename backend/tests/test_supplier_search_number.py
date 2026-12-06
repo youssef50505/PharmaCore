@@ -46,6 +46,15 @@ class SupplierSearchNumberTests(_Base):
         self.mk_supplier("Delta Supply", "دلتا سبلاي", "01005551234")
         self.assertEqual(self.search("٠١٠٠٥٥٥٩٩٩٩"), [])
 
+    def test_a_name_with_a_number_in_it_does_not_pull_in_another_suppliers_phone(self):
+        """q=مورد 0042 is a name search: a supplier whose number happens to contain 0042 is not a match."""
+        wanted = self.mk_supplier("Item 0042 Trading", "مورد 0042", "01001112233")
+        other = self.mk_supplier("Other Store", "مخزن تاني", "01000000042")
+        found = self.search("مورد 0042")
+        self.assertIn(wanted, found)
+        self.assertNotIn(other, found)
+        self.assertEqual(found, [wanted])
+
     def test_the_name_search_still_works_and_is_not_widened_by_the_number_rule(self):
         sid = self.mk_supplier("Alpha Pharma", "ألفا فارما", "01005551234")
         self.assertIn(sid, self.search("Alpha"))
