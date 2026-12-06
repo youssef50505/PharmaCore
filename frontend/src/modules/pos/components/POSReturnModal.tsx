@@ -13,7 +13,24 @@ export interface ReturnSplit {
   company_part: number;
   debt_part: number;
   net_to_customer: number;
+  /** the rail the money leaves on when the sale was paid one way (returns_service.preview_return) */
+  refund_method?: string | null;
+  /** the per-rail split of the same money when the sale was paid on more than one rail, e.g. {"cash": 40, "card": 28} */
+  rails?: Record<string, number> | null;
 }
+
+/** The rail a refund leaves on, in the cashier's words. `net_to_customer` is what goes back, not cash: on a card
+ * sale it is the card that is credited, and only a cash rail means money out of the drawer (preview_return's
+ * refund_method/rails say which). A credit sale's already-paid debt comes back as cash, so it reads as cash too. */
+const RAIL_WORDS: Record<string, { ar: string; en: string }> = {
+  cash: { ar: 'كاش للعميل', en: 'Cash to customer' },
+  card: { ar: 'يرجع على الفيزا', en: 'Back to Visa' },
+  instapay: { ar: 'يرجع على إنستاباي', en: 'Back to InstaPay' },
+  wallet: { ar: 'يرجع على المحفظة', en: 'Back to the wallet' },
+  credit: { ar: 'كاش للعميل', en: 'Cash to customer' },
+};
+/** An unknown or absent rail claims nothing: it must never fall back to cash. */
+const railWord = (m: string | null | undefined) => RAIL_WORDS[String(m ?? '')] ?? { ar: 'يرجع للعميل', en: 'Back to the customer' };
 
 export interface POSReturnModalProps {
   sale: SaleRecord | null;
@@ -100,6 +117,8 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   // own arithmetic - on an insured sale of 100.00 it said 100.00 to the customer where the server posts 34.00.
   const split = preview && preview.key === previewKey ? preview.split : null;
   const splitFailed = !!(preview && preview.key === previewKey && preview.failed);
+  // a split-tender sale goes back per rail; the amounts are the server's, so the drawer hands out only the cash leg
+  const railLines = split?.rails ? Object.entries(split.rails).filter(([, v]) => Number(v) > 0) : [];
   const canConfirm = previewLines.length > 0 && !!split;
 
   // Units are counted in tablets throughout: a line sold as boxes still has to allow two strips back.
@@ -284,9 +303,17 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                     {L('منها إلغاء مديونية', 'Of it debt cancelled')}: <b>{money(split.debt_part)}</b>
                   </div>
                 )}
-                <div>
-                  {L('اللي بيطلع للعميل', 'Cash to customer')}: <b data-testid="preview-net">{money(split.net_to_customer)}</b>
-                </div>
+                {railLines.length > 0 ? (
+                  railLines.map(([m, amount]) => (
+                    <div key={m} data-testid={`preview-rail-${m}`}>
+                      {L(railWord(m).ar, railWord(m).en)}: <b>{money(amount)}</b>
+                    </div>
+                  ))
+                ) : (
+                  <div data-testid="preview-rail">
+                    {L(railWord(split.refund_method).ar, railWord(split.refund_method).en)}: <b data-testid="preview-net">{money(split.net_to_customer)}</b>
+                  </div>
+                )}
               </>
             ) : splitFailed ? (
               <>
