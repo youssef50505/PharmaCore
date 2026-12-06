@@ -46,6 +46,7 @@ export const CustomersPage: React.FC = () => {
   // only path was to add a second customer, which split the debt and the history between two cards.
   const [editCust, setEditCust] = useState<any>(null);
   const [editForm, setEditForm] = useState({ name: '', phone: '', address: '' });
+  const [editShared, setEditShared] = useState<string | null>(null);
   const [purchases, setPurchases] = useState<any[]>([]);
   const [historyFailed, setHistoryFailed] = useState(false);
   // A number already on file is a warning, not a wall: one family often gives the pharmacy a single line, so the
@@ -157,9 +158,10 @@ export const CustomersPage: React.FC = () => {
     setEditCust(c);
     // the name this screen shows is the name being edited: the Arabic one in an Arabic screen, the other otherwise
     setEditForm({ name: customerRecordName(c, lang) || '', phone: c.phone || '', address: c.address || '' });
+    setEditShared(null);
   };
 
-  const saveEdit = (e: React.FormEvent) => {
+  const saveEdit = (e: React.FormEvent, allowShared = false) => {
     e.preventDefault();
     if (!editCust) return;
     return guard(async () => {
@@ -175,13 +177,19 @@ export const CustomersPage: React.FC = () => {
       try {
         await apiRequest(`/api/customers/${editCust.id}`, {
           method: 'PUT',
-          body: JSON.stringify({ [nameField]: name, phone, address }),
+          body: JSON.stringify({ [nameField]: name, phone, address, ...(allowShared ? { allow_shared_phone: true } : {}) }),
         });
         notify(pick('Customer details saved', 'اتحفظت بيانات العميل'));
         setEditCust(null);
+        setEditShared(null);
         load();
       } catch (err: any) {
-        // the form stays open with what was typed: a number another customer already has must be corrected here
+        // A number another customer has is the pharmacist's decision, not a dead end: the same panel the add
+        // form shows, with the number still in the field so it can be corrected or kept.
+        if (err?.code === 'customer_phone_shared') {
+          setEditShared(err.message);
+          return;
+        }
         notify(err.message, 'error');
       }
     });
@@ -436,6 +444,19 @@ export const CustomersPage: React.FC = () => {
               <input required dir="auto" data-testid="edit-name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} placeholder={pick('Customer name *', 'اسم العميل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required inputMode="tel" dir="ltr" data-testid="edit-phone" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: digitsToAscii(e.target.value) })} placeholder={pick('Phone Number *', 'رقم الموبايل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input required dir="auto" data-testid="edit-address" value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
+              {editShared && (
+                <div data-testid="edit-shared-phone" className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
+                  <div>{editShared}</div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" data-testid="edit-shared-add" onClick={(e) => saveEdit(e, true)} className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold cursor-pointer">
+                      {pick('Add on this number', 'أضف بالرقم ده')}
+                    </button>
+                    <button type="button" data-testid="edit-shared-open" onClick={() => { setEditCust(null); setEditShared(null); setSearch(editForm.phone.trim()); }} className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-bold cursor-pointer">
+                      {pick('Open the customer', 'افتح العميل')}
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="sm:col-span-2 flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setEditCust(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{pick('Cancel', 'إلغاء')}</button>
                 <button type="submit" data-testid="edit-save" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{pick('Save', 'حفظ')}</button>

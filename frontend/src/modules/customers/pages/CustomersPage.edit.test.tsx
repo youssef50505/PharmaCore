@@ -23,7 +23,11 @@ function setup(putAnswer?: (body: any) => Response) {
       const body = JSON.parse(String(init.body || '{}'));
       const headers = (init.headers || {}) as Record<string, string>;
       puts.push({ url, body, ifMatch: headers['If-Match'] ?? null });
-      if (putAnswer) return Promise.resolve(putAnswer(body));
+      if (putAnswer) {
+        const res = putAnswer(body);
+        if (res.status === 200) Object.assign(state, body);  // a save that went through is what the list shows next
+        return Promise.resolve(res);
+      }
       Object.assign(state, body);
       return Promise.resolve(json(200, { ...state }));
     }
@@ -78,8 +82,8 @@ describe('CustomersPage: the pharmacist can correct a customer', () => {
     expect(puts[0].body.phone).toBe('01099998888');
   });
 
-  it('keeps the form open and says why when the number belongs to another customer', async () => {
-    setup(() => json(400, { detail: 'A customer with this phone number already exists.', code: 'customer_phone_taken' }));
+  it('asks about a number another customer has, in the panel, and keeps what was typed', async () => {
+    setup(() => json(409, { detail: 'This number is already on file for Mona Adel.', code: 'customer_phone_shared' }));
     await screen.findByText('Mona Adel');
     await userEvent.click(screen.getByRole('button', { name: /edit/i }));
     const phone = screen.getByTestId('edit-phone') as HTMLInputElement;
@@ -87,8 +91,40 @@ describe('CustomersPage: the pharmacist can correct a customer', () => {
     await userEvent.type(phone, '01055550202');
     await userEvent.click(screen.getByTestId('edit-save'));
 
-    expect(await screen.findByText('A customer with this phone number already exists.')).toBeInTheDocument();
-    expect(screen.getByTestId('edit-phone')).toBeInTheDocument();
+    expect(await screen.findByTestId('edit-shared-phone')).toHaveTextContent('This number is already on file for Mona Adel.');
     expect((screen.getByTestId('edit-phone') as HTMLInputElement).value).toBe('01055550202');
+  });
+
+  it('adds the number to this customer when the pharmacist says it is the same line', async () => {
+    const puts = setup((body) => (body.allow_shared_phone
+      ? json(200, { ...customer, phone: '01055550202' })
+      : json(409, { detail: 'This number is already on file for Mona Adel.', code: 'customer_phone_shared' })));
+    await screen.findByText('Mona Adel');
+    await userEvent.click(screen.getByRole('button', { name: /edit/i }));
+    const phone = screen.getByTestId('edit-phone') as HTMLInputElement;
+    await userEvent.clear(phone);
+    await userEvent.type(phone, '01055550202');
+    await userEvent.click(screen.getByTestId('edit-save'));
+
+    // the same words the add panel uses, in the same order: one panel, one vocabulary
+    await userEvent.click(await screen.findByRole('button', { name: /add on this number/i }));
+    await waitFor(() => expect(puts.length).toBe(2));
+    expect(puts[1].body).toMatchObject({ phone: '01055550202', allow_shared_phone: true });
+    expect(await screen.findByText('01055550202')).toBeInTheDocument();
+  });
+
+  it('opens the customer who already has the number when the pharmacist picks that', async () => {
+    setup(() => json(409, { detail: 'This number is already on file for Mona Adel.', code: 'customer_phone_shared' }));
+    await screen.findByText('Mona Adel');
+    await userEvent.click(screen.getByRole('button', { name: /edit/i }));
+    const phone = screen.getByTestId('edit-phone') as HTMLInputElement;
+    await userEvent.clear(phone);
+    await userEvent.type(phone, '01055550202');
+    await userEvent.click(screen.getByTestId('edit-save'));
+
+    await userEvent.click(await screen.findByTestId('edit-shared-open'));
+    await waitFor(() => expect(screen.queryByTestId('edit-phone')).toBeNull());
+    // the list is asked for the number that is already on file
+    expect((screen.getByPlaceholderText(/search/i) as HTMLInputElement).value).toBe('01055550202');
   });
 });
