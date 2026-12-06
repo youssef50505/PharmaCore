@@ -34,6 +34,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -50,6 +52,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -63,6 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -98,6 +104,8 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -141,6 +149,8 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -174,6 +184,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - run: echo backend py3.12 shards passed, all four
   backend-py313:
     name: backend (py3.13)
@@ -181,12 +193,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - run: echo backend py3.13 shards passed, all three
 
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -205,6 +221,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -219,6 +237,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -246,6 +266,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -299,6 +321,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -380,6 +404,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -435,6 +461,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -489,6 +517,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -518,6 +548,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - name: Write the CI .env and validate the compose file
         run: |
@@ -573,6 +605,8 @@ jobs:
       contents: read
       issues: write
     steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - name: Open the issue when the nightly failed, close it when it passed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -82,6 +82,21 @@ class CiWorkflow(unittest.TestCase):
     # scheduled run, and has nothing to do on a pull request or a merge.
     NIGHTLY_ONLY_JOBS = {"nightly-report"}
 
+    def test_every_job_stamps_the_runner_it_got(self):
+        """A job that hangs must still name the runner that took it.
+
+        On 2026-12-06 two runs sat for two hours with their jobs marked in_progress on an assigned runner while
+        every log blob answered 404, and nothing in the logs said which runner had them. timeout-minutes does not
+        save you there: the runner is gone, so nothing enforces the bound. The first step of every job now prints
+        the runner, the job and the UTC start time, so the next hang is visible from the logs themselves.
+        """
+        for name, job in self.jobs().items():
+            self.assertRegex(
+                job,
+                r"(?m)^    steps:\n +- name: Runner\n +run: .*RUNNER_NAME.*",
+                f"CI job '{name}' does not stamp the runner it got as its first step",
+            )
+
     def test_every_ci_job_runs_on_a_pull_request_and_on_a_push_to_main(self):
         """Main's push has to run the same jobs a PR runs, or "main is green" means nothing.
 
