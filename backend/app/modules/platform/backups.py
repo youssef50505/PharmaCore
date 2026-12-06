@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.core import database as _db
 from app.core.database import IS_SQLITE, SessionLocal, engine
+from app.core.errors import ApiError
 from app.modules.platform.pg_restore_errors import restore_errors, restore_failure
 from app.core.security import log_audit
 from app.core import clock
@@ -173,6 +174,60 @@ def pg_tools_available() -> bool:
     return shutil.which("pg_dump") is not None and shutil.which("pg_restore") is not None
 
 
+def pg_client_major() -> Optional[int]:
+    """The major version of the pg_dump on PATH, or None when it cannot be read."""
+    try:
+        proc = subprocess.run(["pg_dump", "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"PostgreSQL[)\s]+(\d+)", proc.stdout or "")
+    return int(m.group(1)) if m else None
+
+
+def pg_server_major() -> Optional[int]:
+    """The database server's major version, or None when it cannot be read."""
+    try:
+        with engine.connect() as conn:
+            num = conn.exec_driver_sql("SELECT current_setting('server_version_num')").scalar()
+        return int(num) // 10000
+    except Exception:
+        return None
+
+
+def pg_client_mismatch() -> Optional[tuple[int, int]]:
+    """(client major, server major) when the pg_dump on PATH is OLDER than the server, else None.
+
+    Only an older client is a problem: pg_dump cannot read a server newer than itself. A newer client dumps an
+    older server fine, and that is the ordinary state of a maintained host (client 18 against a server 16 image),
+    so refusing it would block every backup on a healthy machine - the CI postgres smoke flow caught exactly
+    that. An older client is not a degraded backup either: pg_dump refuses the server outright, so every backup
+    answers 500 and a branch purge refuses after taking no snapshot. Both fail closed, which is why the app kept
+    looking healthy while it had no backups at all. None also means "cannot tell", and a backup is not blocked on
+    a version we could not read."""
+    if IS_SQLITE:
+        return None
+    client, server = pg_client_major(), pg_server_major()
+    if client is None or server is None or client >= server:
+        return None
+    return client, server
+
+
+PG_CLIENT_MISMATCH = (
+    "أدوات النسخ الاحتياطي على السيرفر إصدار {client}، وقاعدة البيانات إصدار {server}. "
+    "لازم pg_dump و pg_restore يكونوا بنفس إصدار السيرفر، وإلا النسخ الاحتياطي بيفشل ومسح الفرع بيتلغى. "
+    "ثبّت postgresql-client-{server} (أو الإصدار المطابق لصورة السيرفر) وحدّث PATH. "
+    "(The backup tools are version {client} and the database is version {server}: install the matching client.)"
+)
+
+
+def require_matching_pg_client() -> None:
+    """Refuse, before anything is written, when the client tools on PATH are older than the server."""
+    mismatch = pg_client_mismatch()
+    if mismatch:
+        client, server = mismatch
+        raise ApiError(400, "pg_client_version_mismatch", PG_CLIENT_MISMATCH.format(client=client, server=server))
+
+
 def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> None:
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -202,6 +257,7 @@ def pg_dump_to(dest: Path) -> None:
     failed or killed dump (server restart, full disk) used to leave a truncated file that listed as the
     newest backup, hid the failure from the scheduler for a whole interval and pushed real backups out
     of the retention window."""
+    require_matching_pg_client()
     url, env = _pg_conn()
     dest = Path(dest)
     tmp = dest.with_name(dest.name + ".partial")
@@ -226,6 +282,7 @@ def pg_restore_from(source: Path) -> None:
     The archive (pg_dump custom format) is piped to pg_restore's standard input instead of being
     named on the command line, so a snapshot path is never a command-line argument at all and
     neither option injection nor argument-list taint is possible."""
+    require_matching_pg_client()
     url, env = _pg_conn()
     with open(source, "rb") as fh:
         _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
@@ -306,6 +363,9 @@ def create_backup_file() -> Path:
     """Snapshot the live database into BACKUP_DIR and return the new file's path.
 
     Also mirrors the snapshot to the optional second destination (backup_second_dir)."""
+    # Before any file is written: a client of the wrong major version cannot dump this server at all, and a branch
+    # purge calls this first, so refusing here is what turns a silently disabled backup into a named refusal.
+    require_matching_pg_client()
     ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
     if IS_SQLITE:
         src = live_sqlite_path()

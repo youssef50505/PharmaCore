@@ -38,6 +38,10 @@ class PgBackupUnitTests(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             self.assertEqual(cmd[0], "pg_dump")
+            if cmd[1:] == ["--version"]:
+                # the major-version probe the guard makes before any dump: answer with the server's own major,
+                # so the guard sees a matching client and lets the dump through
+                return subprocess.CompletedProcess(cmd, 0, "pg_dump (PostgreSQL) 16.4", "")
             self.assertIn("--format=custom", cmd)
             dest = Path(cmd[cmd.index("--file") + 1])
             dest.write_bytes(b"PGDMP fake")

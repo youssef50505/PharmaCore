@@ -426,6 +426,8 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         try:
             from app.modules.platform.backups import create_backup_file
             backup_name = create_backup_file().name
+        except ApiError:
+            raise  # a named refusal (the backup tools are older than the server) is the answer, not a generic 500
         except Exception:
             raise ApiError(500, "branch_delete_backup_failed", "المسح اتلغى: معرفناش ناخد نسخة احتياطية قبل المسح. محدش اتأثر.")
         try:
