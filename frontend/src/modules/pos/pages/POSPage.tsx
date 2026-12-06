@@ -56,6 +56,13 @@ const loadDraft = (): any => {
 };
 
 const newLid = () => `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+// The salt that makes an idempotency key unique per basket is a security value, so it comes from the platform's
+// cryptographic generator, not from Math.random.
+const newSalt = () => {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return `pos-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+};
 
 /** One Idempotency-Key per basket, not per screen.
  *
@@ -152,7 +159,7 @@ export const POSPage: React.FC = () => {
   const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
   // The salt the basket keys are built from, kept in the draft so a reload replays the basket it restores
-  const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`));
+  const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || newSalt()));
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
   const [savedReturn, setSavedReturn] = useState<ReturnVoucherData | null>(null);
@@ -884,7 +891,7 @@ export const POSPage: React.FC = () => {
       }
       setRx({});
       setPolicyId('');
-      setCheckoutSalt(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`); // this basket is sold: the next one is a new sale
+      setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
       setReceiptSale(sale);
       closeTab(activeTab);
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
