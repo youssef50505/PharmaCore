@@ -7,3 +7,5 @@
  */
 export const TOAST_LAYER = 'z-40';
 export const DIALOG_LAYER = 'z-50';
+/** A toast raised while a dialog is open is shown inside the dialog, above its backdrop and its panel. */
+export const DIALOG_TOAST_LAYER = 'z-[55]';

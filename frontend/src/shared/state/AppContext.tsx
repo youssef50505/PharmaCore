@@ -4,7 +4,9 @@ import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
 import { AuthUser, BranchItem, PageId } from '@/shared/types';
 import { restoreDrafts, stashDrafts } from '@/shared/lib/userDrafts';
 import { clearPageHash, pageFromHash, writePageHash } from '@/shared/lib/routeHash';
-import { TOAST_LAYER } from '@/shared/ui/layers';
+import { DIALOG_TOAST_LAYER, TOAST_LAYER } from '@/shared/ui/layers';
+import { dialogToastPlacement } from '@/shared/ui/dialogPresence';
+import { useDialogBox } from '@/shared/ui/useDialogBox';
 
 interface Toast {
   id: number;
@@ -82,6 +84,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  // While a dialog is open the toast is shown inside it: readable at full strength, clear of its action row.
+  const dialogBox = useDialogBox(toasts.length > 0);
   const [posQuickBarcode, setPosQuickBarcode] = useState<string | null>(null);
 
   const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
@@ -325,29 +329,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]
   );
 
+  const toastItems = toasts.map((toast) => (
+    <div
+      key={toast.id}
+      role={toast.type === 'error' ? 'alert' : undefined}
+      className={`px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
+        toast.type === 'error' ? 'bg-rose-600' : toast.type === 'info' ? 'bg-slate-800' : 'bg-teal-700'
+      }`}
+    >
+      {toast.message}
+    </div>
+  ));
+
   return (
     <AppContext.Provider
       value={value}
     >
       {children}
-      {/* Global Toast Stack */}
-      <div role="status" aria-live="polite" className={`fixed bottom-4 end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}>
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            role={toast.type === 'error' ? 'alert' : undefined}
-            className={`px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white transition-all ${
-              toast.type === 'error'
-                ? 'bg-rose-600'
-                : toast.type === 'info'
-                ? 'bg-slate-800'
-                : 'bg-teal-700'
-            }`}
-          >
-            {toast.message}
-          </div>
-        ))}
-      </div>
+      {/* Global Toast Stack: inside the open dialog when there is one, otherwise in the corner. A toast has to be
+          readable at the moment it lands, and a dialog's action row has to stay reachable. */}
+      {dialogBox ? (
+        <div
+          role="status"
+          aria-live="polite"
+          data-toast-layer="dialog"
+          className={`fixed ${DIALOG_TOAST_LAYER} flex flex-col gap-2`}
+          style={{ ...dialogToastPlacement(dialogBox), transform: 'translateX(-50%)' }}
+        >
+          {toastItems}
+        </div>
+      ) : (
+        <div
+          role="status"
+          aria-live="polite"
+          data-toast-layer="corner"
+          className={`fixed bottom-4 end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+        >
+          {toastItems}
+        </div>
+      )}
     </AppContext.Provider>
   );
 };
