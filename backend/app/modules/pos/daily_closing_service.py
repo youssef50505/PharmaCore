@@ -22,7 +22,7 @@ from app.modules.pos.shift_read_model import (
     refund_cash_out, returns_breakdown, split_cash_in, split_method_amounts,
 )
 from app.core import clock
-from app.shared.print_format import document_date, document_datetime
+from app.shared.print_format import document_date, document_datetime, document_money
 
 
 AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
@@ -405,11 +405,12 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     }
 
 
-def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
+def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str]]:
     """The exported day sheet's rows (the PDF/xlsx export and the tests share them). Every cash path the closing counts
-    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure."""
+    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure.
+    paper=True is the PDF: paper prints Arabic-Indic money, while the xlsx keeps numeric cells with the Latin point."""
     t = (lambda en, a: a if ar else en)
-    m = lambda x: f"{x:.2f}"  # noqa: E731
+    m = (lambda x: document_money(x, "ar" if ar else "en")) if paper else (lambda x: f"{x:.2f}")  # noqa: E731
     pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
     rows: list[list[str]] = [[t("Sales (gross)", "المبيعات (قبل المرتجعات)"), m(d["sales"]["gross"]), str(d["sales"]["invoices"])]]
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
@@ -515,7 +516,7 @@ def closing_export(day: Optional[date], branch_id: Optional[int], fmt: str, lang
     d = build_closing(db, day or clock.today(), _branch(db, branch_id))
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
-    rows = closing_export_rows(d, ar)
+    rows = closing_export_rows(d, ar, paper=(fmt == "pdf"))
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
     # the same shape every printed document uses: ٠٦/١٢/٢٠٢٦ ٢١:٥٤ in Arabic, never ISO inside Arabic text
     stamp = document_datetime(clock.now(), lang)
