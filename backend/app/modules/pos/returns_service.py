@@ -607,8 +607,12 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
 
         for it, unit, qty, amount in plan:
             unit = unit or (it.unit or "box")
+            # The price of the unit that came back, not the sale line's stored price: that one is the line's basis
+            # (the tablet price on a strip sale, the box price on a box sale), so a returned strip printed 1.52 or
+            # 36.50 against a refund of 18.25. The refund per returned unit is the money actually handed back.
+            per_unit = (D(amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(amount)
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
-                                  unit=unit, unit_price=it.unit_price, quantity=qty, amount=money_float(amount)))
+                                  unit=unit, unit_price=float(per_unit), quantity=qty, amount=money_float(amount)))
             receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
             # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line was
             # sold with (the same size the money side uses)
