@@ -22,6 +22,7 @@ from app.modules.pos.shift_read_model import (
     refund_cash_out, returns_breakdown, split_cash_in, split_method_amounts,
 )
 from app.core import clock
+from app.shared.print_format import document_date, document_datetime
 
 
 AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
@@ -516,8 +517,10 @@ def closing_export(day: Optional[date], branch_id: Optional[int], fmt: str, lang
     t = (lambda en, a: a if ar else en)
     rows = closing_export_rows(d, ar)
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
-    title = f"فارما كور: الإغلاق اليومي {d['day']}" if ar else f"PharmaCore Daily Closing {d['day']}"
+    # the same shape every printed document uses: ٠٦/١٢/٢٠٢٦ ٢١:٥٤ in Arabic, never ISO inside Arabic text
+    stamp = document_datetime(clock.now(), lang)
+    day_text = document_date(d["day"], lang)
+    title = f"فارما كور: الإغلاق اليومي {day_text}" if ar else f"PharmaCore Daily Closing {d['day']}"
     subtitle = (f"تاريخ الإصدار: {stamp} | أصدره: {current_user.full_name_ar or current_user.full_name_en}" if ar
                 else f"Generated on {stamp} | by {current_user.full_name_en}")
     if fmt == "pdf":

@@ -14,6 +14,7 @@ from app.models import AuditLog, Branch, Customer, CustomerPayment, CustomerWrit
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, build_pdf_report, money_float, money_round
+from app.shared.print_format import document_date, document_money
 
 _CHUNK = 500
 PAYMENT_METHODS = ("cash", "card", "instapay", "wallet")
@@ -340,20 +341,14 @@ _STATEMENT_LABELS = {
 
 
 def _st_money(value, lang: str) -> str:
-    """Money as the customer reads it: ١٢٠٫٥٠ in Arabic (Arabic-Indic digits and decimal separator), 120.50 in English."""
-    text = f"{D(value):.2f}"
-    return text.replace(".", "٫").translate(_ARABIC_DIGITS) if lang == "ar" else text
+    """Money as the customer reads it - the one printed-money shape every document now shares."""
+    return document_money(value, lang)
 
 
 def _st_date(iso: str, lang: str) -> str:
     """A statement date: ٠١/١٢/٢٠٢٦ for a person, 2026-12-01 for a machine. Latin inside a hyphenated date breaks
     around neighbouring Arabic text in the PDF builder, so the Arabic form is day/month/year."""
-    try:
-        d = datetime.fromisoformat(iso)
-    except (TypeError, ValueError):
-        return iso or ""
-    text = f"{d.day:02d}/{d.month:02d}/{d.year}"
-    return text.translate(_ARABIC_DIGITS) if lang == "ar" else text
+    return document_date(iso, lang)
 
 
 def statement_document_rows(data: dict, lang: str = "ar") -> list:

@@ -32,6 +32,7 @@ from app.shared.services import (
 from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
+from app.shared.print_format import document_date, document_money
 from fastapi import Response
 
 
@@ -384,7 +385,11 @@ _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 
 
 def _cn_text(value, lang: str) -> str:
-    text = f"{D(value):.2f}" if isinstance(value, Decimal) else str(value)
+    # money goes through the shared printed-money shape (Arabic-Indic digits and the Arabic separators); a count or a
+    # lot number is not money and only gets the digits
+    if isinstance(value, Decimal):
+        return document_money(value, lang)
+    text = str(value)
     return text.translate(_ARABIC_DIGITS) if lang == "ar" else text
 
 
@@ -443,8 +448,8 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     sup_name = ""
     if supplier is not None:
         sup_name = (supplier.name_ar or supplier.name_en) if lang == "ar" else supplier.name_en
-    created = note.created_at.strftime("%Y-%m-%d") if note.created_at else ""
-    # the date stays Latin and last: Arabic-Indic digits inside a hyphenated date flip around the reason beside them
+    # the printed date reads like the screen: ٠٦/١٢/٢٠٢٦ in Arabic, 2026-12-06 for a machine (document_date)
+    created = document_date(note.created_at, lang)
     subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
     pdf_bytes = build_pdf_report(
