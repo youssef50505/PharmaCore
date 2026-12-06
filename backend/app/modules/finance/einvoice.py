@@ -18,7 +18,7 @@ from app.core import clock
 from app.modules.finance import einvoice_codes as codes
 from app.modules.finance.einvoice_config import EtaConfig
 from app.modules.finance.einvoice_serialization import receipt_uuid
-from app.shared.services import D, money_round
+from app.shared.services import D, allocate_money, money_round
 
 ZERO = Decimal("0")
 _PLACES5 = Decimal("0.00001")
@@ -77,20 +77,10 @@ def _item_identity(med: Any, medicine_id: Any, rin: str) -> tuple[str, str, Opti
 
 
 def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
-    """Split `total` (2 decimals) in proportion to weights; the last line takes the rounding remainder."""
-    weight_sum = sum(weights, ZERO)
-    if total == ZERO or weight_sum == ZERO:
-        return [ZERO for _ in weights]
-    parts: list[Decimal] = []
-    given = ZERO
-    for i, w in enumerate(weights):
-        if i == len(weights) - 1:
-            share = money_round(total - given)
-        else:
-            share = money_round(total * w / weight_sum)
-        parts.append(share)
-        given += share
-    return parts
+    """Split `total` (2 decimals) in proportion to weights; the last line takes the rounding remainder.
+    The rule itself lives with the other money helpers (shared.values.allocate_money) because the reports spread
+    an invoice-wide discount over the same lines."""
+    return allocate_money(total, weights)
 
 
 def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:

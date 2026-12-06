@@ -34,6 +34,7 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     MAX_TERMS_DAYS,
     TWOPLACES,
     D,
+    allocate_money,
     money_float,
     money_round,
     payment_terms_days,

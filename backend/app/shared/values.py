@@ -29,6 +29,26 @@ def money_round(val: Decimal) -> Decimal:
     return D(val).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
 
 
+def allocate_money(total, weights) -> list[Decimal]:
+    """Split `total` (money, 2 decimals) over `weights` in proportion to their size, the last share taking the
+    rounding rest so the shares always add up to `total` exactly.
+
+    An amount carried on a whole invoice rather than on its lines is split this way everywhere it is read: the
+    ETA receipt, the refund a return pays back, and the per-medicine reports."""
+    weights = [D(w) for w in weights]
+    weight_sum = sum(weights, Decimal("0"))
+    total = money_round(D(total))
+    if total == 0 or weight_sum == 0:
+        return [Decimal("0") for _ in weights]
+    parts: list[Decimal] = []
+    given = Decimal("0")
+    for i, w in enumerate(weights):
+        share = money_round(total - given) if i == len(weights) - 1 else money_round(total * w / weight_sum)
+        parts.append(share)
+        given += share
+    return parts
+
+
 def money_float(val: Decimal) -> float:
     f = float(money_round(val))
     return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)

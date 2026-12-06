@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement
 from app.modules.analytics.reports_schemas import _Scope
-from app.shared.services import D, unit_cost_share
+from app.shared.services import D, allocate_money, unit_cost_share
 
 
 def _refund_window(scope: _Scope) -> tuple[datetime, datetime]:
@@ -19,8 +19,29 @@ def _refund_window(scope: _Scope) -> tuple[datetime, datetime]:
     return scope.start or datetime(1970, 1, 1), scope.end or datetime(2100, 1, 1)
 
 
+def _discount_share_by_line(rows) -> dict:
+    """SaleItem.id -> this line's share of the invoice-level discount on its sale.
+
+    A sale can be discounted as a whole: the till keeps the manual invoice discount and the redeemed loyalty
+    points on Sale.discount_amount, and leaves every line's own discount at 0, so SaleItem.line_total is the line
+    before that discount. Everything that splits a discounted invoice over its lines - the ETA receipt, and the
+    refund a return pays back - does it in proportion to the line values, the last line taking the rounding rest,
+    so the shares add up to the invoice exactly. `rows` is (sale_id, item id, line total, sale discount) in item
+    order, so the last line of each invoice is the one that takes the rest."""
+    by_sale: dict = {}
+    for sale_id, item_id, line_total, discount in rows:
+        by_sale.setdefault(sale_id, []).append((item_id, D(line_total), D(discount)))
+    shares: dict = {}
+    for lines in by_sale.values():
+        parts = allocate_money(lines[0][2], [value for _item, value, _discount in lines])
+        for (item_id, _value, _discount), part in zip(lines, parts):
+            shares[item_id] = part
+    return shares
+
+
 def _refunded_invoice_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> list[dict]:
-    """Whole-invoice refunds whose refund day falls in the window: the invoice's own lines come back off, at cost."""
+    """Whole-invoice refunds whose refund day falls in the window: the invoice's own lines come back off, at cost,
+    net of the share of the invoice discount each line carried (what the customer actually got back)."""
     out: list[dict] = []
     first_refund = (
         db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
@@ -28,8 +49,9 @@ def _refunded_invoice_items(db: Session, scope: _Scope, lo: datetime, hi: dateti
     )
     day = func.coalesce(first_refund.c.at, Sale.created_at)
     q = (
-        db.query(SaleItem.medicine_id, SaleItem.medicine_name_en, SaleItem.medicine_name_ar, SaleItem.unit,
-                 SaleItem.quantity, SaleItem.line_total, SaleItem.unit_cost)
+        db.query(SaleItem.sale_id, SaleItem.id, SaleItem.medicine_id, SaleItem.medicine_name_en,
+                 SaleItem.medicine_name_ar, SaleItem.unit, SaleItem.quantity, SaleItem.line_total,
+                 SaleItem.unit_cost, Sale.discount_amount)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded", day >= lo, day < hi)
@@ -37,9 +59,13 @@ def _refunded_invoice_items(db: Session, scope: _Scope, lo: datetime, hi: dateti
     )
     if scope.branch_id:
         q = q.filter(Sale.branch_id == scope.branch_id)
-    for mid, en, ar, unit, qty, line, cost in q.all():
-        out.append({"medicine_id": mid, "name_en": en, "name_ar": ar, "unit": unit or "box", "qty": int(qty or 0),
-                    "revenue": D(line or 0), "cost": D(cost or 0) * D(qty or 0)})
+    rows = q.order_by(SaleItem.sale_id, SaleItem.id).all()
+    shares = _discount_share_by_line([(sale_id, item_id, line, discount) for sale_id, item_id, _mid, _en, _ar,
+                                      _unit, _qty, line, _cost, discount in rows])
+    for sale_id, item_id, mid, en, ar, unit, qty, line, cost, _discount in rows:
+        out.append({"medicine_id": mid, "name_en": en, "name_ar": ar, "unit": unit or "box",
+                    "qty": int(qty or 0), "revenue": D(line or 0) - shares.get(item_id, Decimal("0")),
+                    "cost": D(cost or 0) * D(qty or 0)})
     return out
 
 
