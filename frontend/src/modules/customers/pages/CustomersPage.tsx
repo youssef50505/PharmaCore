@@ -4,6 +4,7 @@ import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin, Tras
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
+import { paymentMethodLabel } from '@/shared/lib/paymentMethodLabels';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { AR_INVOICES, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { unitQty } from '@/shared/i18n/units';
@@ -126,7 +127,8 @@ export const CustomersPage: React.FC = () => {
     return value as string;
   };
 
-  const methodLabel = (m: string) => ({ cash: pick('Cash', 'كاش'), card: pick('Card', 'كارت'), instapay: pick('InstaPay', 'إنستا باي'), wallet: pick('Wallet', 'محفظة') } as Record<string, string>)[m] || m;
+  // the one shared table: this page's own map had no credit and spelled InstaPay differently from the slip
+  const methodLabel = (m: string) => paymentMethodLabel(m, lang);
 
   // A duplicate card (the same person added twice) has to be clearable, or their debt and history stay
   // split for good. A card holding an invoice, a payment or an insurance policy is never deleted - the

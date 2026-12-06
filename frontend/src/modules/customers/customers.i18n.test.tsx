@@ -70,8 +70,11 @@ describe('Customers page i18n (TC-CUST-I18N)', () => {
     expect(card.textContent).toContain('٠٥‏/١٢‏/٢٠٢٦');
     await userEvent.click(screen.getByRole('button', { name: 'المشتريات' }));
     expect(await screen.findByText('INV-9')).toBeInTheDocument();
-    expect(screen.getByText(/كاش/)).toBeInTheDocument();
+    // the method comes from the one shared label table (shared/lib/paymentMethodLabels), the same one the slip and
+    // the exported sheets read: an Arabic page says نقدي, never the stored key
+    expect(screen.getByText(/نقدي/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('CASH');
+    expect(document.body.textContent).not.toContain('cash');
   });
 
   it('TC-CUST-I18N-04: the insurance table shows the coverage percent and dates in Arabic digits', async () => {
