@@ -8,6 +8,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.shared.services import _escape, _register_fonts, shape_ar
+from app.shared.print_format import document_money, document_month
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
            "delivery": "مندوب توصيل", "cashier": "كاشير"}
@@ -28,7 +29,8 @@ def unpaid_note(e: dict, ar: bool) -> str:
 
 
 def _money(v: float, ar: bool) -> str:
-    return f"{v:,.2f} " + ("ج.م" if ar else "EGP")
+    """The shared printed-money shape: Arabic-Indic digits and Arabic separators on Arabic paper."""
+    return f"{document_money(v, 'ar' if ar else 'en')} " + ("ج.م" if ar else "EGP")
 
 
 def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, str], lang: str = "ar") -> bytes:
@@ -56,7 +58,7 @@ def build_payslips_pdf(employees: list[dict], month: str, settings: dict[str, st
     for n, e in enumerate(employees):
         if n:
             story.append(PageBreak())
-        story += [P(name, title), P(("قسيمة مرتب شهر " if ar else "Payslip for ") + month, sub), Spacer(1, 14)]
+        story += [P(name, title), P(("قسيمة مرتب شهر " if ar else "Payslip for ") + document_month(month, lang), sub), Spacer(1, 14)]
         emp_name = e["name_ar"] if ar and e.get("name_ar") else e["name_en"]
         role = ROLE_AR.get(e.get("role", ""), e.get("role", "")) if ar else e.get("role", "")
         info = [
@@ -152,5 +154,6 @@ def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> 
     if rows:
         tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
         rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14), tot(15), tot(16), tot(17), tot(18), ""])
+    # the sheet name is data, not paper: a "/" in ١٢/٢٠٢٦ is invalid in an Excel sheet title, so the month stays ISO here
     title = (f"مرتبات {month}" if ar else f"Payroll {month}")
     return build_excel_report(title, headers, rows, lang=lang, money_cols=[4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 18], text_cols=[0, 1, 19])
