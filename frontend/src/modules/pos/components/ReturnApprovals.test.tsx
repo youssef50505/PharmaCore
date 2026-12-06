@@ -31,6 +31,11 @@ function setup(role: string, rows: any[]) {
 }
 
 describe('ReturnApprovals', () => {
+  it('names the invoice a held return is on, so the owner can judge it', async () => {
+    setup('admin', [{ ...PENDING, sale_id: 9, invoice_number: 'INV-2026-1070' }]);
+    expect(await screen.findByText(/INV-2026-1070/)).toBeTruthy();
+  });
+
   it('the owner sees a pending return and approves it on the right endpoint', async () => {
     const calls = setup('admin', [PENDING]);
     fireEvent.click(await screen.findByRole('button', { name: /Approve|موافقة/ }));

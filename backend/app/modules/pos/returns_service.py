@@ -1080,6 +1080,7 @@ def _return_request_out(req: ReturnApprovalRequest, db: Session) -> dict:
         "id": req.id,
         "branch_id": req.branch_id,
         "sale_id": req.sale_id,
+        "invoice_number": (db.get(Sale, req.sale_id).invoice_number if req.sale_id and db.get(Sale, req.sale_id) else ""),
         "status": req.status,
         "refund_method": req.refund_method,
         "reason": req.reason or "",

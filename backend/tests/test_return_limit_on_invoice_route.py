@@ -93,6 +93,13 @@ class ReturnLimitOnInvoiceRouteTests(unittest.TestCase):
             req = db.get(ReturnApprovalRequest, r.json()["request_id"])
             self.assertEqual((req.status, req.sale_id), ("pending", sale["id"]))
 
+    def test_the_owner_sees_which_invoice_a_held_return_is_on(self):
+        sale = self.sell()
+        pending = self.ret(self.pharm, sale).json()
+        rows = self.c.get("/api/return-approval-requests?status=pending", headers=self.admin).json()
+        row = next(r for r in rows if r["id"] == pending["request_id"])
+        self.assertEqual((row["sale_id"], row["invoice_number"]), (sale["id"], sale["invoice_number"]))
+
     def test_the_owner_approving_it_pays_the_return_once(self):
         sale = self.sell()
         pending = self.ret(self.pharm, sale).json()
