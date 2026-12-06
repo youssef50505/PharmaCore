@@ -426,6 +426,10 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^The file is larger than (\d+) MB\.$"), "الملف أكبر من {0} ميجابايت."),
     (re.compile(r"^Barcode in CSV row (\d+) has spaces or non-ASCII characters\.$"), "الباركود في السطر {0} من الملف فيه مسافات أو حروف مش إنجليزية."),
     (re.compile(r"^Value out of range in CSV row (\d+) \(stock above (\d+), barcode over 80 or name over 160 characters\)\.$"), "قيمة برا الحد المسموح في السطر {0} من الملف (المخزون أكبر من {1}، أو الباركود أطول من 80 حرف، أو الاسم أطول من 160 حرف)."),
+    # an open recall on a lot: the batch number is the one thing the person has to act on, so it stays in the sentence
+    (re.compile(r"^Row (\d+): lot (.+) is under an open recall and cannot be added\. Nothing was imported\.$"), "السطر {0}: التشغيلة {1} عليها سحب من السوق مفتوح ومينفعش تتضاف. مفيش حاجة اتستوردت."),
+    (re.compile(r"^Lot (.+) is under an open recall and cannot be added as opening stock\. Nothing was imported\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف كمخزون افتتاحي. مفيش حاجة اتستوردت."),
+    (re.compile(r"^Lot (.+) is under an open recall and cannot be added\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف."),
 ]
 
 
