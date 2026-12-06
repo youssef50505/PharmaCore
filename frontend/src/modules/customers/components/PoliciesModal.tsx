@@ -23,12 +23,16 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
+  // A failed read is not "this customer has no insurance": saying so would have the pharmacist bill an
+  // insured customer as cash, and the customer paying for what their policy covers.
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let alive = true;
+    setFailed(false);
     Promise.all([apiRequest<Policy[]>(`/api/customers/${customer.id}/policies`), apiRequest<Company[]>('/api/insurance/companies')])
       .then(([p, c]) => { if (alive) { setPolicies(p); setCompanies(c); } })
-      .catch((e: any) => { if (alive) { setPolicies([]); notify(e.message, 'error'); } });
+      .catch((e: any) => { if (alive) { setFailed(true); notify(e.message, 'error'); } });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customer.id, tick]);
@@ -70,8 +74,16 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
           <h3 className="font-bold">{customerRecordName(customer, lang)} · {pick('Insurance policies', 'بوالص التأمين')}</h3>
           <button type="button" onClick={onClose} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
         </div>
-        {policies && policies.length === 0 && <p className="text-xs text-slate-500 text-center py-4">{pick('No policies yet.', 'مفيش بوالص لسه.')}</p>}
-        {policies && policies.length > 0 && (
+        {failed && (
+          <div data-testid="policies-failed" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 space-y-2">
+            <div>{pick('Could not read this customer\'s insurance policies.', 'مش قادرين نقرا بوالص تأمين العميل.')}</div>
+            <button type="button" onClick={() => setTick((t) => t + 1)} className="px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-bold cursor-pointer">
+              {pick('Try again', 'جرّب تاني')}
+            </button>
+          </div>
+        )}
+        {!failed && policies && policies.length === 0 && <p className="text-xs text-slate-500 text-center py-4">{pick('No policies yet.', 'مفيش بوالص لسه.')}</p>}
+        {!failed && policies && policies.length > 0 && (
           <table className="w-full"><tbody className="divide-y divide-slate-100">
             {policies.map((p) => (
               <tr key={p.id} className={p.is_active ? '' : 'opacity-60'}>
