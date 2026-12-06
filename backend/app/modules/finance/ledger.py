@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, CustomerWriteOff, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
+from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
@@ -268,19 +268,6 @@ def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
     return out
 
 
-def _customer_write_off_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Debt the owner gave up collecting: the loss once, and the receivable off the books (issue #1484).
-
-    Booked whether or not a branch is asked for: a customer is the pharmacy's, not a branch's, and the decision is the
-    owner's. The same branch-scoping question is open for supplier credit notes (#1494)."""
-    out: list[dict] = []
-    for w in db.query(CustomerWriteOff).filter(CustomerWriteOff.created_at >= lo, CustomerWriteOff.created_at < hi).all():
-        a = _dec(w.amount)
-        out.append(_entry(w.created_at.date(), "customer_write_off", f"Customer #{w.customer_id} debt written off",
-                          [("6110", a, ZERO), ("1100", ZERO, a)]))
-    return out
-
-
 def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """Insurance company settlements, in the account the money arrived in."""
     out: list[dict] = []
@@ -514,7 +501,6 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_supplier_payment_entries(db, lo, hi, branch_id))
     out.extend(_supplier_credit_entries(db, lo, hi, branch_id))
     out.extend(_customer_payment_entries(db, lo, hi, branch_id))
-    out.extend(_customer_write_off_entries(db, lo, hi, branch_id))
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
     out.extend(_stock_loss_entries(db, lo, hi, branch_id))

@@ -149,9 +149,16 @@ def set_opening_balances_flow(body: OpeningBalancesIn, db: Session, current_user
     if cur:
         period_close.assert_expense_day_open(db, cur["as_of"])
     for kind, acct, sent in (("supplier", "2000", body.payables), ("customer", "1100", body.receivables)):
-        if db.query(PartyOpeningBalance.id).filter(PartyOpeningBalance.kind == kind).first() and Decimal(str(cur["amounts"].get(acct, 0))) != sent:
-            raise ApiError(409, "opening_itemised", f"The {'payables' if kind == 'supplier' else 'receivables'} opening is itemised per {kind}; "
-                           "change it with the per-party correction. Send the current figure to leave it as it is.")
+        rows = db.query(PartyOpeningBalance).filter(PartyOpeningBalance.kind == kind).all()
+        if rows:
+            # The itemised rows can exist before any aggregate opening record does: the demo seed writes the debt the
+            # shop carried on its first day that way, and an owner can post the per-party openings first. So the
+            # figure to send back is the aggregate when there is one, and the party rows themselves when there is
+            # not. Reading the aggregate unconditionally answered a missing record with a 500 instead of this refusal.
+            current = cur["amounts"].get(acct, 0) if cur else sum((Decimal(str(r.amount or 0)) for r in rows), Decimal("0"))
+            if Decimal(str(current)) != sent:
+                raise ApiError(409, "opening_itemised", f"The {'payables' if kind == 'supplier' else 'receivables'} opening is itemised per {kind}; "
+                               "change it with the per-party correction. Send the current figure to leave it as it is.")
     version = int(db.query(func.max(OpeningBalance.version)).scalar() or 0) + 1
     for code, amount in (("1000", body.cash), ("1010", body.bank), ("1200", body.inventory), ("1100", body.receivables), ("1110", body.insurance_receivables), ("2000", body.payables)):
         db.add(OpeningBalance(version=version, as_of=body.as_of, account=code, amount=money_float(amount), note=body.note,

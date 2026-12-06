@@ -5,6 +5,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
@@ -135,7 +136,7 @@ def write_off_debt(db: Session, customer_id: int, payload, user: User) -> dict:
         db.add(Expense(branch_id=branch_id, category="bad_debt",
                        description=f"Customer #{c.id} debt written off: {reason}"[:255],
                        amount=money_float(amount), payment_method="internal",
-                       expense_date=date.today(), recorded_by=user.id))
+                       expense_date=clock.today(), recorded_by=user.id))
         db.flush()
         log_audit(db, "CUSTOMER_DEBT_WRITTEN_OFF", "customer", str(c.id),
                   f"{money_float(amount):.2f} EGP written off (balance was {money_float(debt):.2f}): {reason}",

@@ -15,7 +15,7 @@ from sqlalchemy import event  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Customer, Sale, SaleReturn, User  # noqa: E402
+from app.models import Customer, PartyOpeningBalance, Sale, SaleReturn, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -30,6 +30,10 @@ class StatementPerfTests(unittest.TestCase):
             cls.u = db.query(User).filter(User.username == "admin").first().id
             cls.branch = db.query(User).filter(User.username == "admin").first().branch_id
             db.query(Sale).update({Sale.customer_id: None})
+            # The seed records the demo customers' opening debt as party opening rows, and the statement shows that
+            # row. Deleting the customers has to take their opening rows with them: SQLite hands the two new rows the
+            # ids the demo ones had, and the old debt would then show up on a card that never carried it.
+            db.query(PartyOpeningBalance).delete()
             db.query(Customer).delete()
             for name in ("Small", "Big"):
                 db.add(Customer(name_en=name, name_ar="", phone="01" + str(abs(hash(name)))[:9].zfill(9)))
