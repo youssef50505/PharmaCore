@@ -67,6 +67,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "branch_has_stock": "The branch still has stock (400).",
     "transfer_same_branch": "A transfer needs two different branches (400).",
     "transfer_branch_inactive": "A transfer cannot start or end at a deactivated branch (400).",
+    "transfer_unit_unsupported": "A one-step transfer moves whole boxes; loose tablets travel as a shipped transfer (400).",
     "record_not_found": "The record does not exist or does not belong to this shift/branch (404).",
     "amount_too_small": "Amount is below 0.01 (400).",
     "reason_required": "A written reason is required, for example when the drawer count differs (409).",

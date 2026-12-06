@@ -46,6 +46,7 @@ from app.shared.stock import (  # noqa: F401  re-exported: callers import these 
     atomic_deduct_batch,
     deduct_tablets,
     ledger_row,
+    ledger_tablets,
     restore_tablets,
     tablets_per_box,
     unit_cost_share,

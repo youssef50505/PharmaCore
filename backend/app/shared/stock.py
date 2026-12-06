@@ -21,6 +21,12 @@ def ledger_row(med, boxes: int) -> dict:
     return {"quantity_change": boxes * upb, "units_per_box": upb}
 
 
+def ledger_tablets(med, tablets: int) -> dict:
+    """quantity_change and units_per_box for a stock movement already counted in tablets (a loose-tablet transfer)."""
+    upb = tablets_per_box(med) if med is not None else 1
+    return {"quantity_change": tablets, "units_per_box": upb}
+
+
 def unit_size(med, unit: str) -> int:
     """How many tablets one selling unit holds. Raises ValueError for a unit this medicine cannot be sold in."""
     return _size_in_tablets(unit, tablets_per_box(med), max(1, med.tablets_per_strip or 1))

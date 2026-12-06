@@ -248,6 +248,9 @@ def list_transfers(db: Session, current_user: User, limit: int, offset: int) -> 
 
 
 def create_stock_transfer(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
+    if payload.unit == "tablet":
+        # this one-step transfer pours whole boxes into the destination; loose tablets travel through the ship flow
+        raise ApiError(400, "transfer_unit_unsupported", "الأقراص بتتنقل كتحويل مشحون، مش بتحويل مباشر.")
     if payload.from_branch_id == payload.to_branch_id:
         raise ApiError(400, "transfer_same_branch", "لازم فرع المصدر يختلف عن فرع الوجهة.")
     for bid in (payload.from_branch_id, payload.to_branch_id):
