@@ -831,7 +831,17 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
 
         log_audit(db, f"BATCH_{action.upper()}", "batch", str(batch.id), f"{action} {qty} units of {batch.batch_number}", user=current_user)
         db.commit()
-        return {"status": batch.status, "cleared_quantity": qty}
+        # the action clears boxes and, if the box was opened, its loose tablets; the ledger books tablets. Name both
+        # so a caller never has to multiply by the pack to compare one with the other (#1631). `cleared_quantity`
+        # stays as the count of whole boxes older callers already read.
+        cleared_tpb = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
+        return {
+            "status": batch.status,
+            "cleared_quantity": qty,
+            "cleared_boxes": qty,
+            "cleared_loose_tablets": loose,
+            "cleared_tablets": qty * cleared_tpb + loose,
+        }
 
 
 def _session_row(s: StocktakeSession, user: User) -> dict:

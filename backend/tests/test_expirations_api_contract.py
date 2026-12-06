@@ -237,7 +237,7 @@ class ExpirationsApiContractTests(unittest.TestCase):
         r = self.c.post(f"/api/expirations/{bid}/action?action=dispose&reason=expired", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertEqual(set(body), {"status", "cleared_quantity"})
+        self.assertEqual(set(body), {"status", "cleared_quantity", "cleared_boxes", "cleared_loose_tablets", "cleared_tablets"})
         self.assertEqual(body["status"], "disposed")
         self.assertGreater(body["cleared_quantity"], 0)
         db = SessionLocal()
@@ -280,6 +280,12 @@ class ExpirationsApiContractTests(unittest.TestCase):
         bid, cost, tpb = self._loose_batch(qty=2, loose=7)
         r = self.c.post(f"/api/expirations/{bid}/action?action=dispose&reason=expired", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200, r.text)
+        # the answer names its units: the boxes it cleared, the loose tablets, and the tablets the ledger moved
+        # (#1631 - before this it answered 2 while the ledger moved 2*tpb+7 and nothing said which was which)
+        body = r.json()
+        self.assertEqual(body["cleared_boxes"], 2)
+        self.assertEqual(body["cleared_loose_tablets"], 7)
+        self.assertEqual(body["cleared_tablets"], 2 * tpb + 7)
         db = SessionLocal()
         try:
             b = db.query(MedicineBatch).get(bid)
