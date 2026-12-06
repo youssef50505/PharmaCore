@@ -27,8 +27,9 @@ from app.core.security import hash_password
 from app.core import clock
 from app.shared.services import ledger_row, movement_cost
 from app.shared.stock import tablets_per_box
-from sqlalchemy import func, text
+from sqlalchemy import func
 from app.core.database import IS_SQLITE
+from app.core.sequences import sync_identity_sequences
 
 
 def _demo_enabled() -> bool:
@@ -82,17 +83,10 @@ def _seed_minimal(db: Session) -> bool:
 
 
 def _sync_id_sequences(db: Session) -> None:
-    """Hand-allocated ids leave the Postgres identity sequence where it was: the first row anything inserts
-    afterwards collides with a seeded id ("duplicate key ... Key (id)=(1) already exists"). Sales and their lines
-    carry explicit ids because each line names its sale before either is written, so put the sequences back in
-    step with the data once the seed is in. SQLite has no sequences to sync."""
-    if IS_SQLITE:
-        return
-    for table in ("sales", "sale_items", "stock_movements"):
-        db.execute(text(
-            f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
-            f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)"
-        ))
+    """Sales and their lines carry explicit ids (a line names its sale before either row is written), which leaves
+    the Postgres identity sequence at 1 while the table is full: the next insert without an id collides. The same
+    repair runs as the 0082 migration, for databases that were seeded by an older build."""
+    sync_identity_sequences(db.connection())
 
 
 def seed_database(db: Session) -> dict:
