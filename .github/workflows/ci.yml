@@ -394,6 +394,16 @@ jobs:
         # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless connection
         # leaves the environment untouched (tests/test_backup_pg_password.py).
         run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE pharmacore_suite_${{ matrix.shard }}"
+      - name: Make a lock wait visible in the job log
+        # log_lock_waits is off by default, so a statement stuck on a lock is completely silent: that is how
+        # a shard hung for 30 minutes with nothing in its log to read. Cluster-wide, applied before any test
+        # opens a connection, so the waiting statement and the backend holding the lock are printed as they
+        # wait. deadlock_timeout is the wait after which that line is written; the default minute is too long.
+        run: |
+          PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET log_lock_waits = on" \
+            -c "ALTER SYSTEM SET deadlock_timeout = '1s'" \
+            -c "SELECT pg_reload_conf()"
       - name: Suite shard ${{ matrix.shard }} of 8 on PostgreSQL
         working-directory: backend
         # Streamed, never redirected into a file and tailed afterwards: a shard that hangs has to show the
