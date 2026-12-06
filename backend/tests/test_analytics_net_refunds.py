@@ -33,6 +33,9 @@ class AnalyticsNetOfRefundsTests(unittest.TestCase):
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             med = db.query(Medicine).order_by(Medicine.id).first()
+            # this test is about a refund netting out, and it writes its sale lines in boxes: keep the pack at 1
+            # so a box and a tablet are the same unit and the figures below are the refund's, not the pack's
+            med.strips_per_box, med.tablets_per_strip = 1, 1
             noon = clock.now().replace(hour=12, minute=0, second=0, microsecond=0)
             cls.today, cls.yesterday = noon.date(), (noon - timedelta(days=1)).date()
 

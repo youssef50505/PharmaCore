@@ -194,24 +194,51 @@ def _sale_by_idempotency_key(db: Session, idem_key: str) -> Optional[Sale]:
     )
 
 
-def _cart_of_request(payload: SaleCreate) -> tuple:
-    return (tuple(sorted((i.medicine_id, (i.unit or "box").lower(), i.quantity) for i in payload.items)),
-            payload.customer_id, (payload.order_type or "pickup").lower())
+def _line_in_tablets(unit: str, quantity: int, tpb: int, tps: int) -> int:
+    """A cart line in the unit the sale stores it: boxes and strips become tablets, a tablet line is already there.
+
+    A split line is kept as tablets (one ledger rule), so the replay check has to read the cart the till sent in that
+    same unit: a strip line and the tablet rows it became are one cart, not two."""
+    unit = (unit or "box").lower()
+    if unit == "box":
+        return int(quantity) * max(1, tpb)
+    if unit == "strip":
+        return int(quantity) * max(1, tps)
+    return int(quantity)
+
+
+def _cart_of_request(db: Session, payload: SaleCreate) -> tuple:
+    ids = {i.medicine_id for i in payload.items}
+    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ids)).all()} if ids else {}
+    lines = []
+    for i in payload.items:
+        med = meds.get(i.medicine_id)
+        lines.append((i.medicine_id, _line_in_tablets(
+            i.unit, i.quantity,
+            tablets_per_box(med) if med is not None else 1,
+            int(med.tablets_per_strip or 1) if med is not None else 1)))
+    return (tuple(sorted(lines)), payload.customer_id, (payload.order_type or "pickup").lower())
 
 
 def _cart_of_sale(sale: Sale) -> tuple:
-    return (tuple(sorted((i.medicine_id, (i.unit or "box").lower(), i.quantity) for i in sale.items)),
-            sale.customer_id, (sale.order_type or "pickup").lower())
+    lines = []
+    for i in sale.items:
+        if (i.unit or "box").lower() == "box":
+            # a box row counts boxes; the pack it was sold under is on the row itself
+            lines.append((i.medicine_id, int(i.quantity) * max(1, int(i.tablets_per_box or 1))))
+        else:
+            lines.append((i.medicine_id, int(i.quantity)))  # a split row is already in tablets
+    return (tuple(sorted(lines)), sale.customer_id, (sale.order_type or "pickup").lower())
 
 
-def _replay_sale(existing: Sale, payload: SaleCreate, current_user: User) -> dict:
+def _replay_sale(db: Session, existing: Sale, payload: SaleCreate, current_user: User) -> dict:
     """A retry gets the saved sale back, but only for the same person, branch and cart.
 
     A key reused by someone else, or with a different cart, is an error rather than a silent replay: the cashier
     would otherwise ring up a new basket and be handed the old invoice, and the new items would leave unpaid."""
     if existing.cashier_id != current_user.id or existing.branch_id != payload.branch_id:
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.")
-    if _cart_of_sale(existing) != _cart_of_request(payload):
+    if _cart_of_sale(existing) != _cart_of_request(db, payload):
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
     return serialize_sale(existing, current_user)
 
@@ -314,7 +341,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if idem_key:
             existing_sale = _sale_by_idempotency_key(db, idem_key)
             if existing_sale:
-                return _replay_sale(existing_sale, payload, current_user)
+                return _replay_sale(db, existing_sale, payload, current_user)
 
         branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
         if not branch:
@@ -578,7 +605,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             saved = _sale_by_idempotency_key(db, idem_key) if idem_key else None
             if saved is None:
                 raise
-            return _replay_sale(saved, payload, current_user)
+            return _replay_sale(db, saved, payload, current_user)
 
         # one payment row per tender leg; a single-tender sale still writes its one row so reads are uniform
         if split_legs is not None:
