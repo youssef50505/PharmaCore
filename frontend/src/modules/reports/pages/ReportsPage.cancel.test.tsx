@@ -72,7 +72,9 @@ describe('ReportsPage request cancellation', () => {
       return Promise.resolve(json(200, []));
     }));
     const { findByText, queryByText } = render(<AppProvider><ReportsPage /></AppProvider>);
-    expect(await findByText(/٠٣.{1,3}١٠.{1,3}٢٠٢٦ → ٠١.{1,3}١١.{1,3}٢٠٢٦/, undefined, { timeout: 5000 })).toBeInTheDocument();
+    // each date is isolated left-to-right (U+2066 ... U+2069) so RTL cannot reorder it; the assertion is about the
+    // Arabic-Indic digits and the order, so the invisible controls are allowed for between the groups
+    expect(await findByText(/٠٣.{1,3}١٠.{1,3}٢٠٢٦[\u2066-\u2069\s]*→[\u2066-\u2069\s]*٠١.{1,3}١١.{1,3}٢٠٢٦/, undefined, { timeout: 5000 })).toBeInTheDocument();
     expect(queryByText(/2026-10-03/)).toBeNull();
   });
 });
