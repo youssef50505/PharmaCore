@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printPage } from '@/shared/lib/print';
+import { printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
@@ -102,14 +102,14 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             if (res.ok) return;
             // The thermal job may already have reached the printer, so a second silent job could print the receipt twice.
             // Let the cashier decide in the print dialog instead.
-            notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+            notify(printFailureNotice(res.error, lang), 'info');
             printPage(lang);
             return;
           }
           if (typeof bridge.printSilent === 'function') {
             const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
             if (res.ok) return;
-            notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+            notify(printFailureNotice(res.error, lang), 'info');
           }
         }
       } catch {
