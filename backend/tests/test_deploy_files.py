@@ -53,9 +53,11 @@ class DeployFiles(unittest.TestCase):
 class CiWorkflow(unittest.TestCase):
     """A job that runs pytest needs pytest installed, and no job may run unbounded."""
 
-    # The five names branch protection requires. The two backend names are fan-in jobs over the suite
-    # shards, so a shard that fails leaves its required name skipped instead of green.
-    REQUIRED_CHECKS = ("backend (py3.12)", "backend (py3.13)", "frontend", "frontend-tests", "desktop")
+    # The names branch protection requires. The backend name is a fan-in job over the suite shards, so a
+    # shard that fails leaves its required name skipped instead of green. There is deliberately no py3.13
+    # fan-in: it was never a required context, its three shards report their own results, and a summary job
+    # created only after its shards finish enters the back of a deep queue (see the test below).
+    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop")
 
     # The one job-level condition allowed besides the allow-lists below: the tip guard. It never names an event,
     # so the matrix still expands and every required context still appears on the commit; what it skips is the
@@ -126,9 +128,30 @@ class CiWorkflow(unittest.TestCase):
     # satisfied there.
     MAIN_ONLY_JOBS = {
         "backend-313": "the shipped interpreter's full suite runs on main and nightly",
-        "backend-py313": "the fan-in over that suite",
         "postgres-api-soak": "the POS load soak runs on main and nightly",
     }
+
+    def test_the_py313_suite_reports_itself_and_nothing_waits_on_a_summary_job(self):
+        """A summary job that only starts after its shards finish always enters at the back of the queue.
+
+        On 2026-12-06 three main heads could not finish for 36 to 64 minutes with every shard green: their
+        only remaining jobs were the backend fan-ins, queued with no runner, because a fan-in is created
+        after its shards end and the queue was twenty runs deep. The required py3.12 fan-in stays - it is
+        the context branch protection knows. The py3.13 fan-in went: it is not required, its three shards
+        report their own results, and it was half of that tail.
+        """
+        jobs = self.jobs()
+        self.assertNotIn("backend-py313", jobs, "the py3.13 fan-in is back, and it can only starve")
+        for name, job in jobs.items():
+            self.assertNotIn(
+                "name: backend (py3.13)",
+                job,
+                f"'{name}' reports a py3.13 summary check, which is not a required context",
+            )
+        self.assertNotIn("backend (py3.13)", self.REQUIRED_CHECKS)
+        self.assertIn("backend-313", jobs, "the py3.13 shards themselves must still run on main")
+        self.assertIn("backend (py3.12)", self.REQUIRED_CHECKS,
+                      "the required py3.12 summary must stay: branch protection knows that name")
 
     def test_every_ci_job_runs_on_a_pull_request_and_on_a_push_to_main(self):
         """Main's push has to run the same jobs a PR runs, or "main is green" means nothing.
@@ -200,7 +223,7 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("ls-remote", GUARD_SCRIPT, "the guard does not read the live remote")
         self.assertNotIn("origin/main", GUARD_SCRIPT, "the guard compares against the checkout it is building")
 
-        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312", "backend-py313"}
+        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312"}
         for name, job in jobs.items():
             if "runs-on:" not in job or name in ungated:
                 continue
@@ -209,9 +232,12 @@ class CiWorkflow(unittest.TestCase):
             self.assertIsNotNone(needs, f"CI job '{name}' gates on the tip guard but depends on nothing")
             self.assertIn("tip-guard", needs.group(1),
                           f"CI job '{name}' gates on the tip guard but does not depend on it")
-        # The fan-ins need no condition of their own: a skipped shard skips the job that needs it.
-        for name, shard in (("backend-py312", "backend-312"), ("backend-py313", "backend-313")):
-            self.assertIn(shard, jobs[name], f"'{name}' is no longer a fan-in over {shard}")
+        # The fan-in needs no condition of its own: a skipped shard skips the job that needs it. There is only one
+        # fan-in left - the required py3.12 name - because the py3.13 summary job was removed (see
+        # test_the_py313_suite_reports_itself_and_nothing_waits_on_a_summary_job); its shards still run on main.
+        self.assertIn("backend-312", jobs["backend-py312"], "'backend-py312' is no longer a fan-in over backend-312")
+        self.assertNotIn("backend-py313", jobs, "the py3.13 fan-in is back, and it can only starve")
+        self.assertIn("backend-313", jobs, "the py3.13 shards themselves must still run on main")
 
         superseded = jobs["superseded"]
         self.assertIn("SUPERSEDED", superseded, "a superseded run has nothing in it that says so")

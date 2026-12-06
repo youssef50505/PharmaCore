@@ -29,10 +29,16 @@ on:
 # postgres-migration-drill and compose-smoke - 17 jobs instead of 26. The full matrix runs on every push to
 # main and nightly.
 #
-# Main-only, with the reason: backend-313 and its fan-in backend-py313 (the shipped interpreter's full suite,
-# minutes after the merge, and nightly - the pull request lane keeps the supported floor py3.12, which is the
-# required context) and postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else
-# is skipped on a pull request, and no required check is main-only.
+# Main-only, with the reason: backend-313 (the shipped interpreter's full suite, minutes after the merge and
+# nightly - the pull request lane keeps the supported floor py3.12, which is the required context) and
+# postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else is skipped on a pull
+# request, and no required check is main-only.
+#
+# There is deliberately NO py3.13 fan-in. A fan-in job is created only after its shards finish, so it always
+# enters at the back of the queue: on 2026-12-06 three main heads sat unfinished for 36 to 64 minutes with
+# every shard green, waiting on the two fan-ins while 20+ runs queued behind them. The py3.13 fan-in was never
+# a required context and its three shards report their own results, so it is gone. The py3.12 fan-in stays
+# because branch protection knows the name "backend (py3.12)".
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
 # commits): codeql.yml's analyze jobs (CodeQL scans the PR diff, nightly and weekly) and image-scan.yml.
 # stuck-run-watchdog.yml runs on its own 15-minute schedule instead: it cancels runs whose jobs have gone quiet,
@@ -274,19 +280,6 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - run: echo backend py3.12 shards passed, all four
-
-  backend-py313:
-    # Main-only for the same reason as backend-313: it fans in over jobs that do not run on a pull request.
-    if: github.event_name != 'pull_request'
-    name: backend (py3.13)
-    needs: [backend-313]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Runner
-        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
-      - run: echo backend py3.13 shards passed, all three
-
   frontend:
     needs: [tip-guard]
     if: needs.tip-guard.outputs.is_tip == 'true'
