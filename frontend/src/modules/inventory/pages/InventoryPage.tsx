@@ -184,6 +184,10 @@ export const InventoryPage: React.FC = () => {
   };
 
   const val = data?.valuation || {};
+  // The row's money is the API's number, not the screen's: a batch is its whole boxes plus the loose tablets of an
+  // opened box, priced pro-rata, and the server sends that as cost_value. A role that sells without seeing costs gets
+  // no cost_value at all, so the column disappears instead of printing a zero it was never given.
+  const showCost = data ? (data.batches || []).some((b: any) => b.cost_value !== undefined) : true;
   const statusLabel = (s: string) => {
     if (lang !== 'ar') return s;
     const map: Record<string, string> = {
@@ -307,7 +311,7 @@ export const InventoryPage: React.FC = () => {
                 <th className="px-4 py-3 text-start">{pick('Batch #', 'رقم التشغيلة')}</th>
                 <th className="px-4 py-3 text-start">{pick('Expiry', 'الصلاحية')}</th>
                 <th className="px-4 py-3 text-center">{pick('Qty', 'الكمية')}</th>
-                <th className="px-4 py-3 text-end">{pick('Cost Value', 'قيمة التكلفة')}</th>
+                {showCost && <th className="px-4 py-3 text-end">{pick('Cost Value', 'قيمة التكلفة')}</th>}
                 <th className="px-4 py-3 text-center">{pick('Status', 'الحالة')}</th>
               </tr>
             </thead>
@@ -323,8 +327,16 @@ export const InventoryPage: React.FC = () => {
                       ({lang === 'ar' ? <><bdi dir="ltr">{formatNum(b.days_left, lang)}</bdi> يوم</> : `${b.days_left}d`})
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
-                  <td className="px-4 py-3 text-end text-xs font-semibold whitespace-nowrap tabular-nums">{money(b.quantity * b.purchase_price)}</td>
+                  <td className="px-4 py-3 text-center font-bold tabular-nums">
+                    <span>{formatNum(b.quantity, lang)}</span>
+                    {/* an opened box is 0 boxes plus its loose tablets, never nothing */}
+                    {Number(b.loose_units) > 0 && (
+                      <span className="block text-[11px] font-semibold text-amber-700">
+                        + {formatNum(b.loose_units, lang)} {pick('tablets', 'أقراص')}
+                      </span>
+                    )}
+                  </td>
+                  {showCost && <td className="px-4 py-3 text-end text-xs font-semibold whitespace-nowrap tabular-nums">{money(b.cost_value)}</td>}
                   <td className="px-4 py-3 text-center">
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap ${
@@ -342,7 +354,7 @@ export const InventoryPage: React.FC = () => {
               ))}
               {filteredBatches.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-400">
+                  <td colSpan={showCost ? 7 : 6} className="px-4 py-8 text-center text-xs text-slate-400">
                     {lang === 'ar' ? 'لا توجد تشغيلات مطابقة للبحث' : 'No matching batches found.'}
                   </td>
                 </tr>

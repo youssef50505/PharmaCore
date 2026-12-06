@@ -7,7 +7,9 @@ import { InventoryPage } from '@/modules/inventory/pages/InventoryPage';
 import { json } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
-const mk = (id: number, q: number, en: string, ar: string) => ({ id, medicine_id: id, branch_id: 1, batch_number: `B${id}`, quantity: q, expiry_date: '2027-01-01', medicine_name_en: en, medicine_name_ar: ar, name_en: en, name_ar: ar, branch_name_en: 'Main', branch_name_ar: 'الرئيسي' });
+// the row's money is the API's cost_value (whole boxes plus the loose tablets of an opened box), so the fixture
+// carries it the way the server sends it to a role that may see cost
+const mk = (id: number, q: number, en: string, ar: string) => ({ id, medicine_id: id, branch_id: 1, batch_number: `B${id}`, quantity: q, loose_units: 0, units_per_box: 10, purchase_price: 5, cost_value: q * 5, expiry_date: '2027-01-01', medicine_name_en: en, medicine_name_ar: ar, name_en: en, name_ar: ar, branch_name_en: 'Main', branch_name_ar: 'الرئيسي' });
 const OVERVIEW = { valuation: {}, batches: [mk(1, 10, 'Panadol', 'بنادول'), mk(2, 4, 'Cataflam', 'كتافلام')], reorder_suggestions: [], movements: [] };
 
 let posts: any[];
