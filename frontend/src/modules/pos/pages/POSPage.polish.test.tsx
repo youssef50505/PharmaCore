@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider, useApp } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
@@ -263,5 +263,65 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
     );
 
     expect(await screen.findByText('لسه مفيش عملاء مسجلين. ضيف أول عميل من زرار «عميل جديد».')).toBeInTheDocument();
+  });
+});
+
+describe('POSPage shift state follows the server', () => {
+  const banner = /قبل فتح شيفت|Sales are blocked until this branch has an open shift/;
+
+  it('re-reads the shift when the till comes back into view, so a shift opened elsewhere clears the banner', async () => {
+    let shift: any = null;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+        if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift }));
+        if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+        return Promise.resolve(json(200, []));
+      })
+    );
+
+    render(
+      <AppProvider>
+        <POSPage />
+      </AppProvider>
+    );
+
+    // the till was loaded before the drawer page opened the shift
+    expect(await screen.findByText(banner)).toBeInTheDocument();
+
+    // the shift is opened in the drawer page; coming back to the till must re-read it
+    shift = { id: 9, status: 'open' };
+    act(() => { window.dispatchEvent(new Event('focus')); });
+
+    await waitFor(() => expect(screen.queryByText(banner)).not.toBeInTheDocument());
+  });
+
+  it('keeps the shift it already knows when a re-read fails, instead of claiming there is none', async () => {
+    let fail = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+        if (url.includes('/api/shifts/current')) {
+          if (fail) return Promise.reject(new Error('network down'));
+          return Promise.resolve(json(200, { branch_id: 1, shift: { id: 9, status: 'open' } }));
+        }
+        if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+        return Promise.resolve(json(200, []));
+      })
+    );
+
+    render(
+      <AppProvider>
+        <POSPage />
+      </AppProvider>
+    );
+
+    await waitFor(() => expect(screen.queryByText(banner)).not.toBeInTheDocument());
+
+    fail = true;
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(screen.queryByText(banner)).not.toBeInTheDocument());
   });
 });
