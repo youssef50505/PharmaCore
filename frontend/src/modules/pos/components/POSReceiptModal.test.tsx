@@ -299,3 +299,24 @@ describe('Arabic receipt wording for door, insured and named customers', () => {
     expect(screen.queryByText(/يُحصَّل عند الباب/)).toBeNull();
   });
 });
+
+describe('a failed silent print on an Arabic till', () => {
+  beforeEach(() => { localStorage.clear(); localStorage.setItem('pharmacore_lang', 'ar'); });
+
+  it('shows an Arabic sentence, not the raw reason', async () => {
+    const bridge = makeBridge({ printReceiptHtml: vi.fn(async () => ({ ok: false, error: 'cancelled' })) });
+    window.pharmacoreDesktop = bridge;
+    vi.spyOn(window, 'print').mockImplementation(() => {});
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /طباعة|Print/i }));
+    await waitFor(() => expect(document.body.textContent || '').toContain('أُلغيت الطباعة الصامتة'));
+    expect(document.body.textContent || '').not.toContain('cancelled');
+  });
+});

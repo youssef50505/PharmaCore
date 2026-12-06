@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer } from 'lucide-react';
-import { printPage } from '@/shared/lib/print';
+import { printFailureNotice, printPage } from '@/shared/lib/print';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { buildThermalReceiptDocument, getDesktopBridge } from '@/shared/lib/desktop';
@@ -82,7 +82,7 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
               });
               if (res.ok) return;
               // The thermal job may already have reached the printer; let the cashier decide in the dialog.
-              notify(res.error || L('تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة', 'Silent print failed, opening dialog'), 'info');
+              notify(printFailureNotice(res.error, lang), 'info');
             } finally {
               setPrinting(false);
             }
