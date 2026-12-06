@@ -183,6 +183,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "sale_duplicate_line": "A medicine appears twice in the same unit on the invoice (400).",
     "payment_method_invalid": "Unsupported payment method (400).",
     "payment_insufficient": "Amount paid is less than the total (400).",
+    "return_method_not_honoured": "A return against an invoice was asked to refund by a method the invoice cannot honour; the method follows how the invoice was paid (400).",
     "credit_needs_customer": "A credit sale needs a registered customer (400).",
     "customer_not_found": "No such customer (404).",
     "customer_phone_taken": "A customer with this phone number already exists (400).",
