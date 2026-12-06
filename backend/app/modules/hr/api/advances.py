@@ -24,6 +24,8 @@ class AdvanceCreate(BaseModel):
     advance_date: date
     installments: int = Field(default=1, ge=1, le=MAX_INSTALLMENTS)
     note: str = Field(default="", max_length=255)
+    # how the money left: the drawer (default) or a bank transfer. The ledger posts it on the advance date.
+    payment_method: str = Field(default="cash", pattern="^(cash|bank_transfer)$")
 
 
 class SkipIn(BaseModel):

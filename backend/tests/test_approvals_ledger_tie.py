@@ -1,8 +1,8 @@
 """Approvals and the books. A cash-out above the owner's threshold waits for approval and the ledger must not know about
-it until the owner approves; a rejected one never reaches it. Creating a salary advance
-records the loan and its schedule only: it posts nothing to the ledger and adds no expense (it is repaid by lowering
-the payroll net, and the cash handed over is the owner's own entry). Deltas on the
-trial balance for the day, hand-computed. Isolated temporary SQLite database."""
+it until the owner approves; a rejected one never reaches it. Creating a salary advance records the loan, its schedule
+and its own money movement (Dr 1300 employee advances, Cr the drawer) but adds no expense: it is repaid by lowering the
+payroll net, and the salary expense of the month is the payroll run's. Deltas on the trial balance for the day,
+hand-computed. Isolated temporary SQLite database."""
 import os
 import sys
 import tempfile
@@ -81,14 +81,15 @@ class ApprovalsLedgerTie(unittest.TestCase):
         self.call("admin", "POST", f"/api/cash-out-requests/{nope['request_id']}/reject", {"note": "No receipt"})
         self.assertEqual(self.moved(t2, self.tb()), {}, "a rejected cash-out reached the ledger")
 
-    def test_b_creating_an_advance_posts_nothing_and_adds_no_expense(self):
+    def test_b_creating_an_advance_moves_the_money_but_adds_no_expense(self):
         t0 = self.tb()
         pl0 = self.call("admin", "GET", f"/api/reports/profit-loss?month={clock.today().strftime('%Y-%m')}")["total_expenses"]
         r = self.c.post("/api/advances", headers=self.h["admin"], json={"user_id": self.cashier, "amount": 300.0,
                                                                          "advance_date": clock.today().isoformat(), "installments": 3})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual([i["amount"] for i in r.json()["schedule"]], [100.0, 100.0, 100.0])
-        self.assertEqual(self.moved(t0, self.tb()), {}, "the advance moved the ledger")
+        # 300.00 leaves the drawer into the employee's advance balance, and nothing else moves
+        self.assertEqual(self.moved(t0, self.tb()), {"1300": 300.0, "1000": -300.0})
         pl1 = self.call("admin", "GET", f"/api/reports/profit-loss?month={clock.today().strftime('%Y-%m')}")["total_expenses"]
         self.assertEqual(pl1, pl0)
 

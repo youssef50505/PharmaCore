@@ -70,6 +70,20 @@ describe('AdvancesPage', () => {
     expect(screen.getByRole('button', { name: /Record advance/i })).toBeDisabled();
   });
 
+  it('sends the way the money left: the drawer by default and the bank when the owner picks it', async () => {
+    const user = userEvent.setup();
+    render(<AppProvider><AdvancesPage /></AppProvider>);
+    await screen.findByTestId('advance-card');
+    await user.selectOptions(screen.getByLabelText('Employee'), '5');
+    await user.type(screen.getByLabelText('Amount'), '600');
+    expect(screen.getByLabelText('Paid from')).toHaveValue('cash');
+    await user.selectOptions(screen.getByLabelText('Paid from'), 'bank_transfer');
+    await user.click(screen.getByRole('button', { name: /Record advance/i }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/api/advances') && c.init?.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.url.endsWith('/api/advances') && c.init?.method === 'POST')!;
+    expect(JSON.parse(String(post.init!.body))).toMatchObject({ user_id: 5, amount: 600, payment_method: 'bank_transfer' });
+  });
+
   it('asks for the reason it cancels with, and sends it so the audit log keeps it', async () => {
     const user = userEvent.setup();
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);

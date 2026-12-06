@@ -155,6 +155,7 @@
 | `GET /api/security/audit-logs/export` | تصدير سجل التدقيق CSV/Excel (وفلتر `branch_id`, `session_id`) | admin |
 | `GET/PUT /api/notifications/preferences` | كتم أنواع تنبيهات لنفسك | أي مستخدم |
 | `/api/advances` | سلف الموظفين وأقساطها | admin |
+| `POST /api/advances` | سلفة جديدة: `user_id, amount, advance_date, installments, note, payment_method` (كاش أو تحويل بنكي، الافتراضي كاش). بتتسجل في الدفاتر يوم تاريخها: مدين 1300 سلف الموظفين ودائن الخزنة أو البنك. 409 `period_closed` لو الشهر ده مقفول | admin |
 | `report_type=notifications` في `/api/reports/export` | تصدير سجل التنبيهات | حسب الدور والفرع |
 
 ملاحظات: أخطاء 401 ممكن تكون `session_locked` (الشاشة مقفولة، ما تمسحش الـ token) أو `session_closed`. كتابة من شاشة مستخدم قديم بترجع 409 `active_user_mismatch`.
@@ -601,7 +602,7 @@
 | `opening_balance_negative` | The correction would take the balance below zero (409). |
 | `opening_exceeds_balance` | The opening is more than the balance the supplier or customer has now (409). |
 | `opening_duplicate_party` | The same supplier or customer is listed twice (422). |
-| `period_closed` | The accounting month is closed; expenses dated in it, opening balances, a drawer counted in it, and the cancel or later receipt of an order first received in it cannot change (409). |
+| `period_closed` | The accounting month is closed; expenses and advances dated in it, opening balances, a drawer counted in it, and the cancel or later receipt of an order first received in it cannot change (409). |
 | `expense_shift_closed` | A cash expense of a closed shift cannot be edited or deleted (409). |
 | `payroll_expense_locked` | Editing or deleting the expense a payroll run recorded for an employee (409). |
 | `period_already_closed` | The month is already closed (409). |

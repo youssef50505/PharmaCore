@@ -1,5 +1,7 @@
 """Advances and loans: the payroll figures, and the rules and queries behind the owner routes. No HTTP here: `api/advances.py`
 keeps the paths and the per-process WRITE_LOCK around each writer (tests/test_race_advances.py patches it there)."""
+from datetime import date
+
 from sqlalchemy.orm import Session, joinedload
 
 from app.core import clock
@@ -7,6 +9,7 @@ from app.core.errors import ApiError
 from app.models import AdvanceInstallment, EmployeeAdvance, PayrollMonthLock, User
 from app.core.security import log_audit
 from app.modules.hr.attendance_report_service import locked_snapshot
+from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.hr.payroll_lock import assert_months_open
 from app.shared import dedupe as _dd
 from app.shared.dedupe import pg_serialize
@@ -33,6 +36,12 @@ def month_deductions(db: Session, user_ids: list[int], period: str) -> dict[int,
 MAX_INSTALLMENTS = 60
 
 
+def closed_month_message(day: date, what: str) -> str:
+    """The refusal for an advance whose money moves on `day` in a closed month: it names the month the owner closed."""
+    return (f"The accounting month {day.year:04d}-{day.month:02d} of this advance is closed. "
+            f"The owner can reopen it to {what} this advance.")
+
+
 def _next_period(period: str) -> str:
     y, m = int(period[:4]), int(period[5:])
     return f"{y + (m == 12):04d}-{(m % 12) + 1:02d}"
@@ -49,6 +58,7 @@ def _row(adv: EmployeeAdvance) -> dict:
         "id": adv.id, "user_id": adv.user_id,
         "user_name_ar": adv.user.full_name_ar if adv.user else "", "user_name_en": adv.user.full_name_en if adv.user else "",
         "amount": adv.amount, "advance_date": adv.advance_date.isoformat(), "note": adv.note,
+        "payment_method": adv.payment_method or "cash", "ledger_booked": bool(adv.ledger_booked),
         "installments": adv.installments, "status": adv.status, "outstanding": outstanding(adv),
         "cancel_reason": adv.cancel_reason or "",
         "schedule": [{"id": i.id, "period": i.period, "amount": i.amount, "status": i.status, "skip_reason": i.skip_reason or ""} for i in adv.schedule],
@@ -64,7 +74,8 @@ def _load(db: Session, advance_id: int) -> EmployeeAdvance:
 
 def _create_advance_locked(db, request, current_user, emp, payload, total):
     adv = EmployeeAdvance(user_id=emp.id, amount=money_float(total), advance_date=payload.advance_date, note=payload.note.strip(),
-                          installments=payload.installments, created_by=current_user.id)
+                          installments=payload.installments, created_by=current_user.id,
+                          payment_method=payload.payment_method, ledger_booked=True)
     db.add(adv)
     db.flush()
     each = money_round(total / payload.installments)
@@ -102,6 +113,8 @@ def create_advance_locked(db: Session, request, current_user, emp, payload, tota
     for _ in range(payload.installments - 1):
         periods.append(_next_period(periods[-1]))
     assert_months_open(db, periods)
+    # the money leaves on the advance date, so that day's books must still be open (409 period_closed)
+    assert_expense_day_open(db, payload.advance_date, closed_month_message(payload.advance_date, "record"))
     # A double-click or a retry within a few seconds returns the advance the first request made.
     dup = (db.query(EmployeeAdvance)
            .filter(EmployeeAdvance.user_id == emp.id, EmployeeAdvance.amount == money_float(total), EmployeeAdvance.advance_date == payload.advance_date,
@@ -162,6 +175,10 @@ def cancel_advance(db: Session, advance_id: int, payload, request, current_user)
     adv = _load(db, advance_id)
     if adv.status != "active":
         raise ApiError(409, "advance_not_active", "Advance is not active.")
+    # An advance whose money is posted is taken out of the books on its own date, so cancelling it rewrites that day
+    # and a closed month must refuse first.
+    if adv.ledger_booked:
+        assert_expense_day_open(db, adv.advance_date, closed_month_message(adv.advance_date, "cancel"))
     # A locked month's payroll already withheld that month's installment from the pay. Cancelling now would leave
     # it 'due' on a cancelled advance, so the withheld money would count as forgiven. Settle the month first
     # (that records what was really recovered and carries the rest), then cancel what remains.
