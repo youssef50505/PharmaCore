@@ -22,6 +22,8 @@ const SALE = {
     { id: 1, medicine_id: 1, medicine_name_en: 'Augmentin', medicine_name_ar: 'أوجمنتين', batch_number: 'B1', quantity: 2, unit: 'box', unit_price: 50, unit_cost: 25, discount_amount: 0, line_total: 100 },
     { id: 2, medicine_id: 2, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', batch_number: 'B2', quantity: 3, unit: 'strip', unit_price: 40, unit_cost: 20, discount_amount: 0, line_total: 120 },
     { id: 3, medicine_id: 3, medicine_name_en: 'Flagyl', medicine_name_ar: 'فلاجيل', batch_number: 'B3', quantity: 4, unit: 'tablet', unit_price: 20, unit_cost: 10, discount_amount: 0, line_total: 80 },
+    // one strip of Panadol: the line is stored as its 12 tablets, and sold as one strip at 18.25
+    { id: 4, medicine_id: 4, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', batch_number: 'QC-CAT-1', quantity: 12, unit: 'tablet', unit_price: 1.5208, unit_cost: 0.9, discount_amount: 0, line_total: 18.25, sold_unit: 'strip', sold_quantity: 1, sold_unit_price: 18.25 },
   ],
 } as unknown as SaleRecord;
 
@@ -49,6 +51,26 @@ describe('sale receipt names the unit on every line', () => {
     localStorage.setItem('pharmacore_lang', 'ar');
     const text = receiptText();
     expect(text).toContain('علبة');
+    expect(text).toContain('شريط');
+    expect(text).toContain('قرص');
+  });
+});
+
+describe('the receipt prints the unit the cashier rang', () => {
+  beforeEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
+
+  it('prints one strip with its 12 tablets, not 12 tablets at the tablet price', () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    const text = receiptText();
+    expect(text).toMatch(/1 strip \(12 tablets\)/);
+    // the printed price is the strip's, so the row multiplies out to its own total
+    expect((text.match(/18\.25/g) || []).length).toBeGreaterThanOrEqual(2);
+    expect(text).not.toMatch(/12 tablets × 1\.52/);
+  });
+
+  it('names the strip and its tablets in Arabic', () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const text = receiptText();
     expect(text).toContain('شريط');
     expect(text).toContain('قرص');
   });

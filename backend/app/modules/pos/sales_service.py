@@ -169,6 +169,11 @@ def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
                 "batch_number": it.batch_number,
                 "quantity": it.quantity,
                 "unit": it.unit or "box",
+                # what the customer bought, in the unit it was rung (NULL on lines sold before it was recorded), so a
+                # receipt on screen can print "1 strip (12 tablets)" instead of the 12 tablets the line is stored as
+                "sold_unit": it.sold_unit,
+                "sold_quantity": float(it.sold_quantity) if it.sold_quantity is not None else None,
+                "sold_unit_price": it.sold_unit_price,
                 "unit_price": it.unit_price,
                 "unit_cost": it.unit_cost,
                 "discount_amount": it.discount_amount,

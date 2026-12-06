@@ -192,21 +192,37 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 </div>
               </div>
               <div className="space-y-1.5">
-                {sale.items.map((it) => (
+                {sale.items.map((it) => {
+                  // A line sold by strip or tablet is stored as its tablets, so printing the stored basis handed the
+                  // customer a slip for 12 tablets at 1.52 when they bought one strip at 18.25. The receipt prints what
+                  // was rung: the sold unit, how many of it, and the strip's own price so the row multiplies out to its
+                  // total. A line sold before the unit was recorded has no sold_unit and prints the tablet basis as before.
+                  const soldUnit = (it.sold_unit || it.unit || 'box').toLowerCase();
+                  const soldQty = it.sold_quantity ?? it.quantity;
+                  const soldPrice = it.sold_unit_price ?? it.unit_price;
+                  const qtyText = formatNum(soldQty, lang, Number.isInteger(soldQty) ? 0 : 3);
+                  const unitText =
+                    soldUnit === 'tablet' ? (soldQty === 1 ? L('قرص', 'tablet') : L('قرص', 'tablets'))
+                    : soldUnit === 'strip' ? (soldQty === 1 ? L('شريط', 'strip') : L('شريط', 'strips'))
+                    : (soldQty === 1 ? L('علبة', 'box') : L('علبة', 'boxes'));
+                  return (
                   <div key={it.id} className="flex justify-between gap-2">
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="text-[10px] text-slate-400">
-                        {formatNum(it.quantity, lang)}{' '}
                         {/* the unit is named on every line, box included: "5 × 20.00" leaves the customer unable to
                             tell a box of 20 from a strip of 10, and the return voucher already names all three */}
-                        {it.unit === 'tablet' ? L('قرص', 'tablets') : it.unit === 'strip' ? L('شريط', 'strips') : L('علبة', 'box')}{' '}
-                        × {money(it.unit_price)} ({L('تشغيلة', 'Batch')}: {it.batch_number})
+                        {qtyText} {unitText}{' '}
+                        {it.sold_unit === 'strip' && it.sold_quantity != null
+                          ? `(${formatNum(it.quantity, lang)} ${L('قرص', 'tablets')}) `
+                          : ''}
+                        × {money(soldPrice)} ({L('تشغيلة', 'Batch')}: {it.batch_number})
                       </div>
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
                 <div className="flex justify-between">

@@ -87,6 +87,20 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
         # it multiplies out: the printed unit price times the printed quantity is the printed line total
         self.assertEqual(Decimal(row[3]) * Decimal(str(line.sold_quantity)), Decimal(row[4]))
 
+    def test_the_sale_json_carries_the_sold_unit_for_the_receipt_on_screen(self):
+        """The printed PDF is not the only receipt: the till draws its own from the sale it gets back, and that one
+        printed 12 tablets at 1.52 too. The sold unit has to reach it."""
+        sale_id = self.sell("strip", 1)
+        r = self.c.get("/api/sales?branch_id=1&limit=5", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = next(s for s in r.json() if s["id"] == sale_id)
+        item = sale["items"][0]
+        self.assertEqual(item["sold_unit"], "strip")
+        self.assertEqual(float(item["sold_quantity"]), 1.0)
+        self.assertEqual(Decimal(str(item["sold_unit_price"])).quantize(Decimal("0.01")), Decimal("18.25"))
+        # the tablet basis is still what stock and returns read
+        self.assertEqual((item["unit"], item["quantity"]), ("tablet", 12))
+
     def test_a_box_sale_still_prints_as_a_box_and_multiplies_out(self):
         sale_id = self.sell("box", 1)
         line = self.line(sale_id)

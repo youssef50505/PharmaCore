@@ -143,6 +143,12 @@ export interface SaleRecord {
     batch_number: string;
     quantity: number;
     unit?: string;
+    /** the unit the cashier rang (box / strip / tablet); absent on lines sold before it was recorded */
+    sold_unit?: string | null;
+    /** how many of that unit, so a strip line reads 1 rather than its 12 tablets */
+    sold_quantity?: number | null;
+    /** the price of one of that unit, so the printed row multiplies out to its own total */
+    sold_unit_price?: number | null;
     unit_price: number;
     unit_cost: number;
     discount_amount: number;
