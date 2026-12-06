@@ -359,6 +359,84 @@ def credit_return_cash_parts(db: Session, returns: list) -> dict:
     return out
 
 
+def refund_rails(sale: Sale) -> dict:
+    """The rails a whole-invoice refund handed money back on.
+
+    A split sale refunds each leg on its own rail, so a wallet or card statement can be tied to the day. A credit or
+    pay-at-the-door sale only ever handed over what the customer actually paid: the rest of the refund cancelled debt
+    that never was money, and it stays out of the rails."""
+    if is_split(sale):
+        return {m: D(v) for m, v in split_method_amounts(sale).items() if m != "insurance" and D(v) != 0}
+    if sale.refund_debt_cancelled is not None or getattr(sale, "cash_at_door", False) or sale.payment_method == "credit":
+        paid = refund_cash_out(sale)
+        return {"cash": paid} if paid > 0 else {}
+    return {sale.payment_method: D(sale.total_amount)}
+
+
+def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
+    """One definition of what a set of returns gave back, and where each pound of it came from.
+
+    A return gives back the value of what came back (`refund_amount`; a whole-invoice refund gives back the invoice).
+    That money comes from at most four places, and they always add up to the total:
+      cash            what left a drawer
+      card/wallet/... the rail a split-tender sale paid the customer back on
+      insurance       the insurer's share reversed (`company_part`), which was never the customer's money
+      debt_cancelled  the customer's debt cancelled (`debt_part`), which was never money at all
+    The day sheet, the shift slip and the profit and loss read this, so no two of them can disagree about what the
+    day gave back (#1543)."""
+    cash = Decimal("0")
+    insurance = Decimal("0")
+    debt_cancelled = Decimal("0")
+    rails: dict[str, Decimal] = {}
+    total = Decimal("0")
+    returns = list(returns)
+    credit_cash = credit_return_cash_parts(db, returns)
+    for ret in returns:
+        amount = D(ret.refund_amount)
+        total += amount
+        company = D(ret.company_part or 0)
+        insurance += company
+        stored = return_rails(ret)
+        if stored is not None:
+            for method, value in stored.items():
+                if method == "cash":
+                    cash += D(value)
+                elif D(value) != 0:
+                    rails[method] = rails.get(method, Decimal("0")) + D(value)
+            debt_cancelled += D(ret.debt_part or 0)
+            continue
+        if ret.refund_method == "credit":
+            paid = credit_cash.get(ret.id, Decimal("0"))
+            cash += paid
+            debt_cancelled += amount - company - paid
+            continue
+        rest = amount - company - D(ret.debt_part or 0)
+        debt_cancelled += D(ret.debt_part or 0)
+        if ret.refund_method == "cash":
+            cash += rest
+        elif rest != 0:
+            rails[ret.refund_method] = rails.get(ret.refund_method, Decimal("0")) + rest
+    for sale in refunded_sales:
+        total += D(sale.total_amount)
+        debt_cancelled += D(sale.refund_debt_cancelled or 0)
+        for method, value in refund_rails(sale).items():
+            if method == "cash":
+                cash += D(value)
+            elif D(value) != 0:
+                rails[method] = rails.get(method, Decimal("0")) + D(value)
+    by_method = {"cash": cash} if cash != 0 else {}
+    for method, value in rails.items():
+        by_method[method] = by_method.get(method, Decimal("0")) + value
+    return {
+        "total": total,
+        "cash": cash,
+        "insurance": insurance,
+        "debt_cancelled": debt_cancelled,
+        "by_method": by_method,
+        "parts_total": cash + sum(rails.values(), Decimal("0")) + insurance + debt_cancelled,
+    }
+
+
 def shift_figures(db: Session, shift: Shift) -> dict:
     start, opening = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
@@ -402,9 +480,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
 
     # returns made in this shift (partial or full): money goes back the way the sale was paid
     returns = db.query(SaleReturn).filter(drawer_condition(SaleReturn, shift, start, end)).all()
-    returns_total = sum((D(r.refund_amount) for r in returns), Decimal("0"))
-    refunds_cash += sum((return_cash_part(r) for r in returns), Decimal("0"))
-    refunds_cash += sum(credit_return_cash_parts(db, returns).values(), Decimal("0"))
+    returns_parts = returns_breakdown(db, returns)
+    returns_total = returns_parts["total"]
+    refunds_cash += returns_parts["cash"]
     # the sales total of this shift is net of returns on its own invoices that are still open
     shift_sale_ids = {s.id for s in sales if s.status == "completed"}
     for r in returns:
@@ -464,6 +542,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "cash_claim_settlements": money_float(settle_cash),
         "cash_refunds": money_float(refunds_cash),
         "returns_total": money_float(returns_total),
+        "returns_cash": money_float(returns_parts["cash"]),
+        "returns_insurance": money_float(returns_parts["insurance"]),
+        "returns_debt_cancelled": money_float(returns_parts["debt_cancelled"]),
         "cash_expenses": money_float(expenses_cash),
         "cash_supplier_payments": money_float(supplier_cash),
         "cash_statutory_settlements": money_float(statutory_cash),
@@ -674,7 +755,11 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
         "cash_outs": cash_outs(db, shift),
         # the staff copy shows what was sold and handed back, never what the drawer should hold
-        "returns_total": fig["cash_refunds"], "top_items": slip_top_items(db, shift),
+        # what the customers gave back, not what left the drawer: the cash is one part of it (cash_refunds), the
+        # insurer's share and the debt cancelled are the others, and the three add up to returns_total (#1543)
+        "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
+        "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
+                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"]},
     }
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
