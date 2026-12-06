@@ -241,7 +241,12 @@ def current_shift(db: Session, current_user: User, branch_id: Optional[int]):
 
 def open_shift(db: Session, current_user: User, payload: ShiftOpen):
     if not can_close_shift(current_user):
-        raise ApiError(403, "shift_open_forbidden", "Permission denied. You do not have permission to open a shift.")
+        raise ApiError(
+            403,
+            "shift_open_forbidden",
+            "مش مسموح لك تفتح وردية: افتحها من حساب مدير الفرع أو صاحب الصيدلية. "
+            "(Permission denied. You do not have permission to open a shift.)",
+        )
     bid = resolve_branch(current_user, payload.branch_id, db)
     with WRITE_LOCK:
         # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
@@ -290,7 +295,12 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
 
 def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftClose):
     if not can_close_shift(current_user):
-        raise ApiError(403, "shift_close_forbidden", "You are not allowed to close the shift.")
+        raise ApiError(
+            403,
+            "shift_close_forbidden",
+            "مش مسموح لك تقفل الوردية: يقفلها اللي فتحها أو المدير. (You are not allowed to close the "
+            "shift.)",
+        )
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
@@ -388,8 +398,12 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
     if not can_see_shift_figures(current_user):
         # the message says what the guard allows (see_shift_figures: the owner, shift managers and pharmacists,
         # and anyone the owner grants it to), not a narrower set
-        raise ApiError(403, "shift_owner_only",
-                       "Only the owner, shift managers and pharmacists can print the shift summary.")
+        raise ApiError(
+            403,
+            "shift_owner_only",
+            "ملخص الوردية بيطبعه المالك أو مدير الشيفت أو الصيدلي بس: نادي واحد منهم. "
+            "(Only the owner, shift managers and pharmacists can print the shift summary.)",
+        )
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
         raise ApiError(404, "shift_not_found", "Shift not found.")
@@ -407,7 +421,11 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
 def list_shift_corrections(db: Session, current_user: User, shift_id: int):
     """Corrections recorded on a shift, newest first, with their net effect on the drawer."""
     if not can_see_shift_figures(current_user):
-        raise ApiError(403, "shift_corrections_forbidden", "You are not allowed to see shift corrections.")
+        raise ApiError(
+            403,
+            "shift_corrections_forbidden",
+            "مش مسموح لك تشوف تعديلات الوردية: كلّم المالك. (You are not allowed to see shift corrections.)",
+        )
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
         raise ApiError(404, "shift_not_found", "Shift not found.")
@@ -439,13 +457,28 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
     # the owner, not the grantable "see expected cash" capability: a correction rewrites what a closed shift's books
     # say, which is as strong as reopening the drawer (#1218 follow-up)
     if not is_owner(current_user):
-        raise ApiError(403, "shift_owner_only", "Only the owner can record corrections on a closed shift.")
+        raise ApiError(
+            403,
+            "shift_owner_only",
+            "تعديلات الوردية المقفولة بيسجلها المالك بس: كلّم المالك. "
+            "(Only the owner can record corrections on a closed shift.)",
+        )
     kind = (payload.correction_type or "cash_adjustment").strip()
     if kind not in CORRECTION_TYPES:
-        raise ApiError(400, "correction_type_invalid", f"Unknown correction type. Use one of: {', '.join(sorted(CORRECTION_TYPES))}.")
+        raise ApiError(
+                400,
+                "correction_type_invalid",
+                f"نوع التعديل مش معروف: استخدم واحد من دول - {', '.join(sorted(CORRECTION_TYPES))}. "
+                f"(Unknown correction type. Use one of: {', '.join(sorted(CORRECTION_TYPES))}.)",
+            )
     reason = payload.reason.strip()
     if len(reason) < 3:
-        raise ApiError(400, "correction_reason_required", "A correction needs a reason (at least 3 characters).")
+        raise ApiError(
+                400,
+                "correction_reason_required",
+                "التعديل لازم يكون معاه سبب (٣ حروف على الأقل). (A correction needs a reason (at least 3 "
+                "characters).)",
+            )
     amount = money_float(D(payload.adjustment_amount))  # what is stored is what is checked: never a silent 0.00
     if abs(amount) < 0.01:
         raise ApiError(400, "amount_too_small", "A correction must change the drawer by at least 0.01.")
@@ -514,7 +547,11 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
     # the owner, not whoever holds the grantable "see expected cash" capability: a reopen unlocks the drawer, voids
     # the live count and takes the day out of balance, which is not what that capability was handed over for
     if not is_owner(current_user):
-        raise ApiError(403, "shift_owner_only", "Only the owner can reopen a closed shift.")
+        raise ApiError(
+            403,
+            "shift_owner_only",
+            "إعادة فتح وردية مقفولة للمالك بس: كلّم المالك. (Only the owner can reopen a closed shift.)",
+        )
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
@@ -569,7 +606,12 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
 def handover_shift(db: Session, current_user: User, shift_id: int, payload: ShiftHandoverIn):
     """Hand the drawer to the next person without closing the shift. The outgoing person counts blind."""
     if not can_close_shift(current_user):
-        raise ApiError(403, "drawer_forbidden", "You are not allowed to hand over the drawer.")
+        raise ApiError(
+            403,
+            "drawer_forbidden",
+            "مش مسموح لك تسلّم الدرج: التسليم بيعمله اللي ماسك الدرج أو المدير. "
+            "(You are not allowed to hand over the drawer.)",
+        )
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
@@ -584,16 +626,30 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
             )
         responsible = next((m for m in shift.members if m.is_responsible), None)
         if not is_owner(current_user) and (not responsible or responsible.user_id != current_user.id):
-            raise ApiError(403, "drawer_not_responsible", "Only the person responsible for the drawer can hand it over.")
+            raise ApiError(
+                403,
+                "drawer_not_responsible",
+                "تسليم الدرج بيعمله اللي مسؤول عنه بس: كلّم المسؤول عن الدرج. "
+                "(Only the person responsible for the drawer can hand it over.)",
+            )
         if payload.to_user_id == current_user.id:
-            raise ApiError(400, "handover_same_user", "Choose another person to take the drawer.")
+            raise ApiError(
+                400,
+                "handover_same_user",
+                "اختار شخص تاني ياخد الدرج، مش نفسك. (Choose another person to take the drawer.)",
+            )
         nxt = db.query(User).filter(User.id == payload.to_user_id).first()
         if not nxt or not nxt.is_active:
             raise ApiError(400, "staff_not_found", "Unknown or deactivated staff member.")
         if nxt.branch_id and nxt.branch_id != shift.branch_id:
             raise ApiError(400, "staff_wrong_branch", f"{nxt.username} belongs to another branch.")
         if not can_close_shift(nxt):
-            raise ApiError(400, "staff_cannot_hold_drawer", f"{nxt.username} cannot be responsible for the drawer.")
+            raise ApiError(
+                400,
+                "staff_cannot_hold_drawer",
+                f"{nxt.username} مش مسموح له يبقى مسؤول عن الدرج: اختار موظف تاني. "
+                f"({nxt.username} cannot be responsible for the drawer.)",
+            )
         other = (db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
                  .filter(Shift.status == "open", Shift.id != shift.id, ShiftMember.user_id == nxt.id).first())
         if other:

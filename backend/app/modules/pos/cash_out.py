@@ -36,7 +36,12 @@ def load_cash_out_request(db: Session, request_id: int) -> CashOutRequest:
 def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: ShiftCashOut):
     """Record money paid out of the drawer. It lowers the expected cash, so the closing count does not show a shortage."""
     if not can_manage_drawer(current_user):
-        raise ApiError(403, "drawer_forbidden", "You are not allowed to record drawer payments.")
+        raise ApiError(
+            403,
+            "drawer_forbidden",
+            "مش مسموح لك تسجل مدفوعات من الدرج: كلّم صاحب الصيدلية أو المدير. "
+            "(You are not allowed to record drawer payments.)",
+        )
     if payload.category not in CASH_OUT_CATEGORIES:
         raise ApiError(400, "cash_out_category_invalid", "Unknown category.")
     amount = money_round(D(payload.amount))  # what is stored is what is compared with the limit
