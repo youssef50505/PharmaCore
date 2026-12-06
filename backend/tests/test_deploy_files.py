@@ -184,6 +184,17 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("pytest-timeout", (ROOT / "backend" / "requirements-dev.txt").read_text(),
                       "the shard passes --timeout without installing pytest-timeout")
 
+    def test_a_stalled_postgres_shard_costs_minutes_not_half_an_hour(self):
+        """A healthy shard runs in 200 to 300 seconds; a stalled one used to hold a runner for 30 minutes.
+
+        The wall still has to contain both stall-dump snapshots at seven and fourteen minutes, so it stays
+        well above a healthy run while no longer costing the merge queue half an hour per stall.
+        """
+        job = self.jobs()["postgres-suite"]
+        limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
+        self.assertGreaterEqual(limit, 10, "the wall leaves no headroom over a 200-300s shard")
+        self.assertLessEqual(limit, 20, "a stalled shard holds a runner far longer than its dumps need")
+
     def test_lint_runs_the_configured_ruff_rules(self):
         # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
         self.assertRegex(CI, r"ruff==\d+\.\d+\.\d+")
