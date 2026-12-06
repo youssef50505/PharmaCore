@@ -295,7 +295,9 @@ def has_batch_rows_expr(db: Session, branch_id: Optional[int] = None):
     q = db.query(MedicineBatch.id).filter(MedicineBatch.medicine_id == Medicine.id)
     if branch_id:
         q = q.filter(MedicineBatch.branch_id == branch_id)
-    return q.exists()
+    # correlate only Medicine: an outer query that already joins MedicineBatch would otherwise auto-correlate the
+    # EXISTS into nothing ("returned no FROM clauses"), which is exactly the shape the dashboard's low-stock query has
+    return q.correlate(Medicine).exists()
 
 
 def low_stock_expr(sellable, has_rows=None):
