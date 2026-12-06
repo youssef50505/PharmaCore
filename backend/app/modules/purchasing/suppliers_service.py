@@ -549,9 +549,23 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
     # carries whatever else moved the balance (a balance typed on the card, a return credited back), so the figures always
     # add up to the balance due and nothing is silently hidden.
     opening = db.query(PartyOpeningBalance).filter_by(kind="supplier", party_id=supplier_id).first()
-    opening_balance = D(opening.amount) if opening else Decimal("0")
     balance_due = D(sup.balance_due)
-    other_adjustments = balance_due - (opening_balance + total_purchased - total_paid)
+    # A credit note is a document the supplier can point at, so it gets its own line and its own number instead of
+    # being netted into one unlabelled bucket: 7,790.00 of "other adjustments" that is 8,200.00 of balance from before
+    # the statement starts minus 410.00 of credit note is a sheet a supplier cannot reconcile (#1613).
+    credits = (
+        db.query(SupplierCreditNote)
+        .filter(SupplierCreditNote.supplier_id == supplier_id)
+        .order_by(SupplierCreditNote.created_at.asc(), SupplierCreditNote.id.asc())
+        .all()
+    )
+    credit_notes = [c for c in credits if D(c.applied_amount or 0) > 0]
+    credits_applied = sum((D(c.applied_amount or 0) for c in credit_notes), Decimal("0"))
+    # An opening row is the only thing called an opening balance. A balance typed on the card with no row behind it
+    # stays in the adjustments line, where it already was named (#1066) - this change only stops that line from also
+    # swallowing the credit notes.
+    opening_balance = D(opening.amount) if opening else Decimal("0")
+    other_adjustments = balance_due - (opening_balance + total_purchased - credits_applied - total_paid)
     return {
         "supplier_id": sup.id,
         "name_en": sup.name_en,
@@ -560,6 +574,13 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         "is_active": sup.is_active,
         "balance_due": money_float(balance_due),
         "opening_balance": money_float(opening_balance),
+        "credits_applied": money_float(credits_applied),
+        "credit_notes": [
+            {"id": c.id, "credit_number": c.credit_number, "amount": money_float(D(c.amount)),
+             "applied_amount": money_float(D(c.applied_amount or 0)),
+             "created_at": c.created_at.isoformat() if c.created_at else None}
+            for c in credit_notes
+        ],
         "other_adjustments": money_float(other_adjustments),
         "credit_available": money_float(unapplied_credit(db, sup.id)),
         "total_purchased": money_float(total_purchased),
