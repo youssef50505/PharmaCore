@@ -79,6 +79,31 @@ class MedicinesCsvImportTests(unittest.TestCase):
         r = self.imp(HD + "BIG1,A,ا,1,1e30\n")
         self.assertEqual(r.status_code, 400, r.text)
 
+    def test_arabic_digits_and_decimal_separator_in_a_price_column_import(self):
+        """#1385: ١٠٫٥, 10٫5 and ١٢٫٥ in the same column are the same kind of number, not a broken file."""
+        text = HD + ("DEC1,Ar One,أ,١٠٫٥,١٢٫٥\n"
+                     "DEC2,Ar Two,ب,10٫5,١٢٫٥\n"
+                     "DEC3,Ar Three,ج,١٢٫٥,10٫5\n")
+        r = self.imp(text)
+        self.assertEqual(r.status_code, 200, r.text)
+        for barcode, purchase, selling in (("DEC1", 10.5, 12.5), ("DEC2", 10.5, 12.5), ("DEC3", 12.5, 10.5)):
+            db = SessionLocal()
+            try:
+                m = db.query(Medicine).filter(Medicine.barcode == barcode).one()
+                self.assertEqual((float(m.purchase_price), float(m.selling_price)), (purchase, selling), barcode)
+            finally:
+                db.close()
+
+    def test_a_bad_number_names_the_column_and_the_row(self):
+        """A refused file has to say which column of which row, or the pharmacist cannot fix it."""
+        text = HD + "BADN1,Bad One,ب,abc,12.5\n"
+        r = self.imp(text)
+        self.assertEqual(r.status_code, 400, r.text)
+        msg = r.json()["detail"]
+        self.assertIn("purchase_price", msg)
+        self.assertIn("2", msg)
+        self.assertEqual(self.count("BADN1"), 0)
+
     def test_valid_import_creates_then_updates_with_arabic(self):
         r = self.imp(HD + "AR1,Panadol,باراسيتامول,5,8\nAR2,Brufen,بروفين,6,9\n")
         self.assertEqual(r.status_code, 200, r.text)
