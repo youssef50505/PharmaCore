@@ -288,28 +288,6 @@ def seed_database(db: Session) -> dict:
 
     # How each pack is actually built: strips in a box, tablets in a strip. Taken from the packs these products are
     # sold in (the same shape as scripts/sample_data/egypt_catalog_sample.csv: Panadol Extra is 2 strips of 12).
-    pack_shapes = {
-        "Panadol Extra": (2, 12),
-        "Augmentin 1g": (2, 7),
-        "Cataflam 50mg": (2, 10),
-        "Concor 5mg": (3, 10),
-        "Glucophage 1000mg": (3, 10),
-        "Controloc 40mg": (2, 7),
-        "Zithromax 500mg": (1, 3),        # three capsules in one strip: a box, not sold by strip
-        "Ventolin Evohaler": (1, 1),      # one inhaler is the unit
-        "Clexane 40mg": (1, 2),           # two prefilled syringes in a box
-        "Brufen 400mg": (3, 10),
-        "Oplex-N Syrup": (1, 1),          # one bottle is the unit
-        "Hibiotic 1g": (2, 8),
-        "Antinal 200mg": (2, 12),
-        "Comtrex Maximum": (2, 10),
-        "C-Retard 500mg": (1, 10),        # a single strip of ten capsules
-        "Lipitor 20mg": (4, 7),
-        "Lantus SoloStar": (1, 5),        # five pens in a box
-        "Voltaren Emulgel": (1, 1),       # one tube is the unit
-        "Telfast 180mg": (2, 10),
-        "Betadine Antiseptic": (1, 1),    # one bottle is the unit
-    }
 
     medicines = []
     for spec in med_specs:
@@ -325,10 +303,8 @@ def seed_database(db: Session) -> dict:
                 dosage_form=spec[7],
                 strength=spec[8],
                 package_size=spec[9],
-                # the demo is the shop window: a pharmacist opening it must find real packs (strips in a box,
-                # tablets in a strip), not twenty medicines of one tablet each
-                strips_per_box=pack_shapes.get(spec[0], (1, 1))[0],
-                tablets_per_strip=pack_shapes.get(spec[0], (1, 1))[1],
+                # the demo is the shop window: a pharmacist opening it must find real packs. The pack comes from
+                # med_specs itself (the same numbers the rest of the app reads), never from a second table here.
                 # the buying price is the real one; the shelf price is set on it at the ~22% gross margin a pharmacy
                 # works on (a stock value that is tidy but commercially impossible is worse than a rough one)
                 purchase_price=spec[10],
