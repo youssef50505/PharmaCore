@@ -296,8 +296,38 @@ def salary_history(db: Session, user_id: int, current_user: User, limit: int, of
     ]
 
 
+def _holds(mine: dict, key: str) -> bool:
+    """Does this actor's own permission set contain this override key? (pages for "page:x", capability otherwise.)"""
+    return (key[len(PAGE_PREFIX):] in mine["pages"]) if key.startswith(PAGE_PREFIX) else bool(mine.get(key))
+
+
+def _deny_authors(u) -> dict:
+    """Who placed each deny on this account, {key: user id}.
+
+    A key with no entry was not placed by a manager through this endpoint (every deny stored before the
+    column existed), so it belongs to the owner alone.
+    """
+    try:
+        data = json.loads(getattr(u, "perm_deny_by", None) or "{}")
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, int)}
+
+
 def update_user_permissions(db: Session, user_id: int, payload, current_user: User) -> dict:
-    """Per-employee permission overrides on top of the role. Deny beats allow, allow beats the role default."""
+    """Per-employee permission overrides on top of the role. Deny beats allow, allow beats the role default.
+
+    THE RULE (security fix #1377, kept here so nobody has to rediscover it): a non-owner may only add or
+    remove entries inside his own permission scope.
+      * allow: every key he adds must be one he holds (permission_grant_exceeds_own).
+      * deny:  every key he adds must be one he holds, and every key he removes must be one he placed
+              himself (permission_deny_exceeds_own).
+    So a deny the owner set - which a manager could not have set - cannot be cleared by a manager, while a
+    manager can still take back a restriction he put there himself. The owner is never limited: his denies
+    are recorded against him and he can clear anyone's.
+    """
     u = db.query(User).filter(User.id == user_id).first()
     if not u:
         raise ApiError(404, "user_not_found", "User not found.")
@@ -310,6 +340,12 @@ def update_user_permissions(db: Session, user_id: int, payload, current_user: Us
     unknown = [k for k in allow + deny if k not in OVERRIDE_KEYS]
     if unknown:
         raise ApiError(400, "permission_key_invalid", f"Unknown permission keys: {', '.join(unknown)}")
+    # What this request changes on the deny list, and who owns each deny already stored there.
+    current_deny = parse_override_list(u.perm_deny)
+    deny_authors = _deny_authors(u)
+    deny_set = set(deny)
+    added_denies = sorted(deny_set - current_deny)
+    removed_denies = sorted(current_deny - deny_set)
     if is_owner(u) and "manage_staff" in deny:
         other_admins = db.query(User).filter(User.role.in_(list(OWNER_ROLES)), User.is_active == True, User.id != u.id).count()
         if other_admins == 0:
@@ -318,12 +354,25 @@ def update_user_permissions(db: Session, user_id: int, payload, current_user: Us
         # Nobody hands out more than he holds himself (a branch manager must not grant finance or profit access).
         mine = permissions_for(current_user)
         for key in allow:
-            held = (key[len(PAGE_PREFIX):] in mine["pages"]) if key.startswith(PAGE_PREFIX) else bool(mine.get(key))
-            if not held:
+            if not _holds(mine, key):
                 raise ApiError(403, "permission_grant_exceeds_own", "تقدر تمنح فقط صلاحيات عندك أنت. (You can only grant permissions you hold.)")
+        # The same scope on the deny side: he may only add a deny he could have set himself, and may only
+        # clear a deny he placed himself. Clearing someone else's deny - the owner's above all - is the hole
+        # this closes, and it is refused here, before anything is stored or audited.
+        for key in added_denies:
+            if not _holds(mine, key):
+                raise ApiError(403, "permission_deny_exceeds_own", "تقدر تمنع فقط صلاحيات عندك أنت. (You can only deny permissions you hold.)")
+        for key in removed_denies:
+            if deny_authors.get(key) != current_user.id:
+                raise ApiError(403, "permission_deny_exceeds_own", "تقدر تلغي فقط القيود اللي حطيتها أنت. (You can only clear a restriction you placed yourself.)")
     old_perms = f"allow={_safe_json_list(u.perm_allow)} deny={_safe_json_list(u.perm_deny)}"
     u.perm_allow = json.dumps(allow)
     u.perm_deny = json.dumps(deny)
+    # Keep the author of every deny that stays and record this actor as the author of the ones he added.
+    kept_authors = {k: v for k, v in deny_authors.items() if k in deny_set}
+    for key in added_denies:
+        kept_authors[key] = current_user.id
+    u.perm_deny_by = json.dumps(kept_authors)
     log_audit(
         db,
         "PERMISSIONS_UPDATED",
