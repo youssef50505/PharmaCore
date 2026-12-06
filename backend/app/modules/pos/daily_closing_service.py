@@ -130,6 +130,21 @@ def _sales_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int
         for method, amount in _return_rails(ret).items():
             if method != "cash" and amount != 0:
                 refunds_by_method[method] = refunds_by_method.get(method, Decimal("0")) + amount
+    # The rails carry only money that went back to a customer. The rest of the returns total is the insurer's share of a
+    # returned line and the debt a return cancelled: each gets its own line, summed from the returns themselves (as the
+    # sales block gives insurance a leg), so the lines add up to the total only when the books do. The sheet never
+    # absorbs a gap: a return whose parts do not add up shows as lines that do not add up.
+    insurer = sum((D(r.company_part or 0) for r in returns_rows), Decimal("0"))
+    cancelled = sum((D(r.debt_part or 0) for r in returns_rows), Decimal("0"))
+    for s in refunded:  # a whole-invoice refund: what was never paid in cash is debt the refund cancelled
+        if s.refund_debt_cancelled is not None:
+            cancelled += D(s.refund_debt_cancelled)
+        elif getattr(s, "cash_at_door", False) or (s.payment_method == "credit" and not is_split(s)):
+            cancelled += D(s.total_amount) - refund_cash_out(s)
+    if insurer != 0:
+        refunds_by_method["insurance"] = refunds_by_method.get("insurance", Decimal("0")) + insurer
+    if cancelled != 0:
+        refunds_by_method["debt_cancelled"] = cancelled
     refunds_by_method = {k: v for k, v in refunds_by_method.items() if v != 0}
     cash_sales = by_method.get("cash", Decimal("0")) + sum((credit_down_payment(s) for s in sales), Decimal("0"))
     # a pay-at-the-door delivery is not cash at the till; the driver's handover is what reaches a drawer
@@ -418,6 +433,13 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     }
 
 
+def _return_line_label(method: str, ar: bool) -> str:
+    """A line of the returns block: a payment rail, the insurer's share, or the debt a return cancelled."""
+    if method == "debt_cancelled":
+        return "دين اتلغى" if ar else "debt cancelled"
+    return AR_METHODS.get(method, method) if ar else method
+
+
 def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     """The exported day sheet's rows (the PDF/xlsx export and the tests share them). Every cash path the closing counts
     gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure."""
@@ -429,7 +451,7 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     rows += [
         [t("Returns", "المرتجعات"), m(d["returns"]["total"]), str(d["returns"]["count"])],
     ]
-    rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["returns"].get("by_method", [])]
+    rows += [[f"  {_return_line_label(x['method'], ar)}", m(x["amount"]), ""] for x in d["returns"].get("by_method", [])]
     rows += [
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
