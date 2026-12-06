@@ -153,7 +153,8 @@ export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): 
   });
   const neg = num <= -0.005 ? '-' : '';
   // Arabic: isolate the whole amount as left-to-right (LRI ... PDI) so the sign stays in front of the digits and the currency after them, whatever the surrounding RTL text does
-  return lang === 'ar' ? `\u2066${neg}${formatted}\u200E ج.م\u2069` : `${neg}EGP ${formatted}`;
+  // NBSP between the amount and the currency, and a word joiner inside the currency: a money token must never split across two lines
+  return lang === 'ar' ? `\u2066${neg}${formatted}\u200E\u00A0ج.\u2060م\u2069` : `${neg}EGP ${formatted}`;
 }
 
 /** Percent in the same digit style as formatEGP. In Arabic it is isolated left-to-right like the money format, so the sign stays in front of the digits. */

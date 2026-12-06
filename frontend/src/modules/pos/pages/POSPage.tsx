@@ -1366,7 +1366,7 @@ export const POSPage: React.FC = () => {
               )}
             </div>
             {!selectedCustomer && recentCusts.length > 0 && (
-              <div className="flex items-center gap-1 max-w-md overflow-x-auto" data-testid="recent-customers">
+              <div className="flex flex-wrap items-center gap-1 max-w-md" data-testid="recent-customers">
                 <span className="text-[10px] text-slate-400 whitespace-nowrap">{L('آخر العملاء:', 'Recent:')}</span>
                 {recentCusts.map((c) => (
                   <button

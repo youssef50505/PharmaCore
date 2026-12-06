@@ -19,9 +19,15 @@ import { formatEGP } from '@/shared/i18n/i18n';
 describe('formatEGP', () => {
   it('puts the sign first and keeps zero unsigned', () => {
     expect(formatEGP(-50, 'en')).toBe('-EGP 50.00');
-    expect(formatEGP(-50, 'ar')).toBe('\u2066-٥٠٫٠٠\u200E ج.م\u2069');
+    expect(formatEGP(-50, 'ar')).toBe('\u2066-٥٠٫٠٠\u200E\u00A0ج.\u2060م\u2069');
     expect(formatEGP(-0.001, 'en')).toBe('EGP 0.00');
     expect(formatEGP(1234.5, 'en')).toBe('EGP 1,234.50');
+  });
+  it('never lets the amount and the currency split across lines', () => {
+    const ar = formatEGP(1234.5, 'ar');
+    expect(ar).not.toMatch(/ /); // no breakable space anywhere in the Arabic token
+    expect(ar).toContain('\u00A0');
+    expect(ar).not.toMatch(/ج\.\s+م/); // the currency itself cannot split
   });
 });
 
