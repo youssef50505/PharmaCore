@@ -22,9 +22,13 @@ from app.modules.pos.shift_read_model import (
     split_method_amounts,
 )
 from app.core import clock
+from app.shared.payment_method_labels import PAYMENT_METHODS, payment_method_label
 
 
-AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
+# The printed day sheet's method labels come from the one table every printed document reads
+# (app/shared/payment_method_labels, the same set the app's screens use). AR_METHODS keeps its name because the
+# closing API re-exports it; it is derived, not a second list.
+AR_METHODS = {m: payment_method_label(m, ar=True) for m in PAYMENT_METHODS}
 
 
 def _refund_rails(sale: Sale) -> dict:
@@ -423,7 +427,7 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
     gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure."""
     t = (lambda en, a: a if ar else en)
     m = lambda x: f"{x:.2f}"  # noqa: E731
-    pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
+    pm = lambda k: payment_method_label(k, ar=ar)  # noqa: E731
     rows: list[list[str]] = [[t("Sales (gross)", "المبيعات (قبل المرتجعات)"), m(d["sales"]["gross"]), str(d["sales"]["invoices"])]]
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
     rows += [

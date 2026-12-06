@@ -83,6 +83,38 @@ class PaymentMethodTableTests(unittest.TestCase):
         self.assertEqual(payment_method_label(""), "")
 
 
+class PaymentMethodOnTheDaySheetTests(unittest.TestCase):
+    """The daily closing sheet is printed (PDF and Excel) and its method lines come from the same table."""
+
+    DAY = {
+        "day": "2026-12-04",
+        "sales": {"invoices": 2, "gross": 200.0, "by_method": [{"method": "bank_transfer", "amount": 200.0}]},
+        "returns": {"count": 0, "total": 0.0, "cash": 0.0, "by_method": []},
+        "expenses": {"count": 0, "total": 0.0, "cash": 0.0, "supplier_payments_total": 0.0, "supplier_payments_cash": 0.0},
+        "debt_collections": {"count": 0, "total": 0.0, "cash": 0.0},
+        "claim_settlements": {"count": 0, "total": 0.0, "cash_into_drawer": 0.0},
+        "net_sales": 200.0, "shifts": [],
+        "reconciliation": {"closed_shifts": 0, "open_shifts": 0, "expected_cash": 0.0, "counted_cash": 0.0, "variance": 0.0,
+                           "net_cash_recorded": 0.0, "cash_sales_outside_shifts": 0.0, "cash_expenses_outside_shifts": 0.0,
+                           "claim_settlements_cash": 0.0, "cash_debt_collections": 0.0, "cash_delivery_remittances": 0.0,
+                           "corrections": {"count": 0, "net_adjustment": 0.0}, "unexplained_variance": 0.0, "balanced": True},
+    }
+
+    def test_the_printed_day_sheet_names_the_method_in_the_sheet_s_language(self):
+        from app.modules.pos.api.daily_closing import closing_export_rows
+
+        english = [row[0] for row in closing_export_rows(self.DAY, False)]
+        arabic = [row[0] for row in closing_export_rows(self.DAY, True)]
+        self.assertIn("  Bank transfer", english)
+        self.assertIn("  تحويل بنكي", arabic)
+        self.assertNotIn("  bank_transfer", english)
+
+    def test_the_day_sheet_s_arabic_map_is_the_shared_table_not_a_second_list(self):
+        from app.modules.pos.daily_closing_service import AR_METHODS
+
+        self.assertEqual(AR_METHODS, {m: PAYMENT_METHOD_LABELS[m][1] for m in PAYMENT_METHODS})
+
+
 class PaymentMethodOnPaperTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
