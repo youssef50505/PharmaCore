@@ -56,9 +56,10 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; 
   // finance/reports: seed money movements are dated relative to today -> mask amounts,
   // percentages, charts and date widgets, compare layout/chrome
   // finance also carries the daily closing, whose five KPI cards are the figures of "today": the day they show is
-  // the browser's date, so a run just after midnight in Cairo and a run in the afternoon disagree. Mask that row
-  // (not the card's header, table or buttons) so the picture tests the layout instead of the hour of the run.
-  { id: 'finance', nav: 'الإدارة المالية', mask: (p) => [p.getByText(/ج\.م/), p.locator('input[type="date"]'), p.locator('section[aria-label="الإغلاق اليومي"]').locator('div.grid').first()] },
+  // the browser's date, so a run just after midnight in Cairo and a run in the afternoon disagree. Mask that row and
+  // the shift table's rows (which shifts exist depends on the day too), not the card's header or buttons: the picture
+  // then tests the layout instead of the hour of the run.
+  { id: 'finance', nav: 'الإدارة المالية', mask: (p) => [p.getByText(/ج\.م/), p.locator('input[type="date"]'), p.locator('section[aria-label="الإغلاق اليومي"]').locator('div.grid').first(), p.locator('section[aria-label="الإغلاق اليومي"]').locator('tbody')] },
   { id: 'reports', nav: 'التقارير والتحليلات', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.locator('input[type="month"], input[type="date"]')] },
 ];
 
