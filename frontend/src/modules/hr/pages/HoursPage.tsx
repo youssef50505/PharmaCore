@@ -245,8 +245,8 @@ export const HoursPage: React.FC = () => {
                     {e.absence_pay > 0 && <div className="text-[10px] font-normal">{formatNum(e.absence_pay, lang, 2)}</div>}
                   </td>
                   {e.total_pay !== undefined && (
-                    <td className="px-4 py-2 text-end font-semibold whitespace-nowrap" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>
-                      {formatNum(e.total_pay, lang)}
+                    <td className="px-4 py-2 text-end font-semibold" title={`${ar ? 'أساسي' : 'regular'}: ${formatNum(e.regular_pay, lang)} + ${ar ? 'إضافي' : 'overtime'}: ${formatNum(e.overtime_pay, lang)} (${formatNum(e.overtime_paid_hours, lang)}${ar ? 'س' : 'h'} × ${formatNum(e.overtime_multiplier, lang)})`}>
+                      <span className="whitespace-nowrap">{formatNum(e.total_pay, lang)}</span>
                       {e.overtime_paid_hours > 0 && <div className="text-[10px] font-normal text-emerald-700">+{formatNum(e.overtime_pay, lang, 2)} {ar ? 'إضافي' : 'OT'}</div>}
                       {e.allowance_amount > 0 && <div className="text-[10px] font-normal text-teal-700">{ar ? 'بدل' : 'Allowance'}: {formatNum(e.allowance_amount, lang)}</div>}
                       {e.month_sales !== undefined && <div className="text-[10px] font-normal text-slate-500">{ar ? 'مبيعات الشهر' : 'Month sales'}: {formatNum(e.month_sales, lang)}</div>}
