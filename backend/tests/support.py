@@ -50,3 +50,22 @@ def app_now() -> datetime:
     from app.core import clock
 
     return clock.now()
+
+
+def header_row_index(rows, value=None) -> int:
+    """The 0-based index of the header row in a sheet read as a list of rows.
+
+    An XLSX export carries a title block (what the report is, its period, the branch) above the header row, so a
+    test must not assume row 1 is the header. With `value`, the header is the first row holding that exact cell
+    value; without it, the header is the first row whose every used cell is filled, which the title block never
+    is because it fills only column A.
+    """
+    for i, row in enumerate(rows):
+        cells = list(row)
+        if value is not None:
+            if value in cells:
+                return i
+        elif len(cells) > 1 and all(c not in (None, "") for c in cells):
+            return i
+    wanted = f"the cell {value!r}" if value is not None else "a fully filled row"
+    raise AssertionError(f"no header row: no row holds {wanted}; the sheet starts {[list(r) for r in rows[:4]]}")

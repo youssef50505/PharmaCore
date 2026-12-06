@@ -22,7 +22,7 @@ from app.main import app  # noqa: E402
 from app.models import Branch, Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, User  # noqa: E402
 from app.modules.finance.accounting import sale_effects  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import header_row_index, login_headers  # noqa: E402
 
 DAY = date(2021, 6, 7)
 
@@ -93,7 +93,8 @@ class SalesExportProfitNetTests(unittest.TestCase):
         r = self.c.get(f"/api/reports/export?report_type=sales&fmt=xlsx&lang={lang}"
                        f"&date_from={DAY.isoformat()}&date_to={DAY.isoformat()}", headers=self.h[role])
         self.assertEqual(r.status_code, 200, r.text)
-        return list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        return rows[header_row_index(rows):]  # drop the title block above the header row
 
     def ledger(self, day=DAY):
         db = SessionLocal()

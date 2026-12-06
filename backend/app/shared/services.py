@@ -368,17 +368,20 @@ def _as_number(x):
     return x
 
 
-def _excel_header(ws, headers: List[str]) -> None:
-    """The teal header row, centred and bold, with the sheet frozen under it."""
+def _excel_header(ws, headers: List[str]) -> int:
+    """The teal header row, centred and bold, with the sheet frozen under it. Returns the row it landed on (1 unless
+    a title block was written above it)."""
     header_fill = PatternFill(start_color="0F766E", end_color="0F766E", fill_type="solid")
     header_font = Font(color="FFFFFF", bold=True)
     ws.append(headers)
+    row = ws.max_row
     for col_idx in range(1, len(headers) + 1):
-        cell = ws.cell(row=1, column=col_idx)
+        cell = ws.cell(row=row, column=col_idx)
         cell.fill = header_fill
         cell.font = header_font
         cell.alignment = Alignment(horizontal="center")
-    ws.freeze_panes = "A2"
+    ws.freeze_panes = f"A{row + 1}"
+    return row
 
 
 def _excel_rows(ws, rows: List[List], text_cols: List[int]) -> None:
@@ -394,19 +397,20 @@ def _excel_rows(ws, rows: List[List], text_cols: List[int]) -> None:
         ws.append(out)
 
 
-def _excel_money_columns(ws, money_cols: List[int]) -> None:
+def _excel_money_columns(ws, money_cols: List[int], first_row: int = 2) -> None:
     """#,##0.00 on the money columns, numbers only."""
     for i in money_cols:
-        for row in ws.iter_rows(min_row=2, min_col=i + 1, max_col=i + 1):
+        for row in ws.iter_rows(min_row=first_row, min_col=i + 1, max_col=i + 1):
             for c in row:
                 if isinstance(c.value, (int, float)):
                     c.number_format = "#,##0.00"
 
 
-def _excel_autosize(ws) -> None:
-    """Column widths from the widest cell, capped at 40 characters."""
+def _excel_autosize(ws, first_row: int = 1) -> None:
+    """Column widths from the widest cell, capped at 40 characters. A title block above the headers does not widen
+    column A: it spills across the empty cells beside it."""
     for col in ws.columns:
-        max_len = max((len(str(c.value or "")) for c in col), default=10)
+        max_len = max((len(str(c.value or "")) for c in col if c.row >= first_row), default=10)
         ws.column_dimensions[col[0].column_letter].width = min(max_len + 4, 40)
 
 
@@ -417,8 +421,12 @@ def build_excel_report(
     lang: str = "en",
     money_cols: Optional[List[int]] = None,
     text_cols: Optional[List[int]] = None,
+    preamble: Optional[List[str]] = None,
 ) -> bytes:
-    """money_cols are formatted #,##0.00. text_cols (barcodes, batch numbers, invoice numbers) stay text."""
+    """money_cols are formatted #,##0.00. text_cols (barcodes, batch numbers, invoice numbers) stay text.
+
+    `preamble` is a title block of text lines written above the header row (what the report is, when it was made, the
+    period and branch it covers); without it the sheet starts at the headers as before."""
     money_cols = money_cols or []
     text_cols = text_cols or []
     wb = Workbook()
@@ -426,10 +434,13 @@ def build_excel_report(
     ws.title = sheet_name[:31]
     if lang == "ar":
         ws.sheet_view.rightToLeft = True
-    _excel_header(ws, headers)
+    for i, line in enumerate(preamble or []):
+        ws.append([line])
+        ws.cell(row=ws.max_row, column=1).font = Font(bold=(i == 0))
+    head = _excel_header(ws, headers)
     _excel_rows(ws, rows, text_cols)
-    _excel_money_columns(ws, money_cols)
-    _excel_autosize(ws)
+    _excel_money_columns(ws, money_cols, first_row=head + 1)
+    _excel_autosize(ws, first_row=head)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

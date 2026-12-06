@@ -34,7 +34,9 @@ def descriptions(resp):
     ws = load_workbook(io.BytesIO(resp.content)).active
     # the sheet closes with a TOTAL row whose label sits in column 1, then a one-line note about payroll;
     # neither is an expense (an expense row always has a description)
-    return {ws.cell(row=i, column=4).value for i in range(2, ws.max_row + 1)
+    # a title block (what, when, period, branch) sits above the header row since #1459: the rows start under the header
+    header = next(i for i in range(1, ws.max_row + 1) if ws.cell(row=i, column=4).value == "Description")
+    return {ws.cell(row=i, column=4).value for i in range(header + 1, ws.max_row + 1)
             if ws.cell(row=i, column=1).value != "TOTAL" and ws.cell(row=i, column=4).value is not None}
 
 

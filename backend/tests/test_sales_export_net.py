@@ -20,7 +20,7 @@ from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Branch, Sale, SaleReturn, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import header_row_index, login_headers  # noqa: E402
 
 
 class SalesExportNetTests(unittest.TestCase):
@@ -57,7 +57,8 @@ class SalesExportNetTests(unittest.TestCase):
     def grid(self, role, extra=""):
         r = self.c.get(f"/api/reports/export?report_type=sales&fmt=xlsx{extra}", headers=self.h[role])
         self.assertEqual(r.status_code, 200, r.text)
-        return list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        return rows[header_row_index(rows):]  # drop the title block above the header row
 
     def test_gross_untouched_and_net_column_subtracts_returns(self):
         rows = self.grid("admin", "&lang=en&date_from=2020-03-01&date_to=2020-03-31")

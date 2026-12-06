@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.shared.services import build_excel_report, build_pdf_report, shape_ar  # noqa: E402
 from app.core import clock
+from support import header_row_index  # noqa: E402
 
 
 class ExportTests(unittest.TestCase):
@@ -61,27 +62,33 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         ws = load_workbook(io.BytesIO(r.content)).active
         self.assertTrue(ws.sheet_view.rightToLeft)
-        self.assertEqual(ws["A1"].value, "الفاتورة")
-        self.assertIsInstance(ws["E2"].value, (int, float))
-        self.assertEqual(ws["E2"].number_format, "#,##0.00")
-        self.assertIsInstance(ws["A2"].value, str)  # invoice number stays text
+        rows = list(ws.iter_rows(values_only=True))
+        head = header_row_index(rows, "الفاتورة") + 1  # sheet rows are 1-based; the title block sits above it
+        self.assertEqual(ws.cell(row=head, column=1).value, "الفاتورة")
+        self.assertIsInstance(ws.cell(row=head + 1, column=5).value, (int, float))
+        self.assertEqual(ws.cell(row=head + 1, column=5).number_format, "#,##0.00")
+        self.assertIsInstance(ws.cell(row=head + 1, column=1).value, str)  # invoice number stays text
 
     def test_english_xlsx_is_ltr_with_numeric_money(self):
         r = self.get("admin", "/api/reports/export?report_type=purchases&fmt=xlsx")
         ws = load_workbook(io.BytesIO(r.content)).active
         self.assertFalse(ws.sheet_view.rightToLeft)
-        self.assertEqual(ws["A1"].value, "PO Number")
+        rows = list(ws.iter_rows(values_only=True))
+        head = header_row_index(rows, "PO Number") + 1
+        self.assertEqual(ws.cell(row=head, column=1).value, "PO Number")
 
     def test_sales_export_hides_profit_from_non_owner(self):
         for lang in ("en", "ar"):
             r = self.get("pharmacist", f"/api/reports/export?report_type=sales&fmt=xlsx&lang={lang}")
             self.assertEqual(r.status_code, 200)
             ws = load_workbook(io.BytesIO(r.content)).active
-            heads = [c.value for c in ws[1]]
+            rows = list(ws.iter_rows(values_only=True))
+            heads = list(rows[header_row_index(rows)])
             self.assertEqual(len(heads), 7)  # both profit columns hidden, net-of-returns still shown
             self.assertFalse(any("Profit" in str(h) or "الربح" in str(h) for h in heads))
         r = self.get("admin", "/api/reports/export?report_type=sales&fmt=xlsx")
-        self.assertEqual(len(next(iter(load_workbook(io.BytesIO(r.content)).active.iter_rows(max_row=1)))), 9)
+        rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
+        self.assertEqual(len(rows[header_row_index(rows)]), 9)
 
     def test_inventory_export_counts_the_loose_tablets_of_an_opened_box(self):
         # An opened box leaves quantity 0 with loose tablets: still stock on hand and still worth money
@@ -108,9 +115,10 @@ class ExportTests(unittest.TestCase):
         r = self.get("admin", "/api/reports/export?report_type=inventory&fmt=xlsx")
         self.assertEqual(r.status_code, 200)
         rows = list(load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True))
-        heads = [str(h) for h in rows[0]]
+        head = header_row_index(rows)
+        heads = [str(h) for h in rows[head]]
         li, qi, ci = heads.index("Loose Tablets"), heads.index("Qty"), heads.index("Total Cost (EGP)")
-        row = next((x for x in rows[1:] if x and "LOOSE-X1" in [str(c) for c in x]), None)
+        row = next((x for x in rows[head + 1:] if x and "LOOSE-X1" in [str(c) for c in x]), None)
         self.assertIsNotNone(row, "an opened box with only loose tablets is still stock on hand")
         self.assertEqual(int(row[qi]), 0)
         self.assertEqual(int(row[li]), loose)
@@ -130,7 +138,9 @@ class ExportTests(unittest.TestCase):
         r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=xlsx&lang=ar")
         self.assertEqual(r.status_code, 200)
         ws = load_workbook(io.BytesIO(r.content)).active
-        self.assertEqual(ws["A1"].value, "الموظف")
+        rows = list(ws.iter_rows(values_only=True))
+        head = header_row_index(rows, "الموظف") + 1
+        self.assertEqual(ws.cell(row=head, column=1).value, "الموظف")
         self.assertTrue(ws.sheet_view.rightToLeft)
         r = self.get("admin", "/api/reports/export?report_type=attendance&fmt=pdf&lang=ar")
         self.assertTrue(r.content.startswith(b"%PDF"))
@@ -144,10 +154,11 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         ws = load_workbook(io.BytesIO(r.content)).active
         rows = list(ws.iter_rows(values_only=True))
-        self.assertEqual(len(rows), 1 + 14 + 1)  # header, 14 days, total
+        head = header_row_index(rows)
+        self.assertEqual(len(rows), head + 1 + 14 + 1)  # title block, header, 14 days, total
         self.assertAlmostEqual(rows[-1][2], an["summary"]["total_sales"], places=2)
         self.assertAlmostEqual(rows[-1][3], an["summary"]["total_profit"], places=2)
-        self.assertEqual(rows[0][0], "التاريخ")
+        self.assertEqual(rows[head][0], "التاريخ")
         for role in ("pharmacist",):
             self.assertEqual(self.get(role, f"/api/reports/export?report_type=daily_profit&fmt=pdf&{qs}").status_code, 403)
 
@@ -183,9 +194,10 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         ws = load_workbook(io.BytesIO(r.content)).active
         self.assertTrue(ws.sheet_view.rightToLeft)
-        self.assertEqual([c.value for c in ws[1]], ["التاريخ", "النوع", "الأهمية", "العنوان", "الرسالة", "مقروء"])
-        self.assertGreater(ws.max_row, 1)
-        self.assertIn(ws["B2"].value, ("نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت", "الأمان", "النظام", "النسخ الاحتياطي", "المشتريات"))
+        head = header_row_index(list(ws.iter_rows(values_only=True))) + 1  # 1-based header row
+        self.assertEqual([c.value for c in ws[head]], ["التاريخ", "النوع", "الأهمية", "العنوان", "الرسالة", "مقروء"])
+        self.assertGreater(ws.max_row, head)
+        self.assertIn(ws.cell(row=head + 1, column=2).value, ("نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت", "الأمان", "النظام", "النسخ الاحتياطي", "المشتريات"))
         pdf = self.get("admin", "/api/reports/export?report_type=notifications&fmt=pdf&lang=ar")
         self.assertTrue(pdf.content.startswith(b"%PDF"))
         # muting every category empties the log for this user only
@@ -193,7 +205,8 @@ class ExportTests(unittest.TestCase):
         self.client.put("/api/notifications/preferences", json={"muted": ["low_stock", "expiry", "payables_overdue", "shift_difference"]}, headers=h)
         try:
             ws2 = load_workbook(io.BytesIO(self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar").content)).active
-            cats = {ws2.cell(row=i, column=2).value for i in range(2, ws2.max_row + 1)}
+            head2 = header_row_index(list(ws2.iter_rows(values_only=True))) + 1
+            cats = {ws2.cell(row=i, column=2).value for i in range(head2 + 1, ws2.max_row + 1)}
             self.assertFalse(cats & {"نواقص", "الصلاحية", "مستحقات الموردين", "درج الشيفت"})
         finally:
             self.client.put("/api/notifications/preferences", json={"muted": []}, headers=h)
@@ -205,7 +218,7 @@ class ExportTests(unittest.TestCase):
         with mock.patch.object(report_export, "NOTIFICATIONS_EXPORT_CAP", 1):
             ws = load_workbook(io.BytesIO(self.get("admin", "/api/reports/export?report_type=notifications&fmt=xlsx&lang=ar").content)).active
         rows = list(ws.iter_rows(values_only=True))
-        self.assertEqual(len(rows), 1 + 1 + 1)  # header, one alert, truncation note
+        self.assertEqual(len(rows), header_row_index(rows) + 1 + 1 + 1)  # title block, header, one alert, truncation note
         self.assertIn("معروض آخر 1 من", rows[-1][0])
 
 
