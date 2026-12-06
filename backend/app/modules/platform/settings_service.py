@@ -22,7 +22,8 @@ def get_settings_view(db: Session) -> dict:
 
 
 def save_settings(payload: SettingsUpdate, db: Session, current_user: User) -> dict:
-    clean, errors = validate_settings(payload.settings)
+    stored = {k for (k,) in db.query(SystemSetting.key).all()}
+    clean, errors = validate_settings(payload.settings, stored)
     if errors:
         detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
         raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")

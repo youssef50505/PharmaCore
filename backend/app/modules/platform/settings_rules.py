@@ -1,12 +1,14 @@
 """Validation for system settings. A bad value here can break sales (wallet fee) or hide alerts, so
-every known key is checked before anything is saved. Unknown keys stay allowed (other pages store
-their own flags) but must have a safe name and a bounded size."""
+every known key is checked before anything is saved. Unknown keys stay allowed (other pages store their
+own flags) with one exception: a key one keystroke away from a real setting is refused. That is the typo
+case, and it used to answer 200, store a new row the settings page then shows as a real setting, and leave
+the key the owner meant to change untouched - so `tax_rat` looked saved while the tax rate never moved."""
 from __future__ import annotations
 
 import json
 import re
 from decimal import Decimal, InvalidOperation
-from typing import Callable
+from typing import Callable, Optional
 
 MAX_KEYS = 60
 MAX_VALUE_LEN = 400_000  # the receipt logo is a data URL
@@ -158,18 +160,92 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
 _KEY = re.compile(r"^[a-z0-9_]{1,60}$")
 _HIDE = {"pharmacy_logo"}  # too big to write into the audit trail
 
+# Keys the app stores that carry no validator of their own: the receipt logo (a data URL, bounded by
+# MAX_VALUE_LEN) and one alert-mute list per user, written by the alerts module.
+KNOWN_UNVALIDATED = frozenset(_HIDE)
+MUTE_KEY_PREFIX = "alert_mute_user_"
+_OWNER_KEYS: Optional[frozenset[str]] = None
 
-def validate_settings(incoming: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
-    """Returns (clean values, errors by key)."""
+
+def owner_keys() -> frozenset[str]:
+    """The keys other modules write with no validator here, taken from the modules that own them.
+
+    The attendance auto-checkout flags are the reason this exists: a hand list of "keys another page owns" left
+    them out, so a real setting was refused as a typo and the auto-checkout tests got 422 where they expect 200.
+    Reading the constants from the owner means a rename there cannot leave this set stale. The import is late so
+    this module stays cheap to import (attendance_service pulls in the schemas)."""
+    global _OWNER_KEYS
+    if _OWNER_KEYS is None:
+        from app.modules.hr.attendance_service import AUTO_CHECKOUT_GRACE_KEY, AUTO_CHECKOUT_KEY
+
+        _OWNER_KEYS = frozenset({AUTO_CHECKOUT_KEY, AUTO_CHECKOUT_GRACE_KEY})
+    return _OWNER_KEYS
+
+
+def is_known_setting(key: str) -> bool:
+    """A key the app has a place for: one with a validator, one another page owns, or a per-user mute list."""
+    return (
+        key in VALIDATORS
+        or key in KNOWN_UNVALIDATED
+        or key.startswith(MUTE_KEY_PREFIX)
+        or key in owner_keys()
+    )
+
+
+def one_edit_apart(a: str, b: str) -> bool:
+    """True when a single insertion, deletion or substitution turns `a` into `b`."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(1 for x, y in zip(a, b) if x != y) == 1
+    short, long = (a, b) if len(a) < len(b) else (b, a)
+    i = j = 0
+    skipped = False
+    while i < len(short) and j < len(long):
+        if short[i] == long[j]:
+            i += 1
+            j += 1
+        elif skipped:
+            return False
+        else:
+            skipped = True
+            j += 1
+    return True
+
+
+def typo_of(key: str) -> Optional[str]:
+    """The real setting `key` is one keystroke away from, or None.
+
+    Only one edit is a typo: `tax_rat` for `tax_rate`. A page that invents a genuinely new flag
+    (`brand_new_flag`) is two or more edits from every setting and stays allowed, which is the contract the
+    rest of the app relies on."""
+    for known in sorted(VALIDATORS):
+        if one_edit_apart(key, known):
+            return known
+    return None
+
+
+def validate_settings(incoming: dict[str, str], stored_keys: Optional[set[str]] = None) -> tuple[dict[str, str], dict[str, str]]:
+    """Returns (clean values, errors by key).
+
+    `stored_keys` are the keys already in the database: a key that is stored stays writable even if this
+    module does not know it, so a flag some page created earlier never becomes unsavable."""
     clean: dict[str, str] = {}
     errors: dict[str, str] = {}
     if len(incoming) > MAX_KEYS:
         return {}, {"_": f"too many settings in one request (max {MAX_KEYS})"}
+    known = stored_keys or set()
     for key, raw in incoming.items():
         value = "" if raw is None else str(raw)
         if not _KEY.match(key):
             errors[key] = "invalid setting name"
             continue
+        if not is_known_setting(key) and key not in known:
+            near = typo_of(key)
+            if near is not None:
+                # A typo must not answer 200: the owner would believe the setting he meant had been saved.
+                errors[key] = f"unknown setting name; did you mean {near}?"
+                continue
         if len(value) > MAX_VALUE_LEN:
             errors[key] = "value is too large"
             continue
