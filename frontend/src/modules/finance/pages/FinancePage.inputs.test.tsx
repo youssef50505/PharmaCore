@@ -2,7 +2,7 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
-import { FinancePage } from '@/modules/finance/pages/FinancePage';
+import { FinancePage, isWholePiasters, sumPiasters } from '@/modules/finance/pages/FinancePage';
 import { json } from '@/test/helpers';
 
 const user = { id: 1, username: 'admin', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['finance'] } };
@@ -56,5 +56,26 @@ describe('FinancePage inputs', () => {
     fireEvent.change(screen.getByLabelText('إلى تاريخ'), { target: { value: '2026-12-01' } });
     expect(await screen.findByText('تاريخ البداية بعد تاريخ النهاية. صحّح التواريخ.')).toBeInTheDocument();
     expect(summaryCalls(calls).some((c) => c.url.includes('date_from=2026-12-02') && c.url.includes('date_to=2026-12-01'))).toBe(false);
+  });
+  it('refuses an amount with more decimals than a piastre has, and sends nothing', async () => {
+    const calls = setup();
+    const desc = await screen.findByLabelText('الوصف');
+    fireEvent.change(desc, { target: { value: 'كهرباء' } });
+    fireEvent.change(screen.getByLabelText('المبلغ'), { target: { value: '١٢٫٣٤٥' } });
+    fireEvent.submit(desc.closest('form')!);
+    expect(await screen.findByText('اكتب المبلغ بالقروش الصحاح: خانتين عشريتين على الأكبر.')).toBeInTheDocument();
+    expect(calls.some((c) => c.init?.method === 'POST')).toBe(false);
+  });
+
+  it('adds the shown total in whole piasters, so 0.1 + 0.2 is exactly 0.3', () => {
+    expect(sumPiasters([{ amount: '0.1' }, { amount: '0.2' }])).toBe(0.3);
+    expect(0.1 + 0.2).not.toBe(0.3); // the float sum this replaced: 0.30000000000000004
+  });
+
+  it('treats 12.34 as whole piasters and 12.345 as not', () => {
+    expect(isWholePiasters(12.34)).toBe(true);
+    expect(isWholePiasters(0.01)).toBe(true);
+    expect(isWholePiasters(12.345)).toBe(false);
+    expect(isWholePiasters(10.005)).toBe(false);
   });
 });
