@@ -14,6 +14,21 @@ _SPACES = re.compile(r"\s+")
 _INVISIBLE = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 
 
+def phone_key(phone: str) -> str:
+    """The number itself, whatever the spelling: Arabic digits, spaces, dashes, +20 / 0020 all give the same key.
+
+    Egyptians write the mobile on a form as "+20 0100 555 0101" as often as "0100 555 0101" - the country
+    code and the trunk zero together. That is the same line, so the key drops the country code and keeps
+    one leading zero whether or not the person typed it."""
+    d = re.sub(r"\D", "", (phone or "").translate(_DIGITS))
+    if d.startswith("00"):
+        d = d[2:]
+    if d.startswith("20") and len(d) in (12, 13):  # +20 1xx xxx xxxx and +20 01xx xxx xxxx are both 01xx xxx xxxx
+        rest = d[2:]
+        d = rest if rest.startswith("0") else "0" + rest
+    return d
+
+
 def normalize_digits(text: str) -> str:
     return (text or "").translate(_DIGITS)
 

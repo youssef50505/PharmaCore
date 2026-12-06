@@ -69,18 +69,25 @@ class PhoneSpellingTests(unittest.TestCase):
     def test_TC_CUST_PHONE_03_adding_the_same_line_with_plus_20_and_zero_is_refused(self):
         self.assertEqual(self.mk("01055550101").status_code, 200)
         r = self.mk("+20 01055550101", "The Same Person Again")
-        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), r.text)
+        # a warning naming who already has the number, not a refusal: the pharmacist decides
+        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), r.text)
+        self.assertIn("Same Person", r.json()["detail"])
+        # and the same number may still be a second customer (a family shares a line) when they say so
+        ok = self.c.post("/api/customers", headers=self.h,
+                         json={"name_en": "The Same Person Again", "phone": "+20 01055550101", "address": "Cairo",
+                               "allow_shared_phone": True})
+        self.assertEqual(ok.status_code, 200, ok.text)
 
     def test_TC_CUST_PHONE_04_adding_the_same_line_with_0020_is_refused(self):
         self.assertEqual(self.mk("01055550102").status_code, 200)
         r = self.mk("0020 010 5555 0102", "Same Line")
-        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), r.text)
+        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), r.text)
 
     def test_TC_CUST_PHONE_05_changing_a_phone_onto_a_line_already_on_file_is_refused(self):
         self.assertEqual(self.mk("01055550103").status_code, 200)
         other = self.mk("01055550104").json()
         r = self.c.put(f"/api/customers/{other['id']}", headers=self.h, json={"phone": "+20 01055550103"})
-        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), r.text)
+        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), r.text)
 
     def test_TC_CUST_PHONE_06_searching_the_plus_20_zero_spelling_finds_the_customer_on_file(self):
         created = self.mk("01055550105").json()
@@ -90,7 +97,16 @@ class PhoneSpellingTests(unittest.TestCase):
         created = self.mk("+20 01055550106").json()
         self.assertIn(created["id"], self.ids_for("01055550106"))
 
-    def test_TC_CUST_PHONE_08_a_real_different_line_is_still_a_different_customer(self):
+    def test_TC_CUST_PHONE_08_a_father_and_his_son_may_share_one_number(self):
+        father = self.mk("01055550777", "Father").json()
+        son = self.c.post("/api/customers", headers=self.h,
+                          json={"name_en": "Son", "phone": "01055550777", "address": "Cairo", "allow_shared_phone": True})
+        self.assertEqual(son.status_code, 200, son.text)
+        listed = self.ids_for("01055550777")
+        self.assertIn(father["id"], listed)
+        self.assertIn(son.json()["id"], listed)
+
+    def test_TC_CUST_PHONE_09_a_real_different_line_is_still_a_different_customer(self):
         self.assertEqual(self.mk("01055550107").status_code, 200)
         self.assertEqual(self.mk("01055550108").status_code, 200)
 
@@ -156,7 +172,7 @@ class PhoneSpellingVolumeTests(unittest.TestCase):
             other = international if stored == local else local
             r = self.c.post("/api/customers", headers=self.h,
                             json={"name_en": "Duplicate", "phone": other, "address": "Cairo"})
-            self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), f"{other} vs {stored}")
+            self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), f"{other} vs {stored}")
 
     def test_TC_CUST_PHONE_22_a_customer_cannot_be_moved_onto_one_of_the_twenty(self):
         other = self.c.post("/api/customers", headers=self.h,
@@ -165,7 +181,7 @@ class PhoneSpellingVolumeTests(unittest.TestCase):
         local, international = self.spellings(stored)
         move_to = international if stored == local else local
         r = self.c.put(f"/api/customers/{other['id']}", headers=self.h, json={"phone": move_to})
-        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), r.text)
+        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), r.text)
 
 
 if __name__ == "__main__":

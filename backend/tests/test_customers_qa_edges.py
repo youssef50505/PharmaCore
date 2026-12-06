@@ -61,8 +61,8 @@ class CustomersQaEdges(unittest.TestCase):
     def test_update_to_an_existing_phone_is_a_clean_400_not_a_500(self):
         a, b = self.mk(), self.mk()
         r = self.c.put(f"/api/customers/{b['id']}", headers=self.admin, json={"phone": a["phone"]})
-        self.assertEqual(r.status_code, 400, r.text)
-        self.assertEqual(r.json()["code"], "customer_phone_taken")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "customer_phone_shared")
 
     # TC-CUST-02
     def test_saving_own_phone_unchanged_is_fine(self):

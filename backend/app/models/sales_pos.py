@@ -41,7 +41,10 @@ class Customer(Base):
     id = Column(Integer, primary_key=True, index=True)
     name_en = Column(String(140), nullable=False)
     name_ar = Column(String(140), default="")
-    phone = Column(String(40), unique=True, nullable=False, index=True)
+    # Not unique: one family often gives the pharmacy one number (a father and his son share a line). The
+    # index is for the lookup; whether a second customer may use the number is the service's warning to give.
+    phone = Column(String(40), nullable=False, index=True)
+    phone_key = Column(String(40), nullable=False, default="", server_default="", index=True)  # phone as digits, one shape
     email = Column(String(120), default="")
     address = Column(String(255), default="")
     allergies = Column(String(255), default="")
@@ -53,6 +56,16 @@ class Customer(Base):
     next_refill_date = Column(Date, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
+
+
+@event.listens_for(Customer, "before_insert")
+@event.listens_for(Customer, "before_update")
+def _keep_phone_key(mapper, connection, target):
+    """The digits of the number, kept on the row: written by the model so a seed, an import and the API all
+    agree on what "the same number" means."""
+    from app.shared.search import phone_key  # local import: this module stays importable without the service layer
+
+    target.phone_key = phone_key(target.phone or "")
 
 
 class Sale(Base):

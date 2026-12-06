@@ -154,10 +154,10 @@ class CustomersApiContractTests(unittest.TestCase):
         b = self.customer()
         self.assert_envelope(self.call("admin", "POST", "/api/customers",
                                        {"name_en": "Third", "phone": a["phone"], "address": "Cairo"}),
-                             400, "customer_phone_taken")
+                             409, "customer_phone_shared")
         # the same business refusal on update must carry the same status and code as on create
         self.assert_envelope(self.call("admin", "PUT", f"/api/customers/{b['id']}", {"phone": a["phone"]}),
-                             400, "customer_phone_taken")
+                             409, "customer_phone_shared")
 
     def test_payment_business_refusals(self):
         cust = self.customer()

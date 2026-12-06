@@ -51,17 +51,17 @@ class CustomerErrorI18nTests(unittest.TestCase):
     def test_TC_CUST_ERR_01_duplicate_phone_is_arabic_only_when_asked(self):
         self.assertEqual(self.make("01055550101").status_code, 200)
         r = self.make("01055550101")
-        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), r.text)
-        self.assertEqual(r.json()["detail"], "A customer with this phone number already exists.")
+        self.assertEqual((r.status_code, r.json().get("code")), (409, "customer_phone_shared"), r.text)
+        self.assertTrue(r.json()["detail"].startswith("This number is already on file for "), r.json()["detail"])
         r = self.c.post("/api/customers", headers={**self.h, **AR}, json={"name_en": "Dup", "phone": "01055550101", "address": "Cairo"})
-        self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.json()["code"], "customer_phone_taken")
-        self.assertEqual(r.json()["detail"], "في عميل بنفس رقم التليفون ده مسجل بالفعل.")
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual(r.json()["code"], "customer_phone_shared")
+        self.assertTrue(r.json()["detail"].startswith("الرقم ده مسجل بالفعل للعميل "), r.json()["detail"])
 
     def test_TC_CUST_ERR_02_x_ui_lang_header_also_switches(self):
         self.assertEqual(self.make("01055550102").status_code, 200)
         r = self.c.post("/api/customers", headers={**self.h, "X-UI-Lang": "ar"}, json={"name_en": "Dup", "phone": "01055550102", "address": "Cairo"})
-        self.assertEqual(r.json()["detail"], "في عميل بنفس رقم التليفون ده مسجل بالفعل.")
+        self.assertTrue(r.json()["detail"].startswith("الرقم ده مسجل بالفعل للعميل "), r.json()["detail"])
 
     def test_TC_CUST_ERR_03_invalid_phone_and_blank_name_are_arabic(self):
         r = self.c.post("/api/customers", headers={**self.h, **AR}, json={"name_en": "X", "phone": "not a phone", "address": "Cairo"})

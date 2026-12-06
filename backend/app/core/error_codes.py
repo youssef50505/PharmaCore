@@ -184,6 +184,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "credit_needs_customer": "A credit sale needs a registered customer (400).",
     "customer_not_found": "No such customer (404).",
     "customer_phone_taken": "A customer with this phone number already exists (400).",
+    "customer_phone_shared": "This number is already on file for another customer; the caller decides whether to add a second one (409).",
     "customer_address_required": "Customer address cannot be empty (400).",
     "payment_amount_invalid": "Payment amount must be at least 0.01 (400).",
     "customer_create_forbidden": "This role cannot add customers (403).",

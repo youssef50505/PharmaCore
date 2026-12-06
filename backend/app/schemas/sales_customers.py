@@ -71,6 +71,9 @@ class HeldDiscardIn(_Base):
 
 
 class CustomerCreate(_Base):
+    # a family shares one line: the server answers "this number is on file for X" and the pharmacist decides,
+    # sending this flag when they mean to add a second customer on it
+    allow_shared_phone: bool = False
     name_en: str = Field(min_length=1, max_length=140)
     name_ar: str = Field(default="", max_length=140)
     phone: str = Field(min_length=4, max_length=40)
@@ -83,6 +86,7 @@ class CustomerCreate(_Base):
 
 
 class CustomerUpdate(_Base):
+    allow_shared_phone: bool = False
     name_en: Optional[str] = Field(default=None, max_length=140)
     name_ar: Optional[str] = Field(default=None, max_length=140)
     phone: Optional[str] = Field(default=None, max_length=40)

@@ -18,7 +18,7 @@ from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
 from app.shared.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from app.shared.search import (escape_like, fold_arabic, fold_arabic_column, normalize_query, phone_digits_column,
-                               phone_like_patterns)
+                               phone_key, phone_like_patterns)
 from app.shared.services import D, money_float
 
 # debt_balance is left out of the customer tag: sales and payments move it all day and would raise false conflicts.
@@ -59,6 +59,9 @@ def _customer_search_conditions(term: str) -> list:
     # The same number typed any other way: without the spaces it was saved with, with +20, without the
     # leading zero, or on an Arabic keyboard. Without this the pharmacist searching "01005551234" sees
     # no customers and then cannot add the person either (the number is already on file).
+    key = phone_key(term)
+    if len(key) >= 7:  # a full number, any spelling: one indexed equality instead of a scan of the pattern matches
+        conds.append(Customer.phone_key == key)
     phone_patterns = phone_like_patterns(term)
     if phone_patterns:
         digits_col = phone_digits_column(Customer.phone)
@@ -164,27 +167,28 @@ def _clean_phone(value: Optional[str]) -> str:
     return phone
 
 
-_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+def _phone_owner(db: Session, phone: str, own_id: Optional[int] = None) -> Optional[Customer]:
+    """The customer already on file under this number, if any.
 
-
-def phone_key(phone: str) -> str:
-    """The number itself, whatever the spelling: Arabic digits, spaces, dashes, +20 / 0020 all give the same key.
-
-    Egyptians write the mobile on a form as "+20 0100 555 0101" as often as "0100 555 0101" - the country
-    code and the trunk zero together. That is the same line, so the key drops the country code and keeps
-    one leading zero whether or not the person typed it."""
-    d = re.sub(r"\D", "", (phone or "").translate(_DIGITS))
-    if d.startswith("00"):
-        d = d[2:]
-    if d.startswith("20") and len(d) in (12, 13):  # +20 1xx xxx xxxx and +20 01xx xxx xxxx are both 01xx xxx xxxx
-        rest = d[2:]
-        d = rest if rest.startswith("0") else "0" + rest
-    return d
+    Not a refusal: one family often gives the pharmacy a single line (a father and his son), so the caller
+    tells the pharmacist who already has it and lets them decide. The lookup is the indexed phone_key, not a
+    scan of every customer."""
+    key = phone_key(phone)
+    if not key:
+        return None
+    q = db.query(Customer).filter(Customer.phone_key == key, Customer.is_active == True)  # noqa: E712
+    if own_id is not None:
+        q = q.filter(Customer.id != own_id)
+    return q.order_by(Customer.id).first()
 
 
 def _phone_taken(db: Session, phone: str, own_id: Optional[int] = None) -> bool:
-    key = phone_key(phone)
-    return any(phone_key(p) == key for cid, p in db.query(Customer.id, Customer.phone).all() if cid != own_id)
+    return _phone_owner(db, phone, own_id) is not None
+
+
+def _shared_phone_error(owner: Customer) -> ApiError:
+    name = owner.name_en or owner.name_ar or str(owner.id)
+    return ApiError(409, "customer_phone_shared", f"This number is already on file for {name} (#{owner.id}).")
 
 
 def _clean_address(value: Optional[str], min_len: int = 2) -> str:
@@ -201,8 +205,11 @@ def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     data["name_en"] = _clean_name(data["name_en"])
     data["phone"] = _clean_phone(data["phone"])
     data["address"] = _clean_address(data["address"])
-    if _phone_taken(db, data["phone"]):
-        raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
+    data.pop("allow_shared_phone", None)
+    owner = _phone_owner(db, data["phone"])
+    if owner and not payload.allow_shared_phone:
+        # the pharmacist is told who already has the number and decides: open that customer, or add this one anyway
+        raise _shared_phone_error(owner)
     cust = Customer(**data)
     db.add(cust)
     db.flush()
@@ -243,10 +250,12 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         raise ApiError(403, "credit_limit_owner_only", "بس المالك يقدر يحدد حد الائتمان بتاع العميل. (Only the owner may set a customer credit limit.)")
     if "name_en" in data:
         data["name_en"] = _clean_name(data["name_en"])
+    allow_shared = bool(data.pop("allow_shared_phone", False))
     if "phone" in data:
         data["phone"] = _clean_phone(data["phone"])
-        if _phone_taken(db, data["phone"], cust.id):
-            raise ApiError(400, "customer_phone_taken", "A customer with this phone number already exists.")
+        owner = _phone_owner(db, data["phone"], cust.id)
+        if owner and not allow_shared:
+            raise _shared_phone_error(owner)
     if "address" in data and data["address"] is not None:
         data["address"] = _clean_address(data["address"], 1)
     old_debt = D(cust.debt_balance)
