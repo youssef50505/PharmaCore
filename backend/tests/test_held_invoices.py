@@ -46,6 +46,7 @@ class HeldInvoiceTests(unittest.TestCase):
             med = db.query(Medicine).filter(Medicine.requires_prescription == False,  # noqa: E712
                                             Medicine.controlled_class == "").first()
             cls.med_id, cls.price = med.id, Decimal(str(med.selling_price))
+            cls.pack = max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
             db.commit()
         finally:
             db.close()
@@ -250,7 +251,7 @@ class HeldInvoiceTests(unittest.TestCase):
         self.assertEqual(Decimal(str(sale.json()["change_amount"])), Decimal("0.00"))
         self.assertEqual(self.drawer_cash() - cash, Decimal(str(body["estimate"]["total"])),
                          "the drawer does not hold what the held cart came to")
-        self.assertEqual(self.stock(), stock - 2, "the sale did not take the stock it billed")
+        self.assertEqual(self.stock(), stock - 2 * self.pack, "the sale did not take the stock it billed")
 
 
     def test_g_a_held_credit_sale_still_goes_on_the_customer_account(self):

@@ -251,7 +251,9 @@ class ExpirationsApiContractTests(unittest.TestCase):
                 .all()
             )
             self.assertEqual(len(mv), 1)
-            self.assertEqual(mv[0].quantity_change, -body["cleared_quantity"])
+            pack = max(1, b.medicine.strips_per_box or 1) * max(1, b.medicine.tablets_per_strip or 1)
+            self.assertEqual(mv[0].quantity_change, -body["cleared_quantity"] * pack,
+                             "the ledger counts tablets, the batch counts boxes")
             exp = db.query(Expense).filter(Expense.category == "damage_loss").all()
             self.assertTrue(any(str(bid) in e.description or "disposal" in e.description for e in exp))
         finally:
@@ -285,10 +287,11 @@ class ExpirationsApiContractTests(unittest.TestCase):
             mvs = (db.query(StockMovement).filter(StockMovement.batch_id == bid, StockMovement.movement_type == "disposal")
                    .order_by(StockMovement.id).all())
             self.assertEqual(len(mvs), 2, "boxes and loose tablets each leave a ledger row")
-            self.assertEqual(mvs[0].quantity_change, -2)
+            self.assertEqual(mvs[0].quantity_change, -2 * tpb, "two boxes leave as the tablets they hold")
             self.assertEqual(mvs[0].unit_cost, cost)
             self.assertEqual(mvs[1].quantity_change, -7)
-            self.assertAlmostEqual(mvs[1].unit_cost, round(cost / tpb, 4), places=4)
+            self.assertAlmostEqual(mvs[1].unit_cost_per_tablet, round(cost / tpb, 4), places=4,
+                                   msg="the tablet row carries the box price over the pack, not the box price")
             self.assertIn("loose", mvs[1].reason)
         finally:
             db.close()
