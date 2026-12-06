@@ -93,6 +93,18 @@ class ReturnLimitOnInvoiceRouteTests(unittest.TestCase):
             req = db.get(ReturnApprovalRequest, r.json()["request_id"])
             self.assertEqual((req.status, req.sale_id), ("pending", sale["id"]))
 
+    def test_two_boxes_through_the_sale_route_are_held_at_their_full_2000(self):
+        # the sale-scoped route takes sale_item_id lines; the limit must read the cash it would pay on that shape too
+        sale = self.sell(qty=4)  # 4 x 500.00
+        r = self.ret(self.pharm, sale, qty=4)  # 2,000.00 against a 100.00 limit
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json().get("pending"), r.json())
+        self.assertEqual(r.json()["total"], 2000.0)
+        self.assertEqual(self.returns_of(sale), 0)
+        two = self.ret(self.pharm, self.sell(qty=2), qty=2)  # the two-box case: 1,000.00
+        self.assertTrue(two.json().get("pending"), two.json())
+        self.assertEqual(two.json()["total"], 1000.0)
+
     def test_the_owner_sees_which_invoice_a_held_return_is_on(self):
         sale = self.sell()
         pending = self.ret(self.pharm, sale).json()
