@@ -11,7 +11,7 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 
 | Stage | Where | What it does |
 | --- | --- | --- |
-| Pull request | `.github/workflows/ci.yml` | 14 checks: backend tests on Python 3.12 and 3.13, PostgreSQL smoke, frontend type check and tests, e2e with screenshot baselines, desktop tests and resilience drill, compose stack build + `deploy/smoke.sh`, dependency audit, secret scan. Merge only when all are green (squash, pinned to the head commit). |
+| Pull request | `.github/workflows/ci.yml` | 14 checks: backend tests on Python 3.12 and 3.13, PostgreSQL smoke, frontend type check and tests, e2e with screenshot baselines, desktop tests, the packaged desktop build and what is inside it, the resilience drill, compose stack build + `deploy/smoke.sh`, dependency audit, secret scan. Merge only when all are green (squash, pinned to the head commit). |
 | Code scanning | `codeql.yml` | CodeQL on push, pull request and weekly. |
 | Image scan | `image-scan.yml` | Trivy on the api and web images. HIGH or CRITICAL with a fix available fails the run. Separate from CI so a new advisory does not turn main red. |
 | Nightly | `nightly.yml` | Long checks, and the ledger restore drill (see Backups). |
