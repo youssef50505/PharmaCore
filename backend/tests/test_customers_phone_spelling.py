@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import Customer  # noqa: E402
 from app.modules.customers.customers_service import phone_key  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.shared.search import phone_like_patterns  # noqa: E402
@@ -92,6 +93,79 @@ class PhoneSpellingTests(unittest.TestCase):
     def test_TC_CUST_PHONE_08_a_real_different_line_is_still_a_different_customer(self):
         self.assertEqual(self.mk("01055550107").status_code, 200)
         self.assertEqual(self.mk("01055550108").status_code, 200)
+
+
+class PhoneSpellingVolumeTests(unittest.TestCase):
+    """A working pharmacy, not a demo: 500 customers on file, twenty of them typed the way people type
+    (+20 and the trunk zero), half of those saved in that form and half saved locally. The list has to find
+    each of the twenty by either spelling, and neither spelling may create a second card for them."""
+
+    LEGACY = 20
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            rows = []
+            for i in range(500):
+                number = f"010{1000000 + i:08d}"
+                if i < cls.LEGACY // 2:
+                    phone = f"+20 {number}"          # saved the way a form takes it: +20 then the mobile with its zero
+                elif i < cls.LEGACY:
+                    phone = number                   # the same line saved the local way
+                else:
+                    phone = f"011{2000000 + i:08d}"
+                rows.append(Customer(name_en=f"Volume {i}", name_ar="", phone=phone, address="Cairo"))
+            db.add_all(rows)
+            db.commit()
+            cls.legacy = [(r.id, r.phone) for r in db.query(Customer).filter(Customer.id.isnot(None)).order_by(Customer.id).limit(cls.LEGACY).all()]
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    @staticmethod
+    def spellings(stored):
+        """The two shapes the same line is written in: local 0100... and international +20 0100..."""
+        digits = stored.replace("+20 ", "").replace(" ", "")
+        local = digits if digits.startswith("0") else "0" + digits
+        return local, "+20 " + local
+
+    def search(self, term):
+        r = self.c.get("/api/customers", headers=self.h, params={"search": term, "limit": 50})
+        self.assertEqual(r.status_code, 200, r.text)
+        return [row["id"] for row in r.json()]
+
+    def test_TC_CUST_PHONE_20_all_twenty_old_form_customers_are_found_in_both_spellings(self):
+        self.assertEqual(len(self.legacy), self.LEGACY)
+        for cid, stored in self.legacy:
+            for spelling in self.spellings(stored):
+                self.assertEqual(self.search(spelling), [cid], f"{spelling} (saved as {stored})")
+
+    def test_TC_CUST_PHONE_21_none_of_the_twenty_can_be_added_again_in_the_other_spelling(self):
+        for _cid, stored in self.legacy:
+            local, international = self.spellings(stored)
+            other = international if stored == local else local
+            r = self.c.post("/api/customers", headers=self.h,
+                            json={"name_en": "Duplicate", "phone": other, "address": "Cairo"})
+            self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), f"{other} vs {stored}")
+
+    def test_TC_CUST_PHONE_22_a_customer_cannot_be_moved_onto_one_of_the_twenty(self):
+        other = self.c.post("/api/customers", headers=self.h,
+                            json={"name_en": "Mover", "phone": "01277770000", "address": "Cairo"}).json()
+        _cid, stored = self.legacy[0]
+        local, international = self.spellings(stored)
+        move_to = international if stored == local else local
+        r = self.c.put(f"/api/customers/{other['id']}", headers=self.h, json={"phone": move_to})
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "customer_phone_taken"), r.text)
 
 
 if __name__ == "__main__":
