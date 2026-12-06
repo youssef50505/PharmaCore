@@ -114,11 +114,13 @@ class PackSizeOnePlaceTests(unittest.TestCase):
         db = SessionLocal()
         try:
             stock = _stock_on_hand(db, None)
+            # the names are read before the session closes: a closed Session re-opens a connection on its next use,
+            # and that transaction is never closed, so the connection stays checked out, idle in transaction,
+            # holding AccessShareLock on medicines. The next module's drop_all then waits on it forever, which is
+            # how this file stalled the postgres shard (see issue #1374).
+            by_name = {db.get(Medicine, mid).name_en: (units, float(value)) for mid, (units, value) in stock.items()}
         finally:
             db.close()
-        by_name = {}
-        for mid, (units, value) in stock.items():
-            by_name[db.get(Medicine, mid).name_en] = (units, float(value))
         self.assertEqual(by_name, {"PK20": (2, 275.0), "PK01": (5, 50.0), "PK00": (1, 7.0)}, by_name)
 
     def test_the_stock_ledger_on_hand_says_the_same_numbers(self):
