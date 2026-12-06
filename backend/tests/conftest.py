@@ -10,6 +10,7 @@ per-file runs CI does:
   to a temp folder, or to the module's own TEST_BACKUP_DIR if it declares one;
 * the DB-backed login throttle (login_throttle table) is cleared before every module.
 """
+import faulthandler
 import os
 import sys
 import tempfile
@@ -203,7 +204,6 @@ def pytest_collection_modifyitems(config, items):
         if reason:
             item.add_marker(pytest.mark.skip(reason=f"SQLite-only test ({reason})"))
 
-
 # --- A bounded lock wait on the per-module DDL, and no session left holding a lock --------------
 # Every module in this suite drops and recreates the whole schema in setUpClass. On PostgreSQL that is 82
 # rounds of DROP TABLE and CREATE TABLE, and each needs ACCESS EXCLUSIVE, which queues behind any lock at
@@ -352,3 +352,34 @@ def pytest_sessionfinish(session, exitstatus):
             "disposals={disposals} ddl_waits_failed={ddl_waits_failed} "
             "terminated_backends={terminated_backends}".format(**SCHEMA_STATS)
         )
+
+
+# --- Stall instrumentation ---------------------------------------------------
+# A test can hang below Python: inside a database driver, a C extension, or a socket read that never
+# returns. pytest-timeout's signal handler cannot fire there, because the signal is only handled once the
+# interpreter is running Python bytecode again, so the job log ends at the test name with nothing after it
+# and the postgres container goes silent (#1374). faulthandler dumps every thread's stack, and the C frame
+# the main thread is blocked in, straight to the real stderr, which is the only thing that has ever made a
+# stall of that shape readable.
+#
+# Off unless a run asks for it, and only the PostgreSQL shard asks (PHARMACORE_TEST_STALL_DUMP_SECONDS in
+# ci.yml). That is deliberate: the dump is a timer thread walking every stack while other threads may be
+# inside C code, and a diagnostic that can crash a job is worse than a hang we can already read from the
+# postgres log. The shards that have never hung do not carry the risk.
+#
+# One dump, not a repeating one. A stall long enough to matter is caught by the first dump, and repeating
+# it multiplies the exposure for no extra information.
+_STALL_DUMP_SECONDS = int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "0"))
+# The real stderr, never pytest's captured one: capture redirects descriptor 2 to a temp file that dies
+# with the test, and a process killed at its wall never flushes a captured stream.
+_STALL_STREAM = sys.__stderr__ or sys.stderr
+
+
+def pytest_configure(config):
+    if _STALL_DUMP_SECONDS > 0:
+        faulthandler.enable(file=_STALL_STREAM)
+        faulthandler.dump_traceback_later(_STALL_DUMP_SECONDS, file=_STALL_STREAM)
+
+
+def pytest_unconfigure(config):
+    faulthandler.cancel_dump_traceback_later()
