@@ -39,6 +39,9 @@ interface Props {
   taxRatePct?: number;
   /** wallet fee % from settings (wallet_fee_pct) for the fee row label */
   walletFeePct?: number;
+  /** the insurance cover on this cart, when a policy is picked: the row that explains why the net is below the shelf
+   * price. Same figures the receipt shows, so the till and the slip cannot disagree about the cover. */
+  insurance?: { label: string; pct: number; share: number } | null;
   changeDue: number;
   underpaid: boolean;
   diff: number;
@@ -56,7 +59,7 @@ interface Props {
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsPanel: React.FC<Props> = ({
-  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
+  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, insurance = null, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
 
@@ -198,8 +201,13 @@ export const POSTotalsPanel: React.FC<Props> = ({
         {walletFee > 0 && (
           <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(walletFeePct, lang)})`, `Wallet fee (${formatPct(walletFeePct, lang)})`)}</span><span>+{money(walletFee)}</span></div>
         )}
-        <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
-          <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
+        {insurance && (
+          <div data-testid="pos-insurance-row" className="flex justify-between text-sky-800 font-semibold">
+            <span>{L('تغطية', 'Covered by')} {insurance.label} (<bdi dir="ltr">{formatPct(insurance.pct, lang)}</bdi>)</span><span>-{money(insurance.share)}</span>
+          </div>
+        )}
+        <div data-testid="pos-net-row" className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+          <span>{insurance ? L('على العميل', 'Customer pays') : walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
         </div>
       </div>
       <button
