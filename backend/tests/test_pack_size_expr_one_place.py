@@ -1,12 +1,15 @@
 """The pack-size expression lives in one place, and the numbers it feeds do not move.
 
-Five surfaces built the same CASE for the tablets in a box (the stock valuation, the dashboard KPIs, the owner's
-low-stock count, the low-stock export sheet and the stock-on-hand report). They all call tablets_per_box_expr() now.
+Six surfaces built the same CASE for the tablets in a box (the stock valuation, the dashboard KPIs, the owner's
+low-stock count, the low-stock export sheet, the stock-on-hand report and the stock ledger's on-hand query, whose
+difference column would show a phantom difference on every medicine if it drifted). They all call
+tablets_per_box_expr() now.
 This pins the numbers each of those surfaces returns for one fixture, including the two pack shapes the CASE has to
 get right: a real pack, and a medicine whose pack columns are 0 or 1, where the expression must still say 1 and never 0
 (a division by zero would break the report, and a pack of 0 would value loose tablets at infinity).
 """
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -24,6 +27,7 @@ from app.modules.analytics.dashboard_service import _stock_kpis  # noqa: E402
 from app.modules.analytics.owner_kpi_service import _low_stock_count  # noqa: E402
 from app.modules.analytics.report_export import ExportRequest, _low_stock_sheet  # noqa: E402
 from app.modules.analytics.report_extras_service import _stock_on_hand  # noqa: E402
+from app.modules.inventory.ledger_report import stock_ledger  # noqa: E402
 from app.modules.inventory.stock_service import valuation_summary  # noqa: E402
 
 
@@ -116,6 +120,41 @@ class PackSizeOnePlaceTests(unittest.TestCase):
         for mid, (units, value) in stock.items():
             by_name[db.get(Medicine, mid).name_en] = (units, float(value))
         self.assertEqual(by_name, {"PK20": (2, 275.0), "PK01": (5, 50.0), "PK00": (1, 7.0)}, by_name)
+
+    def test_the_stock_ledger_on_hand_says_the_same_numbers(self):
+        db = SessionLocal()
+        try:
+            report = stock_ledger(db, _Owner(), None, None, None, None, "", 500, 0)
+        finally:
+            db.close()
+        by_name = {r["medicine_name_en"]: r for r in report["rows"]}
+        # the shelf in whole tablets: 2 boxes of 20 + 15 loose, 5 boxes of 1, and 1 loose tablet of a 0/0 pack
+        self.assertEqual(by_name["PK20"]["on_hand_now"], 55, by_name.get("PK20"))
+        self.assertEqual(by_name["PK01"]["on_hand_now"], 5, by_name.get("PK01"))
+        self.assertEqual(by_name["PK00"]["on_hand_now"], 1, by_name.get("PK00"))
+        # nothing was ever moved, so the closing is 0 and the difference is the whole shelf: a pack expression
+        # that drifted here would invent a difference on every medicine, not just one wrong number
+        for name in ("PK20", "PK01", "PK00"):
+            self.assertEqual(by_name[name]["closing"], 0, by_name.get(name))
+            self.assertEqual(by_name[name]["difference"], by_name[name]["on_hand_now"], by_name.get(name))
+        # the medicine with no batch and no movement is in no ledger row at all
+        self.assertNotIn("PK99", by_name)
+
+    def test_no_surface_builds_its_own_pack_case(self):
+        """The expression is written once, in shared/services.py. Every other module asks for it.
+
+        The scan looks for the CASE itself, not the column name: plenty of modules name strips_per_box to store or
+        print a pack, and that is fine. What must not exist is a second place that decides what a box is worth.
+        """
+        root = Path(__file__).resolve().parent.parent
+        build = re.compile(r"case\(\s*\(\s*[\w.]*strips_per_box\s*>\s*1")
+        offenders = []
+        for path in (root / "app").rglob("*.py"):
+            if path.parent.name == "shared" and path.name == "services.py":
+                continue
+            if build.search(path.read_text(encoding="utf-8")):
+                offenders.append(str(path.relative_to(root)))
+        self.assertEqual(offenders, [], "these modules build their own pack-size CASE instead of calling tablets_per_box_expr()")
 
 
 if __name__ == "__main__":

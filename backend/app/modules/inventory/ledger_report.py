@@ -13,6 +13,7 @@ from app.core.errors import ApiError
 from app.core.security import in_own_branch
 from app.models import Branch, Medicine, MedicineBatch, StockMovement, User
 from app.shared.search import escape_like
+from app.shared.services import tablets_per_box_expr
 
 KINDS = {
     "received": ("purchase",),
@@ -81,9 +82,10 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
 
     on_hand: dict = {}
     if date_to >= today:
-        # the ledger counts tablets, so the shelf is whole boxes x tablets per box + loose tablets
-        per_strip = case((Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
-        per_box = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * per_strip
+        # the ledger counts tablets, so the shelf is whole boxes x tablets per box + loose tablets, and the pack size
+        # comes from the one shared expression: a copy here would drift and show a phantom difference on every
+        # medicine, because this is the shelf the difference column subtracts from
+        per_box = tablets_per_box_expr()
         bq = (db.query(MedicineBatch.medicine_id,
                        func.coalesce(func.sum(MedicineBatch.quantity * per_box + func.coalesce(MedicineBatch.loose_units, 0)), 0))
               .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
