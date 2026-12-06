@@ -63,7 +63,7 @@ export const DailyClosing: React.FC = () => {
         </div>
       </div>
 
-      <div className="p-5 grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="p-5 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         {kpi(ar ? 'المبيعات' : 'Sales', money(d.sales.gross), 'text-teal-700')}
         {kpi(ar ? 'المرتجعات' : 'Returns', `${money(d.returns.total)} (${formatNum(d.returns.count, lang)})`, 'text-rose-700')}
         {kpi(ar ? 'صافي المبيعات' : 'Net sales', money(d.net_sales))}
