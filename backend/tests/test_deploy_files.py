@@ -331,7 +331,15 @@ class CiWorkflow(unittest.TestCase):
             self.assertIn(dep, needs.group(1), f"the nightly reporter does not watch '{dep}'")
 
     def test_a_push_to_main_gets_its_own_run_and_is_not_cancelled_by_the_next_merge(self):
-        """Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all."""
+        """The NEXT MERGE never cancels a push run: the group is keyed by the commit, so no commit is left without checks.
+
+        Two merges in a row used to leave one commit with a cancelled, job-less run: no checks at all. This still
+        asserts exactly that, and nothing more. It does not forbid the tip guard from cancelling a run it has
+        decided is superseded (see CiTipGuardCancel): that is a decision about a head a newer head contains, made
+        by the guard from the live remote, not GitHub's concurrency rule cancelling a queued run for the wrong
+        reason. The old docstring called any cancel of a push run a failure, and a skipped matrix that finishes as
+        success is the worse lie.
+        """
         group = re.search(r"(?m)^  group:\s*(.+)$", CI).group(1)
         self.assertIn("github.sha", group,
                       "the concurrency group is per ref, so a queued push run is cancelled by the next merge")
@@ -647,6 +655,102 @@ class CiTipGuard(unittest.TestCase):
         for event in ("pull_request", "schedule"):
             outputs, _ = self.run_guard("%s\trefs/heads/main" % self.OLD, event=event)
             self.assertIn("is_tip=true", outputs, "a %s run was gated on the tip of main" % event)
+
+
+class CiTipGuardCancel(unittest.TestCase):
+    """A superseded head ends cancelled; a tip head runs everything; a failed cancel falls back to the skip."""
+
+    SCRIPT = ROOT / "backend" / "scripts" / "ci_tip_guard.py"
+    TIP = "a" * 40
+    OLD = "b" * 40
+
+    def run_guard(self, remote_tip, token="tok", api_status=202, then=None):
+        """Run the guard with a stub git and a fake GitHub API. Returns (outputs, summary, calls)."""
+        import http.server
+        import threading
+        calls = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                calls.append(self.path)
+                self.send_response(api_status)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                bindir = Path(tmp) / "bin"
+                bindir.mkdir()
+                stub = bindir / "git"
+                # The first look prints `remote_tip`; every later look prints `then` (default: the same answer).
+                later = then or remote_tip
+                stub.write_text("#!/bin/sh\nc=%s/count\nif [ -f $c ]; then echo '%s\trefs/heads/main'; "
+                                "else touch $c; echo '%s\trefs/heads/main'; fi\n" % (tmp, later, remote_tip))
+                stub.chmod(0o755)
+                out, summary = Path(tmp) / "out", Path(tmp) / "summary"
+                out.write_text("")
+                summary.write_text("")
+                shim = Path(tmp) / "run.py"
+                shim.write_text(
+                    "import importlib.util,sys\n"
+                    "spec=importlib.util.spec_from_file_location('g', %r)\n"
+                    "m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n"
+                    "orig=m.cancel_run\n"
+                    "m.cancel_run=lambda repo,run,tok,api=None,opener=None: orig(repo,run,tok,'http://127.0.0.1:%d')\n"
+                    "sys.exit(m.main(sys.argv[1:]))\n" % (str(self.SCRIPT), server.server_port))
+                env = {**os.environ, "PATH": "%s:%s" % (bindir, os.environ["PATH"]),
+                       "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+                env.pop("GITHUB_ACTIONS", None)
+                env.pop("GITHUB_TOKEN", None)
+                if token:
+                    env["GITHUB_TOKEN"] = token
+                proc = subprocess.run([sys.executable, str(shim), "--repo", "o/r", "--sha", self.TIP,
+                                       "--cancel-run-id", "4242"], capture_output=True, text=True, env=env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                return out.read_text(), summary.read_text(), list(calls)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_a_superseded_head_cancels_its_own_run(self):
+        outputs, summary, calls = self.run_guard(self.OLD)
+        self.assertIn("is_tip=false", outputs)
+        self.assertEqual(calls, ["/repos/o/r/actions/runs/4242/cancel"], "a superseded run was not cancelled")
+        self.assertIn("Cancelling this run", summary)
+
+    def test_a_tip_head_runs_everything_and_cancels_nothing(self):
+        outputs, summary, calls = self.run_guard(self.TIP)
+        self.assertIn("is_tip=true", outputs)
+        self.assertEqual(calls, [], "the tip head cancelled its own run")
+        self.assertNotIn("Cancelling", summary)
+
+    def test_the_second_check_must_agree_before_a_cancel(self):
+        # First look: superseded. Second look, just before the cancel: the head is the tip after all.
+        outputs, summary, calls = self.run_guard(self.OLD, then=self.TIP)
+        self.assertIn("is_tip=false", outputs, "the first answer was lost")
+        self.assertEqual(calls, [], "a run was cancelled although the second check disagreed")
+        self.assertIn("SECOND tip check", summary, "the summary does not say which check saved the run")
+
+    def test_a_failing_second_check_does_not_cancel(self):
+        outputs, summary, calls = self.run_guard(self.OLD, then="not-a-sha")
+        self.assertEqual(calls, [], "a run was cancelled on a second check that could not be read")
+        self.assertIn("NOT CANCELLED", summary)
+
+    def test_a_failed_cancel_falls_back_to_the_skip_and_says_so(self):
+        for kwargs in ({"api_status": 403}, {"token": ""}):
+            outputs, summary, _ = self.run_guard(self.OLD, **kwargs)
+            self.assertIn("is_tip=false", outputs, "the fallback lost the superseded answer")
+            self.assertIn("CANCEL FAILED", summary, "a failed cancel was not said in the summary (%r)" % kwargs)
+
+    def test_the_guard_job_can_cancel_and_nothing_else_can(self):
+        guard = CI.split("\n  tip-guard:", 1)[1].split("\n  superseded:", 1)[0]
+        self.assertRegex(guard, r"(?m)^    permissions:\n      contents: read\n      actions: write")
+        self.assertIn("--cancel-run-id", guard)
+        self.assertEqual(len(re.findall(r"(?m)^\s+actions: write$", CI)), 1, "actions: write must be on the guard job alone")
 
 
 if __name__ == "__main__":

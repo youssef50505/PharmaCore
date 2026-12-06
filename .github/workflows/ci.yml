@@ -48,6 +48,8 @@ on:
 # longer main's tip skips its jobs instead of taking 28 runners, so the queue drains instead of growing. Every
 # job is gated on it, and that is the one job-level `if:` allowed here: it never names an event, so the matrix
 # still expands and every required context still appears on the commit.
+# A run the guard finds superseded cancels itself, so it ends as cancelled and cannot be read as a green build;
+# if the cancel call fails, its jobs skip and the `superseded` job says so.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -66,8 +68,14 @@ jobs:
     #
     # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved the
     # answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning and the race.
+    # A superseded head cancels its own run instead of letting 17 jobs skip: a skipped matrix still finishes as
+    # `success` and was read as "main is green". `actions: write` is for that one call, on this job only; if the call
+    # fails the jobs skip as before and the summary says so.
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
     outputs:
       is_tip: ${{ steps.guard.outputs.is_tip }}
     steps:
@@ -78,9 +86,12 @@ jobs:
           fetch-depth: 1
       - name: Is this head still the tip?
         id: guard
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: >-
           python backend/scripts/ci_tip_guard.py
           --repo "$GITHUB_REPOSITORY" --branch main --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME"
+          --cancel-run-id "$GITHUB_RUN_ID"
 
   superseded:
     # Runs only when the tip guard says this head is no longer main. It exists so a superseded run cannot be read as
