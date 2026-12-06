@@ -51,7 +51,6 @@ export const MedicinesPage: React.FC = () => {
   const [batchMed, setBatchMed] = useState<MedicineItem | null>(null);
   const [historyMed, setHistoryMed] = useState<MedicineItem | null>(null);
   const [historyRows, setHistoryRows] = useState<any[]>([]);
-  const fileRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const [photoData, setPhotoData] = useState<string | null>(null); // new photo chosen (data URL)
 
@@ -348,28 +347,6 @@ export const MedicinesPage: React.FC = () => {
     });
   };
 
-  const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const input = e.target;
-    const fd = new FormData();
-    fd.append('file', f);
-    await guard(async () => {
-    try {
-      const res = await apiRequest<{ created: number; updated: number; stock_units?: number }>('/api/medicines/import/csv', {
-        method: 'POST',
-        body: fd,
-      });
-      notify(lang === 'ar' ? `تم استيراد الملف: ${formatNum(res.created, lang)} جديد، ${formatNum(res.updated, lang)} محدّث${res.stock_units ? `، ${formatNum(res.stock_units, lang)} وحدة رصيد افتتاحي` : ''}` : `CSV Imported: ${res.created} created, ${res.updated} updated${res.stock_units ? `, ${res.stock_units} units of opening stock` : ''}`);
-      load();
-    } catch (err: any) {
-      notify(err.message, 'error');
-    } finally {
-      input.value = '';
-    }
-    });
-  };
-
   // the import screen replaces the list (not a modal: a preview can be long); Back returns to the list
   if (showImport) return <CatalogImportPage onBack={() => setShowImport(false)} />;
 
@@ -419,15 +396,6 @@ export const MedicinesPage: React.FC = () => {
           </button>
           {canManage && (
             <>
-              <input ref={fileRef} type="file" accept=".csv" className="hidden" onChange={handleCsvImport} />
-              <button
-                onClick={() => fileRef.current?.click()}
-                title={pick('Columns: barcode, name_en (required); name_ar, purchase_price, selling_price, quantity, expiry_date, batch_number (optional). A quantity needs an expiry date.', 'الأعمدة: barcode و name_en (مطلوبين)؛ name_ar و purchase_price و selling_price و quantity و expiry_date و batch_number (اختياري). الكمية لازم معاها تاريخ صلاحية.')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer whitespace-nowrap"
-              >
-                <Upload className="w-4 h-4 shrink-0" />
-                {t('importCsv')}
-              </button>
               <button
                 onClick={() => setShowImport(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
@@ -600,7 +568,7 @@ export const MedicinesPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => fileRef.current?.click()}
+                              onClick={() => setShowImport(true)}
                               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
                             >
                               <Upload className="w-4 h-4" />

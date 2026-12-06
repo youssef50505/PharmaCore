@@ -21,7 +21,8 @@ from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicineP
 from app.models.base import local_now
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
-from app.modules.catalog.importing.normalize import parse_decimal
+from app.modules.catalog.importing.normalize import normalize_header, parse_decimal
+from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
 from app.core.security import log_audit
@@ -275,8 +276,48 @@ def _csv_stock_lot(row: dict, idx: int):
     return qty, expiry, batch
 
 
-def _read_import_csv(data: bytes) -> list[dict]:
-    """The file as rows of stripped cells, refusing anything that is not a UTF-8 CSV with the two required columns."""
+_PACK_FIELDS = ("strips_per_box", "tablets_per_strip")
+_PACK_LIMITS = {"strips_per_box": (1, 100), "tablets_per_strip": (1, 1000)}
+
+
+def _canonical_headers(fieldnames) -> dict:
+    """canonical field -> the header the file actually used.
+
+    The spellings come from the catalogue importer's own alias table (`importing/schema.py`), not from a second list
+    here: a file that says "strips" or "عدد الشرائط" is the same column, and one table keeps the two importers
+    agreeing. Only the first spelling that matches wins, so a file with two aliases of one field still maps once.
+    """
+    by_key: dict[str, str] = {}
+    for canonical, aliases in HEADER_ALIASES.items():
+        for alias in aliases:
+            by_key.setdefault(normalize_header(alias), canonical)
+    resolved: dict[str, str] = {}
+    for raw in fieldnames or []:
+        header = (raw or "").strip()
+        canonical = by_key.get(normalize_header(header))
+        if canonical and canonical not in resolved:
+            resolved[canonical] = header
+    return resolved
+
+
+def _pack_locked_by_stock(db: Session, medicine_id: int) -> bool:
+    """True when a batch of this medicine still holds tablets - boxes or loose ones.
+
+    The same rule the medicine form applies: the shelf is counted in the medicine's pack as it is today while every
+    ledger row keeps the pack it was written with, so re-packing under stock invents a difference nobody moved.
+    """
+    return db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == medicine_id,
+        or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
+    ).first() is not None
+
+
+def _read_import_csv(data: bytes) -> tuple[list[dict], dict]:
+    """(rows, the canonical columns the file provided).
+
+    Each row keeps its own headers and also answers to the canonical name, so a file written as "strips per box"
+    or "عدد الشرائط" fills strips_per_box instead of being read as a medicine that cannot be sold by strip.
+    """
     try:
         raw = data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -284,9 +325,45 @@ def _read_import_csv(data: bytes) -> list[dict]:
 
     reader = csv.DictReader(io.StringIO(raw))
     header = {(h or "").strip() for h in (reader.fieldnames or [])}
-    if not {"barcode", "name_en"} <= header:
+    resolved = _canonical_headers(reader.fieldnames)
+    if not {"barcode", "name_en"} <= (header | set(resolved)):
         raise ApiError(400, "csv_columns_missing", "CSV must have the columns barcode and name_en in its first row.")
-    return [{(k or "").strip(): v for k, v in r.items()} for r in reader]
+    rows = []
+    for r in reader:
+        row = {(k or "").strip(): v for k, v in r.items()}
+        for canonical, actual in resolved.items():
+            if canonical not in row or not (row.get(canonical) or "").strip():
+                row[canonical] = row.get(actual)
+        rows.append(row)
+    return rows, resolved
+
+
+def _pack_values(row: dict, idx: int, existing) -> tuple[int, int]:
+    """One row's strips per box and tablets per strip, checked like the create form checks them.
+
+    A column that is missing or blank keeps what the medicine already has (or the form's default of 1/1), and the
+    caller reports that; a value that is present but wrong is refused, because a half-read pack silently makes the
+    medicine unsellable by strip - the bug this exists to stop.
+    """
+    out = []
+    for field in _PACK_FIELDS:
+        raw = normalize_digits((row.get(field) or "").strip())
+        if not raw:
+            out.append(int(getattr(existing, field, None) or 1) if existing else 1)
+            continue
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ApiError(400, "csv_numeric_invalid",
+                           f"Invalid numeric value in CSV row {idx}: {field} '{raw}' must be a whole number. / "
+                           f"قيمة رقمية غير صالحة في صف CSV رقم {idx}: العمود {field} لازم يكون رقم صحيح.") from exc
+        low, high = _PACK_LIMITS[field]
+        if not low <= value <= high:
+            raise ApiError(400, "csv_numeric_invalid",
+                           f"Value out of range in CSV row {idx}: {field} must be between {low} and {high}. / "
+                           f"قيمة خارج النطاق في صف CSV رقم {idx}: العمود {field} لازم يكون بين {low} و {high}.")
+        out.append(value)
+    return out[0], out[1]
 
 
 def _known_medicines(db: Session, rows: list[dict]) -> dict[str, Medicine]:
@@ -358,7 +435,8 @@ def _row_values(row: dict, idx: int, barcode: str, name_en: str, existing):
     return p_price, s_price, m_stock, lot
 
 
-def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, selling_price: float, min_stock: int) -> Medicine:
+def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, selling_price: float, min_stock: int,
+                  strips_per_box: int = 1, tablets_per_strip: int = 1) -> Medicine:
     """A medicine from one file row, with the same defaults the create form uses."""
     return Medicine(
         barcode=barcode,
@@ -374,6 +452,8 @@ def _new_medicine(row: dict, barcode: str, name_en: str, purchase_price: float, 
         purchase_price=purchase_price,
         selling_price=selling_price,
         min_stock=min_stock,
+        strips_per_box=strips_per_box,
+        tablets_per_strip=tablets_per_strip,
         requires_prescription=str(row.get("requires_prescription", "")).lower() in ("true", "1", "yes"),
         storage_requirements=(row.get("storage_requirements") or "Room temp (<25°C)").strip(),
     )
@@ -417,8 +497,19 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
 
 
 def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
-    rows = _read_import_csv(data)
+    rows, provided = _read_import_csv(data)
     known = _known_medicines(db, rows)
+    # a file with no strip columns imports medicines that can only be sold by the box: the answer says so instead of
+    # returning a silent 200 that leaves the pharmacist with a dead strip field and no explanation
+    pack_warnings: list[dict] = []
+    if not set(_PACK_FIELDS) & set(provided):
+        pack_warnings.append({
+            "code": "strips_columns_missing",
+            "message": "The file has no strips_per_box / tablets_per_strip column, so every medicine imported from it "
+                       "can be sold by the box only. Add both columns and import again to sell by strip or tablet. / "
+                       "الملف مافيهوش عمود strips_per_box أو tablets_per_strip، فكل دواء مستورد منه هيتاع بالعلبة بس. "
+                       "ضيف العمودين واستورد تاني لو عايز تبيع بالشريط أو القرص.",
+        })
     seen_rows: dict[str, int] = {}
     created = 0
     updated = 0
@@ -440,6 +531,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
         name_en = _unsanitize_csv_cell(name_en)
         existing = known.get(barcode)
         p_price, s_price, m_stock, lot = _row_values(row, idx, barcode, name_en, existing)
+        strips, tablets = _pack_values(row, idx, existing)
 
         if existing:
             existing.name_en = name_en
@@ -455,6 +547,19 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                           f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
             existing.purchase_price = p_price
             existing.selling_price = s_price
+            if (existing.strips_per_box, existing.tablets_per_strip) != (strips, tablets):
+                if _pack_locked_by_stock(db, existing.id):
+                    # the same rule the edit form applies (#1477): changing the pack under stock re-counts the shelf
+                    # in the new pack while the ledger keeps the old one, and the difference reads as shrinkage
+                    pack_warnings.append({
+                        "code": "pack_kept_with_stock",
+                        "row": idx,
+                        "message": f"Row {idx}: {existing.name_en} still holds stock, so its pack was left as it is. "
+                                   f"Clear the stock first, then set the pack. / السطر {idx}: {existing.name_en} لسه "
+                                   f"فيه رصيد، فمقاس العلبة اتساب زي ما هو. صرّف الرصيد الأول وبعدين غيّر المقاس.",
+                    })
+                else:
+                    existing.strips_per_box, existing.tablets_per_strip = strips, tablets
             if not existing.is_active:
                 existing.is_active = True  # a row in the import file means the medicine is sold again
                 reactivated += 1
@@ -467,7 +572,7 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
             elif lot:
                 stock_skipped += 1
         else:
-            new_med = _new_medicine(row, barcode, name_en, p_price, s_price, m_stock)
+            new_med = _new_medicine(row, barcode, name_en, p_price, s_price, m_stock, strips, tablets)
             db.add(new_med)
             if lot:
                 lots.append((new_med, *lot, idx))
@@ -476,6 +581,8 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
     log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
     result = {"created": created, "updated": updated, "reactivated": reactivated}
+    if pack_warnings:
+        result["warnings"] = pack_warnings
     if lots or stock_skipped:  # the answer keeps its old shape unless the file had opening-stock columns with quantities
         result.update({"stock_batches": len(lots), "stock_units": stock_units, "stock_skipped_existing": stock_skipped})
     return result
