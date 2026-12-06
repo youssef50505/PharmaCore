@@ -12,6 +12,8 @@ export interface PosLine {
   strips: number;
   tabs: number;
   discount: number;
+  /** the line gross the server quoted for exactly these quantities; the till shows it instead of its own maths */
+  quotedGross?: number;
 }
 
 export const WALLET_FEE_PCT = 1; // default 1%, same default as the server (setting wallet_fee_pct)
@@ -36,8 +38,13 @@ export const unitsFor = (m: MedicineItem): Unit[] => {
 
 type Parts = { medicine: MedicineItem; boxes: number; strips: number; tabs: number };
 export const lineTabs = (l: Parts) => l.boxes * tabsPerBox(l.medicine) + l.strips * unitSize(l.medicine, 'strip') + l.tabs;
-export const lineGross = (l: Parts) =>
-  round2(unitPrice(l.medicine, 'box') * l.boxes + unitPrice(l.medicine, 'strip') * l.strips + unitPrice(l.medicine, 'tablet') * l.tabs);
+export const lineGross = (l: Parts) => {
+  // a price the server quoted for this exact line wins over the till's own arithmetic: under batch_price the shop
+  // charges the batch's price, and the till must show what will be posted, not what the shelf label says
+  const quoted = (l as Parts & { quotedGross?: number }).quotedGross;
+  if (typeof quoted === 'number') return quoted;
+  return round2(unitPrice(l.medicine, 'box') * l.boxes + unitPrice(l.medicine, 'strip') * l.strips + unitPrice(l.medicine, 'tablet') * l.tabs);
+};
 export const lineCount = (l: { boxes: number; strips: number; tabs: number }) => l.boxes + l.strips + l.tabs;
 
 export interface TotalsInput {
@@ -102,6 +109,8 @@ export interface BlockInput {
   deliveryIncomplete: boolean;
   /** a resumed cart whose cover or customer changed and has not been acknowledged yet */
   heldNoticePending?: boolean;
+  /** a line changed and the server has not answered with its price yet: the total on screen is not the total */
+  priceUpdating?: boolean;
 }
 
 /** What stops the Complete Sale button (F9). A credit sale may be paid in part, the rest becomes the customer's debt. */
@@ -114,22 +123,28 @@ export function saleBlocked(i: BlockInput): boolean {
     // every way into a sale reads this, not only the F9 shortcut: the button and Enter in the amount field go
     // straight to handleCompleteSale, and a pending notice has to stop them too
     || !!i.heldNoticePending
+    // never ring up a figure the server has not confirmed: a price still in flight is not a price
+    || !!i.priceUpdating
   );
 }
 
 /** One API row per unit typed on the line. The line discount is split by value; the last row takes the remainder. */
-export function splitLineDiscount(l: PosLine) {
-  const parts = (['box', 'strip', 'tablet'] as Unit[])
-    .map((u) => ({ u, q: u === 'box' ? l.boxes : u === 'strip' ? l.strips : l.tabs }))
-    .filter((x) => x.q > 0);
-  const gross = lineGross(l);
+export function splitLineDiscount(l: PosLine, quoted?: { unit: Unit; quantity: number; unit_price: number; line_total: number }[]) {
+  // with a server quote the rows are the quote's own parts: same unit, same quantity, the price the server will charge
+  const parts = quoted && quoted.length
+    ? quoted.map((q) => ({ u: q.unit, q: q.quantity, g: q.line_total, p: q.unit_price }))
+    : (['box', 'strip', 'tablet'] as Unit[])
+      .map((u) => ({ u, q: u === 'box' ? l.boxes : u === 'strip' ? l.strips : l.tabs }))
+      .filter((x) => x.q > 0)
+      .map((x) => ({ ...x, g: unitPrice(l.medicine, x.u) * x.q, p: unitPrice(l.medicine, x.u) }));
+  const gross = parts.reduce((sum, x) => round2(sum + x.g), 0);
   let left = l.discount;
   return parts.map((x, i) => {
-    const g = unitPrice(l.medicine, x.u) * x.q;
+    const g = x.g;
     const d = i === parts.length - 1 ? left : round2((l.discount * g) / (gross || 1));
     left = round2(left - d);
     // unit_price is what the till showed for this unit: the server compares it and refuses a sale whose
     // price moved under the cart (price_changed) instead of billing the customer a price he never saw
-    return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u, unit_price: unitPrice(l.medicine, x.u) };
+    return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u, unit_price: x.p };
   });
 }

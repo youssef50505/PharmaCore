@@ -828,7 +828,7 @@ export const POSPage: React.FC = () => {
           // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
           // policy list was still loading, and the server refuses a policy that is not this customer's
           ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-          items: cart.flatMap(splitLineDiscount),
+          items: cart.flatMap((l) => splitLineDiscount(l)),
           discount_amount: invoiceDiscount,
           tax_rate: 0,
           payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
@@ -893,7 +893,7 @@ export const POSPage: React.FC = () => {
     branch_id: activeBranchId,
     customer_id: customerId ? Number(customerId) : null,
     ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-    items: cart.flatMap(splitLineDiscount),
+    items: cart.flatMap((l) => splitLineDiscount(l)),
     discount_amount: invoiceDiscount,
     tax_rate: 0,
     payment_method: 'cash',
