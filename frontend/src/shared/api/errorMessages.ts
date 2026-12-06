@@ -31,7 +31,10 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   medicine_not_found: { ar: 'الصنف مش موجود في الكتالوج.', en: 'That medicine is not in the catalogue.' },
   medicine_not_in_sale: { ar: 'الصنف ده مش في الفاتورة.', en: 'That medicine is not on this sale.' },
   payment_insufficient: { ar: 'المبلغ المدفوع أقل من المطلوب.', en: 'The amount paid is less than the total.' },
-  payment_method_invalid: { ar: 'طريقة الدفع لازم تكون كاش أو كارت أو إنستاباي أو محفظة (والدفع المقسم مينفعش يكون آجل).', en: 'The payment method must be cash, card, instapay or wallet (a split payment cannot include credit).' },
+  // one code, six raises with four different allowed sets (a whole sale takes credit, a split leg refuses it, a
+  // customer payment takes neither, payroll and finance take bank transfer and no credit): this line must not
+  // enumerate methods it cannot know. #1568 splits the code; until then it names the situation and the next step.
+  payment_method_invalid: { ar: 'طريقة الدفع دي مش مقبولة في العملية الحالية. اختار طريقة تانية من المتاحة في الشاشة.', en: 'That payment method is not accepted for this operation. Pick another one from the options on the screen.' },
   quantity_invalid: { ar: 'الكمية أو الوحدة مش مقبولة: الكمية لازم تكون أكبر من صفر، والوحدة لازم تكون من اللي الصنف بيتباع بيها (علبة/شريط/قرص).', en: 'That quantity or unit is not accepted: the quantity must be above zero and the unit one the medicine is sold in (box, strip or tablet).' },
   refund_method_invalid: { ar: 'طريقة الاسترداد لازم تكون كاش أو كارت أو إنستاباي أو محفظة.', en: 'The refund method must be cash, card, instapay or wallet.' },
   refund_price_forbidden: { ar: 'سعر الاسترداد بيتحدد من الفاتورة الأصلية، مينفعش يتكتب.', en: 'The refund price comes from the original invoice and cannot be typed.' },
