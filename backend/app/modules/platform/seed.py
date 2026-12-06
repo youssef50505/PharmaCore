@@ -489,8 +489,15 @@ def seed_database(db: Session) -> dict:
             stock_pools.setdefault((b.branch_id, b.medicine_id), []).append(b)
 
     def _pool_for(branch_id, medicine_id):
-        # the medicine's batches on the sale's branch, falling back to the main branch's stock
-        return stock_pools.get((branch_id, medicine_id)) or stock_pools.get((b_main.id, medicine_id))
+        # The medicine's own batches on the branch that sells it. A sale takes stock off the shelf it stands in
+        # front of, so no branch borrows another's batch: the fallback that did is what left the ledger and the
+        # shelf disagreeing branch by branch even once every batch carried its receipt.
+        return stock_pools.get((branch_id, medicine_id))
+
+    def _stocked(branch_id):
+        # what this branch can actually sell: the demo's smaller branches stock fewer lines, and a line nobody
+        # stocks here is not a line this branch writes
+        return [mi for mi in range(min(18, len(medicines))) if _pool_for(branch_id, medicines[mi].id)]
 
     # The sales plan, drawn here with the exact rng sequence section 7 executes. Each used batch's
     # initial_quantity is raised by what the plan sells, so the batch is inserted once, already at
@@ -510,13 +517,14 @@ def seed_database(db: Session) -> dict:
             num_sales = len(hours)
         else:
             hours = None
-            num_sales = rng.randint(55, 65)
+            num_sales = rng.randint(58, 69)
         for s_idx in range(num_sales):
-            chosen_idx = rng.sample(range(min(18, len(medicines))), rng.randint(1, 2))
             cust_i = rng.choice(range(len(customers))) if rng.random() > 0.35 else None
             cash_i = rng.choice(range(len(cashiers)))
             pm = rng.choice(payment_methods)
             branch_for_sale = b_main if (days_ago == 0 or rng.random() < 0.4) else (b_maadi if rng.random() < 0.6 else b_zayed)
+            stocked = _stocked(branch_for_sale.id)
+            chosen_idx = rng.sample(stocked, min(len(stocked), rng.randint(1, 2))) if stocked else []
             planned = []
             for mi in chosen_idx:
                 qty = rng.randint(1, 2)
@@ -535,10 +543,33 @@ def seed_database(db: Session) -> dict:
         for _mi, _qty, _pool in _lines:
             b0 = _pool[0]
             initial_boost[id(b0)] = (b0, initial_boost.get(id(b0), (b0, 0))[1] + _qty)
-    for b0, boost in initial_boost.values():
-        b0.initial_quantity += boost
+    # What a batch received is exactly what is still on it plus what the plan sells off it: the demo cannot claim
+    # stock that neither the shelf nor an invoice accounts for, and every box it does claim arrives through a
+    # purchase movement below, the way a real delivery does.
+    for b0 in batches:
+        b0.initial_quantity = (b0.quantity or 0) + initial_boost.get(id(b0), (b0, 0))[1]
 
     db.add_all(batches)
+    db.flush()
+
+    # 5a. Receipts. Stock on the shelf with no purchase movement behind it is what makes the stock ledger close
+    # below what is physically there, and the card page then reports a balance that disagrees with the shelf on
+    # every medicine the demo sells. One receipt per batch, dated at its manufacture plus a delivery day and so
+    # before the trading month opens: no day of the demo starts on negative stock.
+    medicines_by_id = {m.id: m for m in medicines}
+    next_move_id = int(db.query(func.coalesce(func.max(StockMovement.id), 0)).scalar() or 0) + 1
+    receipt_rows = []
+    for b in batches:
+        med = medicines_by_id[b.medicine_id]
+        receipt_rows.append(dict(
+            id=next_move_id, medicine_id=b.medicine_id, batch_id=b.id, branch_id=b.branch_id,
+            movement_type="purchase", **ledger_row(med, b.initial_quantity),
+            **movement_cost(b.purchase_price, med),
+            reference_type="PO", reason="Stock received from supplier", user_id=u_admin.id,
+            created_at=datetime.combine(b.manufacture_date + timedelta(days=2), time(10, 0)),
+        ))
+        next_move_id += 1
+    db.bulk_insert_mappings(StockMovement, receipt_rows)
     db.flush()
 
     # 5b. Drawers. The history has to sit inside a counted till: cash taken with no drawer open is exactly what
@@ -747,24 +778,8 @@ def seed_database(db: Session) -> dict:
             )
         )
 
-    # 11. Initial Stock Movements
-    for med in medicines[:6]:
-        pool = stock_pools.get((b_main.id, med.id))
-        b = pool[0] if pool else None
-        if b:
-            db.add(
-                StockMovement(
-                    medicine_id=med.id,
-                    batch_id=b.id,
-                    branch_id=b_main.id,
-                    movement_type="purchase",
-                    **ledger_row(med, b.initial_quantity),
-                    **movement_cost(med.purchase_price, med),
-                    reference_type="PO",
-                    reason="Initial opening stock",
-                    user_id=u_admin.id,
-                )
-            )
+    # 11. Every batch already carries its receipt movement (5a): the ledger closes on the shelf without a
+    # second, partial set of purchase rows written here.
 
     # 12. Notifications
     db.add_all(
