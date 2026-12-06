@@ -105,6 +105,15 @@ class HeldInvoiceTests(unittest.TestCase):
         finally:
             db.close()
 
+    def tablets_per_box(self):
+        """The seeded catalogue sells real packs, and stock is counted in tablets, so a two-box cart moves 2 x this."""
+        db = SessionLocal()
+        try:
+            m = db.get(Medicine, self.med_id)
+            return max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1)
+        finally:
+            db.close()
+
     def drawer_cash(self):
         db = SessionLocal()
         try:
