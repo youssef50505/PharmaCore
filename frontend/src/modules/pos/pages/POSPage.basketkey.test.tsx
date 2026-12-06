@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
-import { json } from '@/test/helpers';
+import { json, linePriceAnswer } from '@/test/helpers';
 import { MedicineItem } from '@/shared/types';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['pos'] } };
@@ -27,6 +27,7 @@ function stubServer(opts: { dropFirst?: number } = {}) {
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     const method = (init?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+    if (url.includes('/api/sales/line-price')) return Promise.resolve(linePriceAnswer(url, [MED, MED2]));
     if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED, MED2]));
     if (url.includes('/api/sales') && method === 'POST') {
       posts += 1;
@@ -53,7 +54,12 @@ const scan = async (code: string) => {
   fireEvent.keyDown(input, { key: 'Enter' });
 };
 
-const complete = () => fireEvent.keyDown(window, { key: 'F9' });
+// F9 now waits for the server's price for the line (the till does not ring up an unconfirmed figure), so the
+// test waits for the row to stop showing the pending mark before pressing it - the same thing a cashier sees.
+const complete = async () => {
+  await waitFor(() => expect(screen.queryAllByText('…')).toHaveLength(0));
+  fireEvent.keyDown(window, { key: 'F9' });
+};
 
 describe('the till\'s Idempotency-Key follows the basket', () => {
   beforeEach(() => {
@@ -66,14 +72,14 @@ describe('the till\'s Idempotency-Key follows the basket', () => {
     const keys = stubServer({ dropFirst: 1 });
     await renderPOS();
     await scan('111');
-    complete();
+    await complete();
     // the sale may have been saved and the answer lost: the cart stays, and the till is told to check the list
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
     await waitFor(() => expect(keys).toHaveLength(1));
 
     // the pharmacist checks the list, sees the invoice, clears the cart and rings a different basket
     await scan('222');
-    complete();
+    await complete();
     await waitFor(() => expect(keys).toHaveLength(2));
     expect(keys[1]).not.toBe(keys[0]);
   });
@@ -82,7 +88,7 @@ describe('the till\'s Idempotency-Key follows the basket', () => {
     const keys = stubServer({ dropFirst: 1 });
     await renderPOS();
     await scan('111');
-    complete();
+    await complete();
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
     await waitFor(() => expect(keys).toHaveLength(1));
 
@@ -90,7 +96,7 @@ describe('the till\'s Idempotency-Key follows the basket', () => {
     cleanup();
     await renderPOS();
     await screen.findByLabelText(/Ibuprofen - الشرائط/);
-    complete();
+    await complete();
     await waitFor(() => expect(keys).toHaveLength(2));
     // the server has seen this key before, so it answers with the sale it already recorded instead of a second one
     expect(keys[1]).toBe(keys[0]);
