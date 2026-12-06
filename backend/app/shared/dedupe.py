@@ -63,11 +63,14 @@ class SerializeLockTimeout(ApiError):
             super().__init__(503, "serialize_lock_timeout",
                              "Another request is still holding this record. Nothing was changed; try again.")
         else:
+            # "try again" alone is useless when the holder is an abandoned session: the lock stays held until
+            # that connection dies, so the second try fails the same way. Name what to do when it repeats.
+            record_en, record_ar = en.format(ref=ref), ar.format(ref=ref)
             super().__init__(503, "serialize_lock_timeout",
-                             f"Another request is still working on {en.format(ref=ref)}. "
-                             "Nothing was changed; try again.",
-                             detail_ar=f"طلب تاني لسه شغال على {ar.format(ref=ref)}. "
-                                       "مفيش حاجة اتغيرت؛ جرّب تاني.")
+                             f"Another request is still working on {record_en}. Nothing was changed; try again. "
+                             f"If this keeps happening, tell the owner that {record_en} is stuck.",
+                             detail_ar=f"طلب تاني لسه شغال على {record_ar}. مفيش حاجة اتغيرت؛ جرّب تاني. "
+                                       f"لو اتكرر، قول للمالك إن {record_ar} واقف.")
         self.key = key
         self.kind = kind
         self.ref = ref

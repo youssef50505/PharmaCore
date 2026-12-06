@@ -156,6 +156,17 @@ class SerializeCeilingIsHonest(unittest.TestCase):
         plain_ar = json.loads(asyncio.run(http_exception_handler(_request("ar"), plain)).body)
         self.assertIn("السجل ده", plain_ar["detail"])
 
+    def test_the_message_says_what_to_do_when_it_repeats(self):
+        """A held lock that is never released makes "try again" useless: name who can clear it, and still no key."""
+        exc = dedupe.SerializeLockTimeout("shift-open:3", "drawer", 3)
+        self.assertIn("tell the owner that the drawer of branch 3 is stuck", exc.detail)
+        self.assertIn("قول للمالك إن درج الفرع 3 واقف", exc.detail_ar)
+        self.assertNotIn("shift-open:3", exc.detail)
+        self.assertNotIn("shift-open:3", exc.detail_ar)
+        # a caller that names nothing keeps the plain sentence: it has no record to point the owner at
+        plain = dedupe.SerializeLockTimeout("rota-write")
+        self.assertNotIn("tell the owner", plain.detail)
+
     def test_the_arabic_sentence_reaches_an_arabic_reader(self):
         exc = dedupe.SerializeLockTimeout("payroll-run:2026-11", "payroll", "2026-11")
         arabic = json.loads(asyncio.run(http_exception_handler(_request("ar"), exc)).body)
