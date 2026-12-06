@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printPage } from '@/shared/lib/print';
+import { apiDownload } from '@/shared/api/api';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
@@ -310,8 +311,18 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
+            onClick={async () => {
+              // The server already renders the receipt as a PDF, so the browser build hands the cashier that file.
+              // Opening the print dialog left nothing behind on a machine with no printer - the button promised a
+              // file and produced none. The print dialog stays as the fallback when the download fails.
+              if (sale?.id) {
+                try {
+                  await apiDownload(`/api/sales/${sale.id}/receipt/pdf`, `receipt-${sale.id}.pdf`);
+                  return;
+                } catch {
+                  notify(L('تعذر تنزيل ملف الفاتورة، جاري فتح نافذة الطباعة', 'Could not download the receipt file, opening the print window'), 'info' as any);
+                }
+              }
               triggerPrint();
             }}
             className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
