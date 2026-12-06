@@ -7,6 +7,8 @@ import { MedicineItem } from '@/shared/types';
 import { MedImage } from '@/shared/ui/MedImage';
 import { expiryHint, expiryText, DEFAULT_NEAR_EXPIRY_DAYS } from '@/modules/pos/lib/expiryHint';
 import { lineGross, lineTabs, poolTablets, stripsOk, tabletsOk, tabsPerBox, unitPrice } from '@/modules/pos/lib/posMath';
+import type { LineQuote } from '@/modules/pos/lib/lineQuote';
+import { quoteFor } from '@/modules/pos/lib/lineQuote';
 export interface CartLine {
   lid: string;
   medicine: MedicineItem;
@@ -19,6 +21,9 @@ export interface CartLine {
 
 interface Props {
   cart: CartLine[];
+  /** the server's answer for each line, keyed by lid. Pass it and a line without one shows no price at all;
+   *  leave it out (a bare table in a test) and the row falls back to the catalogue figure. */
+  quotes?: Record<string, LineQuote>;
   searchOpen: boolean;
   insertAt: number | null;
   selRow: number;
@@ -47,6 +52,9 @@ interface RowHandlers {
 
 interface RowProps extends RowHandlers {
   line: CartLine;
+  quoted?: LineQuote;
+  /** the server has not answered for this line yet: show no number rather than a shelf label */
+  awaitingPrice?: boolean;
   idx: number;
   isLast: boolean;
   isSel: boolean;
@@ -57,7 +65,7 @@ interface RowProps extends RowHandlers {
 /** One invoice line. Memoized: a keystroke in one line re-renders only that line, not the whole cart
  *  (measured 427ms per keystroke at 500 lines before memoization, ~1 line after). */
 const CartRow = React.memo(function CartRow({
-  line, idx, isLast, isSel, showInsertAfter, nearExpiryDays,
+  line, idx, isLast, isSel, showInsertAfter, nearExpiryDays, quoted, awaitingPrice,
   setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives,
 }: RowProps) {
   const { lang, pick, money } = useApp();
@@ -121,7 +129,21 @@ const CartRow = React.memo(function CartRow({
           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
         />
       </td>
-      <td className="px-2 py-1.5 text-end">{money(unitPrice(line.medicine, 'box'))}{stripsOk(line.medicine) && <div className="text-[10px] text-slate-400">{L('شريط', 'Strip')} {money(unitPrice(line.medicine, 'strip'))}</div>}</td>
+      <td className="px-2 py-1.5 text-end">
+        {quoted ? (
+          quoted.parts.map((part) => (
+            <div key={part.unit} className={part.unit === 'box' ? '' : 'text-[10px] text-slate-400'}>
+              {part.unit === 'box' ? '' : `${part.unit === 'strip' ? L('شريط', 'Strip') : L('قرص', 'Tab')} `}
+              {money(part.unit_price)}
+            </div>
+          ))
+        ) : awaitingPrice ? (
+          // the price is the server's to give: until it answers, the till shows no number rather than a shelf label
+          <span className="text-slate-400" title={L('السعر لسه بيتأكد من السيرفر', 'Price still being confirmed by the server')}>…</span>
+        ) : (
+          <>{money(unitPrice(line.medicine, 'box'))}{stripsOk(line.medicine) && <div className="text-[10px] text-slate-400">{L('شريط', 'Strip')} {money(unitPrice(line.medicine, 'strip'))}</div>}</>
+        )}
+      </td>
       <td className="px-2 py-1.5 text-center">
         <div className="flex items-center justify-center gap-1">
           <input
@@ -148,7 +170,7 @@ const CartRow = React.memo(function CartRow({
         </div>
       </td>
       <td className="px-2 py-1.5 text-end font-extrabold text-teal-700">
-        {money(Math.max(0, lineGross(line) - line.discount))}
+        {quoted || !awaitingPrice ? money(Math.max(0, lineGross(line) - line.discount)) : <span className="text-slate-400">…</span>}
       </td>
       <td className="px-2 py-1.5 text-center text-[11px] text-slate-500">
         {line.medicine.nearest_batch_number} • {expiryText(line.medicine.nearest_expiry, lang)}
@@ -194,7 +216,7 @@ const CartRow = React.memo(function CartRow({
 
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
-  cart, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
+  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
 }) => {
   const { lang, t } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -241,6 +263,8 @@ export const POSCartTable: React.FC<Props> = ({
             <CartRow
               key={line.lid}
               line={line}
+              quoted={quotes ? quoteFor(quotes, line) : undefined}
+              awaitingPrice={!!quotes}
               idx={idx}
               isLast={idx === cart.length - 1}
               isSel={selRow === idx}

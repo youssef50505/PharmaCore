@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
-import { json } from '@/test/helpers';
+import { json, linePriceAnswer } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['pos'] } };
 
@@ -35,6 +35,10 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
       server.medicineReads += 1;
       // the till loads the catalogue at page start; a cart that waited through a price change must show the new one
       return Promise.resolve(json(200, [med(opts.available, server.medicineReads === 1 ? 30 : (opts.repricedTo || 30))]));
+    }
+    if (url.includes('/api/sales/line-price')) {
+      // the till prices every line from the server: answer with the catalogue price it is showing
+      return Promise.resolve(linePriceAnswer(url, [med(opts.available, server.medicineReads === 1 ? 30 : (opts.repricedTo || 30))]));
     }
     if (url.includes('/api/sales') && method === 'POST') {
       server.sales.push(JSON.parse(String(init.body)));

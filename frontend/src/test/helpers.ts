@@ -1,3 +1,20 @@
 /** A JSON `Response`, the shape every mocked `fetch` in the component tests returns. */
 export const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+/** The answer `GET /api/sales/line-price` gives when the server charges the catalogue price.
+ *  The till prices every line from this call, so a stub that does not answer it leaves the line unpriced. */
+export const linePriceAnswer = (
+  url: string,
+  medicines: { id: number; selling_price: number; strips_per_box?: number; tablets_per_strip?: number }[]
+) => {
+  const params = new URL(url, 'http://till.local').searchParams;
+  const medicineId = Number(params.get('medicine_id'));
+  const quantity = Number(params.get('quantity') || 0);
+  const unit = params.get('unit') || 'box';
+  const med = medicines.find((m) => m.id === medicineId) || medicines[0];
+  const perBox = Math.max(1, med.strips_per_box || 1) * Math.max(1, med.tablets_per_strip || 1);
+  const size = unit === 'box' ? perBox : unit === 'strip' ? Math.max(1, med.tablets_per_strip || 1) : 1;
+  const unitPrice = Math.round(((med.selling_price * size) / perBox) * 100) / 100;
+  return json(200, { unit_price: unitPrice, line_total: Math.round(unitPrice * quantity * 100) / 100 });
+};

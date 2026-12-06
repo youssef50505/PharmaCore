@@ -245,3 +245,36 @@ describe('complete-sale block rule', () => {
     expect(saleBlocked(ok)).toBe(false);
   });
 });
+
+describe('a price the server quoted', () => {
+  const med = { id: 7, selling_price: 25, strips_per_box: 2, tablets_per_strip: 5 } as any;
+  it('wins over the till own arithmetic on the line', () => {
+    expect(lineGross({ medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0 })).toBe(25);
+    // the shop charges the batch price of 30, and the till shows that, not the shelf label
+    expect(lineGross({ medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0, quotedGross: 30 })).toBe(30);
+  });
+
+  it('drives the rows sent to the server, price included', () => {
+    const rows = splitLineDiscount(
+      { medicine: med, boxes: 1, strips: 2, tabs: 0, discount: 0, quotedGross: 50 },
+      [
+        { unit: 'box', quantity: 1, unit_price: 30, line_total: 30 },
+        { unit: 'strip', quantity: 2, unit_price: 10, line_total: 20 },
+      ]
+    );
+    expect(rows.map((r) => [r.unit, r.quantity, r.unit_price])).toEqual([
+      ['box', 1, 30],
+      ['strip', 2, 10],
+    ]);
+  });
+
+  it('a price still in flight blocks the sale', () => {
+    const ok = {
+      hasCart: true, rxMissing: false, submitting: false, overCap: false, overSubtotal: false, underpaid: false,
+      atDoor: false, creditOn: false, hasCustomer: true, shiftMissing: false, customerAddressMissing: false,
+      deliveryIncomplete: false,
+    };
+    expect(saleBlocked(ok)).toBe(false);
+    expect(saleBlocked({ ...ok, priceUpdating: true })).toBe(true);
+  });
+});

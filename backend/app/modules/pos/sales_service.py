@@ -211,6 +211,50 @@ def _replay_sale(existing: Sale, payload: SaleCreate, current_user: User) -> dic
     return serialize_sale(existing, current_user)
 
 
+def _line_gross(allocs, med, pricing_policy: str) -> Decimal:
+    """The exact gross the server will post for an allocation: per batch, its own price under batch_price."""
+    line_gross = Decimal("0")
+    for batch, take_qty in allocs:
+        unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
+        line_gross += money_round(unit_sell * D(take_qty))
+    return line_gross
+
+
+def preview_line_price(db: Session, current_user: User, medicine_id: int, branch_id: int, quantity: int, unit: str = "box") -> dict:
+    """The unit price the server will charge for this exact quantity, under the shop's pricing policy.
+
+    Read-only: same allocation (FEFO) and same rounding as create_sale, so a till that shows this number
+    bills what the customer agreed to and the sale posts without a price_changed refusal.
+    """
+    if quantity is None or quantity <= 0:
+        raise ApiError(400, "quantity_invalid", "Quantity must be greater than zero.")
+    med = db.query(Medicine).filter(Medicine.id == medicine_id, Medicine.is_active == True).first()
+    if not med:
+        raise ApiError(404, "medicine_not_found", f"Medicine #{medicine_id} not found.")
+    pricing_policy = get_settings_dict(db).get("pricing_policy", "default_price")
+    unit = (unit or "box").lower()
+    try:
+        if unit == "box":
+            allocs = allocate_fefo_batches(db, med.id, branch_id, quantity)
+            gross = _line_gross(allocs, med, pricing_policy)
+        else:
+            usize = unit_size(med, unit)
+            allocate_fefo_tablets(db, med, branch_id, quantity * usize)
+            price_per_unit = money_round(D(med.selling_price) * D(usize) / D(tablets_per_box(med)))
+            gross = money_round(price_per_unit * D(quantity))
+    except ValueError as exc:
+        raise ApiError(400, "quantity_invalid", f"{med.name_en}: {exc}")
+    return {
+        "medicine_id": med.id,
+        "branch_id": branch_id,
+        "unit": unit,
+        "quantity": quantity,
+        "pricing_policy": pricing_policy,
+        "unit_price": money_float(money_round(gross / D(quantity))),
+        "line_total": money_float(gross),
+    }
+
+
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
     if not payload.items:
         raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
@@ -337,10 +381,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 except ValueError as exc:
                     raise ApiError(400, "quantity_invalid", f"{med.name_en}: {exc}")
                 # Exact line gross respecting pricing policy (batch_price vs default_price)
-                line_gross = Decimal("0")
-                for batch, take_qty in allocs:
-                    unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)
-                    line_gross += money_round(unit_sell * D(take_qty))
+                line_gross = _line_gross(allocs, med, pricing_policy)
             else:
                 try:
                     usize = unit_size(med, unit)
@@ -358,8 +399,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     raise ApiError(
                         409,
                         "price_changed",
-                        f"{med.name_en}: السعر اتغير من {money_float(D(item.unit_price)):.2f} لـ {money_float(charged):.2f} جنيه. امسح السطر وضيفه تاني بالسعر الجديد. "
-                        f"(The price changed from {money_float(D(item.unit_price)):.2f} to {money_float(charged):.2f} EGP. Remove the line and add it again at the new price.)",
+                        f"{med.name_en}: السعر اتغير من {money_float(D(item.unit_price)):.2f} لـ {money_float(charged):.2f} جنيه"
+                        f"{' (سعر التشغيلة اللي هتتصرف)' if pricing_policy == 'batch_price' else ''}. "
+                        f"امسح السطر وضيفه تاني بالسعر الجديد. "
+                        f"(The price changed from {money_float(D(item.unit_price)):.2f} to {money_float(charged):.2f} EGP"
+                        f"{' - the batch price, which is what this shop charges' if pricing_policy == 'batch_price' else ''}. "
+                        f"Remove the line and add it again at the new price.)",
                     )
 
             item_disc = money_round(D(item.discount_amount))

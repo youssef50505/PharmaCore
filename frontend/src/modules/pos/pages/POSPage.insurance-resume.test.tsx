@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { POSPage } from '@/modules/pos/pages/POSPage';
-import { json } from '@/test/helpers';
+import { json, linePriceAnswer } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: { pages: ['pos'] } };
 
@@ -28,6 +28,9 @@ function stub() {
     const method = (init?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
     if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+    if (url.includes('/api/sales/line-price')) {
+      return Promise.resolve(linePriceAnswer(url, [MED]));
+    }
     if (url.includes('/api/sales') && method === 'POST') {
       server.sales.push(JSON.parse(String(init.body)));
       return Promise.resolve(json(200, { id: 88, invoice_number: 'INV-88', total_amount: 136, items: [] }));
