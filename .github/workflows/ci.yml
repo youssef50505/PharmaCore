@@ -697,7 +697,9 @@ jobs:
           kill $api_pid 2>/dev/null || true
 
   compose-smoke:
-    # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it.
+    # Builds the production-style stack (docker-compose.yml) and runs deploy/smoke.sh against it: health, login,
+    # then the write day (deploy/write_day.py - stock in, a sale, a return, the closing and its export, a closed
+    # drawer), then safe_upgrade, which must find the schema where the app left it.
     # It boots the stack with the compose defaults a pharmacy actually runs, PHARMACORE_STRICT_CONFIG=1
     # included: with the strict checks switched off in CI the fail-fast path was never exercised and the
     # stack was proven in a configuration nobody deploys.
@@ -718,6 +720,8 @@ jobs:
           PHARMACORE_SECRET_KEY=ci-compose-secret-key-not-for-production
           PHARMACORE_ADMIN_PASSWORD=ci-admin-password
           PHARMACORE_DEMO_DATA=0
+          # The guard production runs with is the guard CI runs with: a stack that would refuse to boot on
+          # a weak secret, demo data or a weak owner password fails here instead of at the pharmacy.
           PHARMACORE_STRICT_CONFIG=1
           DOMAIN=pharmacore.example.test
           ENV
@@ -766,6 +770,35 @@ jobs:
         # the first day a pharmacy has: a medicine with its opening stock, a customer, a shift, one cash sale, the
         # shift close, a setting saved and read back, a real backup, and a named refusal for a bad write.
         run: python3 deploy/production_walk.py http://localhost:8080 ci-admin-password
+
+      - name: The update path finds the schema where the app left it
+        # This stack booted and the write day wrote to a database the app created itself (create_all, no Alembic
+        # version row): that is what a fresh install looks like, and safe_upgrade documents its first run as
+        # stamping the baseline and then applying every revision over that schema. So the first run must finish at
+        # the head, and the second - the update an install takes on its next release - must find nothing left to
+        # do. Asserting "up to date" on the first run would have asserted a premise that is not true of a fresh
+        # stack; asserting it on the second is the thing that matters, because a replay over its own tables is
+        # what breaks an install.
+        run: |
+          set -e
+          first=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          echo "$first"
+          head_rev=$(echo "$first" | sed -n 's/^Done\. Database revision: \(.*\)\.$/\1/p')
+          [ -n "$head_rev" ] || {
+            echo "the first safe_upgrade did not finish at a revision"
+            exit 1
+          }
+          second=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          echo "$second"
+          echo "$second" | grep -q "Already up to date" || {
+            echo "the second safe_upgrade did not report the database as up to date: the next release would replay migrations"
+            exit 1
+          }
+          echo "$second" | grep -q "revision: $head_rev," || {
+            echo "the second run does not read the revision the first run left ($head_rev)"
+            exit 1
+          }
+          echo "ok: the update path stamps a fresh schema once and then reports $head_rev up to date"
 
       - name: Tear down
         if: always()

@@ -11,7 +11,7 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 
 | Stage | Where | What it does |
 | --- | --- | --- |
-| Pull request | `.github/workflows/ci.yml` | 14 checks: backend tests on Python 3.12 and 3.13, PostgreSQL smoke, frontend type check and tests, e2e with screenshot baselines, desktop tests and resilience drill, compose stack build + `deploy/smoke.sh`, dependency audit, secret scan. Merge only when all are green (squash, pinned to the head commit). |
+| Pull request | `.github/workflows/ci.yml` | 14 checks: backend tests on Python 3.12 and 3.13, PostgreSQL smoke, frontend type check and tests, e2e with screenshot baselines, desktop tests and resilience drill, compose stack build + `deploy/smoke.sh`, dependency audit, secret scan. Merge only when all are green (squash, pinned to the head commit). `compose-smoke` is a required check and the only one that runs production mode: the stack boots with `PHARMACORE_STRICT_CONFIG=1`, `deploy/write_day.py` receives stock, sells, returns, reads and exports the closing and closes the drawer, then `safe_upgrade` has to report the database up to date. |
 | Code scanning | `codeql.yml` | CodeQL on push, pull request and weekly. |
 | Image scan | `image-scan.yml` | Trivy on the api and web images. HIGH or CRITICAL with a fix available fails the run. Separate from CI so a new advisory does not turn main red. |
 | Nightly | `nightly.yml` | Long checks, and the ledger restore drill (see Backups). |

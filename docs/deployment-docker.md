@@ -2,7 +2,7 @@
 
 الهدف: تشغيل PharmaCore على سيرفر أو جهاز في الصيدلية بأمر واحد، بقاعدة PostgreSQL مش SQLite.
 
-> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية)، وشغل النماذج والترحيلات والاستعلامات اتأكد محليا على PostgreSQL 16 (نفس إصدار صورة الـ compose). السويت الكامل على 16 بيتشغل في job `postgres-smoke` في الـ CI. ملفات Docker بتتبني في كل تشغيل CI (job `compose-smoke` في `ci.yml`): بيبني الـ stack بتاع `docker-compose.yml` ويشغّل `deploy/smoke.sh` عليه. الـ job ده لسه مش شرط إجباري في حماية الفرع، وبروفايل HTTPS (Caddy) مش جزء من الاختبار ده. جرّب الـ stack على جهاز فيه Docker قبل أول عميل.
+> **حالة التحقق:** الـ API اتجرب فعلا على PostgreSQL 14 (تسجيل دخول، مبيعات، مرتجع، شفت، مصروفات، مالية)، وشغل النماذج والترحيلات والاستعلامات اتأكد محليا على PostgreSQL 16 (نفس إصدار صورة الـ compose). السويت الكامل على 16 بيتشغل في job `postgres-smoke` في الـ CI. ملفات Docker بتتبني في كل تشغيل CI (job `compose-smoke` في `ci.yml`): بيبني الـ stack بتاع `docker-compose.yml` ويشغّل `deploy/smoke.sh` عليه. الـ job ده بقى شرط إجباري في حماية الفرع، وبيبوت بـ `PHARMACORE_STRICT_CONFIG=1` (نفس الجارد اللي الإنتاج بيشتغل بيه)، وبروفايل HTTPS (Caddy) مش جزء من الاختبار ده. جرّب الـ stack على جهاز فيه Docker قبل أول عميل.
 
 ## الخطوات
 
@@ -23,6 +23,8 @@ PHARMACORE_ADMIN_PASSWORD=كلمة-سر-المالك
 docker compose up -d --build        # http://localhost:8080
 docker compose logs api | head -30  # لو سبت PHARMACORE_ADMIN_PASSWORD فاضي، اللوج بيقول افتح التطبيق لتكمّل معالج الإعداد الأول (مفيش كلمة سر بتتطبع)
 ./deploy/smoke.sh http://localhost:8080   # تحقق سريع: health + واجهة + دخول admin — لازم يطبع SMOKE-OK
+# آخر خطوة في السكربت هي يوم كتابة (deploy/write_day.py): فتح درج، استلام مخزون، بيع، مرتجع، تقفيل درج وتصدير
+# التقفيل. ده بيكتب بيانات حقيقية في القاعدة، فعلى صيدلية شغالة شغّله بـ SMOKE_WRITE_DAY=0
 # وبعدها كمّل docs/first-run-checklist.md قبل أول يوم شغل
 ```
 
