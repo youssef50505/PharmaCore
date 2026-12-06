@@ -13,13 +13,13 @@ the three accounts, the drawer or bank it left from, and the day the money moved
 No existing row is touched: the table starts empty, so every recorded and every closed month keeps the figure it had.
 
 Idempotent: a table that already exists is left alone.
-Rollback: `alembic downgrade 0077_employer_insurance` drops the table; the payables it settled show as owed again.
+Rollback: `alembic downgrade 0075_transfer_unit` drops the table; the payables it settled show as owed again.
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0078_statutory_settlements"
-down_revision = "0077_employer_insurance"
+down_revision = "0075_transfer_unit"
 branch_labels = None
 depends_on = None
 
