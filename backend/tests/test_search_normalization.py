@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import AuditLog  # noqa: E402
-from app.shared.search import escape_like, normalize_digits, normalize_query  # noqa: E402
+from app.shared.search import escape_like, normalize_digits, normalize_query, phone_like_patterns  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -30,6 +30,14 @@ class SearchHelperTests(unittest.TestCase):
         self.assertEqual(normalize_query("  ١٢  x \t y "), "12 x y")
         self.assertEqual(normalize_query("   "), "")
         self.assertEqual(normalize_query(None), "")
+
+    def test_a_query_with_letters_is_a_name_not_a_phone(self):
+        """`مورد 0042` is a name with a number in it: its digits must not be read as a phone number, or the
+        search returns every supplier whose number happens to contain 0042."""
+        self.assertEqual(phone_like_patterns("مورد 0042"), [])
+        self.assertEqual(phone_like_patterns("Vendor 0007"), [])
+        self.assertTrue(phone_like_patterns("0100 555 1234"))
+        self.assertTrue(phone_like_patterns("٠١٠٠٥٥٥١٢٣٤"))
 
 
 class AuditSearchTests(unittest.TestCase):

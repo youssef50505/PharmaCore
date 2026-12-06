@@ -117,8 +117,16 @@ def phone_like_patterns(term: str) -> list:
     """LIKE patterns that find a phone number whatever shape it was typed or saved in.
 
     Empty for a term with fewer than 4 digits: a short number is a customer code, not a phone.
+    Empty too when the term carries a letter: "مورد 0042" is a name with a number in it, and reading its
+    digits as a phone made that search return every supplier whose number happens to contain 0042.
     """
-    digits = re.sub(r"\D", "", normalize_digits(term or ""))
+    text = normalize_digits(term or "")
+    compact = text
+    for ch in _PHONE_SEPARATORS:
+        compact = compact.replace(ch, "")
+    if compact and not compact.isdigit():
+        return []
+    digits = re.sub(r"\D", "", text)
     if len(digits) < 4:
         return []
     variants = [digits]
