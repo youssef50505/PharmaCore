@@ -410,7 +410,8 @@ jobs:
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
-            PYTHONUNBUFFERED=1 python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal 2>&1 \
+            PHARMACORE_TEST_STALL_DUMP_SECONDS=300 PYTHONUNBUFFERED=1 \
+            python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal 2>&1 \
             | tee /tmp/pg_shard.log
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
