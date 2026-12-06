@@ -2,6 +2,7 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query, Response
+from app.core.guards import export_guard_dependency
 from app.shared.pagination import MAX_LIMIT
 from sqlalchemy.orm import Session
 
@@ -86,7 +87,7 @@ def customer_statement(
     return account_service.statement(db, customer_id, date_from, date_to, current_user)
 
 
-@router.get("/api/customers/{customer_id}/statement.pdf")
+@router.get("/api/customers/{customer_id}/statement.pdf", dependencies=[Depends(export_guard_dependency)])
 def customer_statement_pdf(
     customer_id: int,
     date_from: Optional[str] = Query(default=None, alias="from"),

@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.core.guards import export_guard  # noqa: E402
+
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.customers.account_service import statement_document_rows, statement_document_subtitle  # noqa: E402
@@ -37,17 +39,27 @@ STATEMENT = {
 
 
 class StatementDocumentRows(unittest.TestCase):
-    def test_the_closing_row_is_the_statement_closing_balance(self):
-        rows = statement_document_rows(STATEMENT, "ar")
-        self.assertEqual(rows[-1][-1], "١٠٠٫٠٠")
+    def test_the_closing_row_is_what_the_customer_actually_owes(self):
+        """The repro from the critic's render: 180 owed with no recorded movements must never print 0.00."""
+        data = dict(STATEMENT, lines=[], opening_balance=0.0, closing_balance=0.0,
+                    current_debt_balance=180.0, unreconciled=180.0)
+        rows = statement_document_rows(data, "ar")
+        self.assertEqual(rows[-1][-1], "١٨٠٫٠٠")
+        self.assertNotIn("٠٫٠٠", [rows[-1][-1]])
 
-    def test_the_rows_add_up_to_the_closing_row(self):
-        rows = statement_document_rows(STATEMENT, "en")
+    def test_the_bridge_row_carries_the_difference_so_the_column_adds_up(self):
+        data = dict(STATEMENT, current_debt_balance=180.0, unreconciled=80.0)
+        rows = statement_document_rows(data, "en")
         body = rows[1:-1]
         debit = sum(float(r[2]) for r in body)
         credit = sum(float(r[3]) for r in body)
-        opening = float(rows[0][-1])
-        self.assertAlmostEqual(opening + debit - credit, float(rows[-1][-1]), places=2)
+        self.assertAlmostEqual(float(rows[0][-1]) + debit - credit, float(rows[-1][-1]), places=2)
+        self.assertEqual(rows[-1][-1], "180.00")
+
+    def test_no_bridge_row_when_the_movements_reach_the_debt(self):
+        rows = statement_document_rows(STATEMENT, "en")
+        self.assertEqual(len(rows), 4)  # opening, two movements, closing
+        self.assertEqual(rows[-1][-1], "100.00")
 
     def test_arabic_money_and_dates_carry_no_ascii_digit(self):
         """The reference stays Latin on purpose (an invoice number must match the invoice), so the guard is on the
@@ -101,6 +113,17 @@ class StatementPdfEndpoint(unittest.TestCase):
     def test_the_arabic_document_is_the_default(self):
         r = self.c.get(f"/api/customers/{self.customer_id}/statement.pdf", headers=self.h)
         self.assertGreater(len(r.content), 1000)
+
+    def test_the_pdf_takes_the_shared_export_guard(self):
+        """The route is an export like daily-closing and audit: it must compete for the same 10-per-60s budget."""
+        export_guard.reset()
+        for i in range(export_guard.burst):
+            r = self.c.get(f"/api/customers/{self.customer_id}/statement.pdf", headers=self.h)
+            self.assertEqual(200, r.status_code, f"export #{i + 1} within the burst must pass: {r.text[:120]}")
+        over = self.c.get(f"/api/customers/{self.customer_id}/statement.pdf", headers=self.h)
+        self.assertEqual(429, over.status_code, "the statement PDF is not rate limited like the other exports")
+        self.assertIn("retry-after", {k.lower(): v for k, v in over.headers.items()})
+        export_guard.reset()
 
     def test_an_unknown_customer_is_not_found(self):
         r = self.c.get("/api/customers/999999/statement.pdf", headers=self.h)

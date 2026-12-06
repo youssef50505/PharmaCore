@@ -237,10 +237,12 @@ _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 _STATEMENT_LABELS = {
     "ar": {"title": "كشف حساب عميل", "headers": ["التاريخ", "البيان", "مدين", "دائن", "الرصيد"],
            "opening": "رصيد سابق", "closing": "الرصيد المستحق", "customer": "العميل", "phone": "تليفون",
-           "unreconciled": "جزء من المديونية مش مشروح بحركة مسجلة"},
+           "unreconciled": "جزء من المديونية مش مشروح بحركة مسجلة",
+           "gap": "فرق عن الحركات المسجلة", "gap_after": "حركات بعد نهاية الفترة أو غير مشروحة"},
     "en": {"title": "Customer statement", "headers": ["Date", "Description", "Debit", "Credit", "Balance"],
            "opening": "Opening balance", "closing": "Balance due", "customer": "Customer", "phone": "Phone",
-           "unreconciled": "part of the debt no recorded movement explains"},
+           "unreconciled": "part of the debt no recorded movement explains",
+           "gap": "difference not explained by the listed movements", "gap_after": "movements after the period, or unexplained"},
 }
 
 
@@ -262,18 +264,22 @@ def _st_date(iso: str, lang: str) -> str:
 
 
 def statement_document_rows(data: dict, lang: str = "ar") -> list:
-    """The printed statement's table, shared by the PDF and its tests: opening row, one row per movement, closing row.
+    """The printed statement's table, shared by the PDF and its tests.
 
-    The closing row is the statement's own closing_balance, never a re-added column, so the paper cannot disagree
-    with the screen about what the customer owes."""
+    The closing row is the customer's actual current debt balance - the number the pharmacist collects - never
+    the balance of recorded movements: a customer who owes 180 must not be handed a paper saying 0.00. When the
+    listed movements do not reach that figure, a bridge row says so and carries the difference, so the column
+    still adds up to the closing row and the reader can see why it is not the sum of the movements."""
     lab = _STATEMENT_LABELS.get(lang, _STATEMENT_LABELS["ar"])
     zero = _st_money(0, lang)
     rows = [["", lab["opening"], zero, zero, _st_money(data.get("opening_balance", 0), lang)]]
+    running = D(data.get("opening_balance") or 0)
     for line in data.get("lines", []):
         desc = line.get("description_ar") if lang == "ar" else line.get("description")
         desc = desc or line.get("description") or ""
         if line.get("reference") and line["reference"] not in desc:
             desc = f"{desc} {line['reference']}".strip()
+        running += D(line.get("debit") or 0) - D(line.get("credit") or 0)
         rows.append([
             _st_date(line.get("date", ""), lang),
             desc,
@@ -281,7 +287,17 @@ def statement_document_rows(data: dict, lang: str = "ar") -> list:
             _st_money(line.get("credit", 0), lang),
             _st_money(line.get("balance", 0), lang),
         ])
-    rows.append(["", lab["closing"], "", "", _st_money(data.get("closing_balance", 0), lang)])
+    owed = D(data.get("current_debt_balance") or 0)
+    gap = owed - running
+    if gap:
+        label = lab["gap_after"] if (data.get("from") or data.get("to")) else lab["gap"]
+        rows.append([
+            "", label,
+            _st_money(gap if gap > 0 else 0, lang),
+            _st_money(-gap if gap < 0 else 0, lang),
+            _st_money(owed, lang),
+        ])
+    rows.append(["", lab["closing"], "", "", _st_money(owed, lang)])
     return rows
 
 
