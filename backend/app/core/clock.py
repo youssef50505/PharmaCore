@@ -9,7 +9,7 @@ Override with the PHARMACORE_TZ environment variable (IANA name).
 Use now() / today() instead of datetime.now() / date.today().
 """
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 DEFAULT_TZ = "Africa/Cairo"
@@ -40,10 +40,6 @@ def to_local_naive(v: datetime) -> datetime:
     if v.tzinfo is None:
         return v
     return v.astimezone(APP_TZ).replace(tzinfo=None)
-
-
-def utc_now_aware() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def from_timestamp(ts: float) -> datetime:
