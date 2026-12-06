@@ -1222,6 +1222,7 @@ export const POSPage: React.FC = () => {
       {currentShift !== undefined && !currentShift?.shift && (
         <div
           role="alert"
+          data-testid="pos-shift-warning"
           className="rounded-xl bg-amber-50 border border-amber-300 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900"
         >
           <div className="flex items-center gap-2 font-semibold">

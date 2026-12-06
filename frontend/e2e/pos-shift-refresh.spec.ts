@@ -2,8 +2,22 @@ import { test, expect } from '@playwright/test';
 
 // The drawer page can open the shift while the till is already on screen (another tab, another person). The till
 // used to keep the answer it read at mount and go on refusing to sell; it now re-reads the shift when it comes
-// back into view.
+// back into view. The test starts from a branch with no open shift, so it closes whatever the shared e2e database
+// left behind instead of assuming a clean state.
+async function closeOpenShifts(request: any) {
+  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  const auth = { Authorization: `Bearer ${adm.access_token}` };
+  const cur = await (await request.get('/api/shifts/current?branch_id=1', { headers: auth })).json();
+  for (const s of cur.open_shifts || []) {
+    const r = await request.post(`/api/shifts/${s.id}/close`, { headers: auth, data: { counted_cash: 500 } });
+    if (!r.ok()) throw new Error(`could not close shift ${s.id}: ${r.status()} ${await r.text()}`);
+  }
+  return auth;
+}
+
 test('the till re-reads the shift when it comes back into view', async ({ page, request }) => {
+  const auth = await closeOpenShifts(request);
+
   await page.addInitScript(() => { localStorage.setItem('pharmacore_lang', 'ar'); });
   await page.goto('/');
   await page.locator('input[type="text"]').first().fill('admin');
@@ -17,19 +31,15 @@ test('the till re-reads the shift when it comes back into view', async ({ page, 
   await page.getByRole('navigation').getByText('نقطة البيع (الكاشير)', { exact: true }).click();
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
 
-  // no shift yet: the till says so
-  const banner = page.getByText(/لا يمكن إصدار فواتير قبل فتح شيفت/);
-  await expect(banner).toBeVisible({ timeout: 10_000 });
+  // no shift: the till says so, and the warning is addressed by a fixed hook rather than by its wording
+  const warning = page.getByTestId('pos-shift-warning');
+  await expect(warning).toBeVisible({ timeout: 10_000 });
 
   // the drawer page opens the shift while this till is on screen
-  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
-  const open = await request.post('/api/shifts/open', {
-    headers: { Authorization: `Bearer ${adm.access_token}` },
-    data: { branch_id: 1, opening_cash: 500 },
-  });
+  const open = await request.post('/api/shifts/open', { headers: auth, data: { branch_id: 1, opening_cash: 500 } });
   expect(open.ok()).toBeTruthy();
 
   // coming back to the till re-reads it and the warning goes
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(banner).toHaveCount(0, { timeout: 10_000 });
+  await expect(warning).toHaveCount(0, { timeout: 10_000 });
 });
