@@ -256,20 +256,29 @@ export const HoursPage: React.FC = () => {
                   <td className={`px-4 py-2 text-end ${e.absent_count ? 'text-rose-700 font-bold' : ''}`}>
                     {e.schedule_known ? formatNum(e.absent_count, lang) : '-'}
                     {e.absence_deduction > 0 ? (
-                      // the money, and the arithmetic behind it: days counted x the day rate the month gives
+                      // the money, and the arithmetic behind it: days counted x the day rate the month gives.
+                      // The derivation opens on hover and on focus, so it is readable on a touch screen too and
+                      // can be photographed for the accountant - a native title tooltip is browser chrome.
                       <div
-                        className="text-[10px] font-normal"
+                        className="relative inline-block group text-[10px] font-normal whitespace-nowrap"
+                        tabIndex={0}
                         title={absenceTitle(e, ar, lang)}
                         data-testid={`absence-deduction-${e.user_id}`}
                       >
-                        {formatNum(e.absence_deduction, lang, 2)} ({formatNum(e.absence_absent_days, lang)} × {formatNum(e.absence_day_rate, lang, 2)})
+                        -{formatNum(e.absence_deduction, lang, 2)}
+                        <div
+                          className="hidden group-hover:block group-focus:block absolute z-30 end-0 top-full mt-1 w-60 rounded-lg bg-slate-900 text-white text-[10px] leading-4 p-2 text-start font-normal whitespace-normal shadow-lg"
+                          data-testid={`absence-derivation-${e.user_id}`}
+                        >
+                          {absenceTitle(e, ar, lang)}
+                        </div>
                       </div>
                     ) : e.absence_pay > 0 ? (
                       <div className="text-[10px] font-normal">{formatNum(e.absence_pay, lang, 2)}</div>
                     ) : null}
                     {e.absence_source ? (
-                      <div className="text-[9px] font-normal text-slate-400" data-testid={`absence-source-${e.user_id}`}>
-                        {e.absence_source === 'rota' ? (ar ? 'الروتا' : 'rota') : (ar ? 'الدوام الأسبوعي' : 'weekly pattern')}
+                      <div className="text-[9px] font-normal text-slate-400 whitespace-nowrap" data-testid={`absence-source-${e.user_id}`}>
+                        {e.absence_source === 'rota' ? (ar ? 'روتا' : 'rota') : (ar ? 'أسبوعي' : 'weekly')}
                       </div>
                     ) : null}
                   </td>
