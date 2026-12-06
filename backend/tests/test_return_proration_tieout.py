@@ -44,8 +44,10 @@ class ReturnProrationTieoutTests(unittest.TestCase):
             db.query(Shift).delete()
             med = db.query(Medicine).filter(Medicine.requires_prescription == False,  # noqa: E712
                                             Medicine.controlled_class == "").first()
-            # a box of two strips of five: 50.00 a box, so 5.00 a tablet, and the till can sell one tablet
+            # a box of two strips of five at 68.00 a box, so 6.80 a tablet, and the till can sell one tablet;
+            # the price is set here because the proration arithmetic below is written for it, not for the demo's
             med.strips_per_box, med.tablets_per_strip = 2, 5
+            med.selling_price = 68.0
             db.commit()
             self.med_id = med.id
         finally:
