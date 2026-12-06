@@ -40,11 +40,25 @@ STATUS_LEVEL = {
 }
 
 ARABIC = re.compile(r"[\u0600-\u06FF]")
-RAISE = re.compile(r'ApiError\(\s*(\d{3})\s*,\s*"([a-z0-9_]+)"\s*,\s*[f]?("""|\'|")(.*?)(?:"""|\'|")\s*[,)]', re.S)
-# a refusal whose sentence is built by a helper: the sentence is the helper's body, so the guard reads the Arabic there
-# instead of losing the code entirely (a code that drops out of the reachable set is a code nobody is guarding)
-RAISE_BY_HELPER = re.compile(r'ApiError\(\s*(\d{3})\s*,\s*"([a-z0-9_]+)"\s*,\s*([A-Za-z_][\w]*)\s*\(', re.S)
-DEF = re.compile(r"^def (\w+)\(", re.M)
+RAISE_CALL = re.compile(r'ApiError\(\s*(\d{3})\s*,\s*"([a-z0-9_]+)"\s*,', re.S)
+
+
+def _call_text(text: str, start: int) -> str:
+    """The whole ApiError(...) call, from its opening parenthesis to the matching close.
+
+    Read this way rather than with a pattern for the detail string because a sentence is often several adjacent
+    f-strings on separate lines: a pattern that stops at the first quote sees a fragment, and a fragment without the
+    Arabic in it makes an Arabic refusal look English."""
+    depth = 0
+    for i in range(start, len(text)):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
 
 
 def _imported_modules(path: pathlib.Path) -> set[pathlib.Path]:
@@ -72,11 +86,21 @@ def reachable_raises() -> dict[str, list[tuple[int, str]]]:
     found: dict[str, list[tuple[int, str]]] = {}
     for path in modules:
         text = path.read_text()
-        for status, code, _quote, message in RAISE.findall(text):
-            found.setdefault(code, []).append((int(status), message))
-        for status, code, helper in RAISE_BY_HELPER.findall(text):
-            found.setdefault(code, []).append((int(status), _helper_body(text, helper)))
+        for m in RAISE_CALL.finditer(text):
+            call = _call_text(text, text.index("(", m.start()))
+            # a sentence built by a helper lives in the helper, so the helper's body is read with the call: without
+            # it an Arabic refusal built in a function looks English here
+            helper = re.search(r",\s*([A-Za-z_]\w*)\s*\(", call)
+            if helper:
+                call += "\n" + _helper_body(text, helper.group(1))
+            found.setdefault(m.group(2), []).append((int(m.group(1)), call))
     return found
+
+
+def _helper_body(module_text: str, helper: str) -> str:
+    """The body of the function that builds a refusal's sentence, or '' when it is not defined in that module."""
+    found = re.search(rf"^def {re.escape(helper)}\(.*?(?=^def |\Z)", module_text, re.S | re.M)
+    return found.group(0) if found else ""
 
 
 def _helper_body(module_text: str, helper: str) -> str:
@@ -93,6 +117,12 @@ def frontend_codes() -> set[str]:
         if re.search(r"(errorMessages|Errors)\.ts$", path.name, re.I):
             codes |= set(re.findall(r"^  ([a-z0-9_]+): \{", path.read_text(), re.M))
     return codes
+
+
+# How many reachable refusals are still English on the server and therefore read from a line the till owns. A ceiling,
+# not a target: every sentence made Arabic on the server lowers the measured number, and a new English-only refusal
+# raises it and fails here. Lower this when the measured count drops - never raise it without a reason in the diff.
+ENGLISH_ONLY_CEILING = 98
 
 
 class ErrorMessagesArabicTests(unittest.TestCase):
@@ -112,6 +142,29 @@ class ErrorMessagesArabicTests(unittest.TestCase):
             [],
             "These refusals reach the cashier in English with no Arabic line anywhere:\n  "
             + "\n  ".join(sorted(offenders)),
+        )
+
+    def test_the_count_of_refusals_the_till_still_covers_is_kept(self):
+        """The number from #1641, kept by CI instead of measured once by hand.
+
+        A refusal the server writes in English is read from the till's own line, so the sentence that knew the
+        medicine, the batch or the amount is lost. That count can only fall as sentences become Arabic; it is printed
+        on every run so the next person reads the current number rather than the one in the issue."""
+        raised = reachable_raises()
+        mapped = frontend_codes()
+        english_only = sorted(
+            code for code, messages in raised.items()
+            if code not in STATUS_LEVEL and code in mapped
+            and not all(ARABIC.search(message) for _status, message in messages)
+        )
+        print(f"\n{len(english_only)} of {len(raised)} reachable refusals are English on the server and read from a "
+              f"till line: {', '.join(english_only)}")
+        self.assertLessEqual(
+            len(english_only),
+            ENGLISH_ONLY_CEILING,
+            "More refusals are English on the server than the ceiling allows. Either the sentence moved out of Arabic "
+            "or a new English refusal arrived; both are a regression, not a number to raise:\n  "
+            + "\n  ".join(english_only),
         )
 
     def test_the_guard_sees_the_routers_it_claims_to(self):
