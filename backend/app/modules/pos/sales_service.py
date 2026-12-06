@@ -754,6 +754,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         sale.total_cost = money_float(total_cost)
 
+        unpaid = Decimal("0")
         if customer:
             customer.loyalty_points = customer.loyalty_points - payload.redeem_loyalty_points + sale.loyalty_points_earned
             if payload.payment_method == "credit":
@@ -771,7 +772,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         db.commit()
         db.refresh(sale)
         # a fresh invoice has no returns, so the checkout answer must not pay a query per line to prove it
-        return serialize_sale(sale, current_user, returns_known=False)
+        out = serialize_sale(sale, current_user, returns_known=False)
+        if customer:
+            # the slip the customer takes home has to say what he owes now and what he owed before this invoice, not
+            # just this invoice's share (#1473). Both come from the row this sale just wrote, in the same transaction.
+            out["customer_debt_balance"] = money_float(D(customer.debt_balance))
+            out["customer_debt_before"] = money_float(D(customer.debt_balance) - unpaid)
+        return out
 
 
 def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session, current_user: User):

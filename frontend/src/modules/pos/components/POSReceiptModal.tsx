@@ -259,6 +259,22 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                       </span>
                     </div>
                   )}
+                {/* The customer's account, not just this invoice's share: a slip he keeps has to match his record,
+                    or he cannot check the debt he is being asked to settle (#1473). */}
+                {sale.customer_debt_balance != null && (
+                  <>
+                    {sale.customer_debt_before != null && (
+                      <div className="flex justify-between text-slate-500" data-testid="balance-before">
+                        <span>{L('الرصيد قبل الفاتورة', 'Balance before')}</span>
+                        <span>{money(Number(sale.customer_debt_before))}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between font-bold" data-testid="balance-after">
+                      <span>{L('الرصيد بعد الفاتورة', 'Balance after')}</span>
+                      <span>{money(Number(sale.customer_debt_balance))}</span>
+                    </div>
+                  </>
+                )}
                 {sale.cash_at_door && Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0) > 0.004 && (
                   <div className="flex justify-between font-bold">
                     <span>{L('يُحصَّل عند الباب', 'To collect at the door')}</span>

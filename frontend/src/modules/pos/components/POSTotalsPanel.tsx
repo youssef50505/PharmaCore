@@ -24,7 +24,7 @@ interface Props {
   overCap: boolean;
   overSubtotal: boolean;
   discountPct: number;
-  selectedCustomer: { loyalty_points: number } | null | undefined;
+  selectedCustomer: { loyalty_points: number; debt_balance?: number | null; credit_limit?: number | null } | null | undefined;
   redeemPoints: number;
   setRedeemPoints: (v: number) => void;
   paymentMethod: Pay;
@@ -182,6 +182,19 @@ export const POSTotalsPanel: React.FC<Props> = ({
             <div className="text-base xl:text-lg font-extrabold text-rose-700 tabular-nums truncate">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
           </div>
         </div>
+        {/* What the account already stands at, before this sale is rung: a cashier can otherwise extend credit all
+            day without ever seeing the balance he is adding to (#1473). */}
+        {paymentMethod === 'credit' && selectedCustomer && selectedCustomer.debt_balance != null && (
+          <div className="flex justify-between text-[11px] text-rose-700 px-1" data-testid="customer-debt">
+            <span>{L('عليه دلوقتي', 'Owes now')}</span>
+            <span className="tabular-nums">
+              {money(Number(selectedCustomer.debt_balance))}
+              {selectedCustomer.credit_limit != null
+                ? ` · ${L('حد الائتمان', 'Credit limit')} ${money(Number(selectedCustomer.credit_limit))}`
+                : ''}
+            </span>
+          </div>
+        )}
         </div>
       </div>
     </div>
