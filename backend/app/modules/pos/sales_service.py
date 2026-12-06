@@ -937,14 +937,14 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         return serialize_sale(sale, current_user)
 
 
-def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):
+def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lang: str = "en"):
     sale = db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id == sale_id).first()
     if not sale:
         raise ApiError(404, "sale_not_found", "Sale not found.")
     if not in_own_branch(current_user, sale.branch_id):
         raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's receipt is not visible to staff
     settings = get_settings_dict(db)
-    pdf_bytes = build_sale_receipt_pdf(sale, settings)
+    pdf_bytes = build_sale_receipt_pdf(sale, settings, lang)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
