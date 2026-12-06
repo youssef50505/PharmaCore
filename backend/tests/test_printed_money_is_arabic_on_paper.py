@@ -79,3 +79,28 @@ def test_hours_and_counts_in_an_export_print_in_the_paper_digits():
     assert paper[0][3] == "٠٩:٠٠ - ١٧:٠٠", "a shift range is figures too"
     # a cell holding a letter is never a figure: a name, a code and a note print as stored
     assert paper[0][0] == "د. أحمد حسن"
+
+
+def test_an_arabic_payslip_has_no_latin_digit_before_it_is_drawn():
+    """The payslip's text is built in one place, so a Latin digit is caught there rather than by reading a PDF.
+
+    The render stays the human check; this fails for the same reason and needs no PDF reader."""
+    import re
+
+    from app.modules.hr.payslip import payslip_blocks
+
+    employee = {
+        "name_ar": "د. أحمد حسن", "name_en": "Dr Ahmed Hassan", "role": "admin",
+        "schedule": "Full Day (09:00 - 18:00)", "days_worked": 22, "hours": 176.5, "salary": 18000,
+        "hourly_rate": 86.54, "regular_pay": 15230.77, "overtime_paid_hours": 4.5, "overtime_multiplier": 1.5,
+        "overtime_pay": 584.15, "bonus_amount": 0, "allowance_amount": 1200, "insurance_employee": 1620,
+        "income_tax": 0, "advance_lines": [], "late_count": 3, "late_minutes": 45, "early_leave_count": 1,
+        "early_leave_minutes": 20, "absent_count": 2, "absence_pay": 1636.36,
+    }
+    texts = [label + " " + value for _heading, pairs in payslip_blocks(employee, True, "2026-11") for label, value in pairs]
+    joined = "\n".join(texts)
+    assert not re.search(r"[0-9]", joined), f"a Latin digit reached an Arabic payslip: {[t for t in texts if re.search(r'[0-9]', t)]}"
+    # the figures are there, in the paper's form, and a clock time inside a schedule reads in the same digits
+    assert any("٠٩:٠٠ - ١٨:٠٠" in t for t in texts), texts
+    assert any("١٧٦٫٥٠" in t for t in texts), texts
+    assert any("٣ مرة" in t for t in texts), texts
