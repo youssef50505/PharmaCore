@@ -59,7 +59,7 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
             db.commit()
             raise ApiError(403, "shift_not_your_drawer",
                            "Only the opener, a member of this shift, or the owner can take cash out of this drawer.")
-        pg_serialize(db, f"cashout:{shift.id}")
+        pg_serialize(db, f"cashout:{shift.id}", "shift", shift.id)
         limit = cash_out_threshold(db)
         since = window_start()
         dup_exp = (db.query(Expense)

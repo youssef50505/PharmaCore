@@ -85,7 +85,7 @@ def run_payroll(db: Session, user: User, month: str, payment_method: str, branch
     first, next_first = month_bounds(month)
     pay_day: date = next_first - timedelta(days=1)
     with WRITE_LOCK:
-        pg_serialize(db, f"payroll-run:{month}")  # two workers running the same month take turns; the second pays nobody twice
+        pg_serialize(db, f"payroll-run:{month}", "payroll", month)  # two workers running the same month take turns; the second pays nobody twice
         snap = _rows(db, month)
         assert_expense_day_open(db, pay_day)
         done = {p.user_id for p in db.query(PayrollPayment.user_id).filter(PayrollPayment.month == month).all()}

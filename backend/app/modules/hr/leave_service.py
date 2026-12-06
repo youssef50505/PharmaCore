@@ -75,7 +75,7 @@ def check_create(db: Session, payload, current_user: User) -> User:
 
 
 def create_leave_locked(db: Session, payload, target: User, current_user: User) -> dict:
-    pg_serialize(db, "leaves-write")
+    pg_serialize(db, "leaves-write", "leaves")
     assert_range_open(db, payload.date_from, payload.date_to)
     overlap = (
         db.query(Leave)

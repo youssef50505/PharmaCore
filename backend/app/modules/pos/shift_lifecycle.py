@@ -241,7 +241,7 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
     with WRITE_LOCK:
         # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
         # "no open shift" check, so serialize per branch with a transaction-scoped advisory lock too.
-        pg_serialize(db, f"shift-open:{bid}")
+        pg_serialize(db, f"shift-open:{bid}", "drawer", bid)
         register = resolve_register(db, bid, payload.register_id)
         if db.query(Shift.id).filter(Shift.register_id == register.id, Shift.status == "open").first():
             raise ApiError(400, "shift_already_open", f"The drawer {register.name} already has an open shift.")
@@ -430,7 +430,7 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "Corrections apply to closed shifts only. Close the shift first.")
         assert_expense_day_open(db, shift.opened_at.date() if shift.opened_at else None)  # a frozen month's drawer stays as counted
-        pg_serialize(db, f"shift-correction:{shift.id}")
+        pg_serialize(db, f"shift-correction:{shift.id}", "shift", shift.id)
         dup = (db.query(ShiftCorrection)
                .filter(ShiftCorrection.shift_id == shift.id, ShiftCorrection.created_by == current_user.id,
                        ShiftCorrection.correction_type == kind, ShiftCorrection.reason == reason,
@@ -488,7 +488,7 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
             raise ApiError(404, "shift_not_found", "Shift not found.")
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
             raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
-        pg_serialize(db, f"shift-open:{shift.branch_id}")  # same key as open_shift: a reopen races an open of the same branch
+        pg_serialize(db, f"shift-open:{shift.branch_id}", "drawer", shift.branch_id)  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise ApiError(400, "shift_not_closed", "This shift is not closed.")
         assert_expense_day_open(db, shift.opened_at.date() if shift.opened_at else None)  # reopening wipes the count of a month the owner froze
