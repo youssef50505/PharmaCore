@@ -59,13 +59,28 @@ def resolve_register(db: Session, branch_id: int, register_id):
     if register_id:
         reg = db.query(Register).filter(Register.id == register_id, Register.branch_id == branch_id).first()
         if not reg:
-            raise ApiError(404, "register_not_found", "No such drawer in this branch.")
+            raise ApiError(
+                404,
+                "register_not_found",
+                "مفيش درج بالرقم ده في الفرع: حدّث قائمة الدرج واختار درج تاني. "
+                "(No such drawer in this branch.)"
+            )
         if not reg.is_active:
-            raise ApiError(400, "register_inactive", "This drawer is deactivated.")
+            raise ApiError(
+                400,
+                "register_inactive",
+                "الدرج ده متوقف: شغّله من إعدادات الدرج أو اختار درج تاني. "
+                "(This drawer is deactivated.)"
+            )
         return reg
     reg = default_register(db, branch_id)
     if reg is None:
-        raise ApiError(400, "register_required", "This branch has more than one drawer. Choose the drawer for this shift.")
+        raise ApiError(
+            400,
+            "register_required",
+            "الفرع ده فيه أكتر من درج: اختار الدرج اللي الوردية دي عليه. "
+            "(This branch has more than one drawer. Choose the drawer for this shift.)"
+        )
     return reg
 
 
@@ -134,8 +149,12 @@ def open_shift_for(db: Session, branch_id: int, current_user: User, lock: bool =
     mine = [s for s in rows if any(m.user_id == current_user.id for m in s.members)]
     if len(mine) == 1:
         return mine[0]
-    raise ApiError(409, "shift_ambiguous",
-                   "More than one drawer is open in this branch. Work from a drawer you are a member of, or close one.")
+    raise ApiError(
+        409,
+        "shift_ambiguous",
+        "في أكتر من درج مفتوح في الفرع ومش واضح أنهي واحد ليك: اختار درج انت عضو فيه أو اقفل واحد منهم. "
+        "(More than one drawer is open in this branch. Work from a drawer you are a member of, or close one.)",
+    )
 
 
 def list_registers(db: Session, current_user: User, branch_id: Optional[int]) -> list:
@@ -156,15 +175,30 @@ def create_register(db: Session, current_user: User, payload) -> dict:
     """Owner only: add a drawer to a branch (two counters, a second window). Nothing changes for a branch that
     keeps one drawer."""
     if not is_owner(current_user):
-        raise ApiError(403, "register_forbidden", "Only the owner can add a cash drawer.")
+        raise ApiError(
+            403,
+            "register_forbidden",
+            "إضافة درج جديد للمالك بس: كلّم المالك يضيفه. "
+            "(Only the owner can add a cash drawer.)"
+        )
     bid = resolve_branch(current_user, payload.branch_id, db)
     name = " ".join((payload.name or "").split())[:60].strip()  # what is stored is what is compared
     if len(name) < 1:
-        raise ApiError(400, "register_name_required", "Give the drawer a name.")
+        raise ApiError(
+            400,
+            "register_name_required",
+            "الدرج الجديد محتاج اسم: اكتب اسم الدرج. "
+            "(Give the drawer a name.)"
+        )
     # names are compared without case: "Main" and "MAIN" read as the same drawer in the list, the shift card and
     # the close slip, so a second one is refused
     if db.query(Register).filter(Register.branch_id == bid, func.lower(Register.name) == name.lower()).first():
-        raise ApiError(409, "register_name_taken", f"A drawer called {name} already exists in this branch.")
+        raise ApiError(
+            409,
+            "register_name_taken",
+            f"في درج اسمه {name} في الفرع ده بالفعل: اختار اسم تاني. "
+            f"(A drawer called {name} already exists in this branch.)"
+        )
     reg = Register(branch_id=bid, name=name, is_active=True)
     db.add(reg)
     db.flush()  # the audit row names the drawer it created, so it needs the id
@@ -263,19 +297,34 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
         member_ids = list(dict.fromkeys([current_user.id] + list(payload.member_ids)))
         staff = db.query(User).filter(User.id.in_(member_ids)).all()
         if len(staff) != len(member_ids):
-            raise ApiError(400, "staff_not_found", "Unknown staff member.")
+            raise ApiError(
+                400,
+                "staff_not_found",
+                "الموظف ده مش موجود في الفرع: اختار موظف من القائمة اللي على الشاشة. "
+                "(Unknown staff member.)"
+            )
         for u in staff:
             if not u.is_active:
                 raise ApiError(400, "staff_inactive", f"{u.username} is deactivated.")
             if u.branch_id and u.branch_id != bid:
-                raise ApiError(400, "staff_wrong_branch", f"{u.username} belongs to another branch.")
+                raise ApiError(
+                    400,
+                    "staff_wrong_branch",
+                    f"{u.username} تابع لفرع تاني: شيله من الوردية أو كلّم المالك ينقله للفرع ده. "
+                    f"({u.username} belongs to another branch.)"
+                )
         busy = (
             db.query(ShiftMember, Shift).join(Shift, Shift.id == ShiftMember.shift_id)
             .filter(Shift.status == "open", ShiftMember.user_id.in_(member_ids)).first()
         )
         if busy:
             who = db.query(User).filter(User.id == busy[0].user_id).first()
-            raise ApiError(400, "staff_in_open_shift", f"{who.username} is already in an open shift.")
+            raise ApiError(
+                400,
+                "staff_in_open_shift",
+                f"{who.username} عليه وردية مفتوحة بالفعل: اقفل ورديته الأول أو شيله من الوردية دي. "
+                f"({who.username} is already in an open shift.)"
+            )
         shift = Shift(branch_id=bid, register_id=register.id, opened_by=current_user.id,
                       opened_session_id=current_session_id(), opened_at=clock.now(),
                       opening_cash=money_float(D(payload.opening_cash)), status="open")
@@ -304,9 +353,19 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
-            raise ApiError(404, "shift_not_found", "Shift not found.")
+            raise ApiError(
+                404,
+                "shift_not_found",
+                "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+                "(Shift not found.)"
+            )
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+            raise ApiError(
+                403,
+                "shift_wrong_branch",
+                "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+                "(This shift belongs to another branch.)"
+            )
         if shift.status != "open":
             # The same closer sending the same count again within seconds is a double-click: show the slip again.
             if (shift.closed_by == current_user.id and shift.closed_at and shift.closed_at >= window_start()
@@ -406,9 +465,19 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
         )
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
-        raise ApiError(404, "shift_not_found", "Shift not found.")
+        raise ApiError(
+            404,
+            "shift_not_found",
+            "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+            "(Shift not found.)"
+        )
     if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-        raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+        raise ApiError(
+            403,
+            "shift_wrong_branch",
+            "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+            "(This shift belongs to another branch.)"
+        )
     if shift.status != "closed":
         raise ApiError(
             400,
@@ -428,9 +497,19 @@ def list_shift_corrections(db: Session, current_user: User, shift_id: int):
         )
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
-        raise ApiError(404, "shift_not_found", "Shift not found.")
+        raise ApiError(
+            404,
+            "shift_not_found",
+            "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+            "(Shift not found.)"
+        )
     if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-        raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+        raise ApiError(
+            403,
+            "shift_wrong_branch",
+            "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+            "(This shift belongs to another branch.)"
+        )
     rows = (
         db.query(ShiftCorrection)
         .options(joinedload(ShiftCorrection.creator))
@@ -485,9 +564,19 @@ def add_shift_correction(db: Session, current_user: User, shift_id: int, payload
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
-            raise ApiError(404, "shift_not_found", "Shift not found.")
+            raise ApiError(
+                404,
+                "shift_not_found",
+                "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+                "(Shift not found.)"
+            )
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+            raise ApiError(
+                403,
+                "shift_wrong_branch",
+                "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+                "(This shift belongs to another branch.)"
+            )
         if shift.status != "closed":
             raise ApiError(
                 400,
@@ -555,9 +644,19 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
-            raise ApiError(404, "shift_not_found", "Shift not found.")
+            raise ApiError(
+                404,
+                "shift_not_found",
+                "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+                "(Shift not found.)"
+            )
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+            raise ApiError(
+                403,
+                "shift_wrong_branch",
+                "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+                "(This shift belongs to another branch.)"
+            )
         pg_serialize(db, f"shift-open:{shift.branch_id}", "drawer", shift.branch_id)  # same key as open_shift: a reopen races an open of the same branch
         if shift.status != "closed":
             raise ApiError(
@@ -581,7 +680,12 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
             .filter(Shift.status == "open", ShiftMember.user_id.in_([m.user_id for m in shift.members] or [0])).first()
         )
         if busy:
-            raise ApiError(400, "staff_in_open_shift", "A member of this shift is already in another open shift.")
+            raise ApiError(
+                400,
+                "staff_in_open_shift",
+                "في عضو من الوردية دي عليه وردية تانية مفتوحة: اقفلها الأول أو شيله من الوردية دي. "
+                "(A member of this shift is already in another open shift.)"
+            )
         before = f"expected {shift.expected_cash}, counted {shift.counted_cash}, difference {shift.difference}"
         shift.status = "open"
         shift.closed_at = None
@@ -615,9 +719,19 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
-            raise ApiError(404, "shift_not_found", "Shift not found.")
+            raise ApiError(
+                404,
+                "shift_not_found",
+                "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+                "(Shift not found.)"
+            )
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+            raise ApiError(
+                403,
+                "shift_wrong_branch",
+                "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+                "(This shift belongs to another branch.)"
+            )
         if shift.status != "open":
             raise ApiError(
                 400,
@@ -640,9 +754,19 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
             )
         nxt = db.query(User).filter(User.id == payload.to_user_id).first()
         if not nxt or not nxt.is_active:
-            raise ApiError(400, "staff_not_found", "Unknown or deactivated staff member.")
+            raise ApiError(
+                400,
+                "staff_not_found",
+                "الموظف ده مش موجود أو متوقف: اختار موظف تاني من القائمة. "
+                "(Unknown or deactivated staff member.)"
+            )
         if nxt.branch_id and nxt.branch_id != shift.branch_id:
-            raise ApiError(400, "staff_wrong_branch", f"{nxt.username} belongs to another branch.")
+            raise ApiError(
+                400,
+                "staff_wrong_branch",
+                f"{nxt.username} تابع لفرع تاني: اختار موظف تاني أو كلّم المالك ينقله للفرع ده. "
+                f"({nxt.username} belongs to another branch.)"
+            )
         if not can_close_shift(nxt):
             raise ApiError(
                 400,
@@ -653,7 +777,12 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
         other = (db.query(ShiftMember).join(Shift, Shift.id == ShiftMember.shift_id)
                  .filter(Shift.status == "open", Shift.id != shift.id, ShiftMember.user_id == nxt.id).first())
         if other:
-            raise ApiError(400, "staff_in_open_shift", f"{nxt.username} is already in another open shift.")
+            raise ApiError(
+                400,
+                "staff_in_open_shift",
+                f"{nxt.username} عليه وردية تانية مفتوحة: اقفلها الأول قبل ما تسلّمه الدرج. "
+                f"({nxt.username} is already in another open shift.)"
+            )
         expected = D(shift_figures(db, shift)["expected_cash"])
         counted = D(payload.counted_cash)
         diff = money_float(money_round(counted - expected))

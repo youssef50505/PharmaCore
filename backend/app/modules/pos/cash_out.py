@@ -50,9 +50,19 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
     with WRITE_LOCK:
         shift = db.query(Shift).filter(Shift.id == shift_id).with_for_update().first()
         if not shift:
-            raise ApiError(404, "shift_not_found", "Shift not found.")
+            raise ApiError(
+                404,
+                "shift_not_found",
+                "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+                "(Shift not found.)"
+            )
         if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-            raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+            raise ApiError(
+                403,
+                "shift_wrong_branch",
+                "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+                "(This shift belongs to another branch.)"
+            )
         if shift.status != "open":
             raise ApiError(
                 400,
@@ -166,9 +176,19 @@ def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_
 def list_cash_out_requests(db: Session, current_user: User, shift_id: int):
     shift = db.query(Shift).filter(Shift.id == shift_id).first()
     if not shift:
-        raise ApiError(404, "shift_not_found", "Shift not found.")
+        raise ApiError(
+            404,
+            "shift_not_found",
+            "مفيش وردية بالرقم ده: حدّث قائمة الورديات واختار الوردية من الشاشة من تاني. "
+            "(Shift not found.)"
+        )
     if not is_owner(current_user) and current_user.branch_id and shift.branch_id != current_user.branch_id:
-        raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
+        raise ApiError(
+            403,
+            "shift_wrong_branch",
+            "الوردية دي تابعة لفرع تاني: سجّل دخول من الفرع الصح أو كلّم المالك. "
+            "(This shift belongs to another branch.)"
+        )
     return cash_out_requests_out(db, shift, current_user)
 
 

@@ -147,14 +147,16 @@ class EnvelopeOverHttpTests(unittest.TestCase):
 
     def test_service_raises_explicit_codes(self):
         body = self._check(self.c.post("/api/shifts/999999/close", json={"counted_cash": 1}, headers=self.h), 404, "shift_not_found")
-        self.assertEqual(body["detail"], "Shift not found.")  # wording unchanged for existing clients
+        # the sentence is Arabic-first since slice 8 of #1641; the English is kept inside it for existing clients
+        self.assertIn("Shift not found", body["detail"])
         self._check(self.c.get("/api/suppliers/999999/statement", headers=self.h), 404, "supplier_not_found")
         self._check(self.c.post("/api/purchases/999999/cancel", headers=self.h), 404, "purchase_order_not_found")
         self._check(self.c.post("/api/sales", json={"branch_id": 1, "items": [], "payment_method": "cash", "amount_paid": 0}, headers=self.h), 400, "sale_cart_empty")
 
     def test_code_is_language_independent(self):
-        en = self.c.post("/api/shifts/999999/close", json={"counted_cash": 1}, headers=self.h)
-        ar = self.c.post("/api/shifts/999999/close", json={"counted_cash": 1}, headers={**self.h, **AR})
+        # asked with a code whose detail is still English: the shift lookups answer Arabic themselves now
+        en = self.c.get("/api/suppliers/999999/statement", headers=self.h)
+        ar = self.c.get("/api/suppliers/999999/statement", headers={**self.h, **AR})
         self.assertEqual(en.json()["code"], ar.json()["code"])
         self.assertNotEqual(en.json()["detail"], ar.json()["detail"])
 

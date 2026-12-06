@@ -92,18 +92,20 @@ class ErrorI18nTests(unittest.TestCase):
         cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123")})
 
     def test_english_is_the_default(self):
-        r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers=self.h["admin"])
+        # a code whose server detail is still English: the shift lookups answer Arabic themselves since slice 8 of
+        # #1641, so this test asks the mechanism with a refusal the series has not reached yet
+        r = self.c.get("/api/suppliers/999999/statement", headers=self.h["admin"])
         self.assertEqual(r.status_code, 404)
-        self.assertEqual(r.json()["detail"], "Shift not found.")
+        self.assertEqual(r.json()["detail"], "Supplier not found.")
 
     def test_arabic_detail_on_accept_language(self):
-        r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers={**self.h["admin"], **AR})
+        r = self.c.get("/api/suppliers/999999/statement", headers={**self.h["admin"], **AR})
         self.assertEqual(r.status_code, 404)
-        self.assertEqual(r.json()["detail"], "الشفت غير موجود.")
+        self.assertEqual(r.json()["detail"], "المورد غير موجود.")
 
     def test_arabic_detail_on_x_ui_lang(self):
-        r = self.c.post("/api/shifts/999999/handover", json={"to_user_id": 1, "counted_cash": 0}, headers={**self.h["admin"], "X-UI-Lang": "ar"})
-        self.assertEqual(r.json()["detail"], "الشفت غير موجود.")
+        r = self.c.get("/api/suppliers/999999/statement", headers={**self.h["admin"], "X-UI-Lang": "ar"})
+        self.assertEqual(r.json()["detail"], "المورد غير موجود.")
 
     def test_close_cycle_arabic_and_reason_prefix(self):
         h = {**self.h["shift_manager"], **AR}
@@ -127,6 +129,22 @@ class ErrorI18nTests(unittest.TestCase):
         # and the English is still there without the header: the sentence keeps it in brackets
         r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=self.h["shift_manager"])
         self.assertIn("This shift is already closed.", r.json()["detail"])
+
+    def test_an_already_arabic_detail_is_not_translated_again(self):
+        """The hook must leave an Arabic sentence alone.
+
+        Since the till-refusal series (#1641) the shift lookups send Arabic themselves. If the hook translated that
+        sentence a second time the Arabic would be reworded and the English kept in brackets would disappear, so the
+        same request with and without the language header has to answer the same text."""
+        body = {"counted_cash": 1}
+        en = self.c.post("/api/shifts/999999/close", json=body, headers=self.h["admin"])
+        ar = self.c.post("/api/shifts/999999/close", json=body, headers={**self.h["admin"], **AR})
+        self.assertEqual(en.status_code, 404)
+        self.assertEqual(ar.status_code, 404)
+        self.assertEqual(en.json()["code"], ar.json()["code"])
+        self.assertEqual(en.json()["detail"], ar.json()["detail"])
+        self.assertTrue(_has_arabic(ar.json()["detail"]), ar.json())
+        self.assertIn("Shift not found", ar.json()["detail"])
 
     def test_fstring_detail_translated(self):
         r = self.c.post(
