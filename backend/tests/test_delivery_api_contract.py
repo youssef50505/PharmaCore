@@ -255,7 +255,8 @@ class DeliveryApiContractTests(unittest.TestCase):
             self.assertEqual(200, r.status_code, r.text)
             self.assertIn(s["id"], [o["id"] for o in r.json()])
         row = [o for o in self.call("admin", "GET", "/api/delivery/queue?branch_id=1").json() if o["id"] == s["id"]][0]
-        for key in ("delivery_status", "driver_id", "cash_at_door", "delivery_remitted", "delivery_unremitted", "delivery_events"):
+        for key in ("delivery_status", "driver_id", "cash_at_door", "delivery_remitted", "delivery_unremitted",
+                    "delivery_expected", "delivery_events"):
             self.assertIn(key, row)
         self.assertNotIn("cost_price", str(row.get("items", [])), "the delivery page must not carry stock cost")
         self.assert_error(self.call("pharmacist", "GET", "/api/delivery/queue?branch_id=2"), 403, "branch_forbidden")
