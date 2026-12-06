@@ -247,6 +247,18 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   </span>
                   <span>{money(sale.amount_paid)}</span>
                 </div>
+                {/* A credit sale leaves part of the bill on the customer's account. Without this line the slip shows
+                    the total and what he handed over, and leaves him to subtract: the customer who paid ten pounds
+                    reads a receipt with no trace of what he still owes. */}
+                {sale.payment_method === 'credit' && !sale.insurance &&
+                  Number(sale.total_amount) - (Number(sale.amount_paid) - Number(sale.change_amount ?? 0)) > 0.004 && (
+                    <div className="flex justify-between font-bold" data-testid="on-account">
+                      <span>{L('على الحساب', 'On account')}</span>
+                      <span>
+                        {money(Number(sale.total_amount) - (Number(sale.amount_paid) - Number(sale.change_amount ?? 0)))}
+                      </span>
+                    </div>
+                  )}
                 {sale.cash_at_door && Number(sale.total_amount) - Number(sale.amount_paid) - Number(sale.delivery_collected ?? 0) > 0.004 && (
                   <div className="flex justify-between font-bold">
                     <span>{L('يُحصَّل عند الباب', 'To collect at the door')}</span>
