@@ -12,6 +12,7 @@ from app.models import (
     Medicine,
     MedicineBatch,
     Notification,
+    OpeningBalance,
     PurchaseOrder,
     PurchaseOrderItem,
     Sale,
@@ -584,9 +585,26 @@ def seed_database(db: Session) -> dict:
     # Two of the demo customers open with a debt on their card. It is written as what it is - the balance the shop
     # carried on its first day - so the statement and the ledger can explain it (issue #1484). A balance typed onto
     # the card with no document behind it is exactly what the data-integrity scan now reports.
+    opening_day = (now - timedelta(days=30)).date()
     for c in customers:
         if (c.debt_balance or 0) > 0:
-            db.add(PartyOpeningBalance(kind="customer", party_id=c.id, as_of=today, amount=c.debt_balance))
+            db.add(PartyOpeningBalance(kind="customer", party_id=c.id, as_of=opening_day, amount=c.debt_balance))
+    # The ledger has to say what the cards say. Receivables on the trial balance come from the opening entry, so a debt
+    # on a customer card with no opening behind it leaves the trial balance and the cards 275.00 apart. One opening
+    # version, dated the day before the first sale: the drawer float every branch opens with and the debts the two
+    # cards carry. Equity is what is left over, so the sheet still balances.
+    # Two suppliers carry dues this month's purchase orders do not explain: UCP's is older than its pending PO and
+    # PharmaOverseas has no PO at all. They are openings on the supplier cards as well, so payables on the trial
+    # balance and the supplier cards are the same number instead of 12,500.00 apart.
+    supplier_openings = [sup for sup in (s_ucp, s_overseas) if (sup.balance_due or 0) > 0]
+    for sup in supplier_openings:
+        db.add(PartyOpeningBalance(kind="supplier", party_id=sup.id, as_of=opening_day, amount=sup.balance_due))
+    opening_amounts = {"1000": sum(drawer_opening.values()),
+                       "1100": sum((c.debt_balance or 0) for c in customers),
+                       "2000": sum((sup.balance_due or 0) for sup in supplier_openings)}
+    for account, amount in opening_amounts.items():
+        db.add(OpeningBalance(version=1, as_of=opening_day, account=account, amount=amount,
+                              note="Demo opening balances", created_by=u_admin.id))
     db.flush()
 
     # 7. Historical Sales. A trading month is thousands of invoices, so they are written as rows (executemany),
