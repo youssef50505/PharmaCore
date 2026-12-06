@@ -65,6 +65,16 @@ def list_returns(
     return returns_service.list_returns(db, current_user, sale_id, limit)
 
 
+@router.get("/api/returns/{return_id}")
+def get_return(
+    return_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(RETURN_ROLES)),
+):
+    """One return by id, or 404. Declared after /{return_id}/receipt/pdf so that path still wins."""
+    return returns_service.get_return(return_id=return_id, db=db, current_user=current_user)
+
+
 class ReturnRequestDecision(BaseModel):
     note: str = ""
 

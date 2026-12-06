@@ -113,3 +113,13 @@ def approve_purchase_order(
     current_user: User = Depends(require_roles(["admin"])),
 ):
     return purchases_service.approve_purchase_order(po_id=po_id, db=db, current_user=current_user)
+
+
+@router.get("/api/purchases/{po_id}")
+def get_purchase_order(
+    po_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page("suppliers")),
+):
+    """One purchase order by id, or 404. Declared after /payables-aging and /{po_id}/pdf so those still win the path."""
+    return purchases_service.get_purchase_order(po_id=po_id, db=db, current_user=current_user)

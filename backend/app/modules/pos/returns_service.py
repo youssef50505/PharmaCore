@@ -1015,14 +1015,38 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     )
 
 
+def _return_read_options():
+    """The loaders a return row needs: its invoice, the employee who took it back, and the medicine on each line."""
+    return (
+        joinedload(SaleReturn.sale),
+        joinedload(SaleReturn.user),
+        joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine),
+    )
+
+
 def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit: int) -> list:
-    q = db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.user), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
+    q = db.query(SaleReturn).options(*_return_read_options())
     if sale_id:
         q = q.filter(SaleReturn.sale_id == sale_id)
     if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(SaleReturn.branch_id == current_user.branch_id)
     rows = q.order_by(SaleReturn.created_at.desc()).limit(limit).all()
     return [_serialize_return(r) for r in rows]
+
+
+def get_return(return_id: int, db: Session, current_user: User) -> dict:
+    """One return by id, in the shape the list returns, or 404.
+
+    The return screen opens one return by id to print or re-check it; without this route the path answered 405
+    and the screen had to scan the list. Another branch's return is not found rather than forbidden, the same
+    answer the return receipt already gives.
+    """
+    ret = db.query(SaleReturn).options(*_return_read_options()).filter(SaleReturn.id == return_id).first()
+    if not ret:
+        raise ApiError(404, "return_not_found", "Return not found.")
+    if not in_own_branch(current_user, ret.branch_id):
+        raise ApiError(404, "return_not_found", "Return not found.")  # another branch's return is not visible to staff
+    return _serialize_return(ret)
 
 
 def _return_request_out(req: ReturnApprovalRequest, db: Session) -> dict:
