@@ -234,7 +234,7 @@ export const POSCartTable: React.FC<Props> = ({
     onAlternatives: (lid, mid) => handlers.current.onAlternatives(lid, mid),
   }), []);
   return (
-    <div className="overflow-x-auto min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[36vh] xl:max-h-[42vh] overflow-y-auto">
+    <div className="flex-1 min-h-[96px] [@media(min-height:900px)]:min-h-[180px] overflow-x-auto overflow-y-auto">
       <table className="w-full text-xs min-w-[820px]">
         <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>

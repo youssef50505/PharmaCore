@@ -1141,7 +1141,7 @@ export const POSPage: React.FC = () => {
 
 
   return (
-    <div className="space-y-3">
+    <div className="flex h-[calc(100dvh-9.5rem)] min-h-0 flex-col gap-3 overflow-hidden">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
@@ -1286,7 +1286,7 @@ export const POSPage: React.FC = () => {
           <ReturnInvoice branchId={activeBranchId} onDone={(ret) => { setSavedReturn(ret || null); loadData(); }} />
         </div>
       ) : tab === 'register' ? (
-        <div className="space-y-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
             <div className="relative">
@@ -1428,8 +1428,8 @@ export const POSPage: React.FC = () => {
           <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex min-h-[136px] flex-1 flex-col">
+            <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
               <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.reduce((s, x) => s + lineCount(x), 0))})</span>
               <span className="flex items-center gap-3">
                 <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">

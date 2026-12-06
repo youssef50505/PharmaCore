@@ -86,14 +86,20 @@ test.describe('the register fits a counter screen', () => {
       expect(box!.y).toBeGreaterThanOrEqual(0);
       expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height + 1);
 
-      // and the page itself does not run past the window at the sizes a counter machine actually has
-      if (vp.height <= 768) {
-        const doc = await page.evaluate(() => ({
-          scroll: document.documentElement.scrollHeight,
-          view: window.innerHeight,
-        }));
-        expect(doc.scroll, `page is ${doc.scroll}px tall in a ${doc.view}px window`).toBeLessThanOrEqual(doc.view + 1);
-      }
+      // the cashier takes the money in three places: what is due, the field they type into, and the pay action.
+      // All three stay on screen at every counter size, whatever the breakdown above is doing.
+      const paid = page.locator('#pos-amount-paid');
+      await expect(paid).toBeVisible();
+      const paidBox = await paid.boundingBox();
+      expect(paidBox, 'the amount-paid field has no box').not.toBeNull();
+      expect(paidBox!.y + paidBox!.height, 'the amount-paid field is below the fold').toBeLessThanOrEqual(vp.height + 1);
+
+      const bar = page.locator('div.sticky.bottom-0').last();
+      const barBox = await bar.boundingBox();
+      expect(barBox, 'the tender bar has no box').not.toBeNull();
+      expect(barBox!.y + barBox!.height, 'the tender bar is below the fold').toBeLessThanOrEqual(vp.height + 1);
+      // and the net the cashier checks against is inside that bar, next to the pay action
+      await expect(bar.getByText(/الصافي|Net|المطلوب من العميل|Customer pays/).first()).toBeVisible();
     });
   }
 

@@ -63,6 +63,9 @@ export const POSTotalsPanel: React.FC<Props> = ({
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
+  <>
+  {/* The breakdown scrolls when the window is short; the tender bar below it never does. */}
+  <div className="min-h-0 max-h-[34vh] overflow-y-auto">
   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
@@ -138,18 +141,6 @@ export const POSTotalsPanel: React.FC<Props> = ({
             className="text-[11px] font-bold text-teal-700 cursor-pointer">{L('تقسيم الدفع على أكتر من وسيلة', 'Split payment')}</button>
         )}
         {legs.length < 2 && <div>
-          <label htmlFor="pos-amount-paid" className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
-          <input
-            id="pos-amount-paid"
-            ref={paidRef}
-            type="text"
-            inputMode="decimal"
-                        value={amountPaid}
-            placeholder={hasCart ? (paymentMethod === 'credit' ? '0' : String(amountDue)) : ''}
-            onChange={(e) => setAmountPaid(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
-            className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-lg font-extrabold text-emerald-700"
-          />
           {paymentMethod === 'cash' && hasCart && (
             <div className="flex flex-wrap gap-1 mt-1.5">
               <button
@@ -172,16 +163,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
             </div>
           )}
         </div>}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end min-w-0">
-            <div className="text-[11px] text-slate-500">{t('changeDue')}</div>
-            <div className="text-base xl:text-lg font-extrabold text-emerald-700 tabular-nums truncate">{hasCart ? money(changeDue) : '—'}</div>
-          </div>
-          <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end min-w-0">
-            <div className="text-[11px] text-slate-500">{paymentMethod === 'credit' ? L('هيترحّل على حساب العميل', 'On the customer account') : L('المتبقي', 'Remaining')}</div>
-            <div className="text-base xl:text-lg font-extrabold text-rose-700 tabular-nums truncate">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
-          </div>
-        </div>
+        {/* change and remaining are in the tender bar, beside the amount the cashier types: one number, one place */}
         </div>
       </div>
     </div>
@@ -202,15 +184,53 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
         </div>
       </div>
+    </div>
+  </div>
+  </div>
+
+    {/* The tender bar. A counter screen is 768px tall and the cards above do not fit in it, so the three things the
+        cashier needs at the moment of taking the money - what is due, the field they type into, and the pay action -
+        stay pinned to the bottom of the register. Scrolling moves the breakdown, never the money. */}
+    <div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-end gap-x-3 gap-y-1.5">
+      <div className="min-w-[86px]">
+        <div className="text-[10px] font-semibold text-slate-500">{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</div>
+        <div className="text-lg font-black text-teal-700 tabular-nums leading-tight">{money(amountDue)}</div>
+      </div>
+      {legs.length < 2 && (
+        <div className="flex-1 min-w-[110px]">
+          <label htmlFor="pos-amount-paid" className="text-[10px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
+          <input
+            id="pos-amount-paid"
+            ref={paidRef}
+            type="text"
+            inputMode="decimal"
+            value={amountPaid}
+            placeholder={hasCart ? (paymentMethod === 'credit' ? '0' : String(amountDue)) : ''}
+            onChange={(e) => setAmountPaid(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
+            className="w-full px-2.5 py-1 rounded-xl border border-slate-300 bg-white text-base font-extrabold text-emerald-700"
+          />
+        </div>
+      )}
+      <div className="min-w-[64px] text-end">
+        <div className="text-[10px] font-semibold text-slate-500">{t('changeDue')}</div>
+        <div className="text-sm font-extrabold text-emerald-700 tabular-nums">{hasCart ? money(changeDue) : '—'}</div>
+      </div>
+      {hasCart && underpaid && (
+        <div className="min-w-[64px] text-end">
+          <div className="text-[10px] font-semibold text-slate-500">{paymentMethod === 'credit' ? L('على الحساب', 'On account') : L('المتبقي', 'Remaining')}</div>
+          <div className="text-sm font-extrabold text-rose-700 tabular-nums">{money(-diff)}</div>
+        </div>
+      )}
       <button
         disabled={blocked}
         onClick={onComplete}
-        className="m-3 mt-0 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
+        className="py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
       >
         {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
         {submitting ? L('جاري الحفظ...', 'Saving...') : `${t('completeSale')} (F9)`}
       </button>
     </div>
-  </div>
+  </>
   );
 };
