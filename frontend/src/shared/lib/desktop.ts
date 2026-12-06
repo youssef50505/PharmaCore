@@ -117,12 +117,22 @@ export interface DesktopScannerScanEvent {
   scan: DesktopScannerFields;
 }
 
+/** What a save-config call answers: the stored config, or the code and parameters of a refusal this app words
+ *  itself (modules/platform/lib/desktopErrors.ts). `message` is the English line the main process logged. */
+export interface SaveConfigResult {
+  ok: boolean;
+  config?: DesktopConfig;
+  code?: string;
+  params?: Record<string, string | number>;
+  message?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
   appVersion: string;
   getConfig: () => Promise<DesktopConfig>;
-  saveConfig: (partial: Partial<DesktopConfig>) => Promise<DesktopConfig>;
+  saveConfig: (partial: Partial<DesktopConfig>) => Promise<SaveConfigResult>;
   getStatus: () => Promise<DesktopEngineStatus>;
   listPrinters: () => Promise<DesktopPrinterInfo[]>;
   printSilent: (options?: { deviceName?: string; copies?: number }) => Promise<{ ok: boolean; error?: string }>;

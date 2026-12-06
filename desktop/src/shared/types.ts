@@ -1,3 +1,5 @@
+import type { IpcErrorCode, IpcErrorParams } from './ipcCodes';
+
 export interface DesktopConfig {
   mode: 'local' | 'lan';
   lanServerUrl: string;
@@ -195,12 +197,22 @@ export interface DesktopScannerScanEvent {
   scan: DesktopScannerFields;
 }
 
+/** What a save-config call answers: the stored config, or the code and parameters of a refusal the panel words
+ *  itself (frontend/src/modules/platform/lib/desktopErrors.ts). `message` is the English line for the log. */
+export interface SaveConfigResult {
+  ok: boolean;
+  config?: DesktopConfig;
+  code?: IpcErrorCode;
+  params?: IpcErrorParams;
+  message?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
   appVersion: string;
   getConfig: () => Promise<DesktopConfig>;
-  saveConfig: (partial: Partial<DesktopConfig>) => Promise<DesktopConfig>;
+  saveConfig: (partial: Partial<DesktopConfig>) => Promise<SaveConfigResult>;
   getStatus: () => Promise<DesktopEngineStatus>;
   listPrinters: () => Promise<DesktopPrinterInfo[]>;
   printSilent: (options?: { deviceName?: string; copies?: number }) => Promise<{ ok: boolean; error?: string }>;
