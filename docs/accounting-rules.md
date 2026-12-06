@@ -154,3 +154,4 @@ The VAT report gains `input_vat`, `input_vat_recorded` and `net_vat_payable` (ne
 Orders without a tax book exactly like before.
 Tested in test_input_vat.
 A debt the owner writes off books the loss to 6110 against the receivable 1100, once, from the expense row the write-off records - the write-off document is the reason for the entry, not a second one.
+Stock that moves with no sale, purchase or supplier credit behind it - an adjustment in, an adjustment out, a stocktake variance - books against 6900 at the movement's own cost stamp, in both directions, so a month's stock variance is the net of them.

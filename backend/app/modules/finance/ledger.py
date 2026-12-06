@@ -327,10 +327,12 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     return out
 
 
-# Stock that left the shelf with no sale behind it and no expense row of its own: a manual adjustment out and a
-# stocktake count. Damage and an expired-batch disposal are NOT here - they carry an Expense, which _expense_entries
-# books as a stock loss, and booking them twice would double the loss.
-STOCK_LOSS_MOVEMENTS = ("adjustment_out", "stocktake")
+# Stock that moved on the shelf with no sale, purchase or supplier credit behind it: a manual adjustment in or out,
+# and a stocktake count. Both directions book against 6900, so a month's stock variance is the net of them. Damage and
+# an expired-batch disposal are NOT here - they carry an Expense, which _expense_entries books as a stock loss, and
+# booking them twice would double the loss. A branch transfer is not here either: its two legs carry the same cost
+# stamp, so shop wide they cancel, and the ledger keeps no per-branch inventory account to move value between.
+STOCK_LOSS_MOVEMENTS = ("adjustment_in", "adjustment_out", "stocktake")
 
 
 def _movement_value(m) -> Decimal:
@@ -345,11 +347,13 @@ def _movement_value(m) -> Decimal:
 
 
 def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Stock lost without a sale and without an expense row: a manual adjustment out, or a stocktake count.
+    """Stock that moved with no sale, purchase or expense row behind it: a manual adjustment in or out, or a stocktake.
 
-    Both used to reach the shelf and nothing else, so the loss never appeared in any report (#1485). A stocktake is
-    netted per session: a count that is short in one batch and over in another posts one line for the net, not two
-    that cancel, because the session is the event the owner approved.
+    These used to reach the shelf and nothing else, so a loss never appeared in any report (#1485) and stock found on
+    the shelf carried no value in the books (#1516). The sign of the movement decides the direction: stock leaving
+    debits 6900 and credits 1200, stock joining debits 1200 and credits 6900. A stocktake is netted per session: a
+    count that is short in one batch and over in another posts one line for the net, not two that cancel, because the
+    session is the event the owner approved.
     """
     out: list[dict] = []
     q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS),
@@ -366,7 +370,8 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
             continue
         if value == ZERO:
             continue
-        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment out #{m.id} ({m.reason or 'no reason'})",
+        out.append(_entry(m.created_at.date(), "stock_loss",
+                          f"Stock adjustment {'in' if m.movement_type == 'adjustment_in' else 'out'} #{m.id} ({m.reason or 'no reason'})",
                           [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
                           [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
     for session_id, value in sorted(per_session.items(), key=lambda kv: (kv[0] is None, kv[0])):
