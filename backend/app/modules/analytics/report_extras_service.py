@@ -28,6 +28,7 @@ from app.shared.services import D, build_excel_report, build_pdf_report, money_f
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
+from app.shared.print_format import document_datetime, document_money, document_month
 
 EXPENSE_AR = AR_EXPENSE_CATEGORY
 EXPENSE_EN = EN_EXPENSE_CATEGORY
@@ -204,7 +205,8 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
     d = profit_loss(db, month, branch_id, current_user)
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
-    m = lambda x: f"{x:.2f}"  # noqa: E731
+    # paper is Arabic-Indic, data is data: the PDF prints Arabic-Indic money, the xlsx keeps numeric cells
+    m = (lambda x: document_money(x, lang)) if fmt == "pdf" else (lambda x: f"{x:.2f}")
     rows = [
         [t("Revenue (net of tax, after refunds)", "الإيرادات (بدون الضريبة، بعد المرتجعات)"), m(d["revenue"])],
         [t("Cost of goods sold", "تكلفة البضاعة المباعة"), m(d["cogs"])],
@@ -239,8 +241,9 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
         [t("Info: refunds made this month (already taken out of revenue)", "معلومة: مرتجعات هذا الشهر (محسومة من الإيرادات)"), m(d["info"]["refunds_total"])],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)")]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
-    title = f"فارما كور: الأرباح والخسائر {d['month']}" if ar else f"PharmaCore Profit and Loss {d['month']}"
+    stamp = document_datetime(clock.now(), lang)
+    month_text = document_month(d["month"], lang) if ar else d["month"]
+    title = f"فارما كور: الأرباح والخسائر {month_text}" if ar else f"PharmaCore Profit and Loss {month_text}"
     subtitle = f"تاريخ الإصدار: {stamp}" if ar else f"Generated on {stamp}"
     if fmt == "pdf":
         return Response(content=build_pdf_report(title, subtitle, headers, rows, lang=lang), media_type="application/pdf",
