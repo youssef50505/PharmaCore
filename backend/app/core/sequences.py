@@ -12,8 +12,6 @@ puts it right, which is every shop that already ran the app before this fix).
 """
 from sqlalchemy import text
 
-from app.core.database import IS_SQLITE
-
 # Every table the seed (or any other writer) fills with explicit ids. Add a table here the day it starts doing that.
 HAND_ALLOCATED_ID_TABLES = ("sales", "sale_items", "stock_movements")
 
@@ -24,7 +22,9 @@ def sync_identity_sequences(bind, tables=None) -> list[str]:
     Safe to run on a database that is already correct (it just re-reads MAX(id)) and on an empty table (the next id
     is 1). Returns the tables it touched; on SQLite it touches nothing.
     """
-    if IS_SQLITE:
+    # the dialect of the connection, not the app's configured database: a migration test runs alembic against a
+    # temporary SQLite file while the app's own URL may point elsewhere
+    if getattr(bind.dialect, "name", "") != "postgresql":
         return []
     touched = []
     for table in (tables or HAND_ALLOCATED_ID_TABLES):
