@@ -496,6 +496,14 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
                 target_loose[i.batch_id] = i.physical_loose
             else:
                 target_loose[i.batch_id] = max(0, i.physical_loose + (b.loose_units or 0) - i.expected_loose)
+        # A count of whole boxes plus loose tablets is one stock figure: fold the tablets into boxes so a
+        # full box is never stored as loose tablets, where a box sale cannot reach it (#1469). 1 box and
+        # 40 loose of a pack of 30 is 2 boxes and 10 loose, not 1 and 40.
+        for i in items:
+            if target_loose[i.batch_id] is None:
+                continue
+            pack = tablets_per_box(found[i.batch_id].medicine)
+            target[i.batch_id], target_loose[i.batch_id] = divmod(target[i.batch_id] * pack + target_loose[i.batch_id], pack)
         for item in items:
             if found[item.batch_id].status in ("disposed", "returned") and target[item.batch_id] > found[item.batch_id].quantity:
                 raise ApiError(400, "batch_not_active", "A disposed or returned batch cannot get stock back through a stocktake.")
