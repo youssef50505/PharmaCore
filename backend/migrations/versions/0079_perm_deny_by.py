@@ -6,13 +6,13 @@
 not place himself. Existing rows get NULL, which reads as "no manager placed this deny", so only the owner can clear
 what is already there.
 
-Rollback: `alembic downgrade 0077_employer_insurance` drops the column.
+Rollback: `alembic downgrade 0078_statutory_settlements` drops the column.
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0079_perm_deny_by"
-down_revision = "0077_employer_insurance"
+down_revision = "0078_statutory_settlements"
 branch_labels = None
 depends_on = None
 
