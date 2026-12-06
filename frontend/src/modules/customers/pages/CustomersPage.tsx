@@ -11,6 +11,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { CustomerAccountModal } from '@/modules/customers/components/CustomerAccountModal';
 import { PoliciesModal } from '@/modules/customers/components/PoliciesModal';
+import { MergeCustomerModal } from '@/modules/customers/components/MergeCustomerModal';
 import { RefillRadarPanel } from '@/modules/customers/components/RefillRadarPanel';
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
@@ -28,6 +29,7 @@ const PAGE_SIZE = 100;  // the API's default page, asked for explicitly so pagin
 export const CustomersPage: React.FC = () => {
   const { user, lang, pick, money, notify } = useApp();
   const [policyCust, setPolicyCust] = useState<any>(null);
+  const [mergeCust, setMergeCust] = useState<any>(null);
   const [accountCust, setAccountCust] = useState<any>(null);
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -247,6 +249,16 @@ export const CustomersPage: React.FC = () => {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
+              {/* Joining two cards of the same person moves money and history: owner/admin only, and it
+                  opens on a preview rather than doing anything from the list. */}
+              {isOwnerRole(user?.role) && (
+                <button
+                  onClick={() => setMergeCust(c)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold cursor-pointer"
+                >
+                  {lang === 'ar' ? 'دمج' : 'Merge'}
+                </button>
+              )}
               <button
                 onClick={() => openHistory(c)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold cursor-pointer"
@@ -333,6 +345,7 @@ export const CustomersPage: React.FC = () => {
       )}
       {accountCust && <CustomerAccountModal customer={accountCust} onClose={() => setAccountCust(null)} onChanged={load} />}
       {policyCust && <PoliciesModal customer={policyCust} onClose={() => setPolicyCust(null)} />}
+      {mergeCust && <MergeCustomerModal customer={mergeCust} onClose={() => setMergeCust(null)} onMerged={() => { setMergeCust(null); load(); }} />}
 
       {/* Purchase History Modal */}
       {historyCust && (
