@@ -185,6 +185,11 @@ export async function apiRequest<T = any>(
     } catch {
       // ignore json parse error
     }
+    if (code === 'idempotency_key_reused') {
+      // the till sent a basket under a key the server already used for a different one: reloading is what clears it
+      msg = say('الشاشة بعتت السلة دي بمفتاح مستخدم قبل كده لسلة تانية. اعمل تحديث للصفحة (F5) وراجع قائمة الفواتير قبل ما تعيد البيع.',
+        'This basket was sent under a key already used for a different one. Reload the page (F5) and check the sales list before selling again.');
+    }
     if (code === 'shift_required') {
       msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
     }
