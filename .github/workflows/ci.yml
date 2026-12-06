@@ -363,6 +363,62 @@ jobs:
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
 
+  desktop-package:
+    # The desktop job above compiles the app and checks that two files exist. It never builds the package that
+    # ships, so a package that cannot be built at all, or one that ships without the UI inside it, passed CI.
+    # This builds the real package with the release's own electron-builder config, around a production frontend
+    # bundle, and then reads what is inside it.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      - name: Build the frontend the package carries
+        working-directory: frontend
+        run: npm ci && npm run build
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Build the package the release builds
+        working-directory: desktop
+        run: npm run pack
+      - name: Read what is inside the package
+        working-directory: desktop
+        run: |
+          set -e
+          app=release/linux-unpacked/resources/app.asar
+          test -f "$app" || { echo "no $app: the build produced no application archive"; ls -R release | head -40; exit 1; }
+          for entry in dist/main.js dist/preload.js package.json; do
+            grep -aq "$entry" "$app" || { echo "the packaged archive carries no $entry"; exit 1; }
+          done
+          ui=release/linux-unpacked/resources/frontend/index.html
+          test -f "$ui" || { echo "the package ships no UI: $ui is missing, so the window would open empty"; exit 1; }
+          grep -q 'id="root"' "$ui" || { echo "the packaged index.html has no #root: it is not the built app"; exit 1; }
+          # which shape of the API the package carries: the frozen engine, or the backend source that needs Python
+          # on the customer's machine. Both are printed; the release build is the one that must carry the engine.
+          if [ -d release/linux-unpacked/resources/engine ]; then
+            echo "ships the frozen engine: $(ls release/linux-unpacked/resources/engine)"
+          elif [ -d release/linux-unpacked/resources/backend ]; then
+            echo "WARNING: this package ships the backend source, so it needs Python on the customer's machine."
+            echo "The release build (desktop-release.yml) refuses to ship without resources/engine/pharmacore-engine.exe."
+          else
+            echo "the package carries neither the engine nor the backend: nothing would serve the API"
+            exit 1
+          fi
+          echo "--- the package itself"
+          ls -la release/linux-unpacked | head -15
+          find release/linux-unpacked -maxdepth 1 -type f -size +20M
+
   desktop-resilience:
     # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
     # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
