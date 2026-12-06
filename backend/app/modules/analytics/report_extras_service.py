@@ -27,9 +27,10 @@ from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
-from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
+from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
 
 EXPENSE_AR = AR_EXPENSE_CATEGORY
+EXPENSE_EN = EN_EXPENSE_CATEGORY
 
 
 def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
@@ -75,9 +76,21 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     employer = employer_insurance_total(employer_insurance_parts(db, first, last, branch_id))
     if employer:
         by_cat["employer_insurance"] = employer
-    opex = sum(by_cat.values(), Decimal("0"))
+    # stock lost by a manual adjustment or a stocktake: the ledger books it to 6900, so it is an expense of the month
+    # here too, read from the same entries rather than counted a second time (#1561). Stock found on the shelf is a
+    # negative loss and reduces the month's expenses, exactly as the ledger credits 6900.
+    stock_loss = finance_ledger.stock_loss(db, first, last, branch_id)["net"]
+    if stock_loss != Decimal("0"):
+        by_cat["stock_loss"] = by_cat.get("stock_loss", Decimal("0")) + stock_loss
     gross = revenue - cogs
     variance = finance_ledger.drawer_variance(db, first, last, branch_id)
+    # a drawer shortage is an expense of the month and an overage is income, exactly as the ledger books 6600, so the
+    # expense list names it and the total carries it: closing a shift must not move the ledger without moving the P&L
+    # (#1571). drawer_variance's net is signed as income (overage minus shortage), so the expense side is its negative,
+    # the same way stock_loss above reads positive for a loss. The block below still splits it into shift and handover.
+    if variance["net"] != Decimal("0"):
+        by_cat["drawer_variance"] = by_cat.get("drawer_variance", Decimal("0")) - variance["net"]
+    opex = sum(by_cat.values(), Decimal("0"))
     users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)
     if branch_id:
         users = users.filter(User.branch_id == branch_id)
@@ -90,10 +103,10 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     return {
         "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
         # a drawer shortage is a cost of the month and an overage is income, exactly as the ledger books them
-        "net_before_estimate": gross - opex + variance["net"],
+        "net_before_estimate": gross - opex,
         "drawer_variance": variance,
         "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
-        "opex_by_category": by_cat, "opex": opex, "net": gross - opex + variance["net"] - payroll_unrecorded,
+        "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
         "refunded_count": refunded_count, "refunded_total": refunded_total,
     }
 
@@ -198,19 +211,27 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
         [t("Gross profit", "إجمالي الربح"), m(d["gross_profit"])],
         [t("Gross margin %", "هامش الربح الإجمالي %"), f"{d['gross_margin_pct']:.1f}"],
     ]
-    rows += [[f"  {EXPENSE_AR.get(e['category'], e['category']) if ar else e['category']}", m(e["amount"])] for e in d["expenses"]]
+    # The drawer difference is one of the expense rows above (#1571), so it is not repeated on a line of its own: the
+    # rows an accountant adds up have to land on the net profit printed at the bottom, and a second row for the same
+    # money made them miss it by exactly the variance. The split lives inside the row's label instead, where it
+    # explains the figure rather than adding to it.
+    shortage = d["drawer_variance"]["shift_shortage"] + d["drawer_variance"]["handover_shortage"]
+    overage = d["drawer_variance"]["shift_overage"] + d["drawer_variance"]["handover_overage"]
+
+    def category_label(cat: str) -> str:
+        label = EXPENSE_AR.get(cat, cat) if ar else EXPENSE_EN.get(cat, cat)
+        if cat == "drawer_variance":
+            if shortage:
+                label += t(f" (shortage {shortage:.2f})", f" (عجز {shortage:.2f})")
+            if overage:
+                label += t(f" (overage {overage:.2f})", f" (زيادة {overage:.2f})")
+        return label
+
+    rows += [[f"  {category_label(e['category'])}", m(e["amount"])] for e in d["expenses"]]
     rows += [
         [t("Total operating expenses", "إجمالي المصروفات التشغيلية"), m(d["total_expenses"])],
         [t("Estimated payroll (not recorded as an expense yet), deducted", "مرتبات تقديرية (لم تسجل كمصروف) محسومة"), m(d["info"]["payroll_estimate_deducted"])],
-        # its own line: a drawer shortage is a cost of the month and an overage is income, both booked in the ledger
-        [t("Drawer variance (shortage is a cost, overage is income)", "فرق الصندوق (العجز مصروف والزيادة إيراد)"), m(d["drawer_variance"]["net"])],
     ]
-    shortage = d["drawer_variance"]["shift_shortage"] + d["drawer_variance"]["handover_shortage"]
-    overage = d["drawer_variance"]["shift_overage"] + d["drawer_variance"]["handover_overage"]
-    if shortage:
-        rows.append([t("  Drawer shortage", "  عجز الصندوق"), m(shortage)])
-    if overage:
-        rows.append([t("  Drawer overage", "  زيادة الصندوق"), m(overage)])
     rows += [
         [t("Net profit", "صافي الربح"), m(d["net_profit"])],
         [t("Net margin %", "هامش صافي الربح %"), f"{d['net_margin_pct']:.1f}"],
