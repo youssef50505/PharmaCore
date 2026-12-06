@@ -26,7 +26,7 @@ def upgrade() -> None:
     bind = op.get_bind()
     if COLUMN not in {c["name"] for c in sa.inspect(bind).get_columns(TABLE)}:
         with op.batch_alter_table(TABLE) as batch:
-            batch.add_column(sa.Column(COLUMN, sa.Integer(), sa.ForeignKey("sales.id"), nullable=True))
+            batch.add_column(sa.Column(COLUMN, sa.Integer(), sa.ForeignKey("sales.id", name="fk_return_approval_requests_sale_id"), nullable=True))
     if INDEX not in {i["name"] for i in sa.inspect(bind).get_indexes(TABLE)}:
         op.create_index(INDEX, TABLE, [COLUMN])
 
