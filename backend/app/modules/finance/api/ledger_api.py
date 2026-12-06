@@ -13,6 +13,7 @@ from app.modules.finance.ledger_service import (
     OpeningBalancesIn,
     PartyCorrectionIn,
     PartyOpeningsIn,
+    SettlementIn,
     ReopenIn,
     balance_sheet_view,
     cash_flow_view,
@@ -25,8 +26,10 @@ from app.modules.finance.ledger_service import (
     list_periods_view,
     post_party_openings_flow,
     reconciliation_view,
+    record_settlement_flow,
     reopen_period_flow,
     set_opening_balances_flow,
+    statutory_dues_view,
     trial_balance_view,
 )
 
@@ -109,6 +112,22 @@ def close_period(month: str, body: CloseIn, db: Session = Depends(get_db), curre
 def reopen_period(month: str, body: ReopenIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Reopen a closed month. A reason is required (400 period_reopen_reason_required); the reopen is audited."""
     return reopen_period_flow(month, body, db, current_user)
+
+
+@router.get("/api/ledger/statutory-dues")
+def statutory_dues(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """What the payroll books still owe the insurance and tax authority: 2200 employee insurance withheld, 2210 income
+    tax withheld and 2220 the employer's own share, and the remittances already recorded."""
+    return statutory_dues_view(db, current_user)
+
+
+@router.post("/api/ledger/statutory-dues/settlements")
+def record_statutory_settlement(body: SettlementIn, db: Session = Depends(get_db),
+                                current_user: User = Depends(get_current_user)):
+    """Pay the authority: the amount actually remitted closes 2200, 2210 and 2220 in that order for no more than each
+    still owes, and the ledger debits them and credits the drawer or the bank, so the profit and loss is not charged
+    twice. 409 period_closed names the month the owner closed; 400 settlement_exceeds_balance refuses more than is owed."""
+    return record_settlement_flow(body, db, current_user)
 
 
 @router.get("/api/ledger/cash-flow")

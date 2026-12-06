@@ -197,6 +197,8 @@
 | `GET/POST /api/ledger/opening-balances/parties` | الرصيد الافتتاحي لكل مورد (اللي علينا) ولكل عميل (اللي علينا). POST: `as_of`, `suppliers:[{id,amount}]`, `customers:[{id,amount}]`, `already_in_balance` (لدين اتكتب بإيد على كارت العميل قبل كده). بيتكرر بأمان: نفس المبلغ بيتخطى، مبلغ مختلف 409 `opening_already_recorded` ومفيش حاجة بتتحفظ. بيزوّد رصيد المورد/العميل وإجمالي 2000/1100 فالمطابقة تقفل | admin |
 | `POST /api/ledger/opening-balances/parties/correct` | تعديل رصيد افتتاحي متسجل: `kind, party_id, amount, reason` (السبب مطلوب). بيتسجل في سجل المراجعة كتحذير بالمبلغ القديم والجديد | admin |
 | `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
+| `GET /api/ledger/statutory-dues` | اللي لسه مستحق للتأمينات والضرائب: 2200 التأمينات المحتجزة من الموظف، 2210 الضريبة المحتجزة، 2220 حصة الشركة، وإجمالي، وآخر التوريدات | admin |
+| `POST /api/ledger/statutory-dues/settlements` | توريد للهيئة: `amount, payment_method, reference_no, notes, branch_id, paid_on`. المبلغ اللي اتدفع فعلاً بيقفل 2200 وبعده 2210 وبعده 2220 بالترتيب، ومش أكتر من اللي كل حساب لسه مدين بيه، والدفتر بيسجل مدين للحسابات التلاتة ودائن للخزنة أو البنك في يوم حركة الفلوس، فمش بيتحمّل على الربح والخسارة تاني. 409 `period_closed` لو الشهر مقفول، 400 `settlement_exceeds_balance` لو المبلغ أكبر من المستحق، 400 `no_statutory_dues` لو مفيش حاجة متبقية | admin |
 | `GET /api/ledger/cash-flow?date_from=&date_to=&branch_id=` | حركة الخزنة والبنك في الفترة: سطر لكل مصدر (مبيعات، مرتجعات، دفعات موردين، مصروفات، افتتاحي)، الرصيد الافتتاحي والختامي (`opening_known=false` مع فلتر فرع) | admin |
 | `GET /api/ledger/reconciliation?as_of=` | مطابقة الدفتر مع السجلات: رصيد الموردين في الدفتر مقابل مجموع مستحقات الموردين (`receivables` للعملاء و`insurance` للشركات بنفس الشكل؛ `payables.difference`, `matches`) وهل الميزانية متوازنة | admin |
 | `GET /api/ledger/periods` | الشهور المقفولة محاسبيًا (الأحدث أول) مع أرقام الشهر وقت القفل | admin |
@@ -444,6 +446,9 @@
 | `supplier_changed_elsewhere` | The supplier was edited by someone else (412, ETag mismatch). |
 | `payment_amount_too_small` | Supplier payment is below 0.01 EGP (400). |
 | `payment_exceeds_balance` | Payment is more than the supplier balance due (400). |
+| `settlement_amount_too_small` | A remittance to the insurance and tax authority is below 0.01 EGP (400). |
+| `no_statutory_dues` | Nothing is left to remit: the insurance, tax and employer share payables are already settled (400). |
+| `settlement_exceeds_balance` | The remittance is more than what is still owed to the authority (400). |
 | `payment_exceeds_po_balance` | Payment is more than what is still owed on the order (400). |
 
 **catalog**

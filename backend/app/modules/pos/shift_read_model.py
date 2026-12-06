@@ -21,6 +21,7 @@ from app.core.permissions import (
 )
 from app.models import (
     AuditLog, Branch, CashOutRequest, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem,
+    StatutorySettlement,
     SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
@@ -442,7 +443,17 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # A settlement with no drawer (a transfer, the safe, or anything recorded before drawers were recorded) is not here.
     settle_cash = sum((D(s.amount) for s in db.query(ClaimSettlement).filter(
         drawer_condition(ClaimSettlement, shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
-    expected = money_round(opening + cash_sales + debt_cash + remit_cash + settle_cash - refunds_cash - expenses_cash - supplier_cash)
+    # cash paid to the insurance and tax authority out of this till: it left the drawer like a cash expense, so the
+    # count must expect less. A bank remittance carries no drawer and is not here.
+    statutory_cash = sum(
+        (D(s.amount) for s in db.query(StatutorySettlement).filter(
+            drawer_condition(StatutorySettlement, shift, start, end, time_col=StatutorySettlement.paid_at),
+            StatutorySettlement.payment_method == "cash").all()
+         if s.shift_id is not None or untagged_cash_counts(drawers, s.paid_at)),
+        Decimal("0"),
+    )
+    expected = money_round(opening + cash_sales + debt_cash + remit_cash + settle_cash - refunds_cash - expenses_cash
+                           - supplier_cash - statutory_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
@@ -455,6 +466,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "returns_total": money_float(returns_total),
         "cash_expenses": money_float(expenses_cash),
         "cash_supplier_payments": money_float(supplier_cash),
+        "cash_statutory_settlements": money_float(statutory_cash),
         "expected_cash": money_float(expected),
     }
 

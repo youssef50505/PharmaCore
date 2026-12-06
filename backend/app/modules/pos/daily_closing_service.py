@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, SupplierPayment, User
+from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, StatutorySettlement, SupplierPayment, User
 from app.core.errors import ApiError
 from app.core.permissions import can_see_expected_cash, has_role, is_owner
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
@@ -248,7 +248,8 @@ def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
     }
 
 
-def _cash_outside_shifts(covering_shifts: list, sales: list, expenses: list, supplier_payments: list) -> dict:
+def _cash_outside_shifts(covering_shifts: list, sales: list, expenses: list, supplier_payments: list,
+                         statutory_cash: Optional[list] = None) -> dict:
     """Cash the system recorded on this day that no drawer counted: it never reached a drawer count."""
     cash_sales_out = sum(((split_cash_in(s) if is_split(s) else D(s.total_amount) if s.payment_method == "cash" else credit_down_payment(s))
                           for s in sales if (is_split(s) or s.payment_method in ("cash", "credit")) and not s.cash_at_door
@@ -258,7 +259,23 @@ def _cash_outside_shifts(covering_shifts: list, sales: list, expenses: list, sup
                        Decimal("0"))
     supplier_cash_out = sum((D(p.amount) for p in supplier_payments
                              if p.payment_method == "cash" and _supplier_outside(covering_shifts, p)), Decimal("0"))
-    return {"cash_sales_out": cash_sales_out, "cash_exp_out": cash_exp_out, "supplier_cash_out": supplier_cash_out}
+    # a cash remittance to the authority that no drawer can own (written outside every shift, or untagged while two
+    # drawers were open): the day's recorded cash falls by it with nothing to count it, the same hole as an expense
+    statutory_cash_out = sum((D(s.amount) for s in (statutory_cash or [])
+                              if _outside_drawers(covering_shifts, s.paid_at, s.branch_id, s.shift_id)), Decimal("0"))
+    return {"cash_sales_out": cash_sales_out, "cash_exp_out": cash_exp_out, "supplier_cash_out": supplier_cash_out,
+            "statutory_cash_out": statutory_cash_out}
+
+
+def _statutory_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
+    """Cash the day paid the insurance and tax authority: it leaves the drawer exactly as a cash expense does."""
+    sq = db.query(StatutorySettlement).filter(
+        StatutorySettlement.paid_at >= lo, StatutorySettlement.paid_at < hi,
+        StatutorySettlement.payment_method == "cash")
+    if branch_id:
+        sq = sq.filter(StatutorySettlement.branch_id == branch_id)
+    rows = sq.all()
+    return {"cash_rows": rows, "cash_total": sum((D(s.amount) for s in rows), Decimal("0"))}
 
 
 def _collections_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
@@ -306,12 +323,16 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     money_in = _sales_side(db, lo, hi, branch_id)
     money_out = _expenses_side(db, lo, hi, branch_id)
     drawers = _drawer_side(db, lo, hi, branch_id)
+    statutory = _statutory_side(db, lo, hi, branch_id)
     outside = _cash_outside_shifts(drawers["covering_shifts"], money_in["sales"], money_out["expenses"],
-                                   money_out["supplier_payments"])
+                                   money_out["supplier_payments"], statutory["cash_rows"])
     collected = _collections_side(db, lo, hi, branch_id)
 
+    # a cash remittance to the authority left the drawer today, so the day's recorded cash falls by it as a cash
+    # expense does; a bank remittance never touched a drawer and is not here
     net_cash_recorded = (money_in["cash_sales"] + collected["debt_cash"] + collected["remit_cash"] + collected["settle_cash"]
-                         - money_in["refunds_cash"] - money_out["expenses_cash"] - money_out["supplier_cash"])
+                         - money_in["refunds_cash"] - money_out["expenses_cash"] - money_out["supplier_cash"]
+                         - statutory["cash_total"])
     return {
         "day": day.isoformat(),
         "branch_id": branch_id,
@@ -328,6 +349,9 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
                      "supplier_payments_cash": money_float(money_out["supplier_cash"])},
         "debt_collections": {"count": len(collected["debt_rows"]), "total": money_float(collected["debt_total"]),
                              "cash": money_float(collected["debt_cash"])},
+        # cash paid to the insurance and tax authority out of a till: it is a cash-out of the day, not an expense
+        "statutory_settlements": {"count": len(statutory["cash_rows"]),
+                                  "cash": money_float(statutory["cash_total"])},
         "claim_settlements": {"count": len(collected["settle_rows"]), "total": money_float(collected["settle_total"]),
                               "cash_into_drawer": money_float(collected["settle_cash"])},
         "net_sales": money_float(money_in["gross"] - money_in["refunds_total"]),
@@ -357,11 +381,15 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
             "cash_sales_outside_shifts": money_float(outside["cash_sales_out"]),
             "cash_expenses_outside_shifts": money_float(outside["cash_exp_out"]),
             "cash_supplier_payments_outside_shifts": money_float(outside["supplier_cash_out"]),
+            # cash paid to the authority that no drawer could own: it lowers the day like an expense written outside
+            # every shift, so it names itself here and it unbalances the day the same way
+            "cash_statutory_settlements_outside_shifts": money_float(outside["statutory_cash_out"]),
             # a day balances when every drawer was counted, nothing was recorded outside a shift, and the variance
             # the shifts left behind is fully explained by the corrections recorded on them
             "balanced": (drawers["open_count"] == 0 and drawers["reopened_open"] == 0
                          and abs(drawers["unexplained"]) < Decimal("0.005") and outside["cash_sales_out"] == 0
-                         and outside["cash_exp_out"] == 0 and outside["supplier_cash_out"] == 0 and bool(drawers["rows"])),
+                         and outside["cash_exp_out"] == 0 and outside["supplier_cash_out"] == 0
+                         and outside["statutory_cash_out"] == 0 and bool(drawers["rows"])),
         },
     }
 
@@ -382,6 +410,9 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Net sales", "صافي المبيعات"), m(d["net_sales"]), ""],
         [t("Expenses", "المصروفات"), m(d["expenses"]["total"]), str(d["expenses"]["count"])],
         [t("Supplier payments", "دفعات الموردين"), m(d["expenses"]["supplier_payments_total"]), ""],
+        # cash out to the insurance and tax authority: a cash-out of the day like an expense, so the sheet names it
+        [t("Cash paid to the insurance and tax authority", "كاش مدفوع للتأمينات والضرائب"),
+         m(d.get("statutory_settlements", {}).get("cash", 0)), str(d.get("statutory_settlements", {}).get("count", 0))],
     ]
     for sh in d["shifts"]:
         who = (sh["closed_by"]["ar"] or sh["closed_by"]["en"]) if ar else sh["closed_by"]["en"]
@@ -418,6 +449,8 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Cash expenses outside any shift", "مصروفات كاش خارج أي شيفت"), m(r["cash_expenses_outside_shifts"]), ""],
         [t("Cash paid to suppliers outside any shift", "مدفوعات موردين كاش خارج أي شيفت"),
          m(r.get("cash_supplier_payments_outside_shifts", 0)), ""],
+        [t("Cash remittances to the authority outside any shift", "توريدات كاش للتأمينات والضرائب خارج أي شيفت"),
+         m(r.get("cash_statutory_settlements_outside_shifts", 0)), ""],
         [t("Company cash paid into a drawer", "كاش شركات دخل الدرج"), m(r.get("claim_settlements_cash", 0)), str(d.get("claim_settlements", {}).get("count", 0))],
     ]
     r = d["reconciliation"]

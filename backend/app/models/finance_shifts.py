@@ -233,3 +233,35 @@ class AccountingPeriodClose(Base):
     closed_at = Column(DateTime, default=local_now)
     note = Column(String(255), default="")
     summary = Column(Text, default="")
+
+
+class StatutorySettlement(Base):
+    """One payment to the insurance and tax authority, and the part of it that closed each payable.
+
+    The payroll run credits 2200 (employee insurance withheld), 2210 (income tax withheld) and 2220 (the employer's own
+    insurance share). Nothing else debits them, so paying the authority is its own record: `amount` is the money that
+    actually left, the three parts are what it closed, and the ledger posts Dr 2200 / Dr 2210 / Dr 2220 for them and
+    Cr the drawer or the bank for the total, dated the day the money moved."""
+    __tablename__ = "statutory_settlements"
+    # The guards are declared here and not in db_constraints.VALUE_CHECKS: revisions 0023 and 0030 read that dict and
+    # run before this table exists, so a new table in it breaks every downgrade roundtrip. The table is new, so there is
+    # no old data to scan; fresh installs get the CHECKs from create_all and existing ones from revision 0078.
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_statutory_settlements_amount_positive"),
+        CheckConstraint("insurance_amount >= 0 AND tax_amount >= 0 AND employer_amount >= 0",
+                        name="ck_statutory_settlements_parts_non_negative"),
+        Index("ix_statutory_settlements_paid_at", "paid_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True, index=True)
+    shift_id = Column(Integer, nullable=True, index=True)  # the drawer the cash left (NULL: a transfer, or no drawer)
+    amount = Column(Money, nullable=False)
+    insurance_amount = Column(Money, nullable=False, default=0)  # the part that closes 2200
+    tax_amount = Column(Money, nullable=False, default=0)  # the part that closes 2210
+    employer_amount = Column(Money, nullable=False, default=0)  # the part that closes 2220
+    payment_method = Column(String(40), default="cash")
+    reference_no = Column(String(80), default="")
+    notes = Column(String(255), default="")
+    paid_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    paid_at = Column(DateTime, default=local_now)
