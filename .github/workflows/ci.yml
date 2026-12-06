@@ -771,17 +771,35 @@ jobs:
         # shift close, a setting saved and read back, a real backup, and a named refusal for a bad write.
         run: python3 deploy/production_walk.py http://localhost:8080 ci-admin-password
 
-      - name: The schema is still where the app expects it after a write day
-        # The update path an install takes on its next release, run against the database the write day just
-        # wrote to: it must report the database as up to date, not replay migrations over its own tables.
+      - name: The update path finds the schema where the app left it
+        # This stack booted and the write day wrote to a database the app created itself (create_all, no Alembic
+        # version row): that is what a fresh install looks like, and safe_upgrade documents its first run as
+        # stamping the baseline and then applying every revision over that schema. So the first run must finish at
+        # the head, and the second - the update an install takes on its next release - must find nothing left to
+        # do. Asserting "up to date" on the first run would have asserted a premise that is not true of a fresh
+        # stack; asserting it on the second is the thing that matters, because a replay over its own tables is
+        # what breaks an install.
         run: |
           set -e
-          out=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
-          echo "$out"
-          echo "$out" | grep -q "Already up to date" || {
-            echo "safe_upgrade did not report the database as up to date"
+          first=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          echo "$first"
+          head_rev=$(echo "$first" | sed -n 's/^Done\. Database revision: \(.*\)\.$/\1/p')
+          [ -n "$head_rev" ] || {
+            echo "the first safe_upgrade did not finish at a revision"
             exit 1
           }
+          second=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          echo "$second"
+          echo "$second" | grep -q "Already up to date" || {
+            echo "the second safe_upgrade did not report the database as up to date: the next release would replay migrations"
+            exit 1
+          }
+          echo "$second" | grep -q "revision: $head_rev," || {
+            echo "the second run does not read the revision the first run left ($head_rev)"
+            exit 1
+          }
+          echo "ok: the update path stamps a fresh schema once and then reports $head_rev up to date"
+
       - name: Tear down
         if: always()
         run: docker compose down -v
