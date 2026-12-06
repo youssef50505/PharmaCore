@@ -534,6 +534,10 @@ def shift_figures(db: Session, shift: Shift) -> dict:
                            - supplier_cash - statutory_cash)
     return {
         "invoices": sum(1 for s in sales if s.status == "completed"),
+        # what the till actually rang, before returns: the slip has to show it beside the net, or "1 invoice,
+        # 46.00" for a shift that rang four invoices and 161.00 reads as a drawer that lost money (#1613)
+        "invoices_rung": len(sales),
+        "gross_sales": money_float(sum((D(s.total_amount) for s in sales), Decimal("0"))),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
         "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
         "cash_sales": money_float(cash_sales),
@@ -758,13 +762,25 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         # what the customers gave back, not what left the drawer: the cash is one part of it (cash_refunds), the
         # insurer's share and the debt cancelled are the others, and the three add up to returns_total (#1543)
         "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
+        "invoices_rung": fig["invoices_rung"], "gross_sales": fig["gross_sales"],
         "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
                     "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"]},
     }
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
                     difference_reason=shift.difference_reason, cash_sales=fig["cash_sales"], cash_refunds=fig["cash_refunds"],
-                    by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift))
+                    by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift),
+                    # every line the drawer is made of, so the printed sheet adds up to Expected in front of the
+                    # reader instead of asking them to take the total on trust (#1613)
+                    drawer={"opening": fig.get("opening_cash", shift.opening_cash),
+                            "cash_sales": fig["cash_sales"],
+                            "other_cash_in": money_float(D(str(fig["cash_debt_collections"]))
+                                                         + D(str(fig["cash_delivery_remittances"]))
+                                                         + D(str(fig["cash_claim_settlements"]))),
+                            "refunds_cash": fig["cash_refunds"], "expenses_cash": fig["cash_expenses"],
+                            "supplier_cash": fig["cash_supplier_payments"],
+                            "statutory_cash": fig["cash_statutory_settlements"],
+                            "expected": fig["expected_cash"]})
     return slip
 
 

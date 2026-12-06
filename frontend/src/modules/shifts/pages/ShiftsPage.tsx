@@ -539,16 +539,32 @@ export const ShiftsPage: React.FC = () => {
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
               <div className="flex justify-between"><span>{ar ? 'فتح' : 'Opened'}</span><span>{fmtDT(slip.opened_at)} • {pick(slip.opened_by.en, slip.opened_by.ar)}</span></div>
               <div className="flex justify-between"><span>{ar ? 'قفل' : 'Closed'}</span><span>{fmtDT(slip.closed_at)} • {pick(slip.closed_by.en, slip.closed_by.ar)}</span></div>
-              <div className="flex justify-between"><span>{ar ? 'عدد الفواتير' : 'Invoices'}</span><span>{slip.invoices}</span></div>
-              <div className="flex justify-between font-bold"><span>{ar ? 'إجمالي المبيعات' : 'Total sales'}</span><span>{money(slip.sales_total)}</span></div>
-              {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</span><span>{money(m.amount)}</span></div>)}
+              {/* What the till rang, then what came back, then the net. "1 invoice, 46.00" for a shift that rang
+                  four invoices and 161.00 read as a drawer that lost money; each line now says which it is (#1613). */}
+              <div className="flex justify-between" data-testid="slip-invoices-rung"><span>{ar ? 'فواتير اتقالت في الشفت' : 'Invoices rung'}</span><span>{slip.invoices_rung ?? slip.invoices}</span></div>
+              <div className="flex justify-between" data-testid="slip-gross-sales"><span>{ar ? 'إجمالي المبيعات (قبل المرتجعات)' : 'Gross sales (before returns)'}</span><span>{money(slip.gross_sales ?? slip.sales_total)}</span></div>
             </div>
             {slipDoorCash > 0 && (
               <div className="flex justify-between" data-testid="slip-delivery-cash"><span>{ar ? 'تحصيلات التوصيل' : 'Delivery collections'}</span><span>{money(slipDoorCash)}</span></div>
             )}
             {(slip.returns_total ?? 0) > 0 && (
-              <div className="flex justify-between" data-testid="slip-returns"><span>{ar ? 'مرتجعات الشفت' : 'Returns during the shift'}</span><span>{money(slip.returns_total)}</span></div>
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-returns">
+                <div className="flex justify-between font-bold"><span>{ar ? 'مرتجعات الشفت (كلها)' : 'Returns in the shift (all)'}</span><span>{money(slip.returns_total)}</span></div>
+                <div className="flex justify-between text-slate-600" data-testid="slip-returns-cash"><span>{ar ? 'منها نقدي رجع من الدرج' : 'of it, cash paid out of the drawer'}</span><span>{money(slip.returns?.cash ?? slip.cash_refunds ?? 0)}</span></div>
+                {(slip.returns?.debt_cancelled ?? 0) > 0 && (
+                  <div className="flex justify-between text-slate-600" data-testid="slip-returns-debt"><span>{ar ? 'منها ديون عملاء اتلغت (مش من الدرج)' : 'of it, customer debt cancelled (not from the drawer)'}</span><span>{money(slip.returns.debt_cancelled)}</span></div>
+                )}
+                {(slip.returns?.insurance ?? 0) > 0 && (
+                  <div className="flex justify-between text-slate-600" data-testid="slip-returns-insurance"><span>{ar ? 'منها حصة التأمين (مش من الدرج)' : 'of it, the insurer share (not from the drawer)'}</span><span>{money(slip.returns.insurance)}</span></div>
+                )}
+              </div>
             )}
+            <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
+              <div className="flex justify-between font-bold" data-testid="slip-sales-total"><span>{ar ? 'صافي المبيعات بعد المرتجعات' : 'Net sales after returns'}</span><span>{money(slip.sales_total)}</span></div>
+              <div className="text-[10px] text-slate-500">{ar ? 'إجمالي المبيعات ناقص المرتجعات اللي على فواتير الشفت. مرتجع على فاتورة شفت أقدم بيتخصم في شفته هو.' : 'gross sales minus the returns on this shift invoices; a return on an earlier shift invoice is netted in that shift.'}</div>
+              <div className="text-[10px] text-slate-500 font-bold pt-1">{ar ? 'صافي المبيعات بطريقة الدفع' : 'Net sales by payment method'}</div>
+              {slip.by_method.map((m: any) => <div key={m.method} className="flex justify-between text-slate-600"><span>{methodLabel[m.method] ? (ar ? methodLabel[m.method].ar : methodLabel[m.method].en) : m.method}</span><span>{money(m.amount)}</span></div>)}
+            </div>
             {slip.top_items && slip.top_items.length > 0 && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-top-items">
                 <div className="font-bold">{ar ? 'الأصناف الأعلى مبيعًا' : 'Top-selling items'}</div>
@@ -557,7 +573,34 @@ export const ShiftsPage: React.FC = () => {
                 ))}
               </div>
             )}
-            {slip.opening_cash !== undefined && slip.counted_cash !== null && slip.counted_cash !== undefined && (
+            {slip.drawer && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-drawer-recon">
+                <div className="font-bold">{ar ? 'من إيه للمتوقع: الدرج سطر سطر' : 'How the drawer gets to Expected'}</div>
+                <div className="flex justify-between"><span>{ar ? 'العهدية (أول الشيفت)' : 'Opening float'}</span><span data-testid="slip-drawer-opening">{money(slip.drawer.opening)}</span></div>
+                <div className="flex justify-between"><span>{ar ? '+ كاش مبيعات دخل الدرج' : '+ Cash taken into the drawer (sales)'}</span><span data-testid="slip-drawer-cash-sales">{money(slip.drawer.cash_sales)}</span></div>
+                {Number(slip.drawer.other_cash_in) !== 0 && (
+                  <div className="flex justify-between"><span>{ar ? '+ كاش دخل الدرج مش مبيعات (سداد عملاء، توصيل، مطالبات)' : '+ Other cash into the drawer (debt paid, driver remittances, company claims)'}</span><span data-testid="slip-drawer-other-in">{money(slip.drawer.other_cash_in)}</span></div>
+                )}
+                <div className="flex justify-between"><span>{ar ? '- مرتجعات نقدية خرجت من الدرج' : '- Refunds paid out of the drawer'}</span><span data-testid="slip-drawer-refunds">{money(slip.drawer.refunds_cash)}</span></div>
+                {Number(slip.drawer.expenses_cash) !== 0 && (
+                  <div className="flex justify-between"><span>{ar ? '- مصروفات مدفوعة من الدرج' : '- Expenses paid from the drawer'}</span><span data-testid="slip-drawer-expenses">{money(slip.drawer.expenses_cash)}</span></div>
+                )}
+                {Number(slip.drawer.supplier_cash) !== 0 && (
+                  <div className="flex justify-between"><span>{ar ? '- مدفوعات موردين من الدرج' : '- Supplier payments from the drawer'}</span><span data-testid="slip-drawer-suppliers">{money(slip.drawer.supplier_cash)}</span></div>
+                )}
+                {Number(slip.drawer.statutory_cash) !== 0 && (
+                  <div className="flex justify-between"><span>{ar ? '- تأمينات وضرائب مدفوعة من الدرج' : '- Insurance and tax paid from the drawer'}</span><span data-testid="slip-drawer-statutory">{money(slip.drawer.statutory_cash)}</span></div>
+                )}
+                <div className="flex justify-between font-bold border-t border-slate-200 pt-1"><span>{ar ? '= المتوقع في الدرج' : '= Expected in the drawer'}</span><span data-testid="slip-drawer-expected">{money(slip.drawer.expected)}</span></div>
+                <div className="flex justify-between"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span>{money(slip.counted_cash)}</span></div>
+                <div className={`flex justify-between font-extrabold ${Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`} data-testid="slip-drawer-variance">
+                  <span>{Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : Number(slip.counted_cash) - Number(slip.drawer.expected) < 0 ? (ar ? 'عجز' : 'Shortage') : (ar ? 'زيادة' : 'Surplus')}</span>
+                  <span>{money(Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)))}</span>
+                </div>
+                <div className="text-[10px] text-slate-500">{ar ? 'المتوقع = العهدية + اللي دخل - اللي خرج. مفيش سطر معروض على الإيصال مستثنى من الحساب.' : 'Expected = opening float + cash in - cash out. No line printed on this slip is left out of the sum.'}</div>
+              </div>
+            )}
+            {!slip.drawer && slip.opening_cash !== undefined && slip.counted_cash !== null && slip.counted_cash !== undefined && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-net-earned">
                 <div className="flex justify-between"><span>{ar ? 'العهدية (أول الشيفت)' : 'Opening float'}</span><span>{money(slip.opening_cash)}</span></div>
                 <div className="flex justify-between"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span>{money(slip.counted_cash)}</span></div>
@@ -573,9 +616,16 @@ export const ShiftsPage: React.FC = () => {
             {slip.by_person && slip.by_person.length > 0 && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-by-person">
                 <div className="font-bold">{ar ? 'حركة الدرج لكل شخص' : 'Drawer movements per person'}</div>
+                <div className="text-[10px] text-slate-500">{ar ? 'الصافي = اللي دخل ناقص اللي خرج، وكل عمود معروض هنا داخل في الصافي.' : 'Net = cash in minus cash out, and every column printed here is in that net.'}</div>
                 <table className="w-full text-[11px]">
                   <thead className="text-slate-500"><tr>
-                    <th className="text-start py-1">{ar ? 'الاسم' : 'Name'}</th><th className="text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th><th className="text-end">{ar ? 'تحصيلات أخرى' : 'Other cash in'}</th><th className="text-end">{ar ? 'مرتجعات' : 'Refunds'}</th><th className="text-end">{ar ? 'مصروفات' : 'Expenses'}</th><th className="text-end">{ar ? 'موردين' : 'Suppliers'}</th><th className="text-end">{ar ? 'الصافي' : 'Net'}</th>
+                    <th className="text-start py-1">{ar ? 'الاسم' : 'Name'}</th>
+                    <th className="text-end">{ar ? 'كاش دخل (مبيعات)' : 'Cash in (sales)'}</th>
+                    <th className="text-end">{ar ? 'كاش دخل (مش مبيعات)' : 'Cash in (not sales)'}</th>
+                    <th className="text-end">{ar ? 'خرج (مرتجعات)' : 'Out (refunds)'}</th>
+                    <th className="text-end">{ar ? 'خرج (مصروفات)' : 'Out (expenses)'}</th>
+                    <th className="text-end">{ar ? 'خرج (موردين)' : 'Out (suppliers)'}</th>
+                    <th className="text-end">{ar ? 'الصافي' : 'Net'}</th>
                   </tr></thead>
                   <tbody>{slip.by_person.map((p: any) => (
                     <tr key={p.user_id} className="border-t border-slate-100"><td className="py-1">{pick(p.name.en, p.name.ar)}</td><td className="text-end">{money(p.cash_sales)}</td><td className="text-end">{money(otherCashIn(p))}</td><td className="text-end">{money(p.cash_refunds)}</td><td className="text-end">{money(p.cash_expenses)}</td><td className="text-end">{money(p.cash_supplier_payments)}</td><td className="text-end font-bold">{money(p.net)}</td></tr>
@@ -595,10 +645,12 @@ export const ShiftsPage: React.FC = () => {
               </div>
             )}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
-              {slip.opening_cash !== undefined && <div className="flex justify-between"><span>{ar ? 'افتتاح الدرج' : 'Opening cash'}</span><span>{money(slip.opening_cash)}</span></div>}
-              {slip.expected_cash !== undefined && <div className="flex justify-between"><span>{ar ? 'المتوقع' : 'Expected'}</span><span>{money(slip.expected_cash)}</span></div>}
-              <div className="flex justify-between font-bold"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span>{money(slip.counted_cash)}</span></div>
-              {slip.difference !== undefined && (
+              {/* the owner's copy already printed opening, expected and the variance line by line above; printing
+                  them twice is how a reader starts wondering which pair is the real one */}
+              {!slip.drawer && slip.opening_cash !== undefined && <div className="flex justify-between"><span>{ar ? 'افتتاح الدرج' : 'Opening cash'}</span><span>{money(slip.opening_cash)}</span></div>}
+              {!slip.drawer && slip.expected_cash !== undefined && <div className="flex justify-between"><span>{ar ? 'المتوقع' : 'Expected'}</span><span>{money(slip.expected_cash)}</span></div>}
+              {!slip.drawer && <div className="flex justify-between font-bold"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span>{money(slip.counted_cash)}</span></div>}
+              {!slip.drawer && slip.difference !== undefined && (
                 <div className={`flex justify-between font-extrabold ${Math.abs(slip.difference) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>
                   <span>{Math.abs(slip.difference) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : slip.difference < 0 ? (ar ? 'عجز' : 'Shortage') : (ar ? 'زيادة' : 'Surplus')}</span>
                   <span>{Math.abs(slip.difference) < 0.005 ? money(0) : money(Math.abs(slip.difference))}</span>
