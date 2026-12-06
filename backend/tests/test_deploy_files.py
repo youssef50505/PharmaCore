@@ -184,10 +184,13 @@ class CiWorkflow(unittest.TestCase):
                 continue
             if name in self.MAIN_ONLY_JOBS:
                 self.assertIsNotNone(condition, f"'{name}' is listed as main-only but has no condition")
-                self.assertIn(
-                    "github.event_name != 'pull_request'",
-                    condition.group(1),
-                    f"'{name}' is main-only but its condition is {condition.group(1)!r}",
+                cond = condition.group(1)
+                # Either "not a pull request", or an explicit list of the events that run it. A condition
+                # may never exclude events by any other name, or a push to main would skip it.
+                self.assertTrue(
+                    "github.event_name != 'pull_request'" in cond
+                    or "contains(fromJSON('[\"push\", \"schedule\"]'), github.event_name)" in cond,
+                    f"'{name}' is main-only but its condition is {cond!r}",
                 )
                 self.assertIn(
                     name,
@@ -751,6 +754,78 @@ class CiTipGuardCancel(unittest.TestCase):
         self.assertRegex(guard, r"(?m)^    permissions:\n      contents: read\n      actions: write")
         self.assertIn("--cancel-run-id", guard)
         self.assertEqual(len(re.findall(r"(?m)^\s+actions: write$", CI)), 1, "actions: write must be on the guard job alone")
+
+
+class CiTipGuardDebounce(unittest.TestCase):
+    """The guard waits for quiet before it answers. Time is fake and `git` is a stub that replays a script."""
+
+    TIP = "a" * 40
+    NEWER = "b" * 40
+
+    def load(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ci_tip_guard_under_test", ROOT / "backend" / "scripts" / "ci_tip_guard.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def decide(self, answers, quiet=120, cap=900, poll=20):
+        """`answers` is what git prints on each look: a sha, or None for a failing git. The last one repeats."""
+        module = self.load()
+        with tempfile.TemporaryDirectory() as tmp:
+            seq, count = Path(tmp) / "seq", Path(tmp) / "count"
+            seq.write_text("\n".join("FAIL" if a is None else a for a in answers) + "\n")
+            count.write_text("0")
+            stub = Path(tmp) / "git"
+            stub.write_text(
+                "#!/bin/sh\nn=$(cat %s)\necho $((n+1)) > %s\n"
+                "total=$(wc -l < %s)\n[ \"$n\" -ge \"$total\" ] && n=$((total-1))\n"
+                "line=$(sed -n \"$((n+1))p\" %s)\n"
+                "[ \"$line\" = FAIL ] && { echo fatal >&2; exit 128; }\n"
+                "printf '%%s\\trefs/heads/main\\n' \"$line\"\n" % (count, count, seq, seq))
+            stub.chmod(0o755)
+            now = [0.0]
+            slept = []
+
+            def sleep(seconds):
+                slept.append(seconds)
+                now[0] += seconds
+
+            result = module.decide("o/r", "main", self.TIP, "push", git=str(stub), quiet_seconds=quiet,
+                                   max_wait_seconds=cap, poll_seconds=poll, sleep=sleep, clock=lambda: now[0])
+            return result, now[0], int(count.read_text())
+
+    def test_a_push_that_stays_the_tip_for_the_window_runs_everything(self):
+        (is_tip, _, _), waited, looks = self.decide([self.TIP])
+        self.assertTrue(is_tip)
+        self.assertGreaterEqual(waited, 120, "it ran before the quiet window had passed")
+        self.assertLessEqual(waited, 140)
+        self.assertGreater(looks, 1)
+
+    def test_a_push_superseded_inside_the_window_skips(self):
+        (is_tip, tip, note), waited, _ = self.decide([self.TIP, self.TIP, self.NEWER])
+        self.assertFalse(is_tip)
+        self.assertEqual(tip, self.NEWER)
+        self.assertIn("SUPERSEDED", note)
+        self.assertLess(waited, 120, "it kept waiting after it was already superseded")
+
+    def test_the_cap_forces_a_run_when_the_quiet_window_cannot_be_reached(self):
+        # A window longer than the cap stands in for pushes that never stop: the tip never holds long enough.
+        (is_tip, _, note), waited, _ = self.decide([self.TIP], quiet=1000, cap=300)
+        self.assertTrue(is_tip)
+        self.assertIn("cap", note)
+        self.assertLessEqual(waited, 300)
+
+    def test_a_failing_quiet_check_runs_immediately(self):
+        (is_tip, _, note), waited, _ = self.decide([self.TIP, self.TIP, None])
+        self.assertTrue(is_tip, "a failing check skipped the suite")
+        self.assertIn("could not resolve", note)
+        self.assertLess(waited, 120, "a failing check kept waiting instead of running at once")
+
+    def test_no_window_means_no_wait(self):
+        (is_tip, _, _), waited, looks = self.decide([self.TIP], quiet=0, cap=0)
+        self.assertTrue(is_tip)
+        self.assertEqual((waited, looks), (0.0, 1))
 
 
 if __name__ == "__main__":
