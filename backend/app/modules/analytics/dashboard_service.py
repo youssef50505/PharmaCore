@@ -26,7 +26,7 @@ from app.models import (
     User,
 )
 from app.core.permissions import can_see_profit
-from app.shared.services import D, money_float, serialize_medicine
+from app.shared.services import D, money_float, serialize_medicine, tablets_per_box_expr
 
 
 def month_starts(today: date, count: int = 6) -> list[date]:
@@ -294,8 +294,7 @@ def _stock_kpis(db, branch_id, today):
     )
     # A batch's stock is its whole boxes PLUS loose tablets (same rule as serialize_medicine and the overview
     # valuation): loose tablets are a share of a box, tpb never below 1 on either factor.
-    tpb = case((Medicine.strips_per_box > 1, Medicine.strips_per_box), else_=1) * case(
-        (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
+    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
     units, loose_share = (
         db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(loose_boxes), 0.0))
