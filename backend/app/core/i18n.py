@@ -9,13 +9,21 @@ Language selection: the app sends its UI language in `X-UI-Lang` / `Accept-Langu
 passes through untouched, so machine codes the frontend pattern-matches
 ('session_locked', 'active_user_mismatch', 'reason_required: ...', ...) keep working.
 
-Scope: owner-owned routers (shifts, advances, leaves, rota, and the owner
-sections of admin: employees/branches/expenses/security/attendance) plus the customers
-module (customer list, debt account, insurance policies, drivers) and the controlled-drug
-register/dispensing service, and the till itself: sales, returns, held invoices, delivery, insurance,
-drawer discounts, and the stock paths behind the count screen. A cashier refusal is written to name the
-cause and the next step, so the sentence a cashier reads is the same one the server logged. The medicines
-catalog router is not covered here yet; its strings simply never match the catalog.
+Scope: the areas whose refusals are in this catalog. tests/test_error_i18n.py scans the same modules, so the
+claim and the coverage cannot drift apart: shifts, cash-out, daily closing, advances, leaves, rota; the owner
+sections of admin (employees, branches, expenses, security, attendance, backups, settings, audit,
+notifications); customers and patients (list, debt account, insurance policies, drivers); suppliers, purchase
+orders and supplier price lists; stock transfers, lot recalls and the controlled-drug register; and the till
+itself - sales, returns, held invoices, delivery, insurance, drawer discounts, and the stock paths behind the
+count screen. A refusal is written to name the cause and the next step, so the sentence a person reads is the
+same one the server logged.
+
+Not covered: the medicines catalog router.
+
+English stays the default everywhere. A detail comes back in Arabic only when the request asks for it
+(`X-UI-Lang: ar` or `Accept-Language: ar`, which frontend api.ts always sends), so an English detail from a
+hand-written request is the documented default rather than a hole in this catalog - check the header before
+concluding a router is uncovered.
 """
 import re
 
