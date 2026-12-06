@@ -37,7 +37,9 @@ from app.core.security import in_own_branch, log_audit, log_denied
 from app.shared.services import D, money_float, money_round
 
 EXPENSE_CATEGORIES = {"rent", "utilities", "salaries", "maintenance", "marketing", "other", "purchase", "backup"}
-EXPENSE_PAYMENT_METHODS = {"cash", "bank_transfer", "instapay", "card", "wallet"}
+# "bank" is a payment straight from the bank account: the expense is booked against 1010 and the drawer is never
+# touched, so the shift's expected cash and the cash reconciliation stay about cash only.
+EXPENSE_PAYMENT_METHODS = {"cash", "bank", "bank_transfer", "instapay", "card", "wallet"}
 
 
 def _cash_received(db: Session, effects: list, since: datetime, until: datetime, branch_id: Optional[int]) -> Decimal:
@@ -260,7 +262,9 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
     if payload.category not in EXPENSE_CATEGORIES:
         raise ApiError(400, "expense_category_invalid", "Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
-        raise ApiError(400, "payment_method_invalid", "Unknown payment method")
+        # its own code: the sales line's wording names the methods a sale accepts, and an expense accepts bank
+        raise ApiError(400, "expense_payment_method_invalid",
+                       "Expense payment method must be cash, bank, bank transfer, instapay, card or wallet.")
     if money_float(D(payload.amount)) <= 0:
         # 0.004 passes "greater than 0" but rounds to 0.00: a zero expense that looks like a real row
         raise ApiError(400, "amount_too_small", "Expense amount must be at least 0.01")

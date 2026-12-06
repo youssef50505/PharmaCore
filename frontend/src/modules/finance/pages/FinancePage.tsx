@@ -164,7 +164,7 @@ export const FinancePage: React.FC = () => {
   const M = (v?: number | null) => money(v);
   const P = (v?: number | null) => formatPct(v, lang);
   const catLabel: Record<string, [string, string]> = { rent: ['Rent', 'إيجار'], utilities: ['Utilities', 'مرافق وكهرباء'], salaries: ['Salaries', 'مرتبات'], maintenance: ['Maintenance', 'صيانة'], marketing: ['Marketing', 'تسويق'], other: ['Other', 'أخرى'], purchase: ['Purchases', 'مشتريات'], backup: ['Backup', 'نسخ احتياطي'], supplies: ['Supplies', 'مستلزمات'], transport: ['Transport', 'مواصلات وتوصيل'] };
-  const methodLabel: Record<string, [string, string]> = { cash: ['Cash', 'كاش'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'], card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'] };
+  const methodLabel: Record<string, [string, string]> = { cash: ['Cash', 'كاش'], bank: ['Bank', 'بنك'], bank_transfer: ['Bank transfer', 'تحويل بنكي'], instapay: ['InstaPay', 'إنستاباي'], card: ['Card', 'كارت'], wallet: ['Wallet', 'محفظة'], credit: ['Credit', 'آجل'] };
   const lab = (m: Record<string, [string, string]>, k: string) => (m[k] ? tr(m[k][0], m[k][1]) : k);
 
   const [view, setView] = useState<'all' | 'closing' | 'pnl' | 'expenses' | 'einvoice'>('all');
@@ -364,6 +364,7 @@ export const FinancePage: React.FC = () => {
               <select aria-label={tr('Payment method', 'طريقة الدفع')} value={expForm.payment_method} onChange={(e) => setExpForm({ ...expForm, payment_method: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                 <option value="cash">{tr('Cash', 'كاش')}</option>
                 <option value="bank_transfer">{tr('Bank Transfer', 'تحويل بنكي')}</option>
+                <option value="bank">{tr('Bank', 'بنك')}</option>
                 <option value="instapay">InstaPay</option>
               </select>
             </div>

@@ -120,6 +120,8 @@ Tested in test_supplier_credit_balance.
 Supplier payment methods are stored trimmed and lowercase (an empty one becomes bank_transfer), and a cash payment comes out of the drawer.
 Payments already stored with another spelling are left as they are.
 Tested in test_supplier_payment_method.
+An expense's payment method decides the money account: cash credits the drawer 1000, `bank` and every other method credit the bank 1010, and only a cash expense names a shift, so the day's drawer report and the cash reconciliation never count a bank expense.
+Tested in test_expense_bank_method.
 
 The shift manager's own dashboard is net of refunds made inside his shifts today (accounting.sale_effects per shift window), tested in test_my_shift_dashboard_net.
 
