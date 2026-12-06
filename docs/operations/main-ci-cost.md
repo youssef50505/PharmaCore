@@ -124,3 +124,37 @@ suite duration rather than 164 a day. Revisit when the merge rate is not the thi
 Not recommended at any point: `cancel-in-progress` on `main` pushes. `ci.yml` records the incident
 that keying `main` by ref caused, where a queued run was cancelled with zero jobs and a merged
 commit ended up with no checks at all.
+
+## Update: the merge path is sharded across runners (measured, 2026-12-06)
+
+The 20.5-minute run was not slow because of the amount of work. It was slow because one pytest process
+uses one core, and the two slowest jobs each packed several pytest streams into a single four-core
+runner: `postgres-smoke` ran the suite in three thirds plus the alembic drill plus the API smoke and
+POS soak, all at once, and `backend` ran the suite in two halves per Python version. Streams inside a
+job compete for the same cores; the job's wall time is their sum, not their slowest.
+
+Measured before and after on the same suite, with nothing removed:
+
+| | before (b0f8516b) | after (2186062b) |
+| --- | --- | --- |
+| run wall | 20.5 min | 9.5 min |
+| job instances | 13 | 29 |
+| job-minutes per run | 58.0 | 104.1 |
+| slowest job | postgres-smoke, 1231s | backend tests (py3.13 shard 3/3), 560s |
+
+Every test still runs: the shards are a partition of `tests/test_*.py`. The required check names did
+not change: `backend (py3.12)` and `backend (py3.13)` are now fan-in jobs that `needs` their shards and
+do nothing else, so a failing shard leaves the required check skipped rather than green (observed on
+run 47583479045: one shard red, `backend (py3.12)` skipped, `backend (py3.13)` green).
+
+So the price of the green `main` described above is roughly double the job-minutes (free on a public
+repository) in exchange for half the wall time. That is the trade to keep in mind for the merge-queue
+step: with the suite at 9.5 minutes, a queue that delivers one merge per suite duration is twice the
+throughput it looked like at 20.5.
+
+Further halving is available and parked: a balanced 6/4/5 split (`wip/balanced-shards`, fa507312) takes
+the run to about 7 minutes. It is parked because it exposed a pre-existing order dependence in the
+suite, filed as issue #1347: conftest binds one engine per pytest process, so every module in a process
+shares one database, and `tests/test_supplier_lookup_indexes.py::test_indexes_exist` came back with a
+table and none of its indexes under a different neighbour set. The fix belongs with that test, not with
+the CI shape.
