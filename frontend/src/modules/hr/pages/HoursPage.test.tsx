@@ -72,6 +72,29 @@ describe('HoursPage payroll advance columns', () => {
     expect(screen.getByText('320')).toBeInTheDocument();
   });
 
+  it('shows the absence deduction with the days it was charged on and the day rate it used', async () => {
+    render_([{ ...base, absent_count: 2, absent_days: ['2026-03-04', '2026-03-10'], absence_source: 'rota',
+               absence_days_in_month: 31, absence_rostered_days: 22, absence_day_rate: 189.09,
+               absence_absent_days: 2, absence_deduction: 378.18, total_pay: 5000 }], 'admin');
+    await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
+    const money = screen.getByTestId('absence-deduction-5');
+    expect(money.textContent).toContain('378.18');
+    expect(money.textContent).toContain('189.09');   // 2 days x the month's day rate
+    // the derivation travels with the figure, so the arithmetic can be checked without asking anyone
+    expect(money.getAttribute('title')).toContain('Rostered days: 22 (the rota)');
+    expect(money.getAttribute('title')).toContain('Day rate: 189.09');
+    expect(screen.getByTestId('absence-source-5').textContent).toBe('rota');
+  });
+
+  it('says the days came from the weekly pattern when the employee has no rota', async () => {
+    render_([{ ...base, absent_count: 1, absent_days: ['2026-03-12'], absence_source: 'weekly_pattern',
+               absence_days_in_month: 31, absence_rostered_days: 27, absence_day_rate: 185.19,
+               absence_absent_days: 1, absence_deduction: 185.19, total_pay: 5000 }], 'admin');
+    await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
+    expect(screen.getByTestId('absence-source-5').textContent).toBe('weekly pattern');
+    expect(screen.getByTestId('absence-deduction-5').getAttribute('title')).toContain('(the weekly pattern)');
+  });
+
   it('shows the fixed allowance as its own line under the pay', async () => {
     render_([{ ...base, total_pay: 6200, allowance_amount: 1200 }], 'admin');
     await waitFor(() => expect(screen.getByText('Absent')).toBeInTheDocument());
