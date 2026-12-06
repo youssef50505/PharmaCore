@@ -67,6 +67,23 @@ class DeployProductionConfig(unittest.TestCase):
         for path in ("/medicines", "/customers", "/shifts/open", "/sales", "/security/backup", "/settings"):
             self.assertIn(path, text, f"the production walk no longer touches {path}")
 
+    def test_the_startup_line_reports_the_demo_flag_the_seed_uses(self):
+        """#1563: this is the one line an operator reads to confirm a production deploy, and it logged
+        demo_data=1 whenever PHARMACORE_DEMO_DATA was unset - while the seed reads the same variable as off,
+        so the log said the opposite of what the app did. Both now read the one helper, and this pins it so
+        a second reading of the environment cannot creep back in."""
+        main_py = (ROOT / "backend" / "app" / "main.py").read_text()
+        seed_py = (ROOT / "backend" / "app" / "modules" / "platform" / "seed.py").read_text()
+        self.assertNotIn(
+            'os.getenv("PHARMACORE_DEMO_DATA", "1")', main_py,
+            "the startup line must not default the demo flag to on: an unset variable means demo data is off",
+        )
+        self.assertIn('os.getenv("PHARMACORE_DEMO_DATA", "0")', seed_py, "the seed's default is off")
+        head = main_py.split('"PharmaCore starting:', 1)
+        self.assertEqual(len(head), 2, "the startup line is gone")
+        fields = head[1][:400]
+        self.assertIn("_demo_enabled()", fields, "the demo_data field must log _demo_enabled(), not the raw env")
+
     def test_the_single_page_app_fallback_is_pinned(self):
         """The built frontend ships with an empty API base: every call is same-origin, and every deep link
         (/pos, a bookmark, a refresh) has to come back with the app shell. Both are nginx rules, so both are

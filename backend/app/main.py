@@ -123,7 +123,9 @@ async def lifespan(app: FastAPI):
     logger.info(
         "PharmaCore starting: db=%s demo_data=%s cors_origins=%d backup_scheduler=%s",
         "sqlite" if IS_SQLITE else "postgresql",
-        os.getenv("PHARMACORE_DEMO_DATA", "1"),
+        # the same reading the seeding decision above used: an unset variable means demo data is off, so
+        # this line must not tell an operator that demo accounts are on when they are not (#1563)
+        _demo_enabled(),
         len(allowed_origins),
         "on",
     )
