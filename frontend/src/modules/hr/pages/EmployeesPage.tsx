@@ -527,6 +527,21 @@ export const EmployeesPage: React.FC = () => {
                             />
                             <input
                               type="text" inputMode="decimal"
+                              aria-label={`${ar ? 'نسبة تأمينات الشركة' : 'Employer insurance %'} ${u.username}`}
+                              defaultValue={u.insurance_employer_pct ?? ''}
+                              placeholder={ar ? 'حصة الشركة %' : 'Employer %'}
+                              title={ar ? 'نسبة حصة الشركة في التأمينات لهذا الموظف (فاضي = نسبة الإعدادات، صفر = بلا استحقاق)' : "This employee's employer-share insurance percentage (empty = the setting, 0 = no accrual)"}
+                              onBlur={(e) => {
+                                const raw = digitsToAscii(e.target.value.trim());
+                                if (raw !== '' && !/^\d+(\.\d+)?$/.test(raw)) { e.target.value = String(u.insurance_employer_pct ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                const v = raw === '' ? null : Number(raw);
+                                if (v !== null && v > 100) { e.target.value = String(u.insurance_employer_pct ?? ''); notify(countErrorText('invalid', pick), 'error'); return; }
+                                if (v !== (u.insurance_employer_pct ?? null)) update(u, { insurance_employer_pct: v }, ar ? 'تم تحديث نسبة تأمينات الشركة' : 'Employer insurance percentage updated');
+                              }}
+                              className="w-20 px-1.5 py-0.5 max-lg:min-h-[44px] rounded-lg border border-slate-200 text-[11px]"
+                            />
+                            <input
+                              type="text" inputMode="decimal"
                               aria-label={`${ar ? 'البدل' : 'Allowance'} ${u.username}`}
                               defaultValue={u.allowance ?? ''}
                               placeholder={ar ? 'البدل' : 'Allowance'}

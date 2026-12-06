@@ -23,16 +23,18 @@ from app.core.security import hash_password, log_audit
 from app.shared.services import D, money_float
 
 
-EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes", "insured_salary")
+EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes", "insured_salary",
+                     "insurance_employer_pct")
 
 
 def employment_view(u: User, viewer: User) -> dict:
     """Hire/termination dates and contract terms are owner-only; everyone else gets empty values."""
     if not is_owner(viewer):
         return {"hire_date": None, "termination_date": None, "contract_type": "", "contract_end_date": None, "contract_notes": "",
-                "insured_salary": None}
+                "insured_salary": None, "insurance_employer_pct": None}
     return {
         "insured_salary": money_float(D(u.insured_salary)) if u.insured_salary is not None else None,
+        "insurance_employer_pct": money_float(D(u.insurance_employer_pct)) if u.insurance_employer_pct is not None else None,
         "hire_date": u.hire_date.isoformat() if u.hire_date else None,
         "termination_date": u.termination_date.isoformat() if u.termination_date else None,
         "contract_type": u.contract_type or "",
@@ -43,7 +45,7 @@ def employment_view(u: User, viewer: User) -> dict:
 
 _USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
                   "overtime_limit_hours", "overtime_multiplier", "is_active", "hire_date", "termination_date", "contract_type",
-                  "contract_end_date", "contract_notes", "insured_salary", "allowance")
+                  "contract_end_date", "contract_notes", "insured_salary", "insurance_employer_pct", "allowance")
 
 
 def user_etag(u: User) -> str:
@@ -243,6 +245,8 @@ def create_user(db: Session, payload, current_user: User) -> dict:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
         if payload.insured_salary is not None:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد المرتب.")
+        if payload.insurance_employer_pct is not None:
+            raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد نسبة تأمينات الشركة.")
         if payload.allowance:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد البدل.")
         if payload.role in ("admin", "owner"):
@@ -264,6 +268,7 @@ def create_user(db: Session, payload, current_user: User) -> dict:
         branch_id=branch_id,
         salary=money_float(D(payload.salary)),
         insured_salary=money_float(D(payload.insured_salary)) if payload.insured_salary is not None else None,
+        insurance_employer_pct=money_float(D(payload.insurance_employer_pct)) if payload.insurance_employer_pct is not None else None,
         allowance=money_float(D(payload.allowance)),
         shift_schedule=payload.shift_schedule,
         weekly_off=payload.weekly_off,

@@ -169,9 +169,11 @@ class PayrollBooksLedger(unittest.TestCase):
         self.assertEqual(ledger_salaries, GROSS)
         expenses = {row["category"]: Decimal(str(row["amount"])) for row in pl["expenses"]}
         self.assertEqual(expenses["salaries"], GROSS)                       # not the net 3788.98
-        self.assertEqual(Decimal(str(pl["total_expenses"])), GROSS)         # the month holds this pay and nothing else
+        # the month holds this pay and nothing else, plus the employer's own insurance share on top of it (12% here)
+        employer = Decimal("597.60")
+        self.assertEqual(Decimal(str(pl["total_expenses"])), GROSS + employer)
         self.assertEqual(Decimal(str(summary["pnl"]["salaries_recorded"])), GROSS)
-        self.assertEqual(Decimal(str(summary["pnl"]["operating_expenses"])), GROSS)
+        self.assertEqual(Decimal(str(summary["pnl"]["operating_expenses"])), GROSS + employer)
 
     def test_d_a_closed_month_with_an_old_payment_books_the_net_only_and_does_not_move(self):
         db = self.session()
