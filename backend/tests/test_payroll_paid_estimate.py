@@ -42,7 +42,7 @@ class PayrollPaidEstimateTests(unittest.TestCase):
             db.add(Attendance(user_id=u.id, branch_id=u.branch_id, work_date=d, check_in=start, check_out=start + timedelta(hours=8),
                               shift_name="x", status="present", source="manual"))
             sh = db.query(User).filter(User.username == "shift").first()
-            sh.salary = 1000.0  # never paid by the run: no attendance, nothing due
+            sh.salary = 1000.0  # no attendance rows: still paid the month's salary, not nothing
             db.commit()
         cls.c = TestClient(app)
         cls.h = {"Authorization": "Bearer " + cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"}).json()["access_token"]}
@@ -67,11 +67,12 @@ class PayrollPaidEstimateTests(unittest.TestCase):
     def test_b_after_the_run_only_the_unpaid_employee_is_estimated(self):
         self.assertEqual(self.c.post("/api/payroll/lock", headers=self.h, json={"month": self.month, "note": ""}).status_code, 200)
         r = self.c.post("/api/payroll/run", headers=self.h, json={"month": self.month, "payment_method": "bank_transfer"})
-        self.assertEqual(r.json()["total_paid_now"], 160.0)
+        # both salaried employees are paid now: the one with eight hours of attendance, and the one with no rows at
+        # all, because a month's salary is paid for a month (it used to pay 160.00 and estimate the other 1000.00)
+        self.assertEqual(r.json()["total_paid_now"], 1160.0)
         pl_unrec, fin = self._both()
-        self.assertEqual(pl_unrec, 1000.0)  # was 5000.0: 5160 base salaries minus the 160 paid
-        days = (self.last - self.first).days + 1
-        self.assertEqual(self._unrecorded(fin), round(1000.0 * days / 30, 2))
+        self.assertEqual(pl_unrec, 0.0)
+        self.assertEqual(self._unrecorded(fin), 0.0)
 
 
 class NotHiredYetTests(unittest.TestCase):

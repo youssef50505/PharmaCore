@@ -73,6 +73,9 @@ class PayrollBooksLedger(unittest.TestCase):
             db.query(Expense).filter(Expense.expense_date >= FEB, Expense.expense_date <= date(2026, 3, 31)).delete()
             u = db.query(User).filter(User.username == "cashier").first()
             u.salary, u.shift_schedule, u.weekly_off = 4160.0, "09:00-17:00", "friday"
+            # a month's salary is paid even with no attendance rows, so the rest of the demo staff carries no
+            # salary in this fixture: otherwise six more pays land in the month under test
+            db.query(User).filter(User.id != u.id).update({User.salary: 0.0}, synchronize_session=False)
             u.created_at = datetime(2026, 3, 1)
             u.allowance = 500.0
             u.overtime_limit_hours, u.overtime_multiplier = 200.0, 1.5
