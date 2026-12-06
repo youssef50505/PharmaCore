@@ -156,7 +156,9 @@ def _requested_unit_tablets(med, unit: str, name: str, line=None) -> int:
             if strips > 1:
                 return max(1, tps)
             raise ApiError(400, "return_unit_invalid",
-                           f"{name}: this line was sold by the box, not by the strip. Hand it back in box or tablet.")
+                           f"{(med.name_ar if med is not None and med.name_ar else name)}: السطر ده اتباع بالعلبة مش بالشريط. "
+                           f"رجّعه علبة أو حبة. "
+                           f"({name}: this line was sold by the box, not by the strip. Hand it back in box or tablet.)")
         if unit == "tablet":
             return 1
     if med is None:
@@ -165,7 +167,9 @@ def _requested_unit_tablets(med, unit: str, name: str, line=None) -> int:
         return unit_size(med, unit)
     except ValueError:
         raise ApiError(400, "return_unit_invalid",
-                       f"{name}: this medicine is not sold by {unit}. Hand it back in {_sold_units(med)}.")
+                       f"{(med.name_ar if med is not None and med.name_ar else name)}: الدواء ده مش بيتباع بال{unit}. "
+                       f"رجّعه {_sold_units(med)}. "
+                       f"({name}: this medicine is not sold by {unit}. Hand it back in {_sold_units(med)}.)")
 
 
 def returned_so_far(db: Session, sale_item_id: int) -> tuple:
@@ -282,12 +286,16 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
         for unit, qty in requests_of(value):
             unit = unit or line_unit
             if unit not in ("box", "strip", "tablet"):
-                raise ApiError(400, "return_unit_invalid", f"{it.medicine_name_en}: a return is in boxes, strips or tablets.")
+                raise ApiError(400, "return_unit_invalid",
+                               f"{it.medicine_name_ar or it.medicine_name_en}: المرتجع بيتسجل بالعلبة أو الشريط أو الحبة. "
+                               f"({it.medicine_name_en}: a return is in boxes, strips or tablets.)")
             tabs = qty * _requested_unit_tablets(med_of(it), unit, it.medicine_name_en, it)
             left_tabs = line_tabs - done_tabs
             if tabs > left_tabs:
                 raise ApiError(400, "return_quantity_exceeds",
-                               f"Cannot return {tabs} tablets of {it.medicine_name_en}: only {left_tabs} left to return.")
+                               f"{it.medicine_name_ar or it.medicine_name_en}: مينفعش ترجّع {tabs} قرص - اللي فاضل في الفاتورة "
+                               f"{left_tabs} قرص بس. "
+                               f"(Cannot return {tabs} tablets of {it.medicine_name_en}: only {left_tabs} left to return.)")
             if tabs == left_tabs:
                 amount = full - done_amount  # the last piece takes the rounding rest
             else:
@@ -463,7 +471,8 @@ def _wanted_lines(payload: SaleReturnCreate) -> dict:
             raise ApiError(400, "return_quantity_invalid", "A return line needs at least one unit.")
         unit = (getattr(line, "unit", "") or "").strip().lower()
         if unit not in ("", "box", "strip", "tablet"):
-            raise ApiError(400, "return_unit_invalid", "A return is in boxes, strips or tablets.")
+            raise ApiError(400, "return_unit_invalid",
+                           "المرتجع بيتسجل بالعلبة أو الشريط أو الحبة. (A return is in boxes, strips or tablets.)")
         wanted.setdefault(line.sale_item_id, []).append((unit, int(line.quantity)))
     return wanted
 
@@ -900,7 +909,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     raise ApiError(400, "batch_unavailable", f"Batch {batch.batch_number} of {med.name_en} was disposed or returned to the supplier. Choose another batch.")
             elif (line.batch_number or "").strip() and line.expiry_date:  # a blank number is no number
                 if line.expiry_date <= clock.today():
-                    raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
+                    raise ApiError(400, "batch_expired",
+                                   f"{med.name_ar or med.name_en}: الدواء ده منتهي الصلاحية، مينفعش يرجع للمخزون. "
+                                   f"({med.name_en} is expired, it cannot go back to stock.)")
                 lot_recall = _quarantining_recall(db, med.id, line.batch_number)
                 if lot_recall is not None:
                     # a recalled lot comes back quarantined, never as sellable stock (join the lot's quarantine row)
@@ -930,7 +941,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if not batch:
                     raise ApiError(400, "return_batch_required", f"{med.name_en} has no batch here. Give a batch number and expiry date.")
             if batch.expiry_date and batch.expiry_date <= clock.today():
-                raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
+                raise ApiError(400, "batch_expired",
+                               f"{med.name_ar or med.name_en}: الدفعة {batch.batch_number} منتهية الصلاحية، اختار دفعة تانية. "
+                               f"(Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.)")
             plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line))))
 
         # Pool duplicate request lines by medicine so splitting a large return across

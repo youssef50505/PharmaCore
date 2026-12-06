@@ -454,7 +454,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
             item_disc = money_round(D(item.discount_amount))
             if item_disc > line_gross:
-                raise ApiError(400, "discount_exceeds_line", f"Item discount on {med.name_en} cannot exceed line subtotal.")
+                raise ApiError(400, "discount_exceeds_line",
+                               f"{med.name_ar or med.name_en}: الخصم على السطر أكبر من قيمة السطر ({money_float(line_gross):.2f} جنيه). "
+                               f"(Item discount on {med.name_en} cannot exceed the line subtotal of {money_float(line_gross):.2f} EGP.)")
 
             gross_subtotal += line_gross
             total_item_discounts += item_disc

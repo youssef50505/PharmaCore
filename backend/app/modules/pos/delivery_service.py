@@ -266,8 +266,10 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
             due = expected_cash(sale)
             if amount > due:
                 raise ApiError(409, "delivery_overcollected",
-                               f"The bill is {money_float(due):.2f} EGP; the driver cannot have collected {money_float(amount):.2f}. "
-                               "Enter the amount of the bill (give the change back at the door).")
+                               f"قيمة الفاتورة {money_float(due):.2f} جنيه، مينفعش السائق يكون حصّل {money_float(amount):.2f} جنيه. "
+                               f"اكتب قيمة الفاتورة، والفرق يرجع للعميل عند التسليم. "
+                               f"(The bill is {money_float(due):.2f} EGP; the driver cannot have collected {money_float(amount):.2f}. "
+                               "Enter the amount of the bill (give the change back at the door).)")
             if amount < due:
                 # money the customer did not hand over must not vanish: it becomes the customer's debt
                 if not sale.customer_id:
@@ -320,7 +322,8 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
             raise ApiError(422, "remittance_amount_invalid", "The amount handed over must be at least 0.01 EGP.")
         if value > remaining:
             raise ApiError(409, "remittance_exceeds_collected",
-                           f"The driver still owes {money_float(remaining):.2f} EGP of this delivery; cannot take {money_float(value):.2f}.")
+                           f"السائق لسه عليه {money_float(remaining):.2f} جنيه من الطلب ده، مينفعش تستلم {money_float(value):.2f} جنيه. "
+                           f"(The driver still owes {money_float(remaining):.2f} EGP of this delivery; cannot take {money_float(value):.2f}.)")
         db.add(DeliveryRemittance(sale_id=sale.id, branch_id=sale.branch_id, shift_id=drawer.id, user_id=current_user.id,
                                   amount=money_float(value), note=(note or "")[:255], idempotency_key=key))
         # points follow money actually paid, like a debt payment
