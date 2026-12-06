@@ -94,16 +94,20 @@ class ReceiptSplitTenderTests(unittest.TestCase):
         pol = self.c.post(f"/api/customers/{cu['id']}/policies", headers=self.admin,
                           json={"company_id": co["id"]}).json()
         total = self.price * 2
-        quarter = (total / 4).quantize(Decimal("0.01"))
+        # the insurer covers half; the two rails have to add up to exactly that half, so the second one takes the
+        # piaster the first cannot hold (a shelf price whose half is not divisible by two loses one otherwise)
+        half = (total / 2).quantize(Decimal("0.01"))
+        cash_part = (half / 2).quantize(Decimal("0.01"))
+        card_part = half - cash_part
         r = self.c.post("/api/sales", headers=self.admin, json={
-            "branch_id": 1, "customer_id": cu["id"], "insurance_policy_id": pol["id"], "amount_paid": float(quarter * 2),
-            "payments": [{"method": "cash", "amount": float(quarter)}, {"method": "card", "amount": float(quarter)}],
+            "branch_id": 1, "customer_id": cu["id"], "insurance_policy_id": pol["id"], "amount_paid": float(half),
+            "payments": [{"method": "cash", "amount": float(cash_part)}, {"method": "card", "amount": float(card_part)}],
             "items": [{"medicine_id": self.med_id, "quantity": 2}]})
         self.assertEqual(r.status_code, 200, r.text)
         rows = self.rows_for(r.json()["id"])
         labels = self.labels(rows)
-        self.assertEqual(Decimal(labels.get("Cash", "0")), quarter, labels)
-        self.assertEqual(Decimal(labels.get("Card", "0")), quarter, labels)
+        self.assertEqual(Decimal(labels.get("Cash", "0")), cash_part, labels)
+        self.assertEqual(Decimal(labels.get("Card", "0")), card_part, labels)
         self.assertNotIn("Insurance", labels, "the insurer's share already has its own line")
         insurer_rows = [r for r in rows if r[3].startswith("Insurer share")]
         self.assertEqual(len(insurer_rows), 1, rows)
