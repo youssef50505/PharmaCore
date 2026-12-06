@@ -106,7 +106,7 @@ def check_create(db: Session, payload):
 
 
 def create_advance_locked(db: Session, request, current_user, emp, payload, total) -> dict:
-    pg_serialize(db, f"advance:{current_user.id}:{emp.id}")
+    pg_serialize(db, f"advance:{current_user.id}:{emp.id}", "advance", emp.id)
     # installments land in payroll months; a locked month's pay must not move (payroll-month-lock rule 4)
     first = f"{payload.advance_date.year:04d}-{payload.advance_date.month:02d}"
     periods = [first]
@@ -149,7 +149,7 @@ def balances(db: Session) -> dict:
 
 
 def skip_installment(db: Session, advance_id: int, payload, request, current_user) -> dict:
-    pg_serialize(db, "advances-write")  # one skip/cancel/settle at a time; the check below must see the other's commit
+    pg_serialize(db, "advances-write", "advances")  # one skip/cancel/settle at a time; the check below must see the other's commit
     adv = _load(db, advance_id)
     if adv.status != "active":
         raise ApiError(409, "advance_not_active", "Advance is not active.")
@@ -171,7 +171,7 @@ def skip_installment(db: Session, advance_id: int, payload, request, current_use
 
 
 def cancel_advance(db: Session, advance_id: int, payload, request, current_user) -> dict:
-    pg_serialize(db, "advances-write")
+    pg_serialize(db, "advances-write", "advances")
     adv = _load(db, advance_id)
     if adv.status != "active":
         raise ApiError(409, "advance_not_active", "Advance is not active.")
@@ -202,7 +202,7 @@ def check_settle_period(payload) -> None:
 
 
 def settle_month(db: Session, payload, request, current_user) -> dict:
-    pg_serialize(db, "advances-write")
+    pg_serialize(db, "advances-write", "advances")
     # Settling is the record of what payroll actually withheld. An open month withheld nothing yet, so settling
     # it would mark installments paid, show the advance repaid and let the employee keep the money.
     if not db.get(PayrollMonthLock, payload.period):

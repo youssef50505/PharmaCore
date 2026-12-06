@@ -2,6 +2,14 @@ import { DELIVERY_ERRORS } from './deliveryErrors';
 import { INVENTORY_ERRORS } from './inventoryErrors';
 const API_BASE = '';
 
+// How long a write may take before the client gives up on it and says the server took too long. The money
+// writers bound their own wait on a held record well inside this number (backend/app/shared/dedupe.py,
+// SERIALIZE_WAIT_SECONDS), so their named message arrives first instead of the generic one, which tells a
+// pharmacist the money may have moved and invites the retry that re-hits the same lock.
+// `test_the_ceiling_fails_before_the_client_gives_up` reads this constant and pins the two numbers together.
+export const WRITE_TIMEOUT_MS = 60_000;
+export const FORM_TIMEOUT_MS = 120_000;
+
 export function getStoredToken(): string | null {
   return localStorage.getItem('pharmacore_token');
 }
@@ -97,7 +105,7 @@ export async function apiRequest<T = any>(
   // A request that never answers must not hang the screen forever: give up after a while.
   // Writes get longer, and the message warns that the write may have gone through.
   const isWrite = (options.method || 'GET').toUpperCase() !== 'GET';
-  const timeoutMs = options.body instanceof FormData ? 120_000 : isWrite ? 60_000 : 30_000;
+  const timeoutMs = options.body instanceof FormData ? FORM_TIMEOUT_MS : isWrite ? WRITE_TIMEOUT_MS : 30_000;
   const ctl = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, timeoutMs);

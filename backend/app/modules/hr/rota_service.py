@@ -196,7 +196,7 @@ def _list_one(db: Session, entry_id: int) -> dict:
 
 
 def create_slot(db: Session, payload, request, current_user) -> dict:
-    pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
+    pg_serialize(db, "rota-write", "rota")  # check-then-write on a weekly grid: one writer at a time
     emp = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
     if not emp:
         raise ApiError(404, "employee_not_found", "Employee not found.")
@@ -213,7 +213,7 @@ def create_slot(db: Session, payload, request, current_user) -> dict:
 
 
 def update_slot(db: Session, entry_id: int, payload, request, current_user) -> dict:
-    pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
+    pg_serialize(db, "rota-write", "rota")  # check-then-write on a weekly grid: one writer at a time
     e = db.query(RotaEntry).filter(RotaEntry.id == entry_id).first()
     if not e:
         raise ApiError(404, "rota_slot_not_found", "Slot not found.")
@@ -245,7 +245,7 @@ def delete_slot(db: Session, entry_id: int, request, current_user) -> dict:
 def copy_slots(db: Session, payload, request, current_user) -> dict:
     """Employee to employee: `to_user_id` (their slots must not overlap, or pass replace=true to clear them first).
     Day to days: `from_weekday` + `to_weekdays` for the same employee (replace=true clears those target days first)."""
-    pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
+    pg_serialize(db, "rota-write", "rota")  # check-then-write on a weekly grid: one writer at a time
     src_user = db.query(User).filter(User.id == payload.from_user_id, User.is_active == True).first()  # noqa: E712
     if not src_user:
         raise ApiError(404, "employee_not_found", "Employee not found.")
@@ -293,7 +293,7 @@ def copy_slots(db: Session, payload, request, current_user) -> dict:
 def sync_weekly_off(db: Session, payload, request, current_user) -> dict:
     """rota_to_off: the employee's weekly day off becomes every weekday with no slot (needs at least one slot and one free day).
     off_to_rota: delete the slots that fall on the employee's current weekly day off."""
-    pg_serialize(db, "rota-write")  # check-then-write on a weekly grid: one writer at a time
+    pg_serialize(db, "rota-write", "rota")  # check-then-write on a weekly grid: one writer at a time
     emp = db.query(User).filter(User.id == payload.user_id, User.is_active == True).first()  # noqa: E712
     if not emp:
         raise ApiError(404, "employee_not_found", "Employee not found.")

@@ -26,7 +26,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.error_codes import code_for
-from app.core.i18n import localize_detail
+from app.core.i18n import localize_detail, wants_arabic
 from app.core.requestctx import current_request_id
 
 
@@ -34,9 +34,13 @@ class ApiError(HTTPException):
     """HTTPException with a stable machine code. Subclasses FastAPI's HTTPException, so every existing
     `except HTTPException` and the default handler path keep working; only the envelope gains `code`."""
 
-    def __init__(self, status_code: int, code: str, detail=None, headers: dict | None = None):
+    def __init__(self, status_code: int, code: str, detail=None, headers: dict | None = None,
+                 detail_ar: str | None = None):
         super().__init__(status_code=status_code, detail=detail if detail is not None else code, headers=headers)
         self.code = code
+        # a caller-built Arabic sentence, for a detail that carries a name or a number the dictionary cannot
+        # translate (the record a busy money writer is told about). Preferred over the translation when set.
+        self.detail_ar = detail_ar
 
 
 def error_body(status_code: int, detail, code: str | None = None, request: Request | None = None, **extra) -> dict:
@@ -104,9 +108,13 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     """Same JSON shape as the default handler, plus the request id for support lookups.
     Error details are translated to Arabic when the caller asked for it (see app/i18n.py);
     the English default, status codes and machine-code details are unchanged."""
+    detail = exc.detail
+    detail_ar = getattr(exc, "detail_ar", None)
+    if detail_ar and wants_arabic(request):
+        detail = detail_ar  # built by the raiser, because it names something the dictionary cannot translate
     return JSONResponse(
         status_code=exc.status_code,
-        content=error_body(exc.status_code, exc.detail, getattr(exc, "code", None), request),
+        content=error_body(exc.status_code, detail, getattr(exc, "code", None), request),
         headers=getattr(exc, "headers", None),
     )
 

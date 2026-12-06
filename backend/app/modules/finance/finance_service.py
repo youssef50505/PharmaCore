@@ -303,7 +303,7 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
     _check_expense(db, payload)
     assert_expense_day_open(db, payload.expense_date or clock.today())
     with WRITE_LOCK:
-        pg_serialize(db, f"expense:{current_user.id}:{payload.branch_id}")
+        pg_serialize(db, f"expense:{current_user.id}:{payload.branch_id}", "expenses", payload.branch_id)
         # A double-click or a retry within a few seconds returns the expense the first request made.
         dup = (db.query(Expense)
                .filter(Expense.branch_id == payload.branch_id, Expense.category == payload.category,
