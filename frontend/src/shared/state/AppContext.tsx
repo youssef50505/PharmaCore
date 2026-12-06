@@ -4,6 +4,7 @@ import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
 import { AuthUser, BranchItem, PageId } from '@/shared/types';
 import { restoreDrafts, stashDrafts } from '@/shared/lib/userDrafts';
 import { clearPageHash, pageFromHash, writePageHash } from '@/shared/lib/routeHash';
+import { TOAST_LAYER } from '@/shared/ui/layers';
 
 interface Toast {
   id: number;
@@ -330,7 +331,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     >
       {children}
       {/* Global Toast Stack */}
-      <div role="status" aria-live="polite" className="fixed bottom-4 end-4 z-50 flex flex-col gap-2 max-w-sm">
+      <div role="status" aria-live="polite" className={`fixed bottom-4 end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}>
         {toasts.map((toast) => (
           <div
             key={toast.id}
