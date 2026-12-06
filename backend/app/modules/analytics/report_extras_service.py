@@ -27,9 +27,10 @@ from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
-from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY
+from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
 
 EXPENSE_AR = AR_EXPENSE_CATEGORY
+EXPENSE_EN = EN_EXPENSE_CATEGORY
 
 
 def _month_bounds(month: Optional[str]) -> tuple[date, date, str]:
@@ -210,19 +211,27 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
         [t("Gross profit", "إجمالي الربح"), m(d["gross_profit"])],
         [t("Gross margin %", "هامش الربح الإجمالي %"), f"{d['gross_margin_pct']:.1f}"],
     ]
-    rows += [[f"  {EXPENSE_AR.get(e['category'], e['category']) if ar else e['category']}", m(e["amount"])] for e in d["expenses"]]
+    # The drawer difference is one of the expense rows above (#1571), so it is not repeated on a line of its own: the
+    # rows an accountant adds up have to land on the net profit printed at the bottom, and a second row for the same
+    # money made them miss it by exactly the variance. The split lives inside the row's label instead, where it
+    # explains the figure rather than adding to it.
+    shortage = d["drawer_variance"]["shift_shortage"] + d["drawer_variance"]["handover_shortage"]
+    overage = d["drawer_variance"]["shift_overage"] + d["drawer_variance"]["handover_overage"]
+
+    def category_label(cat: str) -> str:
+        label = EXPENSE_AR.get(cat, cat) if ar else EXPENSE_EN.get(cat, cat)
+        if cat == "drawer_variance":
+            if shortage:
+                label += t(f" (shortage {shortage:.2f})", f" (عجز {shortage:.2f})")
+            if overage:
+                label += t(f" (overage {overage:.2f})", f" (زيادة {overage:.2f})")
+        return label
+
+    rows += [[f"  {category_label(e['category'])}", m(e["amount"])] for e in d["expenses"]]
     rows += [
         [t("Total operating expenses", "إجمالي المصروفات التشغيلية"), m(d["total_expenses"])],
         [t("Estimated payroll (not recorded as an expense yet), deducted", "مرتبات تقديرية (لم تسجل كمصروف) محسومة"), m(d["info"]["payroll_estimate_deducted"])],
-        # its own line: a drawer shortage is a cost of the month and an overage is income, both booked in the ledger
-        [t("Drawer variance (shortage is a cost, overage is income)", "فرق الصندوق (العجز مصروف والزيادة إيراد)"), m(d["drawer_variance"]["net"])],
     ]
-    shortage = d["drawer_variance"]["shift_shortage"] + d["drawer_variance"]["handover_shortage"]
-    overage = d["drawer_variance"]["shift_overage"] + d["drawer_variance"]["handover_overage"]
-    if shortage:
-        rows.append([t("  Drawer shortage", "  عجز الصندوق"), m(shortage)])
-    if overage:
-        rows.append([t("  Drawer overage", "  زيادة الصندوق"), m(overage)])
     rows += [
         [t("Net profit", "صافي الربح"), m(d["net_profit"])],
         [t("Net margin %", "هامش صافي الربح %"), f"{d['net_margin_pct']:.1f}"],
