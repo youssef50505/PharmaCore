@@ -866,10 +866,21 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if not med:
                 raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
             unit = (line.unit or "box").lower()
-            if unit not in ("box", "tablet"):
-                raise ApiError(400, "quantity_invalid", "Unit must be box or tablet.")
+            if unit not in ("box", "strip", "tablet"):
+                raise ApiError(400, "quantity_invalid", "Unit must be box, strip or tablet.")
             tpb = tablets_per_box(med)
-            default_price = D(med.selling_price) / D(tpb) if unit == "tablet" else D(med.selling_price)
+            strips = max(1, med.strips_per_box or 1)
+            if unit == "strip" and strips <= 1:
+                # a box of one strip IS the box: reading a strip as a fraction of it would refund part of the pack
+                # and put part of a box back on the shelf, so it is refused like any unit the medicine is not sold in
+                raise ApiError(400, "return_unit_invalid",
+                               f"{med.name_en}: This medicine is not sold by strip.")
+            if unit == "strip":
+                default_price = D(med.selling_price) / D(strips)
+            elif unit == "tablet":
+                default_price = D(med.selling_price) / D(tpb)
+            else:
+                default_price = D(med.selling_price)
             price = default_price if line.unit_price is None else D(line.unit_price)
             if abs(price - default_price) > Decimal("0.01") and not can_set_price:
                 raise ApiError(403, "refund_price_forbidden", "You cannot change the refund price. Ask the pharmacist or the owner.")
@@ -1009,7 +1020,10 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     db.add(BatchRecallItem(recall_id=lot_recall.id, batch_id=batch.id, branch_id=branch_id, quantity=qty))
                 else:
                     db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
-            if unit == "tablet":
+            if unit == "strip":
+                # a strip is never a whole box on the shelf: it goes back as loose tablets, like a tablet return
+                restore_tablets(batch, qty * max(1, med.tablets_per_strip or 1), tpb, db=db)
+            elif unit == "tablet":
                 restore_tablets(batch, qty, tpb, db=db)
             else:
                 # a SQL increment, not an absolute write: a tablet line on the same batch may already have

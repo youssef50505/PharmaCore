@@ -10,7 +10,7 @@ import { hasAnyRole } from '@/shared/lib/roles';
 // Return invoice: the customer brings back any items, no old invoice needed.
 type Line = {
   med: MedicineItem;
-  unit: 'box' | 'tablet';
+  unit: 'box' | 'strip' | 'tablet';
   qty: number;
   price: string;
   /** True only when the pharmacist typed a price. An untouched line carries no price to the server, which derives
@@ -69,7 +69,12 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
    *  exact share of one tablet. Kept unrounded, because the server multiplies the exact decimal by the quantity and
    *  rounds the line: 30 tablets of a 25.00 box refund 25.00, where a screen that rounded the tablet to 0.83 first
    *  refunded 24.90 - a little less on every box, for as long as nobody noticed. */
-  const priceFor = (m: MedicineItem, unit: string) => (unit === 'tablet' ? m.selling_price / tpb(m) : m.selling_price);
+  // a strip is a real unit on this screen too: a customer who brings back two strips of a box should not have to
+  // count the tablets for the pharmacist. Kept unrounded like the tablet price, so the line multiplies out.
+  const stripsOf = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1);
+  const soldByStrip = (m: MedicineItem) => stripsOf(m) > 1;  // one strip per box is the box: the server refuses it
+  const priceFor = (m: MedicineItem, unit: string) =>
+    unit === 'tablet' ? m.selling_price / tpb(m) : unit === 'strip' ? m.selling_price / stripsOf(m) : m.selling_price;
   const priceText = (m: MedicineItem, unit: string) => String(Math.round(priceFor(m, unit) * 10000) / 10000);
   const lineTotal = (l: Line) =>
     Math.round(l.qty * (l.priceEdited ? (parseMoney(l.price) ?? 0) : priceFor(l.med, l.unit)) * 100) / 100;
@@ -183,12 +188,13 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
                   <select
                     value={l.unit}
                     onChange={(e) => {
-                      const unit = e.target.value as 'box' | 'tablet';
+                      const unit = e.target.value as 'box' | 'strip' | 'tablet';
                       change(i, { unit, price: priceText(l.med, unit), priceEdited: false });
                     }}
                     className="border border-slate-300 rounded-lg px-2 py-1 text-xs"
                   >
                     <option value="box">{L('علبة', 'Box')}</option>
+                    {soldByStrip(l.med) && <option value="strip">{L('شريط', 'Strip')}</option>}
                     <option value="tablet">{L('قرص', 'Tablet')}</option>
                   </select>
                 </td>
