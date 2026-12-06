@@ -19,6 +19,12 @@ from app.shared.services import D, money_float
 LOYALTY_POINT_VALUE = Decimal("0.5")
 
 
+def _pct_text(value: Decimal) -> str:
+    """A percentage the way the counter says it: 15, 12.5 - never 15.0 and never a rounded 20.4 as 20."""
+    text = f"{Decimal(value):.1f}"
+    return text[:-2] if text.endswith(".0") else text
+
+
 def enforce_discount_caps(user, gross_subtotal, manual_discount, loyalty_discount=Decimal("0")) -> None:
     """Raise the same refusals the sale raises. manual_discount is item-level plus invoice-level, already summed."""
     gross = Decimal(gross_subtotal or 0)
@@ -27,15 +33,34 @@ def enforce_discount_caps(user, gross_subtotal, manual_discount, loyalty_discoun
     # Cashier 10% cap across BOTH item-level AND invoice-level discounts combined.
     if "cashier" in effective_roles(user) and gross > Decimal("0"):
         if (manual / gross) > Decimal("0.10"):
-            raise ApiError(403, "discount_cap_cashier", "Cashiers cannot apply combined discounts above 10%: a pharmacist or the owner has to ring this sale.")
+            raise ApiError(
+                403,
+                "discount_cap_cashier",
+                f"الخصم على الفاتورة دي {_pct_text(manual / gross * 100)}%، والكاشير يقدر لحد 10% بس "
+                f"(خصومات الأصناف والفاتورة مع بعض). خلّي الخصم 10% أو أقل، أو نادي صيدلي أو صاحب الصيدلية يعمل "
+                f"الفاتورة. (Cashiers cannot apply combined discounts above 10%: a pharmacist or the owner has to "
+                f"ring this sale.)",
+            )
 
     # Pharmacists are capped at 20%; only admins may go higher. Nobody can discount more than the invoice is worth.
     # Every name the pharmacist role answers to, including the retired ones the startup merge may have left.
     if has_role(user, "pharmacist", "shift_manager", "inventory_manager") and gross > Decimal("0"):
         if (manual / gross) > Decimal("0.20"):
-            raise ApiError(403, "discount_needs_admin", "Discounts above 20% need an admin: an admin has to ring this sale.")
+            raise ApiError(
+                403,
+                "discount_needs_admin",
+                f"الخصم على الفاتورة دي {_pct_text(manual / gross * 100)}%، والحد للصيدلي 20%. خلّي الخصم 20% أو "
+                f"أقل، أو نادي المالك (الأدمن) يعمل الفاتورة. (Discounts above 20% need an admin: an admin has to "
+                f"ring this sale.)",
+            )
     if manual + Decimal(loyalty_discount or 0) > gross:
-        raise ApiError(400, "discount_exceeds_total", "Total discount cannot exceed the invoice value.")
+        raise ApiError(
+            400,
+            "discount_exceeds_total",
+            f"الخصم الكلي {money_float(manual + Decimal(loyalty_discount or 0)):.2f} جنيه أكتر من قيمة الفاتورة قبل "
+            f"الضريبة ({money_float(gross):.2f} جنيه). خلّي الخصم {money_float(gross):.2f} جنيه أو أقل. "
+            f"(Total discount cannot exceed the invoice value.)",
+        )
 
 
 def refuse_over_credit_limit(customer, unpaid) -> None:

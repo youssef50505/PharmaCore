@@ -5,6 +5,7 @@ approval." Nothing in the sales path implements an approval - no request row, no
 sentence promised a route the cashier cannot take. The guard stays; the sentence now says what happens: the till
 refuses, and a pharmacist or the owner has to ring it. Isolated temporary SQLite database."""
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -74,8 +75,11 @@ class DiscountCapMessageTests(unittest.TestCase):
                          f"the message must not promise an approval path that does not exist: {detail}")
         for who in ("pharmacist", "owner"):
             self.assertIn(who, detail, f"the message has to name the {who}: {detail}")
-        ar = translate_detail(detail)
-        self.assertNotEqual(ar, detail, "the refusal has an Arabic detail")
+        # The refusal is Arabic on the server now (see test_discount_refusals_speak_arabic.py), so translate_detail
+        # leaves it alone - an Arabic detail is never translated twice. This used to assert that the i18n table
+        # produced the Arabic for an English detail, which is the design this replaced.
+        self.assertTrue(re.search(r"[\u0600-\u06FF]", detail), f"the refusal has an Arabic detail: {detail}")
+        self.assertEqual(translate_detail(detail), detail, "an Arabic detail is not translated again")
 
 
 if __name__ == "__main__":

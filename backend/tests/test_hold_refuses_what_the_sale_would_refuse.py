@@ -139,8 +139,11 @@ class HoldRefusesWhatTheSaleWouldRefuseTests(unittest.TestCase):
         detail = cashier.json()["detail"]
         self.assertNotIn("approval", detail.lower(), f"no approval path exists to promise: {detail}")
         self.assertIn("pharmacist", detail)
+        # The refusal is Arabic on the server now (see test_discount_refusals_speak_arabic.py), so the counter reads
+        # it as sent and translate_detail must leave it alone - an Arabic detail is not translated twice. This used to
+        # assert the i18n table produced the Arabic from an English detail, which is the design this replaced.
         ar = translate_detail(detail)
-        self.assertNotEqual(ar, detail, "the cashier refusal has an Arabic detail")
+        self.assertEqual(ar, detail, "an Arabic detail is not translated again")
         self.assertIn("الصيدلي", ar)
         self.assertIn("نادي", ar, f"the Arabic detail has to tell the cashier to call someone over: {ar}")
 
@@ -151,7 +154,7 @@ class HoldRefusesWhatTheSaleWouldRefuseTests(unittest.TestCase):
         self.assertNotIn("approval", detail.lower(), f"no approval path exists to promise: {detail}")
         self.assertIn("admin", detail)
         ar = translate_detail(detail)
-        self.assertNotEqual(ar, detail, "the owner-cap refusal has an Arabic detail")
+        self.assertEqual(ar, detail, "an Arabic detail is not translated again")
         self.assertIn("نادي", ar, f"the Arabic detail has to say who to call over: {ar}")
 
 
