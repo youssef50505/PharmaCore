@@ -331,7 +331,7 @@ export const ShiftsPage: React.FC = () => {
                         <th className="px-3 py-2 text-start">{ar ? 'الموظف' : 'Person'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'كاش مبيعات' : 'Cash sales'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'تحصيلات أخرى' : 'Other cash in'}</th>
-                        <th className="px-3 py-2 text-end">{ar ? 'مرتجعات' : 'Refunds'}</th>
+                        <th className="px-3 py-2 text-end">{ar ? 'مرتجعات كاش' : 'Cash refunds'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'مصروفات' : 'Expenses'}</th>
                         <th className="px-3 py-2 text-end">{ar ? 'الصافي' : 'Net'}</th>
                       </tr>
@@ -616,13 +616,13 @@ export const ShiftsPage: React.FC = () => {
             {slip.by_person && slip.by_person.length > 0 && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-by-person">
                 <div className="font-bold">{ar ? 'حركة الدرج لكل شخص' : 'Drawer movements per person'}</div>
-                <div className="text-[10px] text-slate-500">{ar ? 'الصافي = اللي دخل ناقص اللي خرج، وكل عمود معروض هنا داخل في الصافي.' : 'Net = cash in minus cash out, and every column printed here is in that net.'}</div>
+                <div className="text-[10px] text-slate-500">{ar ? 'الصافي = اللي دخل ناقص اللي خرج، وكل عمود معروض هنا داخل في الصافي. عمود المرتجعات هنا هو الكاش اللي خرج من الدرج بس، مش كل المرتجعات المطبوعة فوق.' : 'Net = cash in minus cash out, and every column printed here is in that net. The refunds column here is only the cash paid out of the drawer, not every return printed above.'}</div>
                 <table className="w-full text-[11px]">
                   <thead className="text-slate-500"><tr>
                     <th className="text-start py-1">{ar ? 'الاسم' : 'Name'}</th>
                     <th className="text-end">{ar ? 'كاش دخل (مبيعات)' : 'Cash in (sales)'}</th>
                     <th className="text-end">{ar ? 'كاش دخل (مش مبيعات)' : 'Cash in (not sales)'}</th>
-                    <th className="text-end">{ar ? 'خرج (مرتجعات)' : 'Out (refunds)'}</th>
+                    <th className="text-end">{ar ? 'خرج كاش (مرتجعات)' : 'Cash out (refunds)'}</th>
                     <th className="text-end">{ar ? 'خرج (مصروفات)' : 'Out (expenses)'}</th>
                     <th className="text-end">{ar ? 'خرج (موردين)' : 'Out (suppliers)'}</th>
                     <th className="text-end">{ar ? 'الصافي' : 'Net'}</th>
