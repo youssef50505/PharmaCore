@@ -36,7 +36,7 @@ function createDesktopMock(overrides: Partial<DesktopBridge> = {}): DesktopBridg
     getConfig: vi.fn(async () => ({ ...currentCfg })),
     saveConfig: vi.fn(async (partial) => {
       currentCfg = { ...currentCfg, ...partial };
-      return { ...currentCfg };
+      return { ok: true, config: { ...currentCfg } };
     }),
     getStatus: vi.fn(async () => ({ ...currentStatus })),
     listPrinters: vi.fn(async () => [
@@ -249,6 +249,27 @@ describe('DesktopControlPanel', () => {
     expect(picker.value).toBe('XP-80C');
     expect(within(picker).getByRole('option', { name: /XP-80C.*not found/i })).toBeInTheDocument();
     expect(screen.getByTestId('printer-missing')).toHaveTextContent(/not on this machine|مش موجودة/);
+  });
+
+  it('words a refused save in Arabic from the code, and keeps the main process text out of the toast', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bridge = createDesktopMock();
+    bridge.saveConfig = vi.fn(async () => ({
+      ok: false,
+      code: 'path_not_absolute',
+      params: { what: 'backup folder' },
+      message: 'backup folder must be a full path',
+    })) as unknown as typeof bridge.saveConfig;
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await screen.findByDisplayValue('18420');
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الديسكتوب/ }));
+    expect(await screen.findByText(/المسار لازم يكون مسار كامل/)).toBeInTheDocument();
+    expect(screen.queryByText(/must be a full path/)).toBeNull();
   });
 
   it('accepts Arabic-Indic digits in the engine port field', async () => {

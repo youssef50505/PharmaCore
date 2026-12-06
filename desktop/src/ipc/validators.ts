@@ -1,4 +1,5 @@
 import { parseServerUrl } from '../server/serverUrl';
+import type { IpcErrorCode, IpcErrorParams } from '../shared/ipcCodes';
 import type {
   DesktopConfig,
   DesktopPrinterCalibration,
@@ -14,7 +15,7 @@ import type {
  */
 
 export class InvalidIpcArgument extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code?: IpcErrorCode, readonly params?: IpcErrorParams) {
     super(message);
     this.name = 'InvalidIpcArgument';
   }
@@ -26,6 +27,14 @@ const MAX_SAMPLES = 500;
 
 function fail(message: string): never {
   throw new InvalidIpcArgument(message);
+}
+
+/**
+ * A refusal the operator can act on: the panel words the sentence from the code, so the message here is only the
+ * log line. Used wherever a wrong value on the control panel is something a person can fix.
+ */
+function failWith(code: IpcErrorCode, params: IpcErrorParams, message: string): never {
+  throw new InvalidIpcArgument(message, code, params);
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -50,9 +59,11 @@ function bool(value: unknown, what: string): boolean {
   return value;
 }
 
-function int(value: unknown, what: string, min: number, max: number): number {
+function int(value: unknown, what: string, min: number, max: number, code?: IpcErrorCode): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    fail(`${what} must be a whole number from ${min} to ${max}`);
+    const message = `${what} must be a whole number from ${min} to ${max}`;
+    if (code) failWith(code, { what, min, max }, message);
+    fail(message);
   }
   return value;
 }
@@ -73,14 +84,14 @@ export function validateConfigPatch(input: unknown): Partial<DesktopConfig> {
     const url = text(raw.lanServerUrl, 'server address', 300).trim();
     if (url !== '') {
       const parsed = parseServerUrl(url);
-      if (!parsed.ok) fail(`server address: ${parsed.reason ?? 'not valid'}`);
+      if (!parsed.ok) failWith('server_address_invalid', { reason: parsed.reason ?? 'not valid' }, `server address: ${parsed.reason ?? 'not valid'}`);
     }
     out.lanServerUrl = url;
   }
-  if ('localPort' in raw) out.localPort = int(raw.localPort, 'port', 1025, 65535);
+  if ('localPort' in raw) out.localPort = int(raw.localPort, 'port', 1025, 65535, 'port_range');
   if ('databaseUrl' in raw) {
     const url = text(raw.databaseUrl, 'database address', 500).trim();
-    if (url !== '' && !DATABASE_URL.test(url)) fail('database address must be a sqlite or postgresql address');
+    if (url !== '' && !DATABASE_URL.test(url)) failWith('database_address_invalid', {}, 'database address must be a sqlite or postgresql address');
     out.databaseUrl = url;
   }
   if ('printerName' in raw) out.printerName = text(raw.printerName, 'printer name', 200).trim();
@@ -89,7 +100,7 @@ export function validateConfigPatch(input: unknown): Partial<DesktopConfig> {
   if ('autoOpenCashDrawer' in raw) out.autoOpenCashDrawer = bool(raw.autoOpenCashDrawer, 'autoOpenCashDrawer');
   if ('updateFeedUrl' in raw) {
     const url = text(raw.updateFeedUrl, 'update address', 500).trim();
-    if (url !== '' && !/^https:\/\//i.test(url)) fail('update address must start with https://');
+    if (url !== '' && !/^https:\/\//i.test(url)) failWith('update_address_not_https', {}, 'update address must start with https://');
     out.updateFeedUrl = url;
   }
   if ('backupDir' in raw) out.backupDir = validateFolderPath(raw.backupDir, 'backup folder', true);
@@ -108,8 +119,8 @@ export function validateFolderPath(value: unknown, what: string, allowEmpty: boo
     fail(`${what} is required`);
   }
   const absolute = /^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('\\\\') || raw.startsWith('/');
-  if (!absolute) fail(`${what} must be a full path`);
-  if (/(^|[\\/])\.\.([\\/]|$)/.test(raw)) fail(`${what} must not contain ..`);
+  if (!absolute) failWith('path_not_absolute', { what }, `${what} must be a full path`);
+  if (/(^|[\\/])\.\.([\\/]|$)/.test(raw)) failWith('path_has_parent', { what }, `${what} must not contain ..`);
   return raw;
 }
 
@@ -133,7 +144,7 @@ export function validateBackupFilename(value: unknown): string | undefined {
 export function validateServerUrlArg(value: unknown): string {
   const url = text(value, 'server address', 300);
   const parsed = parseServerUrl(url);
-  if (!parsed.ok) fail(`server address: ${parsed.reason ?? 'not valid'}`);
+  if (!parsed.ok) failWith('server_address_invalid', { reason: parsed.reason ?? 'not valid' }, `server address: ${parsed.reason ?? 'not valid'}`);
   return url;
 }
 
@@ -229,10 +240,10 @@ function trimmedText(value: unknown, what: string, min: number, max: number): st
 export function validateSetupAdmin(value: unknown): SetupAdminInput {
   const raw = optionalObject(value, 'account');
   const ownerUsername = trimmedText(raw.ownerUsername, 'username', 3, 60);
-  if (!/^[a-zA-Z0-9_.-]+$/.test(ownerUsername)) fail('username may use letters, digits, dot, dash and underscore only');
+  if (!/^[a-zA-Z0-9_.-]+$/.test(ownerUsername)) failWith('setup_username_charset', {}, 'username may use letters, digits, dot, dash and underscore only');
   const ownerPassword = text(raw.ownerPassword, 'password', 120);
-  if (ownerPassword.length < 8) fail('password must be at least 8 characters');
-  if (ownerPassword.toLowerCase() === ownerUsername.toLowerCase()) fail('password must not be the username');
+  if (ownerPassword.length < 8) failWith('setup_password_short', { min: 8 }, 'password must be at least 8 characters');
+  if (ownerPassword.toLowerCase() === ownerUsername.toLowerCase()) failWith('setup_password_is_username', {}, 'password must not be the username');
   const pharmacyNameAr = trimmedText(raw.pharmacyNameAr, 'pharmacy name', 1, 120);
   const branchNameAr = trimmedText(raw.branchNameAr, 'branch name', 1, 120);
   const ownerFullNameAr = trimmedText(raw.ownerFullNameAr, 'owner name', 1, 120);
