@@ -761,6 +761,12 @@ jobs:
           print("ok: production stack booted with strict config, interactive API pages off")
           PY
 
+      - name: Walk the first-day write paths
+        # deploy/smoke.sh proves the stack serves; this proves it writes. No demo data, an empty database, and then
+        # the first day a pharmacy has: a medicine with its opening stock, a customer, a shift, one cash sale, the
+        # shift close, a setting saved and read back, a real backup, and a named refusal for a bad write.
+        run: python3 deploy/production_walk.py http://localhost:8080 ci-admin-password
+
       - name: Tear down
         if: always()
         run: docker compose down -v

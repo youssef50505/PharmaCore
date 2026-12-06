@@ -53,6 +53,20 @@ class DeployProductionConfig(unittest.TestCase):
         self.assertNotIn("PHARMACORE_STRICT_CONFIG=0", job)
         self.assertIn("/openapi.json", job, "the job must prove the interactive API pages are off in production")
 
+    def test_the_compose_smoke_walks_the_write_paths(self):
+        """A stack that boots and answers a login is not a working pharmacy.
+
+        The job proved serving: health, the web page, a login. Nothing wrote, so the first day a real pharmacy
+        has - a medicine with its opening stock, a customer, a shift, a sale, the close, a setting, a backup -
+        was never exercised against the production stack with demo data off."""
+        job = CI.split("\n  compose-smoke:", 1)[1].split("\n  nightly-report:", 1)[0]
+        self.assertIn("deploy/production_walk.py", job, "compose-smoke must run the write-path walk")
+        walk = ROOT / "deploy" / "production_walk.py"
+        self.assertTrue(walk.exists(), "deploy/production_walk.py is missing")
+        text = walk.read_text(encoding="utf-8")
+        for path in ("/medicines", "/customers", "/shifts/open", "/sales", "/security/backup", "/settings"):
+            self.assertIn(path, text, f"the production walk no longer touches {path}")
+
     def test_upgrade_doc_matches_alembic_reality(self):
         # The stack HAS Alembic (migrations/ 0001..) and app/safe_upgrade.py; the doc must not
         # still say "until we add Alembic" and must point updates at safe_upgrade.
