@@ -9,15 +9,15 @@ This adds `customers.phone_key` (the number as digits, one shape, indexed for th
 the unique constraint from `customers.phone`, leaving a plain index for the search.
 
 Idempotent: an existing column or index is left alone, and the backfill only fills empty keys.
-Rollback: `alembic downgrade 0078_statutory_settlements` drops the column and restores the unique index.
+Rollback: `alembic downgrade 0079_perm_deny_by` drops the column and restores the unique index.
 """
 import re
 
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0079_customer_phone_key"
-down_revision = "0078_statutory_settlements"
+revision = "0080_customer_phone_key"
+down_revision = "0079_perm_deny_by"
 branch_labels = None
 depends_on = None
 

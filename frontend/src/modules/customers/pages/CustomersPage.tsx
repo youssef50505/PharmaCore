@@ -311,10 +311,10 @@ export const CustomersPage: React.FC = () => {
                   <div>{sharedPhone}</div>
                   <div className="flex flex-wrap gap-2">
                     <button type="button" data-testid="shared-phone-add" onClick={() => submitCustomer(true)} className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-bold cursor-pointer">
-                      {pick('Add another customer on this number', 'أضف عميل تاني بالرقم ده')}
+                      {pick('Add on this number', 'أضف بالرقم ده')}
                     </button>
                     <button type="button" onClick={() => { setModalOpen(false); setSharedPhone(null); setSearch(form.phone.trim()); }} className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-bold cursor-pointer">
-                      {pick('Find the customer who has it', 'دوّر على العميل اللي عنده الرقم')}
+                      {pick('Open the customer', 'افتح العميل')}
                     </button>
                   </div>
                 </div>
