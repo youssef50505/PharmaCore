@@ -493,85 +493,121 @@ def _interaction_alerts(meds: list[Medicine], med_ings: dict[int, set[str]]) -> 
 
 def _patient_alerts(meds: list[Medicine], med_ings: dict[int, set[str]], customer: Optional[Customer]) -> list[dict]:
     """What the patient's own profile flags: allergies, cross-reactivity and chronic conditions."""
+    if customer is None:
+        return []
     alerts: list[dict] = []
     # 3. Customer allergies & chronic conditions
-    if customer is not None:
-        allergy_tokens = [t for t in _split_free_text((customer.allergies or "").lower()) if not _is_negated(t)]
-        if allergy_tokens:
-            allergies_raw = " ".join(allergy_tokens)
-            shown_allergies = ", ".join(allergy_tokens)
-            matched_med_ids: set[int] = set()
-            for cls in ds.ALLERGY_CLASSES:
-                if any(_kw_in(allergies_raw, kw) for kw in cls.keywords):
-                    hits = [m for m in meds if med_ings[m.id] & cls.drugs]
-                    if hits:
-                        matched_med_ids.update(h.id for h in hits)
-                        alerts.append(_alert(
-                            level="major",
-                            code="allergy_conflict",
-                            rule_id=f"allergy_{cls.class_id}",
-                            title_en=f"Allergy Alert: {cls.label_en}",
-                            title_ar=f"تحذير حساسية: {cls.label_ar}",
-                            detail_en=f"Patient profile lists '{shown_allergies}'. Conflicts with: {', '.join(_med_label_en(h) for h in hits)}.",
-                            detail_ar=f"ملف المريض مسجل به حساسية ({shown_allergies}). يتعارض مع: {'، '.join(_med_label_ar(h) for h in hits)}.",
-                            medicine_ids=[h.id for h in hits],
-                            source_ids=cls.source_ids,
-                        ))
-            for cross in ds.ALLERGY_CROSS_RULES:
-                if any(_kw_in(allergies_raw, kw) for kw in cross.keywords):
-                    hits = [m for m in meds if med_ings[m.id] & cross.drugs]
-                    if hits:
-                        alerts.append(_alert(
-                            level=cross.level,
-                            code="allergy_cross_reactivity",
-                            rule_id=cross.rule_id,
-                            title_en=cross.title_en,
-                            title_ar=cross.title_ar,
-                            detail_en=f"{', '.join(_med_label_en(h) for h in hits)}: {cross.detail_en}",
-                            detail_ar=f"{'، '.join(_med_label_ar(h) for h in hits)}: {cross.detail_ar}",
-                            medicine_ids=[h.id for h in hits],
-                            source_ids=cross.source_ids,
-                        ))
-            # Direct ingredient-name match in allergies text (for unlisted specific allergens)
-            for tok in (t for t in allergy_tokens if len(t) >= 4):
-                norm_tok = _clean_single_ingredient(tok)
-                if not norm_tok or len(norm_tok) < 4:
-                    continue
-                direct_hits = [
-                    m for m in meds
-                    if m.id not in matched_med_ids
-                    and any(len(ing) >= 4 and (norm_tok in ing or ing in norm_tok) for ing in med_ings[m.id])
-                ]
-                if direct_hits:
-                    alerts.append(_alert(
-                        level="major",
-                        code="allergy_conflict",
-                        rule_id="allergy_direct_match",
-                        title_en=f"Allergy Alert: {tok.title()}",
-                        title_ar=f"تحذير حساسية: {tok}",
-                        detail_en=f"Patient allergy '{shown_allergies}' matches {', '.join(_med_label_en(h) for h in direct_hits)}.",
-                        detail_ar=f"حساسية المريض ({shown_allergies}) تتطابق مع {'، '.join(_med_label_ar(h) for h in direct_hits)}.",
-                        medicine_ids=[h.id for h in direct_hits],
-                    ))
+    allergy_tokens = [t for t in _split_free_text((customer.allergies or "").lower()) if not _is_negated(t)]
+    if allergy_tokens:
+        allergies_raw = " ".join(allergy_tokens)
+        shown_allergies = ", ".join(allergy_tokens)
+        matched_med_ids: set[int] = set()
+        alerts += _allergy_class_alerts(meds, med_ings, allergies_raw, shown_allergies, matched_med_ids)
+        alerts += _allergy_cross_alerts(meds, med_ings, allergies_raw)
+        alerts += _allergy_direct_alerts(meds, med_ings, allergy_tokens, shown_allergies, matched_med_ids)
+    chronic_raw = (customer.chronic_conditions or "").strip().lower()
+    if chronic_raw:
+        alerts += _chronic_alerts(meds, med_ings, chronic_raw)
+    return alerts
 
-        chronic_raw = (customer.chronic_conditions or "").strip().lower()
-        if chronic_raw:
-            for rule in ds.CHRONIC_RULES:
-                if any(_kw_in(chronic_raw, kw) for kw in rule.keywords):
-                    hits = [m for m in meds if med_ings[m.id] & rule.drugs]
-                    if hits:
-                        alerts.append(_alert(
-                            level=rule.level,
-                            code="chronic_conflict",
-                            rule_id=f"chronic_{rule.rule_id}",
-                            title_en=rule.title_en,
-                            title_ar=rule.title_ar,
-                            detail_en=f"{', '.join(_med_label_en(h) for h in hits)}: {rule.detail_en}",
-                            detail_ar=f"{'، '.join(_med_label_ar(h) for h in hits)}: {rule.detail_ar}",
-                            medicine_ids=[h.id for h in hits],
-                            source_ids=rule.source_ids,
-                        ))
 
+def _allergy_class_alerts(meds: list[Medicine], med_ings: dict[int, set[str]], allergies_raw: str,
+                          shown_allergies: str, matched_med_ids: set[int]) -> list[dict]:
+    """One alert per allergen class the profile names that a cart medicine falls into.
+
+    The medicine ids it flags are added to `matched_med_ids`, so the direct-name pass below
+    does not repeat them.
+    """
+    alerts: list[dict] = []
+    for cls in ds.ALLERGY_CLASSES:
+        if any(_kw_in(allergies_raw, kw) for kw in cls.keywords):
+            hits = [m for m in meds if med_ings[m.id] & cls.drugs]
+            if hits:
+                matched_med_ids.update(h.id for h in hits)
+                alerts.append(_alert(
+                    level="major",
+                    code="allergy_conflict",
+                    rule_id=f"allergy_{cls.class_id}",
+                    title_en=f"Allergy Alert: {cls.label_en}",
+                    title_ar=f"تحذير حساسية: {cls.label_ar}",
+                    detail_en=f"Patient profile lists '{shown_allergies}'. Conflicts with: {', '.join(_med_label_en(h) for h in hits)}.",
+                    detail_ar=f"ملف المريض مسجل به حساسية ({shown_allergies}). يتعارض مع: {'، '.join(_med_label_ar(h) for h in hits)}.",
+                    medicine_ids=[h.id for h in hits],
+                    source_ids=cls.source_ids,
+                ))
+    return alerts
+
+
+def _allergy_cross_alerts(meds: list[Medicine], med_ings: dict[int, set[str]], allergies_raw: str) -> list[dict]:
+    """The cross-reactivity rules the profile's allergies trigger."""
+    alerts: list[dict] = []
+    for cross in ds.ALLERGY_CROSS_RULES:
+        if any(_kw_in(allergies_raw, kw) for kw in cross.keywords):
+            hits = [m for m in meds if med_ings[m.id] & cross.drugs]
+            if hits:
+                alerts.append(_alert(
+                    level=cross.level,
+                    code="allergy_cross_reactivity",
+                    rule_id=cross.rule_id,
+                    title_en=cross.title_en,
+                    title_ar=cross.title_ar,
+                    detail_en=f"{', '.join(_med_label_en(h) for h in hits)}: {cross.detail_en}",
+                    detail_ar=f"{'، '.join(_med_label_ar(h) for h in hits)}: {cross.detail_ar}",
+                    medicine_ids=[h.id for h in hits],
+                    source_ids=cross.source_ids,
+                ))
+    return alerts
+
+
+def _allergy_direct_alerts(meds: list[Medicine], med_ings: dict[int, set[str]], allergy_tokens: list[str],
+                           shown_allergies: str, matched_med_ids: set[int]) -> list[dict]:
+    """A direct ingredient-name match in the allergy text, for allergens no class covers.
+
+    Medicines already flagged by a class are skipped, so one product is not named twice for the
+    same allergy.
+    """
+    alerts: list[dict] = []
+    for tok in (t for t in allergy_tokens if len(t) >= 4):
+        norm_tok = _clean_single_ingredient(tok)
+        if not norm_tok or len(norm_tok) < 4:
+            continue
+        direct_hits = [
+            m for m in meds
+            if m.id not in matched_med_ids
+            and any(len(ing) >= 4 and (norm_tok in ing or ing in norm_tok) for ing in med_ings[m.id])
+        ]
+        if direct_hits:
+            alerts.append(_alert(
+                level="major",
+                code="allergy_conflict",
+                rule_id="allergy_direct_match",
+                title_en=f"Allergy Alert: {tok.title()}",
+                title_ar=f"تحذير حساسية: {tok}",
+                detail_en=f"Patient allergy '{shown_allergies}' matches {', '.join(_med_label_en(h) for h in direct_hits)}.",
+                detail_ar=f"حساسية المريض ({shown_allergies}) تتطابق مع {'، '.join(_med_label_ar(h) for h in direct_hits)}.",
+                medicine_ids=[h.id for h in direct_hits],
+            ))
+    return alerts
+
+
+def _chronic_alerts(meds: list[Medicine], med_ings: dict[int, set[str]], chronic_raw: str) -> list[dict]:
+    """One alert per chronic-condition rule the profile's conditions trigger."""
+    alerts: list[dict] = []
+    for rule in ds.CHRONIC_RULES:
+        if any(_kw_in(chronic_raw, kw) for kw in rule.keywords):
+            hits = [m for m in meds if med_ings[m.id] & rule.drugs]
+            if hits:
+                alerts.append(_alert(
+                    level=rule.level,
+                    code="chronic_conflict",
+                    rule_id=f"chronic_{rule.rule_id}",
+                    title_en=rule.title_en,
+                    title_ar=rule.title_ar,
+                    detail_en=f"{', '.join(_med_label_en(h) for h in hits)}: {rule.detail_en}",
+                    detail_ar=f"{'، '.join(_med_label_ar(h) for h in hits)}: {rule.detail_ar}",
+                    medicine_ids=[h.id for h in hits],
+                    source_ids=rule.source_ids,
+                ))
     return alerts
 
 
