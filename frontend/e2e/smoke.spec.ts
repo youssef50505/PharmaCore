@@ -49,7 +49,9 @@ test('admin can open and close a shift', async ({ page }) => {
   }
   await page.getByRole('button', { name: 'Close shift' }).click();
 
-  await expect(page.getByText('Shift closed')).toBeVisible({ timeout: 15_000 });
+  // the banner is the element that carries it, and it outlives a toast: a text locator here matched the toast and
+  // the banner at once whenever the close ended sessions, which is a strict-mode violation rather than a slow page
+  await expect(page.getByTestId('close-summary')).toContainText(/Shift closed/, { timeout: 15_000 });
   await expect(page.getByText('No shift is open')).toBeVisible();
 });
 
