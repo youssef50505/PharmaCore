@@ -71,6 +71,16 @@ def update_customer(
     return svc.update_customer(db, current_user, customer_id, payload, if_match)
 
 
+@router.delete("/api/customers/{customer_id}")
+def delete_customer(
+    customer_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    if_match: Optional[str] = Header(default=None),
+):
+    return svc.delete_customer(db, current_user, customer_id, if_match)
+
+
 @router.get("/api/customers/{customer_id}/purchases")
 def customer_purchases(
     customer_id: int,
