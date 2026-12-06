@@ -546,7 +546,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         # rail that cannot give it - so those legs must be covered by what is owed. Cash keeps the right to overpay.
         if not collect_at_door:
             legs = split_legs if split_legs is not None else [(payload.payment_method, paid_dec)]
-            non_cash = money_round(sum((amt for m, amt in legs if m != "cash"), Decimal("0")))
+            # a standalone credit sale's amount_paid is a cash down payment at the till (it is read back as
+            # credit_down_payment and earns loyalty as money paid), not a card tender, so the overpay rule must not
+            # fire on it: refusing a down payment under a message about card, wallet and instapay would tell the
+            # cashier something false about the money in their own drawer
+            non_cash = money_round(sum((amt for m, amt in legs if m not in ("cash", "credit")), Decimal("0")))
             if non_cash > amount_due:
                 raise ApiError(
                     400,

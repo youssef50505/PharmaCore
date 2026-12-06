@@ -52,9 +52,11 @@ class RefundRailTests(unittest.TestCase):
         opened = self.c.post("/api/shifts/open", headers=self.h, json={"branch_id": 1, "opening_cash": 1000})
         self.assertEqual(200, opened.status_code, opened.text)
 
-    def _sale(self, method: str) -> tuple[int, int, float]:
+    def _sale(self, method: str, paid: float = 1000) -> tuple[int, int, float]:
+        # only cash may be handed back as change, so a card sale pays its bill exactly; the 1000.00 overpay is the
+        # cash case's, where change is the point
         r = self.c.post("/api/sales", headers=self.h, json={
-            "branch_id": 1, "payment_method": method, "amount_paid": 1000,
+            "branch_id": 1, "payment_method": method, "amount_paid": paid,
             "items": [{"medicine_id": self.med_id, "quantity": 2, "unit": "tablet"}],
         })
         self.assertEqual(200, r.status_code, r.text)
@@ -68,7 +70,7 @@ class RefundRailTests(unittest.TestCase):
         return self.c.get("/api/finance/daily-closing?branch_id=1", headers=self.h).json()
 
     def test_a_card_sale_returns_on_the_card_and_takes_no_cash_from_the_drawer(self):
-        sale_id, item_id, total = self._sale("card")
+        sale_id, item_id, total = self._sale("card", paid=13.60)
         self.assertAlmostEqual(total, 13.60, places=2)
 
         back = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h, json={
@@ -87,7 +89,7 @@ class RefundRailTests(unittest.TestCase):
         self.assertAlmostEqual(rails.get("cash", 0), 0.00, places=2)
 
     def test_a_sale_return_cannot_name_a_different_rail(self):
-        sale_id, item_id, total = self._sale("card")
+        sale_id, item_id, total = self._sale("card", paid=13.60)
         back = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h, json={
             "items": [{"sale_item_id": item_id, "quantity": 1, "unit": "tablet"}],
             "refund_method": "cash", "reason": "asked for cash instead"})
