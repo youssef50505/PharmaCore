@@ -54,14 +54,6 @@ def utc_iso(local_naive: datetime) -> str:
     return aware.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def is_eta_configured(settings: dict[str, str]) -> bool:
-    """Back-compat helper: tax number plus ETA client credentials are present."""
-    from app.modules.finance.einvoice_config import load_config
-
-    cfg = load_config(settings)
-    return bool(cfg.rin and cfg.client_id and cfg.client_secret and cfg.preshared_key)
-
-
 def qr_content(cfg: EtaConfig, uuid: str, issued_iso_utc: str, total: Decimal) -> str:
     """Text for the QR code printed on the receipt: a link to the receipt in the ETA portal.
 
