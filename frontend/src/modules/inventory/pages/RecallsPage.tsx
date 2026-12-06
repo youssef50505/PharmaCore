@@ -9,9 +9,11 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; loose_quarantined?: number; loose_held_now?: number | null; created_at: string | null; closed_at: string | null }
 interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
+interface Qty { boxes: number; loose: number; tablets: number }
 interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; loose_at_recall?: number; loose_now?: number; batch_status: string }[];
-  sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; customer_name?: string; customer_phone?: string }[];
+  sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; returned?: Qty; still_out?: Qty; customer_name?: string; customer_phone?: string }[];
+  lot_totals?: { sold: Qty; returned: Qty; still_out: Qty };
 }
 
 /** Lot recalls: stop selling a lot in every branch, see who bought it, then release or keep it quarantined. */
@@ -195,18 +197,36 @@ export const RecallsPage: React.FC = () => {
           </div>
           <div>
             <h3 className="text-xs font-bold text-slate-500 mb-1">{pick('Sold from this lot', 'اتباع من التشغيلة دي')} ({formatNum(detail.sold_from_lot.length, lang)})</h3>
+            {detail.lot_totals && (
+              // a recall sheet is acted on by "still out": what was sold less what came back on the same invoice
+              <p className="text-xs text-slate-700 mb-2 tabular-nums whitespace-nowrap">
+                {pick('Sold', 'اتباع')}: <b>{unitsText(detail.lot_totals.sold.boxes, detail.lot_totals.sold.loose)}</b>
+                {' · '}{pick('Returned', 'رجع')}: <b>{unitsText(detail.lot_totals.returned.boxes, detail.lot_totals.returned.loose)}</b>
+                {' · '}{pick('Still out with customers', 'لسه مع العملاء')}: <b className="text-rose-700">{unitsText(detail.lot_totals.still_out.boxes, detail.lot_totals.still_out.loose)}</b>
+              </p>
+            )}
             {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
-              <table className="w-full"><tbody>
+              <div className="overflow-x-auto">
+              <table className="w-full">
+                <thead><tr>
+                  <th className={th}>{pick('Invoice', 'الفاتورة')}</th><th className={th}>{pick('Date', 'التاريخ')}</th>
+                  <th className={th}>{pick('Sold', 'اتباع')}</th><th className={th}>{pick('Returned', 'رجع')}</th>
+                  <th className={th}>{pick('Still out', 'لسه بره')}</th><th className={th}>{pick('Customer', 'العميل')}</th><th className={th}>{pick('Phone', 'التليفون')}</th>
+                </tr></thead>
+                <tbody>
                 {detail.sold_from_lot.map((s, ix) => (
                   <tr key={`${s.sale_id}-${s.unit}-${ix}`}>
                     <td className={`${td} font-mono`}><bdi dir="ltr">{s.invoice_number}</bdi></td>
                     <td className={`${td} tabular-nums whitespace-nowrap`}>{day(s.sold_at)}</td>
-                    <td className={`${td} tabular-nums`}>{formatNum(s.quantity, lang)} {unitLabel(s.unit)}</td>
+                    <td className={`${td} tabular-nums whitespace-nowrap`}>{formatNum(s.quantity, lang)} {unitLabel(s.unit)}</td>
+                    <td className={`${td} tabular-nums whitespace-nowrap`}>{s.returned ? unitsText(s.returned.boxes, s.returned.loose) : '-'}</td>
+                    <td className={`${td} tabular-nums whitespace-nowrap font-bold`}>{s.still_out ? unitsText(s.still_out.boxes, s.still_out.loose) : '-'}</td>
                     <td className={td}>{s.customer_name || ''}</td>
                     <td className={`${td} tabular-nums`}><bdi dir="ltr">{s.customer_phone || ''}</bdi></td>
                   </tr>
                 ))}
               </tbody></table>
+              </div>
             )}
           </div>
           {detail.status === 'open' && (

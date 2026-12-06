@@ -10,8 +10,9 @@ from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
-from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, User
+from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, User
 from app.shared.search import normalize_digits
+from app.shared.stock import _size_in_tablets, tablets_per_box
 from app.models.base import local_now
 
 SOLD_LIMIT = 500  # newest sales shown per lot
@@ -19,6 +20,24 @@ SOLD_LIMIT = 500  # newest sales shown per lot
 
 def _norm(v: str) -> str:
     return (v or "").strip().lower()
+
+
+def _line_tablets(qty: int, unit: str | None, pack: tuple, med) -> int:
+    """Tablets a sold or returned line stands for, under the pack the line was sold with (the medicine's pack for a
+    row from before packs were recorded). A unit that pack cannot express is counted as the pieces it was recorded in."""
+    tpb, tps = int(pack[0] or 0), int(pack[1] or 0)
+    if tpb <= 0:
+        tpb, tps = tablets_per_box(med), max(1, med.tablets_per_strip or 1)
+    try:
+        return int(qty) * _size_in_tablets((unit or "box").strip().lower(), tpb, tps)
+    except ValueError:
+        return int(qty)
+
+
+def _shape(tablets: int, per_box: int) -> dict:
+    """A tablet count as the sheet prints it: whole boxes plus the loose tablets of an opened one."""
+    per_box = max(1, per_box)
+    return {"boxes": tablets // per_box, "loose": tablets % per_box, "tablets": tablets}
 
 
 def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
@@ -137,17 +156,60 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     )
     if not is_owner(current_user):  # narrow in SQL, before the cap: other branches' sales must not use up the limit
         sold_q = sold_q.filter(Sale.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    # the lot's own totals, in tablets, over every sale and every return: a recall sheet that counted only sales
+    # would tell the pharmacist to call customers who already handed the packs back
+    lot_batch_ids = [row[0] for row in db.query(MedicineBatch.id).filter(
+        MedicineBatch.medicine_id == r.medicine_id,
+        func.lower(MedicineBatch.batch_number) == _norm(r.batch_number)).all()]
+    sold_all = (
+        db.query(SaleItem.id, SaleItem.quantity, SaleItem.unit, SaleItem.tablets_per_box, SaleItem.tablets_per_strip)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(SaleItem.medicine_id == r.medicine_id, func.lower(SaleItem.batch_number) == _norm(r.batch_number))
+    )
+    if not is_owner(current_user):
+        sold_all = sold_all.filter(Sale.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    sold_all = sold_all.all()
+    sold_tablets = sum(_line_tablets(q, u, (tpb, tps), r.medicine) for _i, q, u, tpb, tps in sold_all)
+    ret_q = (
+        db.query(SaleReturnItem.quantity, SaleReturnItem.unit, SaleReturnItem.sale_item_id,
+                 SaleItem.tablets_per_box, SaleItem.tablets_per_strip)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
+        .filter(SaleReturnItem.medicine_id == r.medicine_id, SaleReturnItem.batch_id.in_(lot_batch_ids or [-1]))
+    )
+    if not is_owner(current_user):  # the same branches the sold figure counts, so sold minus returned never goes negative
+        ret_q = ret_q.filter(SaleReturn.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
+    returned_by_item: dict = {}
+    returned_tablets = 0
+    for q, u, sale_item_id, tpb, tps in ret_q.all():
+        tabs = _line_tablets(q, u, (tpb, tps), r.medicine)
+        returned_tablets += tabs
+        if sale_item_id:
+            returned_by_item[sale_item_id] = returned_by_item.get(sale_item_id, 0) + tabs
     sold = sold_q.order_by(Sale.created_at.desc(), Sale.id.desc()).limit(SOLD_LIMIT + 1).all()  # one extra row tells the page the list is capped
     sold = [(it, s) for it, s in sold if in_own_branch(current_user, s.branch_id)]
     out["sold_from_lot_truncated"] = len(sold) > SOLD_LIMIT
     sold = sold[:SOLD_LIMIT]
+    per_box = tablets_per_box(r.medicine)
     show_contact = has_role(current_user, "admin", "pharmacist")  # customer contact details stay with the pharmacy staff
-    out["sold_from_lot"] = [
-        {"sale_id": s.id, "invoice_number": s.invoice_number, "branch_id": s.branch_id, "status": s.status,
-         "sold_at": s.created_at.isoformat() if s.created_at else None, "quantity": it.quantity, "unit": it.unit,
-         "customer_name": (s.customer_name or "") if show_contact else "", "customer_phone": (s.customer_phone or "") if show_contact else ""}
-        for it, s in sold
-    ]
+    lines = []
+    for it, s in sold:
+        line_tabs = _line_tablets(it.quantity, it.unit, (it.tablets_per_box, it.tablets_per_strip), r.medicine)
+        back = min(line_tabs, returned_by_item.get(it.id, 0))
+        lines.append({
+            "sale_id": s.id, "invoice_number": s.invoice_number, "branch_id": s.branch_id, "status": s.status,
+            "sold_at": s.created_at.isoformat() if s.created_at else None, "quantity": it.quantity, "unit": it.unit,
+            "returned": _shape(back, per_box), "still_out": _shape(line_tabs - back, per_box),
+            "customer_name": (s.customer_name or "") if show_contact else "",
+            "customer_phone": (s.customer_phone or "") if show_contact else "",
+        })
+    out["sold_from_lot"] = lines
+    # the three figures the sheet is read for: what went out, what came back, and what is still with customers
+    out["lot_totals"] = {
+        "sold": _shape(sold_tablets, per_box),
+        "returned": _shape(returned_tablets, per_box),
+        "still_out": _shape(max(0, sold_tablets - returned_tablets), per_box),
+    }
     return out
 
 
