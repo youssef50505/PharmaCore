@@ -358,7 +358,10 @@ jobs:
     # the slowest stream. Every test and every drill still runs.
     name: postgres suite (shard ${{ matrix.shard }}/8)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
+    # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
+    # fourteen minutes) and halves what a stall costs the merge queue, which used to be thirty minutes.
+    timeout-minutes: 16
     strategy:
       fail-fast: false
       matrix:
