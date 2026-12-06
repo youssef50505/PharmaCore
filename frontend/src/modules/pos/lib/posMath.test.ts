@@ -47,6 +47,45 @@ describe('computeTotals', () => {
     expect(t.paidNum).toBe(83);
     expect(t.changeDue).toBe(0);
   });
+  it('rounds tax on a half piaster up, the way the server does: 10.05 at 10% is 1.01, not 1.00', () => {
+    // float 10.05 * 10 / 100 is 1.0049999999999999, so toFixed(2) gave 1.00 while the server's Decimal
+    // ROUND_HALF_UP gives 1.01. The till then asked for 11.05 for an 11.06 bill and the sale died on
+    // payment_insufficient at the counter, with nothing on screen explaining why.
+    const m = { ...med, selling_price: 10.05 } as unknown as MedicineItem;
+    const t = computeTotals([{ ...line(), medicine: m }], { ...base, taxRatePct: 10 });
+    expect(t.taxable).toBe(10.05);
+    expect(t.taxAmount).toBe(1.01);
+    expect(t.totalDue).toBe(11.06);
+    expect(t.amountDue).toBe(11.06);
+  });
+  it('never disagrees with the server on tax, for every net up to 500.00 at the rates a shop uses', () => {
+    // the server: money_round(taxable * pct / 100) with ROUND_HALF_UP on exact decimals. Here the same
+    // number is computed in whole piasters (net*pct is an exact integer), so a half piaster is exact too.
+    for (const pct of [5, 10, 14, 15]) {
+      for (let cents = 1; cents <= 50000; cents++) {
+        const m = { ...med, selling_price: cents / 100 } as unknown as MedicineItem;
+        const t = computeTotals([{ ...line(), medicine: m }], { ...base, taxRatePct: pct });
+        const want = Math.floor((cents * pct + 50) / 100); // half-up, in piasters
+        if (Math.round(t.taxAmount * 100) !== want || Math.round(t.totalDue * 100) !== cents + want) {
+          throw new Error(`net ${cents / 100} at ${pct}%: till ${t.taxAmount} / ${t.totalDue}, server ${want / 100} / ${(cents + want) / 100}`);
+        }
+      }
+    }
+  });
+  it('never disagrees with the server on the wallet fee, for every bill up to 500.00', () => {
+    // the fee is the same shape of sum (pct of a piaster amount, ROUND_HALF_UP on the server), so it needs
+    // the same whole-piaster rounding: 20.10 at 5% is 1.01, where float 20.10 * 5 / 100 is 1.0049999999999999
+    for (const pct of [1, 2, 5, 10]) {
+      for (let cents = 1; cents <= 50000; cents++) {
+        const m = { ...med, selling_price: cents / 100 } as unknown as MedicineItem;
+        const t = computeTotals([{ ...line(), medicine: m }], { ...base, paymentMethod: 'wallet', walletFeePct: pct });
+        const want = Math.floor((cents * pct + 50) / 100);
+        if (Math.round(t.walletFee * 100) !== want || Math.round(t.amountDue * 100) !== cents + want) {
+          throw new Error(`bill ${cents / 100} at ${pct}%: till fee ${t.walletFee} / due ${t.amountDue}, server ${want / 100} / ${(cents + want) / 100}`);
+        }
+      }
+    }
+  });
   it('flags a discount over the role cap', () => {
     expect(computeTotals([line({ discount: 11 })], base).overCap).toBe(true);
     expect(computeTotals([line({ discount: 10 })], base).overCap).toBe(false);

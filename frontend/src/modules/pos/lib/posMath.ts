@@ -19,6 +19,14 @@ export const WALLET_FEE_PCT = 1; // default 1%, same default as the server (sett
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const fixed2 = (v: number) => Number(v.toFixed(2));
 
+/** `pct` of a piaster amount, rounded half up the way the server's Decimal money_round rounds it.
+ *
+ * The server multiplies exact decimals and rounds the half up, so 10.05 at 10% is 1.01. In floating point
+ * 10.05 * 10 / 100 is 1.0049999999999999 and rounds down to 1.00, so the till asked for a total one piaster
+ * under the bill: the sale died at F9 on payment_insufficient and the cashier had nothing to explain it with.
+ * Multiplying the whole piasters keeps a half piaster exact (net*pct is an integer there), so the two agree. */
+const pctOfCents = (amount: number, pct: number) => Math.round(Math.round(amount * 100) * pct / 100) / 100;
+
 export const tabsPerBox = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1) * Math.max(1, m.tablets_per_strip || 1);
 export const unitSize = (m: MedicineItem, u: Unit) => (u === 'box' ? tabsPerBox(m) : u === 'strip' ? Math.max(1, m.tablets_per_strip || 1) : 1);
 export const unitPrice = (m: MedicineItem, u: Unit) => round2((m.selling_price * unitSize(m, u)) / tabsPerBox(m));
@@ -70,14 +78,14 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
   // Same order as the server: tax on the discounted net, then the wallet fee on the customer's share of the taxed total.
   const taxable = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
-  const taxAmount = fixed2((taxable * (i.taxRatePct ?? 0)) / 100);
+  const taxAmount = pctOfCents(taxable, i.taxRatePct ?? 0);
   const totalDue = fixed2(taxable + taxAmount);
   const hasCart = cart.length > 0;
   const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
   const feeBase = i.splitWallet !== undefined
     ? Math.min(i.splitWallet, Math.max(0, fixed2(customerPart - (i.splitOther ?? 0))))
     : i.paymentMethod === 'wallet' ? customerPart : 0;
-  const walletFee = hasCart && feeBase > 0 ? Math.round(feeBase * (i.walletFeePct ?? WALLET_FEE_PCT)) / 100 : 0;
+  const walletFee = hasCart && feeBase > 0 ? pctOfCents(feeBase, i.walletFeePct ?? WALLET_FEE_PCT) : 0;
   const amountDue = fixed2(customerPart + walletFee);
   const paidNum = i.amountPaid.trim() === '' ? amountDue : (parseMoney(i.amountPaid) ?? amountDue);
   const diff = fixed2(paidNum - amountDue);
