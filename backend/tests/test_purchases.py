@@ -353,16 +353,25 @@ class PurchaseTests(unittest.TestCase):
         self.assertIn("spreadsheetml", r.headers["content-type"])
         self.assertEqual(self.call("cashier", "GET", "/api/reports/export?report_type=purchases&fmt=pdf").status_code, 403)
 
-    def test_14_duplicate_batch_number_rejected(self):
+    def test_14_a_second_receipt_of_the_same_lot_merges_into_that_batch(self):
+        # #1468: the same printed lot arriving again is the rest of that lot, not a duplicate to refuse
         sid = self.mk_supplier()
         po1 = self.mk_po(sid, qty=3, cost=10.0)
         self.assertEqual(self.receive(po1, 3, batch="DUP-1").status_code, 200)
         po2 = self.mk_po(sid, qty=3, cost=10.0)
         r = self.receive(po2, 3, batch="DUP-1")
-        self.assertEqual(r.status_code, 400)
-        self.assertIn("already exists", r.json()["detail"])
-        # a different batch number on the same medicine still works
-        self.assertEqual(self.receive(po2, 3, batch="DUP-2").status_code, 200)
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            rows = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med_id,
+                                                  MedicineBatch.batch_number == "DUP-1").all()
+            self.assertEqual(len(rows), 1, "the remainder must pour into the batch already on the shelf")
+            self.assertEqual(rows[0].quantity, 6)
+        finally:
+            db.close()
+        # a different batch number on the same medicine is still its own batch
+        po3 = self.mk_po(sid, qty=3, cost=10.0)
+        self.assertEqual(self.receive(po3, 3, batch="DUP-2").status_code, 200)
 
     def test_15_payment_terms_parsing(self):
         from app.shared.services import payment_terms_days

@@ -411,6 +411,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Purchase order (\S+) is above the approval limit and must be approved by the owner before goods are received\.$"), "أمر الشراء {0} فوق حد الموافقة ولازم المالك يوافق عليه قبل استلام البضاعة."),
     (re.compile(r"^Cannot cancel PO (\S+): ([\d.]+) EGP was already paid to the supplier\. Return the goods to the supplier instead so the credit is recorded\.$"), "مينفعش تلغي أمر الشراء {0}: اتدفع منه {1} جنيه للمورد. رجّع البضاعة للمورد بدل كده عشان الإشعار الدائن يتسجل."),
     (re.compile(r"^Cannot cancel PO (\S+): batch (.+) already has sold/moved stock\.$"), "مينفعش تلغي أمر الشراء {0}: التشغيلة {1} اتباع منها أو اتحرك مخزونها."),
+    (re.compile(r"^Cannot cancel PO (\S+): batch (.+) also holds stock from another delivery\.$"), "مينفعش تلغي أمر الشراء {0}: التشغيلة {1} فيها مخزون من استلام تاني كمان."),
+    (re.compile(r"^Cannot cancel PO (\S+): its delivery was poured into a batch another order opened, so the two cannot be separated\.$"), "مينفعش تلغي أمر الشراء {0}: استلامه اتحط في تشغيلة فتحها أمر شراء تاني، ومينفعش نفصلهم."),
     (re.compile(r"^PO item #(\d+) not found\.$"), "صنف أمر الشراء رقم {0} مش موجود."),
     (re.compile(r"^Cannot receive (\d+) units; only (\d+) remaining on order\.$"), "مينفعش تستلم {0} وحدة؛ المتبقي في الأمر {1} بس."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be received\.$"), "التشغيلة {0} عليها سحب مفتوح ومينفعش تتستلم."),
