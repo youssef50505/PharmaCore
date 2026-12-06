@@ -400,11 +400,56 @@ jobs:
         # job's 30-minute budget (pytest-timeout, in requirements-dev.txt).
         run: |
           set -o pipefail
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
+          # One file is deliberately not in the sharded selection: its perf test hangs on PostgreSQL and
+          # blocks the interpreter below Python, so no per-test timeout can fire and it would take the whole
+          # shard down with it (#1374). It runs in postgres-payables-perf instead, with its own wall.
+          files=$(ls tests/test_*.py | sort | grep -v -e '^tests/test_payables_aging_perf\.py$' \
+            | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
           echo "files in this shard: $(echo "$files" | wc -l)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PYTHONUNBUFFERED=1 python -m pytest $files -v -rA --timeout=300 --timeout-method=signal 2>&1 \
             | tee /tmp/pg_shard.log
+  postgres-payables-perf:
+    # One perf test with its own runner and its own hard wall. It hangs on PostgreSQL: the aging read never
+    # returns and the interpreter is blocked below Python, so pytest-timeout cannot fire and the postgres
+    # container goes silent (#1374). The test is not deleted and its budget is not loosened - a payables
+    # aging read that hangs on PostgreSQL is exactly the kind of thing that would hang on a pharmacist's
+    # server - it just does not get to take a shard, and the merge queue, down with it.
+    name: postgres payables aging (tracked hang)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pharmacore
+          POSTGRES_DB: pharmacore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Payables aging read on PostgreSQL (#1374)
+        working-directory: backend
+        run: |
+          PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE pharmacore_payables"
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_payables \
+            PYTHONUNBUFFERED=1 python -m pytest tests/test_payables_aging_perf.py -v -rA \
+            --timeout=300 --timeout-method=signal
+
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.

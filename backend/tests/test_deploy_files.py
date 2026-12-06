@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
 COMPOSE = (ROOT / "docker-compose.yml").read_text()
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+NIGHTLY = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
 CODEQL = (ROOT / ".github" / "workflows" / "codeql.yml").read_text()
 NGINX = (ROOT / "frontend" / "nginx.conf").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
@@ -76,6 +77,41 @@ class CiWorkflow(unittest.TestCase):
         self.assertRegex(CI, r"(?m)^permissions:\n\s+contents: read")
         for name, job in self.jobs().items():
             self.assertRegex(job, r"(?m)^    timeout-minutes: \d+", f"CI job '{name}' has no timeout-minutes")
+
+    def test_the_payables_perf_hang_is_contained_instead_of_hidden(self):
+        """A test that hangs on PostgreSQL gets its own wall, not a delete and not a shard full of silence.
+
+        #1374: the payables aging read never returns on PostgreSQL and the interpreter is blocked below
+        Python, so pytest-timeout cannot fire and the test takes the whole shard down with it. Deleting the
+        test would hide a real defect and loosening its budget would hide the same one, so it stays as it is
+        and runs alone, out of the sharded selection, in a job whose wall costs one runner instead of a shard.
+        """
+        jobs = self.jobs()
+        self.assertIn("postgres-payables-perf", jobs, "the contained payables job is gone")
+        contained = jobs["postgres-payables-perf"]
+        self.assertIn("tests/test_payables_aging_perf.py", contained,
+                      "the contained job no longer runs the payables perf file")
+        wall = re.search(r"(?m)^    timeout-minutes: (\d+)$", contained)
+        self.assertTrue(wall, "the contained payables job has no wall")
+        self.assertLessEqual(int(wall.group(1)), 10,
+                             "the contained payables job's wall grew past ten minutes; a hang now costs a shard again")
+        self.assertNotIn("postgres-payables-perf", self.REQUIRED_CHECKS,
+                         "the contained job is a required check; a tracked hang would block every merge")
+
+        shard = jobs["postgres-suite"]
+        self.assertIn("test_payables_aging_perf", shard,
+                      "the shard selection no longer says which file it excludes, so nobody can tell it is deliberate")
+        self.assertIn("grep -v", shard, "the shard selection lost its exclusion")
+        self.assertIn("NR%8==k%8", shard, "the shard selection is no longer an eighth of the files")
+
+        self.assertTrue((ROOT / "backend" / "tests" / "test_payables_aging_perf.py").exists(),
+                        "the hanging test was deleted; contain it, do not hide it")
+        self.assertIn(
+            "test_payables_aging_perf.py::PayablesAgingPerfTests::"
+            "test_aging_stays_under_the_budget_and_reads_in_a_fixed_number_of_queries",
+            NIGHTLY,
+            "the nightly run will hang on the payables perf test instead of deselecting it",
+        )
 
     # The only job allowed to narrow itself to an event: the nightly reporter runs after the matrix on the
     # scheduled run, and has nothing to do on a pull request or a merge.

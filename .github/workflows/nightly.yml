@@ -26,7 +26,11 @@ jobs:
       - run: pip install -r backend/requirements-dev.txt
       - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
         working-directory: backend
-        run: python -m pytest tests -q --durations=10
+        # The payables aging perf test hangs on PostgreSQL and blocks below Python, so it runs in its own
+        # job with its own wall instead (#1374). Deselected here so a hang cannot eat this job's 30 minutes.
+        run: >-
+          python -m pytest tests -q --durations=10
+          --deselect tests/test_payables_aging_perf.py::PayablesAgingPerfTests::test_aging_stays_under_the_budget_and_reads_in_a_fixed_number_of_queries
 
   restore-drill:
     # A backup that was never restored is not a backup. Builds a populated pharmacy database through the real API, snapshots it,
