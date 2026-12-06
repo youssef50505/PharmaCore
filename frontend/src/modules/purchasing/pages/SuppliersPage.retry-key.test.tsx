@@ -78,6 +78,7 @@ describe('SuppliersPage retry after a dropped connection', () => {
     const qty = await screen.findByLabelText('Quantity received');
     await user.clear(qty);
     await user.type(qty, '5');
+    await user.type(screen.getByLabelText('Batch number'), 'LOT-1');  // never pre-filled (#1462)
     await user.type(screen.getByLabelText('Expiry date'), '2028-01-15');
     await user.click(screen.getByRole('button', { name: /confirm receipt/i }));
     await vi.waitFor(() => expect(writes).toHaveLength(1));
