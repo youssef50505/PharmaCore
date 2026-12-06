@@ -15,6 +15,14 @@ import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { isOwnerRole } from '@/shared/lib/roles';
 
+/** True when the amount is a whole number of piasters (two decimals at most), the smallest money unit. */
+export const isWholePiasters = (amount: number): boolean =>
+  Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-6;
+
+/** The rows' total in whole piasters: the sum of money cannot drift a piastre from the rows it adds up. */
+export const sumPiasters = (rows: { amount?: number | string | null }[]): number =>
+  rows.reduce((a, r) => a + Math.round(Number(r.amount || 0) * 100), 0) / 100;
+
 export const FinancePage: React.FC = () => {
   const { lang, pick, money, branches, selectedBranchId, notify, user } = useApp();
   const nextSignal = useAbortSignal();
@@ -65,7 +73,7 @@ export const FinancePage: React.FC = () => {
 
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
     (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
-  const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
+  const shownTotal = sumPiasters(shownExpenses);
   const exportCsv = async () => {
     // the page holds only the newest 100 expenses: when the period has more, the CSV asks for all of them
     let source: any[] = data?.expenses || [];
@@ -138,6 +146,13 @@ export const FinancePage: React.FC = () => {
     const amount = parseMoney(expForm.amount);
     if (amount == null || !Number.isFinite(amount) || Math.round(amount * 100) < 1) {
       notify(tr('Enter an amount of 0.01 or more.', 'اكتب مبلغ صحيح (0.01 أو أكتر).'), 'error');
+      return;
+    }
+    // A piastre is the smallest money unit and the column keeps two decimals: 12.345 used to be stored as 12.35,
+    // a figure the person never typed. Refuse it here so the message comes before the server sees it.
+    if (!isWholePiasters(amount)) {
+      notify(tr('Enter the amount in whole piasters: two decimals at most.',
+                'اكتب المبلغ بالقروش الصحاح: خانتين عشريتين على الأكبر.'), 'error');
       return;
     }
     await guard(async () => {
