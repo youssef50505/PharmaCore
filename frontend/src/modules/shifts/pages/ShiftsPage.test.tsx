@@ -86,6 +86,37 @@ describe('ShiftsPage close summary', () => {
   });
 });
 
+describe('ShiftsPage says what it did once', () => {
+  // The page toasted "Shift closed" and also wrote the same sentence into a banner under it. A strict e2e selector
+  // for that text then resolved to two elements whenever the toast was still up and to one after it faded, so the
+  // same flow passed or failed depending on timing. The toast is the acknowledgement; the banner is for what the
+  // toast cannot say, which is who the shift ended.
+  it('does not print "Shift closed" twice when there is nothing more to say', async () => {
+    const shift = { id: 4, status: 'open', opened_at: new Date().toISOString(), opened_by: { en: 'A', ar: 'أ' }, branch_name_en: 'Main', branch_name_ar: 'ر', can_close: true,
+      members: [{ id: 7, name: { en: 'T', ar: 'ت' }, role: 'shift_manager', is_responsible: true }], handovers: [],
+      figures: { sales_total: 0, invoices: 0, by_method: [] } };
+    const user = { id: 7, username: 'sm', full_name_en: 'T', full_name_ar: 'ت', role: 'shift_manager', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/close')) return Promise.resolve(json(200, { id: 4, status: 'closed', invoices: 0, sessions_ended: [{ en: 'Mona', ar: 'منى' }] }));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift, can_open: true }));
+      return Promise.resolve(json(200, []));
+    }));
+    vi.stubGlobal('confirm', () => true);
+    localStorage.setItem('pharmacore_token', 'tok');
+    const { fireEvent } = await import('@testing-library/react');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    await waitFor(() => screen.getByText('Close the shift'));
+    const input = document.querySelectorAll('input[inputmode=decimal]')[document.querySelectorAll('input[inputmode=decimal]').length - 1] as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Close shift' }));
+    await waitFor(() => expect(screen.getByTestId('close-summary').textContent).toMatch(/Shift closed/));
+    // one element carries the sentence, and it is the one that stays: the e2e selector that failed intermittently
+    // matched both the toast and this banner while the toast was still up
+    expect(screen.queryAllByText(/Shift closed/)).toHaveLength(1);
+  });
+});
+
 describe('ShiftsPage drawer breakdown: cash paid to the authority', () => {
   it('names the cash the drawer paid the authority, so the line adds up to the expected cash', async () => {
     const shift: any = {

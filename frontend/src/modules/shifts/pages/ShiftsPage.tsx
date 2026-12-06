@@ -121,8 +121,11 @@ export const ShiftsPage: React.FC = () => {
       const res = await fn();
       const ok = typeof okIn === 'function' ? okIn(res) : okIn;
       const more = extra ? extra(res) : '';
-      notify(more ? `${ok}. ${more}` : ok);
-      setSummary(more ? `${ok}. ${more}` : '');
+      // One place says it. The banner below stays on the page after a toast would have gone, so toasting the same
+      // sentence as well made the page show it twice for four seconds: the pharmacist read one sentence twice, and a
+      // strict selector for it resolved to two elements. The toast is kept for refusals, which the banner never shows.
+      const done = more ? `${ok}. ${more}` : ok;
+      setSummary(done);
       setCounted('');
       setNotes('');
       setReason('');
