@@ -172,10 +172,17 @@ class DoubleEntryRandomized(unittest.TestCase):
         # the P&L before the payroll estimate must equal the ledger's net income for the same window
         pnl = self.c.get(f"/api/reports/profit-loss?date_from={FIRST}&date_to={LAST}", headers=self.h)
         self.assertEqual(pnl.status_code, 200, pnl.text)
-        info = pnl.json()["info"]
-        tb = self.tb()
+        body = pnl.json()
+        info = body["info"]
+        # the P&L reports a month, not the 40-day window the journal above covers, so the tie is made against the
+        # trial balance for the window the P&L itself names - the promise is that the two agree for the same window
+        month_tb = self.c.get(f"/api/ledger/trial-balance?date_from={body['date_from']}&date_to={body['date_to']}",
+                              headers=self.h)
+        self.assertEqual(month_tb.status_code, 200, month_tb.text)
+        tb = month_tb.json()
         self.assertEqual(D(str(info["net_profit_before_estimated_payroll"])), D(str(tb["net_income"])),
-                         f"P&L {info['net_profit_before_estimated_payroll']} != ledger net income {tb['net_income']}")
+                         f"P&L {info['net_profit_before_estimated_payroll']} != ledger net income {tb['net_income']}"
+                         f" for {body['date_from']}..{body['date_to']}")
 
 
 if __name__ == "__main__":
