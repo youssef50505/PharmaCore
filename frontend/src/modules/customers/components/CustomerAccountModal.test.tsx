@@ -70,7 +70,8 @@ describe('CustomerAccountModal', () => {
     expect(sheet.textContent).toContain('Mona');
     expect(sheet.textContent).toContain('INV-3');
     expect(sheet.textContent).toContain('PAY-1');
-    expect(sheet.textContent).toContain('Closing balance');
+    // the sheet ends on the amount due (the same words the PDF uses), with the unexplained part as a bridge row
+    expect(sheet.textContent).toContain('Balance due');
     expect(sheet.textContent).toContain('Customer signature');
     // the pay form must not be part of the print sheet
     expect(sheet.querySelector('form')).toBeNull();
