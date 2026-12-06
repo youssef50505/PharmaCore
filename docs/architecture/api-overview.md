@@ -316,6 +316,7 @@
 | `value_out_of_range` | A number in the request is too large for the database, such as a huge id or offset (400). |
 | `conflict_concurrent_change` | A unique/foreign-key conflict from two racing requests (409). |
 | `database_unavailable` | The database cannot be reached (503, Retry-After set). |
+| `serialize_lock_timeout` | A money write waited the serialize ceiling for another writer on the same record and gave up (503). |
 | `internal_error` | Unhandled server error (500). The traceback stays in the server log. |
 | `idempotency_key_invalid` | Idempotency-Key header is malformed (422). |
 | `idempotency_key_reused` | Idempotency-Key reused with a different request body (422). |

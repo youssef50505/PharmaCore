@@ -347,6 +347,8 @@ EXACT: dict[str, str] = {
     "Remittance amount must be at least 0.01 EGP.": "مبلغ التوريد لازم يكون 0.01 جنيه على الأقل.",
     "There is nothing left to remit: the insurance, income tax and employer share payables are already settled.":
         "مفيش حاجة متبقية للتوريد: مستحقات التأمينات والضريبة وحصة الشركة كلها اتسددت.",
+    "Another request is still holding this record. Nothing was changed; try again.":
+        "طلب تاني لسه ماسك السجل ده. مفيش حاجة اتغيرت؛ جرّب تاني.",
 }
 
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
