@@ -116,3 +116,18 @@ describe('loginErrorText', () => {
   });
 });
 
+
+describe('the sign-in screen reads the refusal code, not the sentence', () => {
+  it('says the password is wrong even when the server words the refusal differently', () => {
+    expect(loginErrorText({ message: 'Nope, that is not your password.', code: 'invalid_credentials' }, true))
+      .toBe('اسم المستخدم أو كلمة المرور غلط.');
+  });
+
+  it('says to wait when the login is throttled, and keeps the seconds', () => {
+    expect(loginErrorText({ message: 'Too many tries. Wait 42s.', code: 'login_throttled' }, true)).toContain('42');
+  });
+
+  it('says the account is stopped for a deactivated account', () => {
+    expect(loginErrorText({ message: 'This account is not usable.', code: 'account_deactivated' }, true)).toContain('موقوف');
+  });
+});

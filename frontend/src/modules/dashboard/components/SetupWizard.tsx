@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { AuthUser } from '@/shared/types';
 import { FirstRunRestore } from '@/modules/dashboard/components/FirstRunRestore';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { isRefusal } from '@/shared/api/refusal';
 
 /** The tax field is typed on an Arabic or an English keyboard; the server only takes ASCII digits.
  *  Empty means "no tax" (the field's own label says 0 = none), never an empty string the server refuses. */
@@ -61,7 +62,7 @@ export const SetupWizard: React.FC = () => {
     } catch (err: any) {
       const m = String(err?.message || '');
       setError(ar
-        ? (m.includes('setup_already_done') ? 'الإعداد اتعمل قبل كده. سجّل دخولك من صفحة الدخول.' : 'حصلت مشكلة أثناء الإعداد. راجع البيانات وجرّب تاني.')
+        ? (isRefusal(err, 'setup_already_done') ? 'الإعداد اتعمل قبل كده. سجّل دخولك من صفحة الدخول.' : 'حصلت مشكلة أثناء الإعداد. راجع البيانات وجرّب تاني.')
         : (m || 'Setup failed'));
     } finally {
       setLoading(false);

@@ -4,6 +4,7 @@ import { apiRequest, setStoredToken } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSharedDeviceSettings } from '@/modules/auth/lib/sharedDevice';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { isRefusal } from '@/shared/api/refusal';
 
 const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'];
 const HEARTBEAT_MS = 30_000;
@@ -131,7 +132,7 @@ export const IdleLock: React.FC = () => {
       notify(ar ? 'تم فتح القفل' : 'Unlocked', 'info');
     } catch (ex: any) {
       const m = String(ex?.message || '');
-      if (ar && /invalid credentials/i.test(m)) setErr(mode === 'pin' ? 'الـ PIN غلط. جرّب تاني.' : 'كلمة المرور غلط. جرّب تاني.');
+      if (ar && (isRefusal(ex, 'invalid_credentials') || /invalid credentials/i.test(m))) setErr(mode === 'pin' ? 'الـ PIN غلط. جرّب تاني.' : 'كلمة المرور غلط. جرّب تاني.');
       else setErr(m || (ar ? 'تعذر فتح القفل' : 'Could not unlock'));
     } finally {
       setBusy(false);

@@ -5,6 +5,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { isRefusal } from '@/shared/api/refusal';
 
 interface BackupFile { filename: string; size_kb: number; created_at: string }
 interface UploadReport { filename: string; integrity?: string; tables?: string[]; counts?: Record<string, number> }
@@ -29,7 +30,7 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     try {
       setBackups(await apiRequest<BackupFile[]>('/api/setup/backups'));
     } catch (e: any) {
-      if (String(e?.message || '').includes('setup_already_done')) { window.location.reload(); return; }
+      if (isRefusal(e, 'setup_already_done')) { window.location.reload(); return; }
       setBackups([]);
     }
   };
@@ -65,7 +66,7 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
       setConfirming(null);
     } catch (e: any) {
       const m = String(e?.message || '');
-      if (m.includes('setup_already_done')) { window.location.reload(); return; }
+      if (isRefusal(e, 'setup_already_done')) { window.location.reload(); return; }
       setError(m);
       setConfirming(null);
     } finally {

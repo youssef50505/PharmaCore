@@ -77,3 +77,23 @@ describe('FirstRunRestore (Arabic)', () => {
     await screen.findByPlaceholderText('اسم الصيدلية بالعربي');
   });
 });
+
+describe('the restore screen reads the refusal code, not the sentence', () => {
+  it('reloads into the login screen when setup is already done, whatever the server says', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const reload = vi.fn();
+    const real = window.location;
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...real, reload } });
+    const user = { id: 1, username: 'owner', role: 'admin', full_name_ar: 'أحمد', full_name_en: 'Ahmed', branch_id: 1, permissions: { pages: [] } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/setup/backups')) return Promise.resolve(json(409, { detail: 'Setup is already finished.', code: 'setup_already_done' }));
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/sessions')) return Promise.resolve(json(200, { session: null }));
+      return Promise.resolve(json(200, {}));
+    }));
+    render(<AppProvider><SetupWizard /></AppProvider>);
+    await openRestore();
+    await waitFor(() => expect(reload).toHaveBeenCalled());
+    Object.defineProperty(window, 'location', { configurable: true, value: real });
+  });
+});

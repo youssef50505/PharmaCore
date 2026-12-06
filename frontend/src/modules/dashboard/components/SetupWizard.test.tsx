@@ -131,3 +131,28 @@ describe('SetupWizard (Arabic first-run)', () => {
     expect(screen.getByText('ابدأ الشغل')).toBeDisabled();
   });
 });
+
+describe('the setup form reads the refusal code, not the sentence', () => {
+  it('tells the owner setup is already done even when the server words it differently', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const user = { id: 1, username: 'owner', role: 'admin', full_name_ar: 'أحمد', full_name_en: 'Ahmed', branch_id: 1, permissions: { pages: [] } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/setup/bootstrap')) return Promise.resolve(json(200, { status: 'ok' }));
+      if (url.includes('/api/auth/login')) return Promise.resolve(json(409, { detail: 'Setup is already finished.', code: 'setup_already_done' }));
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/sessions')) return Promise.resolve(json(200, { session: null }));
+      return Promise.resolve(json(200, {}));
+    }));
+    render(<AppProvider><SetupWizard /></AppProvider>);
+    fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالعربي'), { target: { value: 'صيدلية النور' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالإنجليزي'), { target: { value: 'El Noor' } });
+    fireEvent.click(screen.getByText('التالي'));
+    fireEvent.change(screen.getByPlaceholderText('اسم المستخدم'), { target: { value: 'owner' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالعربي'), { target: { value: 'أحمد' } });
+    fireEvent.change(screen.getByPlaceholderText('اسم المالك بالإنجليزي'), { target: { value: 'Ahmed' } });
+    fireEvent.change(screen.getByLabelText('كلمة المرور (8 حروف على الأقل)'), { target: { value: 'Str0ng-Pass!' } });
+    fireEvent.click(screen.getByText('التالي'));
+    fireEvent.click(screen.getByText('ابدأ الشغل'));
+    expect(await screen.findByText('الإعداد اتعمل قبل كده. سجّل دخولك من صفحة الدخول.')).toBeInTheDocument();
+  });
+});
