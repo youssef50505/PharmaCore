@@ -119,7 +119,9 @@ class ExpirationsPageFlowTests(unittest.TestCase):
         db = SessionLocal(); before_exp = db.query(Expense).count(); db.close()
         r = self.c.post(f"/api/expirations/{bid}/action?action=dispose", headers=self.h["admin"])
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.json(), {"status": "disposed", "cleared_quantity": 6})
+        # the answer names its units since #1631: six boxes of twenty, no loose tablets, 120 tablets moved
+        self.assertEqual(r.json(), {"status": "disposed", "cleared_quantity": 6, "cleared_boxes": 6,
+                                    "cleared_loose_tablets": 0, "cleared_tablets": 120})
         db = SessionLocal()
         try:
             b = db.get(MedicineBatch, bid)
