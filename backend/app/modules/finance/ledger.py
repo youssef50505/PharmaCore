@@ -458,6 +458,49 @@ def _shift_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: 
     return out
 
 
+def drawer_variance(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> dict:
+    """The month's drawer differences, split four ways: shift and handover, shortage and overage.
+
+    The same rows and the same rules as _shift_variance_entries and _handover_variance_entries below (a closed
+    shift by closed_at, a handover count by created_at, rounded to the piastre, anything under half a piastre
+    skipped), so a report that uses this ties to the trial balance exactly. Kept here, next to the entries it
+    mirrors, because two copies of these rules drift apart."""
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    shift_shortage = shift_overage = handover_shortage = handover_overage = ZERO
+
+    sq = db.query(Shift.difference).filter(Shift.status == "closed", Shift.closed_at >= lo, Shift.closed_at < hi,
+                                           Shift.difference.isnot(None), Shift.difference != 0)
+    if branch_id:
+        sq = sq.filter(Shift.branch_id == branch_id)
+    for (raw,) in sq.all():
+        v = money_round(D(raw))
+        if abs(v) < Decimal("0.005"):
+            continue
+        if v < 0:
+            shift_shortage += -v
+        else:
+            shift_overage += v
+
+    hq = (db.query(ShiftHandover.difference).join(Shift, Shift.id == ShiftHandover.shift_id)
+          .filter(ShiftHandover.created_at >= lo, ShiftHandover.created_at < hi,
+                  ShiftHandover.difference.isnot(None), ShiftHandover.difference != 0))
+    if branch_id:
+        hq = hq.filter(Shift.branch_id == branch_id)
+    for (raw,) in hq.all():
+        v = money_round(D(raw))
+        if abs(v) < Decimal("0.005"):
+            continue
+        if v < 0:
+            handover_shortage += -v
+        else:
+            handover_overage += v
+
+    return {"shift_shortage": shift_shortage, "shift_overage": shift_overage,
+            "handover_shortage": handover_shortage, "handover_overage": handover_overage,
+            "net": shift_overage + handover_overage - shift_shortage - handover_shortage}
+
+
 def _handover_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """A drawer counted at a handover, posted on the day it was counted."""
     out: list[dict] = []

@@ -4,6 +4,7 @@ A closed shift's drawer difference and a handover count's difference are booked 
 (overage) against cash, but they are not Expense rows. The P&L read sales and the Expense table only, so it
 never saw them and the two reports disagreed by exactly the drawer variance. The trial-balance docstring
 promises net_income equals the profit and loss before payroll estimates, so the P&L is the one that was wrong."""
+import json
 import os
 import sys
 import tempfile
@@ -17,9 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.models import Branch, Sale, Shift, ShiftHandover, User  # noqa: E402
+from app.models import AccountingPeriodClose, Branch, Sale, Shift, ShiftHandover, User  # noqa: E402
 from app.modules.analytics.report_extras_service import profit_loss  # noqa: E402
 from app.modules.finance import ledger  # noqa: E402
+from app.modules.finance.period_close import list_closes  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -102,6 +104,69 @@ class PnlLedgerTieTests(unittest.TestCase):
             self.assertEqual(pl["drawer_variance"]["shift_overage"], 4.0)
             self.assertEqual(pl["drawer_variance"]["shift_shortage"], 0.0)
             self.assertEqual(pl["info"]["net_profit_before_estimated_payroll"], tb["net_income"])
+        finally:
+            with SessionLocal() as db:
+                db.query(Shift).filter(Shift.id == self.shift_id).update({"difference": -3.0})
+                db.commit()
+
+    # --- a month already closed with the old figures: flagged, never rewritten -----------------------------
+
+    def _old_close(self, net_income: float) -> str:
+        """A close as the old code wrote it: the summary holds a net that never saw the drawer variance."""
+        summary = json.dumps({"revenue": 100.0, "tax_net": 0.0, "cogs": 25.0, "net_income": net_income,
+                              "total_debit": 0.0, "total_credit": 0.0})
+        with SessionLocal() as db:
+            db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == self.month).delete()
+            db.add(AccountingPeriodClose(month=self.month, closed_by=self.user_id, note="old close", summary=summary))
+            db.commit()
+        return summary
+
+    def _closed(self) -> dict:
+        with SessionLocal() as db:
+            return {r["month"]: r for r in list_closes(db)}[self.month]
+
+    def _stored_summary(self) -> str:
+        with SessionLocal() as db:
+            return db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == self.month).one().summary
+
+    def test_a_closed_month_missing_a_shortage_reports_the_correction_and_is_not_rewritten(self):
+        written = self._old_close(75.0)  # what the old P&L produced: 100 - 25, the 3.00 shortage unseen
+        row = self._closed()
+        self.assertEqual(row["summary"]["net_income"], 75.0)  # the stored figure is still the stored figure
+        c = row["correction"]
+        self.assertEqual(c["variance_shortage"], 3.0)
+        self.assertEqual(c["variance_overage"], 0.0)
+        self.assertEqual(c["stored_net_income"], 75.0)
+        self.assertEqual(c["ledger_net_income"], 72.0)
+        self.assertEqual(c["delta"], -3.0)
+        self.assertEqual(self._stored_summary(), written)  # nothing in the database moved
+
+    def test_a_closed_month_missing_an_overage_reports_it_in_the_other_direction(self):
+        """4700 is income: the flag has to be able to say the month earned more than it stored."""
+        try:
+            with SessionLocal() as db:
+                db.query(Shift).filter(Shift.id == self.shift_id).update({"difference": 4.0})
+                db.commit()
+            written = self._old_close(75.0)
+            c = self._closed()["correction"]
+            self.assertEqual(c["variance_overage"], 4.0)
+            self.assertEqual(c["variance_shortage"], 0.0)
+            self.assertEqual(c["ledger_net_income"], 79.0)
+            self.assertEqual(c["delta"], 4.0)
+            self.assertEqual(self._stored_summary(), written)
+        finally:
+            with SessionLocal() as db:
+                db.query(Shift).filter(Shift.id == self.shift_id).update({"difference": -3.0})
+                db.commit()
+
+    def test_a_closed_month_with_no_drawer_variance_carries_no_correction_at_all(self):
+        """Healthy months stay quiet: no correction object, so nothing noisy appears beside a correct figure."""
+        try:
+            with SessionLocal() as db:
+                db.query(Shift).filter(Shift.id == self.shift_id).update({"difference": 0.0})
+                db.commit()
+            self._old_close(75.0)
+            self.assertNotIn("correction", self._closed())
         finally:
             with SessionLocal() as db:
                 db.query(Shift).filter(Shift.id == self.shift_id).update({"difference": -3.0})

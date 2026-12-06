@@ -15,7 +15,7 @@ from app.core.security import log_audit
 from app.models import AccountingPeriodClose, Shift, User
 from app.modules.finance import ledger
 from app.modules.finance.accounting import sale_effects, totals
-from app.shared.services import money_float
+from app.shared.services import D, money_float
 
 
 def month_bounds(month: str) -> tuple[date, date]:
@@ -43,13 +43,42 @@ def _summary(db: Session, first: date, next_first: date) -> dict:
             "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"]}
 
 
-def _out(r: AccountingPeriodClose) -> dict:
-    return {"month": r.month, "closed_at": r.closed_at.isoformat() if r.closed_at else None, "closed_by": r.closed_by,
-            "note": r.note or "", "summary": json.loads(r.summary) if r.summary else {}}
+def _correction(db: Session, month: str, summary: dict) -> Optional[dict]:
+    """A closed month keeps the figures it was closed with; this never rewrites them.
+
+    The profit and loss used to read sales and the Expense table only, so a drawer shortage or overage - booked
+    to 6600/4700 in the ledger - was missing from its net. A month closed before that was fixed stores the wrong
+    net. When the ledger now says something else, say so beside the stored figure and leave the row alone."""
+    stored = summary.get("net_income")
+    if stored is None:
+        return None
+    first, next_first = month_bounds(month)
+    last = next_first - timedelta(days=1)
+    v = ledger.drawer_variance(db, first, last)
+    if v["net"] == 0:
+        return None  # no drawer variance that month: nothing to correct, and no noise on a healthy month
+    ledger_net = ledger.trial_balance(ledger.journal(db, first, last))["net_income"]
+    if ledger_net == stored:
+        return None
+    return {"reason": "the drawer variance was not in the profit and loss when this month was closed",
+            "variance_shortage": money_float(v["shift_shortage"] + v["handover_shortage"]),
+            "variance_overage": money_float(v["shift_overage"] + v["handover_overage"]),
+            "stored_net_income": stored, "ledger_net_income": ledger_net,
+            "delta": money_float(D(str(ledger_net)) - D(str(stored)))}
+
+
+def _out(db: Session, r: AccountingPeriodClose) -> dict:
+    summary = json.loads(r.summary) if r.summary else {}
+    out = {"month": r.month, "closed_at": r.closed_at.isoformat() if r.closed_at else None, "closed_by": r.closed_by,
+           "note": r.note or "", "summary": summary}
+    correction = _correction(db, r.month, summary)
+    if correction:
+        out["correction"] = correction
+    return out
 
 
 def list_closes(db: Session) -> list[dict]:
-    return [_out(r) for r in db.query(AccountingPeriodClose).order_by(AccountingPeriodClose.month.desc()).all()]
+    return [_out(db, r) for r in db.query(AccountingPeriodClose).order_by(AccountingPeriodClose.month.desc()).all()]
 
 
 def close_month(db: Session, user: User, month: str, note: str) -> dict:
@@ -78,7 +107,7 @@ def close_month(db: Session, user: User, month: str, note: str) -> dict:
         db.add(row)
         log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
         db.commit()
-        return _out(row)
+        return _out(db, row)
 
 
 def reopen_month(db: Session, user: User, month: str, reason: str) -> dict:
