@@ -7,7 +7,7 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PayslipButton } from '@/modules/hr/components/PayslipButton';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
-interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
+interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_advance_count?: number; no_pay_nothing_due_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number; reason?: 'advance' | 'nothing_due' }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
 
 const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 

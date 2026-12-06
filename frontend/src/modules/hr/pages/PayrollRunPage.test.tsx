@@ -40,10 +40,23 @@ describe('PayrollRunPage', () => {
   });
 
   it('names employees with nothing to pay so the month is not read as finished', async () => {
-    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_employees: [{ user_id: 4, name_en: 'Hany', name_ar: 'هاني', net_pay: 0 }] }));
+    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_advance_count: 1,
+      no_pay_employees: [{ user_id: 4, name_en: 'Hany', name_ar: 'هاني', net_pay: 0, reason: 'advance' }] }));
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent(/nothing to pay this month/);
+    expect(note).toHaveTextContent(/advance installments cover their pay/);
     expect(note).toHaveTextContent('Hany');
+  });
+
+  it('does not blame advances for a row that is zero on its own', async () => {
+    // a zero that no advance caused used to be explained with advances anyway, which sent the owner looking for a
+    // deduction that did not exist; the two causes are separate notes now
+    setup(() => json(200, { ...RUN, no_pay_count: 1, no_pay_nothing_due_count: 1,
+      no_pay_employees: [{ user_id: 5, name_en: 'Sami', name_ar: 'سامي', net_pay: 0, reason: 'nothing_due' }] }));
+    const note = await screen.findByRole('note');
+    expect(note).toHaveTextContent(/no advance is the reason/);
+    expect(note).toHaveTextContent('Sami');
+    expect(screen.queryByText(/advance installments cover their pay/)).toBeNull();
   });
 
   it('explains a month that is not locked yet', async () => {
