@@ -4,6 +4,7 @@ import csv
 import io
 import re
 import math
+from decimal import InvalidOperation
 from datetime import timedelta
 from typing import Optional
 
@@ -20,6 +21,7 @@ from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicineP
 from app.models.base import local_now
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
+from app.modules.catalog.importing.normalize import parse_decimal
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
 from app.core.security import log_audit
@@ -302,19 +304,44 @@ def _known_medicines(db: Session, rows: list[dict]) -> dict[str, Medicine]:
     return known
 
 
+def _csv_number(row: dict, idx: int, column: str):
+    """One numeric cell of a medicine row, read by the same rule as the catalogue import.
+
+    Arabic-Indic and Persian digits, the Arabic decimal separator, the thousands mark, spaces and a currency mark all
+    name the same value, so a file typed on an Arabic keyboard imports. A refusal names the column and the row: the
+    old message said only "row 2", which left the pharmacist guessing which of five numbers was wrong.
+    """
+    raw = (row.get(column) or "").strip()
+    if not raw:
+        return None
+    try:
+        return parse_decimal(raw)
+    except (ValueError, InvalidOperation):
+        raise ApiError(400, "csv_numeric_invalid",
+                       f"Invalid numeric value in CSV row {idx}: {column} '{raw}' is not a number. / "
+                       f"قيمة رقمية غير صالحة في صف CSV رقم {idx}: العمود {column} '{raw}' ليس رقمًا.")
+
+
 def _row_values(row: dict, idx: int, barcode: str, name_en: str, existing):
     """One row's prices, minimum stock and opening-stock lot, checked the way the create form checks them."""
-    try:
-        # a price column that is missing or blank keeps the current price of an existing medicine
-        p_raw = (row.get("purchase_price") or "").strip()
-        s_raw = (row.get("selling_price") or "").strip()
-        p_price = float(p_raw) if p_raw else float(existing.purchase_price if existing else 0)
-        s_price = float(s_raw) if s_raw else float(existing.selling_price if existing else 0)
-        m_stock = int(row.get("min_stock") or 15)
-    except ValueError as exc:
-        raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.") from exc
+    # a price column that is missing or blank keeps the current price of an existing medicine
+    p_dec = _csv_number(row, idx, "purchase_price")
+    s_dec = _csv_number(row, idx, "selling_price")
+    m_dec = _csv_number(row, idx, "min_stock")
+    p_price = float(p_dec) if p_dec is not None else float(existing.purchase_price if existing else 0)
+    s_price = float(s_dec) if s_dec is not None else float(existing.selling_price if existing else 0)
+    if m_dec is None:
+        m_stock = 15
+    elif m_dec != m_dec.to_integral_value():
+        raise ApiError(400, "csv_numeric_invalid",
+                       f"Invalid numeric value in CSV row {idx}: min_stock '{row.get('min_stock')}' must be a whole "
+                       f"number. / قيمة رقمية غير صالحة في صف CSV رقم {idx}: العمود min_stock لازم يكون رقم صحيح.")
+    else:
+        m_stock = int(m_dec)
     if not (math.isfinite(p_price) and math.isfinite(s_price)):
-        raise ApiError(400, "csv_numeric_invalid", f"Invalid numeric value in CSV row {idx}.")
+        raise ApiError(400, "csv_numeric_invalid",
+                       f"Invalid numeric value in CSV row {idx}: a price is not a finite number. / "
+                       f"قيمة رقمية غير صالحة في صف CSV رقم {idx}: السعر غير صالح.")
     if not re.fullmatch(r"[\x21-\x7e]+", barcode):
         # same rule as the create/update schema: a scanner types visible ASCII only
         raise ApiError(400, "csv_numeric_invalid", f"Barcode in CSV row {idx} has spaces or non-ASCII characters.")
