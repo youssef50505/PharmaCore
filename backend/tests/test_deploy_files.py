@@ -14,6 +14,7 @@ COMPOSE = (ROOT / "docker-compose.yml").read_text()
 CI = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
 CODEQL = (ROOT / ".github" / "workflows" / "codeql.yml").read_text()
 NIGHTLY = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+STAGING = (ROOT / ".github" / "workflows" / "staging.yml").read_text()
 NGINX = (ROOT / "frontend" / "nginx.conf").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 
@@ -215,6 +216,20 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("github.sha", group,
                       "the concurrency group is per ref, so a queued push run is cancelled by the next merge")
         self.assertIn("github.event_name == 'push'", group)
+
+    def test_a_running_staging_deploy_is_not_cancelled_by_the_next_merge(self):
+        """Staging is the only proof that main builds and deploys, and a cancel is not a deploy.
+
+        The group was static with cancel-in-progress: true, so every merge killed the deploy already in flight:
+        at about thirty merges a day the chain never completed, and each cancelled run was recorded as a failed
+        deployment. Serialised instead: the running deploy finishes, the newest head waits behind it as the one
+        pending run, and a pending run for an older head is dropped before it starts, so nothing deploys a stale
+        head and the last deploy to land is a completed one of the newest main.
+        """
+        group = re.search(r"(?m)^  group:\s*(.+)$", STAGING).group(1)
+        self.assertNotIn("${{", group, "the staging group is per ref, so two deploys can run at once")
+        self.assertRegex(STAGING, r"(?m)^  cancel-in-progress: false$",
+                         "a running staging deploy is cancelled by the next merge, so the chain never completes")
 
     def test_the_workflow_says_which_checks_are_deliberately_not_on_main(self):
         head = CI.split("\njobs:", 1)[0]
