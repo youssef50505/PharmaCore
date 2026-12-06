@@ -17,3 +17,10 @@ class CustomerPaymentIn(BaseModel):
     branch_id: int
     note: str = Field(default="", max_length=255)
     idempotency_key: str | None = Field(default=None, max_length=120)
+
+
+class CustomerMergeIn(BaseModel):
+    """Joining two cards of the same person. `snapshot` is the preview the admin read, and is required."""
+    source_id: int
+    target_id: int
+    snapshot: str = Field(default="", max_length=128)

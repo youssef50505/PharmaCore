@@ -10,8 +10,8 @@ from app.core.database import get_db
 from app.core.errors import ApiError
 from app.core.security import get_current_user
 from app.models import User
-from app.modules.customers import account_service, customers_service as svc
-from app.modules.customers.customers_schemas import CustomerPaymentIn, DriverIn
+from app.modules.customers import account_service, customers_merge, customers_service as svc
+from app.modules.customers.customers_schemas import CustomerMergeIn, CustomerPaymentIn, DriverIn
 from app.schemas import CustomerCreate, CustomerUpdate
 
 router = APIRouter()
@@ -44,6 +44,20 @@ def create_customer(
     current_user: User = Depends(get_current_user),
 ):
     return svc.create_customer(db, current_user, payload)
+
+
+@router.post("/api/customers/merge/preview")
+def preview_customer_merge(payload: CustomerMergeIn, db: Session = Depends(get_db),
+                           current_user: User = Depends(get_current_user)):
+    """Both cards and exactly what the merge would move. Admin only; reading it changes nothing."""
+    return customers_merge.preview(db, current_user, payload.source_id, payload.target_id)
+
+
+@router.post("/api/customers/merge")
+def merge_customer_cards(payload: CustomerMergeIn, db: Session = Depends(get_db),
+                         current_user: User = Depends(get_current_user)):
+    """Join the source card into the target. Refused unless it carries the snapshot of the preview."""
+    return customers_merge.merge(db, current_user, payload.source_id, payload.target_id, payload.snapshot)
 
 
 @router.put("/api/customers/{customer_id}")
