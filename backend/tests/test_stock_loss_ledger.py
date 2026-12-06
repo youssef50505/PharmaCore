@@ -206,6 +206,54 @@ class StockLossLedgerTests(unittest.TestCase):
         self.assertEqual(Decimal(str(after["1200"]["balance"])), Decimal(str(before["1200"]["balance"])) - amount)
         loss_entries_after = len([lines for lines in self.journal_lines("stock loss") if lines])
         self.assertEqual(loss_entries_after - loss_entries_before, 1)  # the damage, once - not once per path
+    def fig(self, accounts, code, field="balance"):
+        return Decimal(str(accounts[code][field])) if code in accounts else Decimal("0")
+
+    def test_an_adjustment_in_puts_the_value_on_the_books(self):
+        """#1516: stock found on the shelf moved 1200 and 6900 not at all - the mirror of the adjustment out."""
+        self.receive(10, 40.0, "LOSS-B6")
+        before, _ = self.books()
+        mark = self.last_movement_id()
+        entries_before = len([lines for lines in self.journal_lines("Stock adjustment in") if lines])
+        r = self.c.post("/api/inventory/adjust", headers=self.h,
+                        json={"medicine_id": 1, "branch_id": self.branch, "movement_type": "adjustment_in",
+                              "quantity": 2, "reason": "found behind the shelf"})
+        self.assertEqual(r.status_code, 200, r.text)
+        added, count = self.movement_value("adjustment_in", mark)
+        self.assertEqual(count, 1)
+        self.assertGreater(added, Decimal("0"))  # quantity_change is positive when stock joins the shelf
+        after, tb = self.books()
+        self.assertTrue(tb["balanced"])
+        self.assertEqual(self.fig(after, "1200"), self.fig(before, "1200") + added)
+        # 6900 is an expense account: stock found credits it, so its debit stands and its balance falls by the value
+        self.assertEqual(self.fig(after, "6900", "debit"), self.fig(before, "6900", "debit"))
+        self.assertEqual(self.fig(after, "6900"), self.fig(before, "6900") - added)
+        self.assertEqual(self.fig(after, "1010", "debit"), self.fig(before, "1010", "debit"))  # no money moved
+        entries = [lines for lines in self.journal_lines("Stock adjustment in") if lines]
+        self.assertEqual(len(entries) - entries_before, 1)
+        self.assertEqual(entries[-1], [("1200", added, Decimal("0")), ("6900", Decimal("0"), added)])
+
+    def test_the_month_books_the_stock_variance_once_in_both_directions(self):
+        """6900 over the month is the net of the adjustments, each movement booked exactly once (#1516)."""
+        self.receive(10, 40.0, "LOSS-B7")
+        before, _ = self.books()
+        mark = self.last_movement_id()
+        entries_before = len([lines for lines in self.journal_lines("Stock adjustment") if lines])
+        for movement, qty in (("adjustment_in", 3), ("adjustment_out", 1)):
+            r = self.c.post("/api/inventory/adjust", headers=self.h,
+                            json={"medicine_id": 1, "branch_id": self.branch, "movement_type": movement,
+                                  "quantity": qty, "reason": "counted"})
+            self.assertEqual(r.status_code, 200, r.text)
+        added, n_in = self.movement_value("adjustment_in", mark)
+        removed, n_out = self.movement_value("adjustment_out", mark)
+        self.assertEqual((n_in, n_out), (1, 1))
+        net = added + removed  # the out movement is negative: that stock left the shelf
+        after, tb = self.books()
+        self.assertTrue(tb["balanced"])
+        entries_after = len([lines for lines in self.journal_lines("Stock adjustment") if lines])
+        self.assertEqual(entries_after - entries_before, 2)  # one line per movement, nothing counted twice
+        self.assertEqual(self.fig(after, "1200"), self.fig(before, "1200") + net)
+        self.assertEqual(self.fig(after, "6900"), self.fig(before, "6900") - net)
 
 
 if __name__ == "__main__":

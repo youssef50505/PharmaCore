@@ -154,3 +154,19 @@ The VAT report gains `input_vat`, `input_vat_recorded` and `net_vat_payable` (ne
 Orders without a tax book exactly like before.
 Tested in test_input_vat.
 A debt the owner writes off books the loss to 6110 against the receivable 1100, once, from the expense row the write-off records - the write-off document is the reason for the entry, not a second one.
+Stock that moves with no sale, purchase or supplier credit behind it - an adjustment in, an adjustment out, a stocktake variance - books against 6900 at the movement's own cost stamp, in both directions, so a month's stock variance is the net of them.
+Every stock movement and where it lands in the books (issue #1516, so the next path added cannot go unbooked):
+
+| Movement type | What it is | What the ledger books |
+| --- | --- | --- |
+| `purchase` | goods received from a supplier | 1200 debit at the received value, 2100 VAT as a debit, 2000 payables at the received value plus the tax |
+| `sale` | stock sold | 5000 cost of goods debit, 1200 credit, on the sale day |
+| `refund` | stock back from a customer | the sale's cost and its 1200 debit reversed, on the refund day |
+| `return_supplier` | stock back to the supplier | the credit note debits 2000 and credits 1200 |
+| `damage`, `disposal` | stock written off, with an Expense row | 6900 debit, 1200 credit, at the expense's amount |
+| `adjustment_out` | stock taken off the shelf by hand | 6900 debit, 1200 credit, at the movement's cost stamp |
+| `adjustment_in` | stock put on the shelf by hand | 1200 debit, 6900 credit, at the movement's cost stamp |
+| `stocktake` | a counted variance | the session's net in the direction of the count, 6900 against 1200 |
+| `transfer_out`, `transfer_in` | stock moved between branches | nothing: the two legs carry the same cost stamp and cancel shop wide, and whether 1200 follows stock between branches is #1494 |
+
+Tested in test_stock_loss_ledger.
