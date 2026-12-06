@@ -5,11 +5,15 @@ two such runs held every CI slot for two hours, every log blob answered 404, and
 them (see .github/workflows/ci.yml's Runner stamp). Nothing on GitHub's side reaps those jobs, and
 timeout-minutes cannot fire because the runner that would enforce it is gone.
 
-This sweep cancels a run only when all of these hold:
-  * the run is at least STUCK_MINUTES old,
-  * it still has jobs in progress,
-  * every one of those jobs has written no log line for at least STUCK_MINUTES.
-A run on main is cancelled like any other, and the record says so.
+This sweep cancels a run by one of two rules, and the record says which one fired:
+
+  rule 1  every job in progress has written no log line for STUCK_MINUTES - the runner is gone.
+  rule 2  the run is past HARD_LIMIT_MINUTES (the longest job timeout, 30, plus a 20-minute margin) and still
+          has jobs in progress, even though one of them is still writing - the rest of its runners are gone and
+          the run can never finish.
+
+Neither rule touches a run younger than STUCK_MINUTES. A run on main is cancelled like any other, and the
+record says so.
 
 The cancellation is never silent: the sweep posts one comment on the ops issue naming every run it cancelled
 and why, and prints the same summary to its own log.
@@ -29,6 +33,7 @@ import urllib.error
 import urllib.request
 
 STUCK_MINUTES = 20
+HARD_LIMIT_MINUTES = 50
 API = "https://api.github.com"
 USER_AGENT = "pharmacore-stuck-run-watchdog"
 
@@ -55,35 +60,53 @@ def decide(
     jobs: list[dict],
     now: dt.datetime,
     stuck_minutes: int = STUCK_MINUTES,
+    hard_limit_minutes: int = HARD_LIMIT_MINUTES,
 ) -> str | None:
     """The reason to cancel this run, or None when it must be left alone.
 
     ``jobs`` items carry ``status``, ``name``, ``started_at`` and ``last_log_at`` (when the runner last wrote a
-    log line, None when it never wrote one).
+    log line, None when it never wrote one). The reason starts with the rule that fired, so a reader can tell a
+    run whose runners all went quiet (rule 1) from one that simply outlived the ceiling (rule 2).
     """
     created = parse_ts(run.get("created_at"))
-    if created is None or now - created < dt.timedelta(minutes=stuck_minutes):
+    if created is None:
+        return None
+    age = now - created
+    if age < dt.timedelta(minutes=stuck_minutes):
         return None
     running = [job for job in jobs if job.get("status") == "in_progress"]
     if not running:
         return None
+    named = ", ".join(f"{job.get('name')} (started {job.get('started_at')})" for job in running)
+
+    quiet = []
     for job in running:
         last_write = parse_ts(job.get("last_log_at")) or parse_ts(job.get("started_at"))
-        if last_write is None:
-            return None
-        if now - last_write < dt.timedelta(minutes=stuck_minutes):
-            return None
-    named = ", ".join(f"{job.get('name')} (started {job.get('started_at')})" for job in running)
-    return (
-        f"{len(running)} job(s) in progress with no log line for {stuck_minutes}+ minutes: {named}"
-    )
+        if last_write is None or now - last_write >= dt.timedelta(minutes=stuck_minutes):
+            quiet.append(job)
+    if len(quiet) == len(running):
+        return (
+            f"rule 1 - {len(running)} job(s) in progress with no log line for {stuck_minutes}+ minutes: {named}"
+        )
+    if age >= dt.timedelta(minutes=hard_limit_minutes):
+        minutes = int(age.total_seconds() // 60)
+        return (
+            f"rule 2 - the run is {minutes} minutes old, past the {hard_limit_minutes}-minute ceiling, and "
+            f"{len(quiet)} of its {len(running)} job(s) in progress have written nothing: {named}"
+        )
+    return None
 
 
 def cancellation_report(cancelled: list[tuple[dict, str]], stuck_minutes: int = STUCK_MINUTES) -> str:
     """The comment body that records what was cancelled, and why."""
     lines = [
-        f"**Stuck run watchdog** cancelled {len(cancelled)} run(s) whose jobs had written no log line for "
-        f"{stuck_minutes}+ minutes. A cancelled run keeps its result so far, so this never turns a red run green.",
+        f"**Stuck run watchdog** cancelled {len(cancelled)} run(s). A cancelled run keeps the result it already "
+        "has, so this never turns a red run green.",
+        "",
+        "Rule 1: every job in progress wrote no log line for "
+        f"{stuck_minutes}+ minutes (the runners are gone). "
+        f"Rule 2: the run is past {HARD_LIMIT_MINUTES} minutes and still has jobs in progress (part of its "
+        "runners are gone, so it can never finish).",
         "",
         "| run | head | branch | why |",
         "| --- | --- | --- | --- |",

@@ -58,8 +58,28 @@ class Decide(unittest.TestCase):
         self.assertIsNotNone(reason)
 
     def test_a_run_with_one_job_still_writing_logs_is_left_alone(self):
+        """Below the ceiling, one job that is writing means the run is alive: leave it."""
         jobs = [job(last_log=45), job("postgres suite (shard 5/8)", last_log=2)]
-        self.assertIsNone(watchdog.decide(run(), jobs, NOW))
+        self.assertIsNone(watchdog.decide(run(minutes_old=30), jobs, NOW))
+
+    def test_the_shape_that_hung_main_is_cancelled_by_rule_two(self):
+        """14 jobs in progress, 13 of them silent for two hours and one still writing: the run cannot finish."""
+        jobs = [job(f"postgres suite (shard {n}/8)", started_minutes_ago=120, last_log=None) for n in range(1, 14)]
+        jobs.append(job("compose-smoke", started_minutes_ago=120, last_log=1))
+        reason = watchdog.decide(run(minutes_old=125), jobs, NOW)
+        self.assertIsNotNone(reason)
+        self.assertTrue(reason.startswith("rule 2 -"), reason)
+        self.assertIn("13 of its 14 job(s) in progress have written nothing", reason)
+
+    def test_rule_two_waits_for_the_ceiling(self):
+        """45 minutes is still inside the longest job timeout plus margin, so a writing job saves the run."""
+        jobs = [job(started_minutes_ago=45, last_log=None), job("compose-smoke", started_minutes_ago=45, last_log=1)]
+        self.assertIsNone(watchdog.decide(run(minutes_old=45), jobs, NOW))
+        self.assertIsNotNone(watchdog.decide(run(minutes_old=55), jobs, NOW))
+
+    def test_rule_one_is_named_when_every_job_has_gone_quiet(self):
+        reason = watchdog.decide(run(), [job(last_log=30)], NOW)
+        self.assertTrue(reason.startswith("rule 1 -"), reason)
 
     def test_a_run_younger_than_20_minutes_is_never_touched(self):
         self.assertIsNone(watchdog.decide(run(minutes_old=10), [job(started_minutes_ago=9, last_log=None)], NOW))
@@ -82,6 +102,17 @@ class Report(unittest.TestCase):
         self.assertIn("47620125086", body)
         self.assertIn("d031cfbc", body)
         self.assertIn("no log line for 20+ minutes", body)
+
+    def test_the_report_says_which_rule_cancelled_each_run(self):
+        rule_one = watchdog.decide(run(run_id=1), [job(last_log=30)], NOW)
+        rule_two_jobs = [job(f"postgres suite (shard {n}/8)", started_minutes_ago=120, last_log=None) for n in (1, 2)]
+        rule_two_jobs.append(job("compose-smoke", started_minutes_ago=120, last_log=1))
+        rule_two = watchdog.decide(run(minutes_old=125, run_id=2), rule_two_jobs, NOW)
+        body = watchdog.cancellation_report([(run(run_id=1), rule_one), (run(minutes_old=125, run_id=2), rule_two)])
+        self.assertIn("Rule 1:", body)
+        self.assertIn("Rule 2:", body)
+        self.assertIn("rule 1 - ", body)
+        self.assertIn("rule 2 - ", body)
 
     def test_the_report_says_so_when_a_run_on_main_was_cancelled(self):
         reason = watchdog.decide(run(), [job(last_log=30)], NOW)

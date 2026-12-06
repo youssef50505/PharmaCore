@@ -5,9 +5,15 @@ name: Stuck run watchdog
 # 404, and nothing said which runner had them. Nothing on GitHub's side reaps those jobs, and timeout-minutes
 # cannot fire because the runner that would enforce it is gone.
 #
-# This sweep cancels a run only when it is at least 20 minutes old AND every one of its in-progress jobs has
-# written no log line for at least 20 minutes. It records every cancellation on the ops issue - never silently -
-# and a run on main is cancelled like any other, with the record saying so. See scripts/stuck_run_watchdog.py.
+# This sweep cancels a run by one of two rules, and the record says which one fired:
+#   rule 1  every job in progress has written no log line for 20+ minutes (the runners are gone);
+#   rule 2  the run is past 50 minutes (the longest job timeout, 30, plus a 20-minute margin) and still has jobs
+#           in progress, even when one of them is still writing (part of its runners are gone, so it can never
+#           finish - this is the shape main's run 47620214957 was in on 2026-12-06: 13 of 14 jobs silent for
+#           two hours, one still writing).
+# Neither rule touches a run younger than 20 minutes. Every cancellation is recorded on the ops issue - never
+# silently - and a run on main is cancelled like any other, with the record saying so.
+# See scripts/stuck_run_watchdog.py.
 on:
   schedule:
     - cron: "*/15 * * * *"
