@@ -16,7 +16,7 @@ from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
 from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
-    D, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
+    D, has_batch_rows_expr, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
     next_sequence_number, sellable_tablets, tablets_per_box, tablets_per_box_expr,
 )
 from app.core.errors import ApiError
@@ -115,7 +115,12 @@ def _best_fields(q: Optional[dict], qty: int) -> dict:
 
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
-    """Active medicines at or under their minimum stock, with a suggested order size and its estimated cost."""
+    """Active medicines at or under their minimum stock, with a suggested order size and its estimated cost.
+
+    A medicine with no batch rows is left out (the #188 rule, shared with the low-stock bell and the catalogue list):
+    it has no sales history, so its suggestion could not be demand-driven, and after a catalogue import the list would
+    be the whole catalogue. A first order for a brand-new item is a deliberate purchase, not a suggestion.
+    """
     # One pass over the live batches, grouped per medicine, joined to the catalog. The old shape
     # (LEFT JOIN + GROUP BY + HAVING) let SQLite drive the join from the batches side when a branch was
     # selected: 35 s for one branch at 50k batches, versus ~20 ms here.
@@ -139,7 +144,7 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         )
         .outerjoin(avail, avail.c.medicine_id == Medicine.id)
         .filter(Medicine.is_active == True)  # noqa: E712
-        .filter(low_stock_expr(avail))
+        .filter(low_stock_expr(avail, has_batch_rows_expr(db, branch_id)))
         .order_by(Medicine.id.asc())
         .all()
     )

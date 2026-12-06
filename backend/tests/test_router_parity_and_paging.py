@@ -96,7 +96,9 @@ class RouterParityAndPagingTests(unittest.TestCase):
             seed_database(db)
             today = clock.today()
             branch_id = db.query(Branch.id).filter(Branch.is_main == True).first()[0]  # noqa: E712
-            # Add a zero-stock active medicine to confirm outerjoin includes it in dashboard & reorder suggestions
+            # Add a zero-stock active medicine to confirm outerjoin includes it in dashboard & reorder suggestions.
+            # It carries one emptied batch row: a medicine that had stock and is now empty is still low, while a
+            # never-stocked catalogue item is not (#188, #1350).
             zero_med = Medicine(
                 name_en="Zero Stock Parity Med",
                 name_ar="دواء صفر",
@@ -134,6 +136,19 @@ class RouterParityAndPagingTests(unittest.TestCase):
                         status="expired" if offset_days <= 0 else "active",
                     )
                 )
+            db.add(
+                MedicineBatch(
+                    medicine_id=zero_med.id,
+                    branch_id=branch_id,
+                    batch_number="PAR-ZERO-01",
+                    expiry_date=today + timedelta(days=300),
+                    quantity=0,
+                    initial_quantity=10,
+                    purchase_price=12.0,
+                    selling_price=20.0,
+                    status="active",
+                )
+            )
             db.commit()
             cls.zero_med_id = zero_med.id
             cls.near_med_id = near_med.id

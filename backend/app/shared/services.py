@@ -2,7 +2,7 @@ import io
 import re
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional, Tuple
-from sqlalchemy import case, func, inspect, or_, select, update
+from sqlalchemy import and_, case, func, inspect, or_, select, update
 from sqlalchemy.orm import Session, object_session
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -137,7 +137,7 @@ def _medicine_stock(batches, sellable_batches, med: Medicine, today) -> dict:
         "expired_quantity": expired_qty,
         "available_tablets": available_tablets,
         "available_quantity": available_tablets // tpb,
-        "is_low_stock": is_low_stock(med, available_tablets),
+        "is_low_stock": is_low_stock(med, available_tablets, has_batches=bool(batches)),
     }
 
 
@@ -285,13 +285,39 @@ def sellable_tablets(db: Session, branch_id: Optional[int] = None, today=None):
     return q.group_by(MedicineBatch.medicine_id).subquery()
 
 
-def low_stock_expr(sellable):
-    """SQL: sellable tablets at or under min_stock boxes worth, both sides in tablets (no division, no float)."""
-    return func.coalesce(sellable.c.tablets, 0) <= Medicine.min_stock * tablets_per_box_expr()
+def has_batch_rows_expr(db: Session, branch_id: Optional[int] = None):
+    """SQL: this medicine has at least one batch row (ever, in this branch when one is given).
+
+    The #188 decision, as a predicate: a medicine that was never stocked is not low stock. A catalogue import of tens
+    of thousands of items must not read as "the whole catalogue is below its minimum", on the bell or on the page. A
+    medicine that had stock and is now empty still counts, because batch rows are never hard-deleted.
+    """
+    q = db.query(MedicineBatch.id).filter(MedicineBatch.medicine_id == Medicine.id)
+    if branch_id:
+        q = q.filter(MedicineBatch.branch_id == branch_id)
+    # correlate only Medicine: an outer query that already joins MedicineBatch would otherwise auto-correlate the
+    # EXISTS into nothing ("returned no FROM clauses"), which is exactly the shape the dashboard's low-stock query has
+    return q.correlate(Medicine).exists()
 
 
-def is_low_stock(med, available_tablets: int) -> bool:
-    """The same comparison in Python, for a medicine whose tablet total is already at hand."""
+def low_stock_expr(sellable, has_rows=None):
+    """SQL: sellable tablets at or under min_stock boxes worth, both sides in tablets (no division, no float).
+
+    Pass has_rows (has_batch_rows_expr) to apply the #188 rule too: without it a medicine with no batch row at all
+    coalesces to zero tablets and reads as low.
+    """
+    expr = func.coalesce(sellable.c.tablets, 0) <= Medicine.min_stock * tablets_per_box_expr()
+    return expr if has_rows is None else and_(expr, has_rows)
+
+
+def is_low_stock(med, available_tablets: int, has_batches: bool = True) -> bool:
+    """The same comparison in Python, for a medicine whose tablet total is already at hand.
+
+    has_batches carries the #188 rule for callers that know the medicine has no batch row at all: those are never
+    low stock, which is what the bell and the catalogue list both answer now.
+    """
+    if not has_batches:
+        return False
     return int(available_tablets or 0) <= int(med.min_stock or 0) * tablets_per_box(med)
 
 

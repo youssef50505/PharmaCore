@@ -1,12 +1,14 @@
 """Supplier price lists: save, list, delete, cheapest-supplier comparison, reorder suggestions showing the best quote.
 Isolated temporary SQLite database."""
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_purchases_hunt as _hunt  # noqa: E402
-from test_purchases_hunt import SessionLocal, Medicine  # noqa: E402
+from test_purchases_hunt import SessionLocal, Medicine, MedicineBatch, clock  # noqa: E402
+from app.models import Branch  # noqa: E402
 
 _Base = _hunt.PurchaseHuntTests
 _INHERITED = {n: None for n in dir(_Base) if n.startswith("test_")}
@@ -16,10 +18,17 @@ class SupplierPriceTests(_Base):
     locals().update(_INHERITED)
 
     def new_med(self, tag, min_stock=1000):
+        """A medicine that had stock and is now empty: the reorder list only suggests medicines with batch rows
+        (a never-stocked catalogue item has no demand behind a suggestion - the #188 rule, #1350)."""
         db = SessionLocal()
         try:
             m = Medicine(name_en=tag, name_ar="دواء", barcode=tag, category="x", dosage_form="Tablet", purchase_price=10, selling_price=20, min_stock=min_stock)
             db.add(m)
+            db.flush()
+            branch_id = db.query(Branch.id).order_by(Branch.id).first()[0]
+            db.add(MedicineBatch(medicine_id=m.id, branch_id=branch_id, batch_number="SP-" + tag,
+                                 expiry_date=clock.today() + timedelta(days=200), quantity=0, initial_quantity=5,
+                                 purchase_price=10, selling_price=20, status="active"))
             db.commit()
             return m.id
         finally:

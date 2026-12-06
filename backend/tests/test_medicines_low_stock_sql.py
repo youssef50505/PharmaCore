@@ -1,6 +1,7 @@
 """low_stock_only is decided in SQL: it must give exactly the medicines the serializer calls low stock
-(sellable quantity <= min_stock; expired, non-active and empty batches do not count; branch filter applies),
-page and count correctly, and load only the requested page."""
+(sellable quantity <= min_stock; expired, non-active and empty batches do not count; a medicine with no batch row at
+all is never low, the #188 rule the bell uses too; branch filter applies), page and count correctly, and load only the
+requested page."""
 import os
 import sys
 import tempfile
@@ -37,7 +38,7 @@ class LowStockSqlTests(unittest.TestCase):
         db.flush()
         t = clock.today()
         specs = [  # (min_stock, [(branch, qty, days_to_expiry, status)])
-            (10, []),                                  # no batches: low
+            (10, []),                                  # no batches at all: never low (#188, #1350)
             (10, [(1, 50, 100, "active")]),            # plenty: not low
             (10, [(1, 10, 100, "active")]),            # exactly min: low
             (10, [(1, 50, -5, "active")]),             # only expired stock: low
