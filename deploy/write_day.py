@@ -22,6 +22,8 @@ import sys
 import urllib.error
 import urllib.request
 
+import harness_day
+
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080").rstrip("/")
 PASSWORD = sys.argv[2] if len(sys.argv) > 2 else os.getenv("PHARMACORE_ADMIN_PASSWORD", "")
 TAG = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
@@ -129,7 +131,15 @@ refunded = float(refund.get("refund_amount") or 0)
 step("the return refunded money", refunded > 0, refund)
 
 # 3) the report the owner reads, and an export of it
-today = datetime.date.today().isoformat()
+# The day the app put the invoice on, not the runner's calendar: the backend stamps and groups every sale in the
+# pharmacy's timezone (Africa/Cairo), so a UTC runner between 00:00 and 02:00 Cairo is still on yesterday and would
+# ask the closing about a day that has no invoice in it. If the sale does not say, ask the app for its own today.
+def _closing_page(path):
+    st, page, _ctype, _size = call("GET", path, None, token)
+    return page if isinstance(page, dict) else {}
+
+
+today = harness_day.day_of(sale) or harness_day.app_day(_closing_page)
 st, closing, _, _ = call("GET", f"/api/finance/daily-closing?branch_id={branch_id}&day={today}", None, token)
 step("read the day's closing", st == 200 and isinstance(closing, dict), closing)
 day_sales = (closing or {}).get("sales") or {}
