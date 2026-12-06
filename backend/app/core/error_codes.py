@@ -186,6 +186,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "expense_payment_method_invalid": "Unsupported expense payment method (400).",
     "payroll_payment_method_invalid": "Unsupported payroll payment method (400).",
     "payment_insufficient": "Amount paid is less than the total (400).",
+    "payment_overpay_not_cash": "A card, wallet or instapay leg is above what is still owed; only cash can be handed back as change (400).",
     "credit_needs_customer": "A credit sale needs a registered customer (400).",
     "customer_not_found": "No such customer (404).",
     "write_off_owner_only": "Only the owner can write off a customer's debt (403).",
