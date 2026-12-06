@@ -52,7 +52,8 @@ Tested in test_opening_parties.
 The balance sheet (`/api/ledger/balance-sheet`) is the opening balances plus every record since; equity is opening equity plus profit since, before any payroll estimate.
 A closed shift's drawer variance posts on its closing day (`shift_variance`): a shortage (counted below expected) debits cash-drawer-shortage 6600 and credits cash 1000, an overage debits 1000 and credits cash-drawer-overage 4700; open shifts post nothing, and a branch-filtered journal sees only its own drawers.
 A drawer counted at a handover posts the same way on the day it was taken (`handover_variance`), because the shift's expected cash restarts from that count and the shortage or overage never appears in the closing difference.
-Tested in test_accounting_rules, test_ledger_opening_balance_sheet, test_shift_variance_ledger and test_handover_variance_ledger.
+The profit and loss names that same drawer difference as its own expense line (`drawer_variance`), read from the 6600 and 4700 entries rather than counted a second time, so closing a shift short or over moves the report and the books by the same amount.
+Tested in test_accounting_rules, test_ledger_opening_balance_sheet, test_shift_variance_ledger, test_handover_variance_ledger and test_stock_loss_pnl_tie.
 
 Drawer cash paths (`shift_figures`, `figures_by_person`, `/api/finance/daily-closing`): every way cash enters or leaves a drawer is counted the same way in all three.
 Cash a company pays for its claims into a drawer, and cash a customer pays toward his debt, are drawer cash: the shift's expected cash counts them, the day's recorded cash counts them (`reconciliation.claim_settlements_cash` names the company part) and the per-person breakdown counts them against the person who took the money, so the persons' nets add up to the drawer.

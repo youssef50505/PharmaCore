@@ -1,8 +1,10 @@
-"""Every stock movement type ties the ledger and the profit and loss: the delta of one is the delta of the other.
+"""Every path that books a ledger line ties the profit and loss: the delta of one is the delta of the other.
 
 A manual adjustment or a stocktake used to reach the shelf and the ledger (6900) but never the profit and loss, so a
-month's profit was overstated by every write-off (#1561). The loss is now read from the same ledger entries, and this
-test walks the movement types that move stock value, asserting that neither figure moves without the other.
+month's profit was overstated by every write-off (#1561). Closing a shift counted short or over was the same defect
+one step further on (#1571): the drawer difference reached 6600 and the month's profit never saw it. The loss and the
+drawer difference are now read from the same ledger entries, and this test walks both paths, asserting that neither
+figure moves without the other.
 """
 import os
 import sys
@@ -22,7 +24,7 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
-    Branch, Expense, MedicineBatch, PurchaseOrderItem, Sale, SaleItem, SaleReturn, StockMovement,
+    Branch, Expense, MedicineBatch, PurchaseOrderItem, Sale, SaleItem, SaleReturn, Shift, StockMovement,
 )
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -109,3 +111,40 @@ class StockLossPnlTieTests(unittest.TestCase):
         # the shelf holds 10 - 2 + 1 = 9 boxes: a count of 8 is short by one, then a count of 9 is over by one again
         self.assertEqual(self.ties("stocktake short", lambda: stocktake(8)), Decimal("-50.00"))
         self.assertEqual(self.ties("stocktake over", lambda: stocktake(9)), Decimal("50.00"))
+
+    def test_a_closed_shift_counted_short_or_over_ties_the_ledger_and_the_profit_and_loss(self):
+        """Closing a drawer is a path that books a ledger line, so a short count and an over must both tie.
+
+        The ledger books the difference to 6600 the moment the shift closes; the profit and loss has to read the same
+        number in the same month, or the owner's report and the books disagree about a day the drawer was counted.
+        """
+        def open_shift(opening):
+            r = self.c.post("/api/shifts/open", headers=self.h,
+                            json={"branch_id": self.branch, "opening_cash": opening})
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()["id"]
+
+        def close_shift(shift_id, counted, reason):
+            r = self.c.post(f"/api/shifts/{shift_id}/close", headers=self.h,
+                            json={"counted_cash": counted, "difference_reason": reason})
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+
+        # the drawer the class opened holds no cash, so it closes clean and books nothing
+        with SessionLocal() as db:
+            opening_shift = db.query(Shift.id).filter(Shift.status == "open").scalar()
+        self.assertIsNotNone(opening_shift, "the class shift should still be open")
+        close_shift(opening_shift, 0, "")
+
+        # 100 in the drawer, 90 counted: a 10 shortage is an expense of the month, and the books and the report agree
+        short_shift = open_shift(100.00)
+        self.assertEqual(self.ties("closed shift, counted short", lambda: close_shift(short_shift, 90.00, "short at close")),
+                         Decimal("-10.00"))
+
+        # 100 in the drawer, 104 counted: a 4 overage is income of the month, the same 6600 line the other way
+        over_shift = open_shift(100.00)
+        self.assertEqual(self.ties("closed shift, counted over", lambda: close_shift(over_shift, 104.00, "over at close")),
+                         Decimal("4.00"))
+
+        # leave an open drawer behind, the way the other test found the class
+        open_shift(0)

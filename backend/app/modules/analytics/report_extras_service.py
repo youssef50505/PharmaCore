@@ -81,9 +81,15 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     stock_loss = finance_ledger.stock_loss(db, first, last, branch_id)["net"]
     if stock_loss != Decimal("0"):
         by_cat["stock_loss"] = by_cat.get("stock_loss", Decimal("0")) + stock_loss
-    opex = sum(by_cat.values(), Decimal("0"))
     gross = revenue - cogs
     variance = finance_ledger.drawer_variance(db, first, last, branch_id)
+    # a drawer shortage is an expense of the month and an overage is income, exactly as the ledger books 6600, so the
+    # expense list names it and the total carries it: closing a shift must not move the ledger without moving the P&L
+    # (#1571). drawer_variance's net is signed as income (overage minus shortage), so the expense side is its negative,
+    # the same way stock_loss above reads positive for a loss. The block below still splits it into shift and handover.
+    if variance["net"] != Decimal("0"):
+        by_cat["drawer_variance"] = by_cat.get("drawer_variance", Decimal("0")) - variance["net"]
+    opex = sum(by_cat.values(), Decimal("0"))
     users = db.query(User).filter(User.is_active == True, or_(User.hire_date.is_(None), User.hire_date <= last))  # noqa: E712  (not hired yet: no payroll that month)
     if branch_id:
         users = users.filter(User.branch_id == branch_id)
@@ -96,10 +102,10 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     return {
         "payroll_monthly": payroll_monthly, "payroll_unrecorded": payroll_unrecorded,
         # a drawer shortage is a cost of the month and an overage is income, exactly as the ledger books them
-        "net_before_estimate": gross - opex + variance["net"],
+        "net_before_estimate": gross - opex,
         "drawer_variance": variance,
         "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
-        "opex_by_category": by_cat, "opex": opex, "net": gross - opex + variance["net"] - payroll_unrecorded,
+        "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
         "refunded_count": refunded_count, "refunded_total": refunded_total,
     }
 
