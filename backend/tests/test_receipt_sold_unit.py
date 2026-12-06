@@ -1,0 +1,112 @@
+"""The sale line keeps the unit the cashier rang, and the receipt prints it.
+
+A strip sale used to be stored as 12 tablets at 1.52, so the slip read `12 tablets | 1.52 | 18.25` - it did not
+multiply out (12 x 1.52 = 18.24) and it never said the customer bought one strip. The line now records the unit that
+was rung, the quantity in that unit and the price per that unit; the receipt prints them, and a line sold before this
+was recorded falls back to what it printed before rather than failing.
+main agent decision 16:34 (#1497, second defect).
+"""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_soldunit_"))
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'soldunit.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Medicine, MedicineBatch, Sale, SaleItem  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+from app.shared.pdf import _sale_receipt_rows  # noqa: E402
+
+
+class SoldUnitOnTheReceipt(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        with SessionLocal() as db:
+            seed_database(db)
+            # 2 strips of 12 tablets in a box at 36.50: one strip is 18.25
+            med = Medicine(name_en="Panadol", name_ar="بانادول", barcode="SOLD-UNIT-1",
+                           strips_per_box=2, tablets_per_strip=12, purchase_price=25, selling_price=36.50)
+            db.add(med)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="SU-1", quantity=5, loose_units=0,
+                                 purchase_price=25, selling_price=36.50,
+                                 expiry_date=clock.today() + timedelta(days=365)))
+            db.commit()
+            cls.med_id = med.id
+        cls.c = TestClient(app)
+        r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        assert cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 200}).status_code == 200
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def sell(self, unit, quantity):
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 100,
+            "items": [{"medicine_id": self.med_id, "quantity": quantity, "unit": unit}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["id"]
+
+    def line(self, sale_id):
+        with SessionLocal() as db:
+            return db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one()
+
+    def row(self, sale_id):
+        with SessionLocal() as db:
+            sale = db.query(Sale).filter(Sale.id == sale_id).one()
+            rows = _sale_receipt_rows(sale)
+        return next(r for r in rows if r[0].startswith("Panadol"))
+
+    def test_one_strip_is_recorded_as_one_strip_and_prints_as_one(self):
+        sale_id = self.sell("strip", 1)
+        line = self.line(sale_id)
+        self.assertEqual(line.sold_unit, "strip")
+        self.assertEqual(line.sold_quantity, 1)
+        self.assertEqual(Decimal(str(line.sold_unit_price)).quantize(Decimal("0.01")), Decimal("18.25"))
+        # the stock basis is untouched: the line is still 12 tablets for stock and returns
+        self.assertEqual((line.unit, line.quantity), ("tablet", 12))
+
+        row = self.row(sale_id)
+        self.assertEqual(row[2], "1 strip (12 tablets)")
+        self.assertEqual(row[3], "18.25")
+        self.assertEqual(row[4], "18.25")
+        # it multiplies out: the printed unit price times the printed quantity is the printed line total
+        self.assertEqual(Decimal(row[3]) * Decimal(str(line.sold_quantity)), Decimal(row[4]))
+
+    def test_a_box_sale_still_prints_as_a_box_and_multiplies_out(self):
+        sale_id = self.sell("box", 1)
+        line = self.line(sale_id)
+        self.assertEqual((line.sold_unit, line.sold_quantity), ("box", 1))
+        row = self.row(sale_id)
+        self.assertEqual(row[2], "1 box")
+        self.assertEqual((row[3], row[4]), ("36.50", "36.50"))
+
+    def test_a_line_sold_before_the_unit_was_recorded_prints_as_it_did(self):
+        sale_id = self.sell("strip", 1)
+        with SessionLocal() as db:
+            line = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one()
+            line.sold_unit = None
+            line.sold_quantity = None
+            line.sold_unit_price = None
+            db.commit()
+        row = self.row(sale_id)
+        self.assertEqual(row[2], "12 tablets")   # the old behaviour, not a crash
+        self.assertEqual(row[3], "1.52")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -588,6 +588,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
             if unit != "box":
                 tpb = tablets_per_box(med)
+                unit_tabs = unit_size(med, unit)  # tablets in one strip, or 1 for a tablet
+                unit_sell = money_round(D(med.selling_price) * D(unit_tabs) / D(tpb))  # the price of one strip/tablet
                 total_tabs = sum(t for _, t in allocs)
                 line_net = line_gross - item_disc
                 per_tab_sell = D(med.selling_price) / D(tpb)
@@ -624,6 +626,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             unit="tablet",
                             tablets_per_box=tpb,
                             tablets_per_strip=int(med.tablets_per_strip or 1),
+                            sold_unit=unit,
+                            sold_quantity=D(take_tabs) / D(unit_tabs),
+                            sold_unit_price=money_float(unit_sell),
                             unit_price=float(round(per_tab_sell, 4)),
                             unit_cost=float(round(unit_cost, 4)),
                             discount_amount=money_float(portion_disc),
@@ -676,6 +681,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         quantity=take_qty,
                         tablets_per_box=tablets_per_box(med),
                         tablets_per_strip=int(med.tablets_per_strip or 1),
+                        sold_unit="box",
+                        sold_quantity=take_qty,
+                        sold_unit_price=money_float(unit_sell),
                         unit_price=money_float(unit_sell),
                         unit_cost=money_float(unit_cost),
                         discount_amount=money_float(portion_discount),

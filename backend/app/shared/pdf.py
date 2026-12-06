@@ -161,14 +161,42 @@ def unit_qty(quantity, unit) -> str:
     return f"{quantity} {one if quantity == 1 else many}"
 
 
+def _qty_text(q) -> str:
+    """A quantity with no trailing zeros: 1, 12, 0.5."""
+    return format(D(str(q)).normalize(), "f")
+
+
+def sold_unit_qty(it) -> str:
+    """What the customer bought, in the unit the cashier rang, with the tablet count beside a strip.
+
+    A line sold before the unit was recorded (sold_unit NULL) prints the tablet basis, exactly as it did before."""
+    sold = (getattr(it, "sold_unit", None) or "").strip().lower()
+    qty = getattr(it, "sold_quantity", None)
+    if not sold or qty is None:
+        return unit_qty(it.quantity, getattr(it, "unit", None))
+    q = D(str(qty))
+    plural = "" if q == 1 else "s"
+    if sold == "strip":
+        tps = int(getattr(it, "tablets_per_strip", 0) or 0)
+        if tps:
+            return f"{_qty_text(q)} strip{plural} ({_qty_text(q * tps)} tablets)"
+    return f"{_qty_text(q)} {sold}{plural}"
+
+
+def sold_unit_price_text(it) -> str:
+    """The price of one unit as rung, so the printed row multiplies out to its own line total."""
+    price = getattr(it, "sold_unit_price", None)
+    return f"{D(str(price)):.2f}" if price is not None else f"{it.unit_price:.2f}"
+
+
 def _sale_receipt_rows(sale) -> List[List[str]]:
     """The receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             it.medicine_name_en,
             it.batch_number or "-",
-            unit_qty(it.quantity, getattr(it, "unit", None)),
-            f"{it.unit_price:.2f}",
+            sold_unit_qty(it),
+            sold_unit_price_text(it),
             f"{it.line_total:.2f}",
         ]
         for it in sale.items
