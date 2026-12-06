@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Expense, Medicine, Sale, StockMovement, User  # noqa: E402
+from app.models import Branch, Expense, Medicine, Sale, Shift, StockMovement, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -47,6 +47,14 @@ class AccountingRulesTests(unittest.TestCase):
             sale(3, 200, 80, 0, datetime(2019, 4, 10, 10))
             # refunded with no movement row (legacy): treated as refunded on the sale day, so it nets to zero
             sale(4, 999, 500, 0, datetime(2019, 4, 11, 10), status="refunded")
+            # The month a pharmacy actually has: an expense, a drawer cash-out, and a drawer that counted short.
+            # A tie test that leaves these out passes exactly where the product breaks (#1463, #1416).
+            db.add(Expense(branch_id=br.id, category="rent", amount=40, description="April rent",
+                           expense_date=date(2019, 4, 5), recorded_by=admin.id, created_at=datetime(2019, 4, 5, 9)))
+            shift = Shift(branch_id=br.id, opened_by=admin.id, opening_cash=100, status="closed",
+                          opened_at=datetime(2019, 4, 30, 9), closed_at=datetime(2019, 4, 30, 21),
+                          expected_cash=368, counted_cash=365, difference=-3, difference_reason="counted short")
+            db.add(shift)
             db.commit()
         finally:
             db.close()
