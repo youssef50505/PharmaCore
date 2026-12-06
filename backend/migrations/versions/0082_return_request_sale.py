@@ -1,7 +1,7 @@
 """A pending return request can be against an invoice.
 
-Revision ID: 0081_return_request_sale
-Revises: 0080_customer_phone_key
+Revision ID: 0082_return_request_sale
+Revises: 0081_customer_write_offs
 Create Date: 2026-12-06
 
 `return_approval_requests` held only invoice-less returns. The owner's return limit now also holds a return against an
@@ -9,13 +9,13 @@ invoice, so the request carries the invoice id (`sale_id`, NULL for an invoice-l
 drawer. Existing rows are all invoice-less and keep NULL.
 
 Idempotent: an existing column or index is left alone.
-Rollback: `alembic downgrade 0080_customer_phone_key` drops the index and the column.
+Rollback: `alembic downgrade 0081_customer_write_offs` drops the index and the column.
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0081_return_request_sale"
-down_revision = "0080_customer_phone_key"
+revision = "0082_return_request_sale"
+down_revision = "0081_customer_write_offs"
 branch_labels = None
 depends_on = None
 
