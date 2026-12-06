@@ -638,7 +638,7 @@ class CiTipGuardCancel(unittest.TestCase):
     TIP = "a" * 40
     OLD = "b" * 40
 
-    def run_guard(self, remote_tip, token="tok", api_status=202):
+    def run_guard(self, remote_tip, token="tok", api_status=202, then=None):
         """Run the guard with a stub git and a fake GitHub API. Returns (outputs, summary, calls)."""
         import http.server
         import threading
@@ -660,7 +660,10 @@ class CiTipGuardCancel(unittest.TestCase):
                 bindir = Path(tmp) / "bin"
                 bindir.mkdir()
                 stub = bindir / "git"
-                stub.write_text("#!/bin/sh\necho '%s\trefs/heads/main'\n" % remote_tip)
+                # The first look prints `remote_tip`; every later look prints `then` (default: the same answer).
+                later = then or remote_tip
+                stub.write_text("#!/bin/sh\nc=%s/count\nif [ -f $c ]; then echo '%s\trefs/heads/main'; "
+                                "else touch $c; echo '%s\trefs/heads/main'; fi\n" % (tmp, later, remote_tip))
                 stub.chmod(0o755)
                 out, summary = Path(tmp) / "out", Path(tmp) / "summary"
                 out.write_text("")
@@ -698,6 +701,18 @@ class CiTipGuardCancel(unittest.TestCase):
         self.assertIn("is_tip=true", outputs)
         self.assertEqual(calls, [], "the tip head cancelled its own run")
         self.assertNotIn("Cancelling", summary)
+
+    def test_the_second_check_must_agree_before_a_cancel(self):
+        # First look: superseded. Second look, just before the cancel: the head is the tip after all.
+        outputs, summary, calls = self.run_guard(self.OLD, then=self.TIP)
+        self.assertIn("is_tip=false", outputs, "the first answer was lost")
+        self.assertEqual(calls, [], "a run was cancelled although the second check disagreed")
+        self.assertIn("SECOND tip check", summary, "the summary does not say which check saved the run")
+
+    def test_a_failing_second_check_does_not_cancel(self):
+        outputs, summary, calls = self.run_guard(self.OLD, then="not-a-sha")
+        self.assertEqual(calls, [], "a run was cancelled on a second check that could not be read")
+        self.assertIn("NOT CANCELLED", summary)
 
     def test_a_failed_cancel_falls_back_to_the_skip_and_says_so(self):
         for kwargs in ({"api_status": 403}, {"token": ""}):

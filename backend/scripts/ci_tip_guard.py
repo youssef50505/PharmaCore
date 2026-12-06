@@ -153,11 +153,24 @@ def main(argv: list[str] | None = None) -> int:
     if not is_tip and args.cancel_run_id:
         # Outputs and summary are already written, so if the cancel works and kills this job nothing is lost, and
         # if it does not work the `superseded` job and the skipped matrix are exactly what they were before.
+        # A cancel cannot be undone the way a skip can: a run cancelled by mistake loses the verification of that
+        # commit and nobody notices. So the tip is checked a second time, right before the call, and the run is
+        # cancelled only if both checks say superseded. decide() fails open, so an error or a missing ref in the
+        # second check reads as "tip" and the run is not cancelled.
+        again_is_tip, again_tip, _ = decide(args.repo, args.branch, args.sha, args.event)
         token = os.environ.get("GITHUB_TOKEN", "")
-        ok, msg = cancel_run(args.repo, args.cancel_run_id, token) if token else (False, "no GITHUB_TOKEN was provided")
-        line = (f"Cancelling this run: {msg}. A cancelled run cannot be read as a green build." if ok else
-                f"CANCEL FAILED: {msg}. Falling back to skipping the jobs; this run will read as success, and the "
-                f"`superseded` job is the only signal that nothing ran.")
+        if again_is_tip:
+            line = (f"NOT CANCELLED: the SECOND tip check, made just before the cancel, did not confirm that this head "
+                    f"is superseded (it saw {again_tip or 'no usable tip'}). The first check said superseded, so the "
+                    f"jobs skip as before; this run will read as success, and the `superseded` job is the only signal "
+                    f"that nothing ran.")
+        else:
+            ok, msg = (cancel_run(args.repo, args.cancel_run_id, token) if token
+                       else (False, "no GITHUB_TOKEN was provided"))
+            line = (f"Cancelling this run: both tip checks agree this head is superseded, and {msg}. A cancelled run "
+                    f"cannot be read as a green build." if ok else
+                    f"CANCEL FAILED: {msg}. Falling back to skipping the jobs; this run will read as success, and the "
+                    f"`superseded` job is the only signal that nothing ran.")
         print(line)
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
