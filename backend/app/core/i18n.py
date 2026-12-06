@@ -197,6 +197,10 @@ EXACT: dict[str, str] = {
     "A correction must change the drawer by at least 0.01.": "التصحيح لازم يغيّر الدرج بـ 0.01 جنيه على الأقل.",
     "Unknown expense category": "بند مصروف غير معروف.",
     "Unknown payment method": "طريقة دفع غير معروفة.",
+    "Expense payment method must be cash, bank, bank transfer, instapay, card or wallet.":
+        "طريقة دفع المصروف لازم تكون كاش أو بنك أو تحويل بنكي أو إنستا باي أو كارت أو محفظة.",
+    "Payroll payment method must be cash, bank, bank transfer, instapay, card or wallet.":
+        "طريقة دفع المرتبات لازم تكون كاش أو بنك أو تحويل بنكي أو إنستا باي أو كارت أو محفظة.",
     "Unknown group": "مجموعة غير معروفة.",
     "Unknown role.": "دور غير معروف.",
     "Username already exists.": "اسم المستخدم مستخدم بالفعل.",

@@ -81,7 +81,9 @@ def run_status(db: Session, month: str) -> dict:
 
 def run_payroll(db: Session, user: User, month: str, payment_method: str, branch_fallback: Optional[int]) -> dict:
     if payment_method not in EXPENSE_PAYMENT_METHODS:
-        raise ApiError(400, "payment_method_invalid", "Unknown payment method")
+        # its own code, for the same reason as the expense one: the accepted set is not the sale's
+        raise ApiError(400, "payroll_payment_method_invalid",
+                       "Payroll payment method must be cash, bank, bank transfer, instapay, card or wallet.")
     first, next_first = month_bounds(month)
     pay_day: date = next_first - timedelta(days=1)
     with WRITE_LOCK:

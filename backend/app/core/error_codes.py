@@ -182,6 +182,9 @@ SPECIFIC_CODES: dict[str, str] = {
     "sale_cart_empty": "The cart is empty (400).",
     "sale_duplicate_line": "A medicine appears twice in the same unit on the invoice (400).",
     "payment_method_invalid": "Unsupported payment method (400).",
+    # the money paths that are not a sale have their own accepted sets, so they name their own methods
+    "expense_payment_method_invalid": "Unsupported expense payment method (400).",
+    "payroll_payment_method_invalid": "Unsupported payroll payment method (400).",
     "payment_insufficient": "Amount paid is less than the total (400).",
     "credit_needs_customer": "A credit sale needs a registered customer (400).",
     "customer_not_found": "No such customer (404).",
