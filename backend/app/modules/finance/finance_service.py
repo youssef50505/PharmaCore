@@ -262,7 +262,9 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
     if payload.category not in EXPENSE_CATEGORIES:
         raise ApiError(400, "expense_category_invalid", "Unknown expense category")
     if payload.payment_method not in EXPENSE_PAYMENT_METHODS:
-        raise ApiError(400, "payment_method_invalid", "Unknown payment method")
+        # its own code: the sales line's wording names the methods a sale accepts, and an expense accepts bank
+        raise ApiError(400, "expense_payment_method_invalid",
+                       "Expense payment method must be cash, bank, bank transfer, instapay, card or wallet.")
     if money_float(D(payload.amount)) <= 0:
         # 0.004 passes "greater than 0" but rounds to 0.00: a zero expense that looks like a real row
         raise ApiError(400, "amount_too_small", "Expense amount must be at least 0.01")

@@ -637,6 +637,8 @@
 | `report_forbidden` | The role may not view this report (403). |
 | `report_owner_only` | The owner, or a shift manager holding the expected-cash grant (403). |
 | `expense_category_invalid` | Unknown expense category (400). |
+| `expense_payment_method_invalid` | Unsupported expense payment method; names the methods an expense accepts (400). |
+| `payroll_payment_method_invalid` | Unsupported payroll payment method; names the methods a payroll run accepts (400). |
 | `expense_date_future` | Expense date is in the future (400). |
 | `expense_not_found` | No such expense (404). |
 | `expense_changed_elsewhere` | The expense was edited by someone else (412, ETag mismatch). |

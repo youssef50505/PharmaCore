@@ -80,3 +80,16 @@ class ExpenseBankMethodTests(unittest.TestCase):
         lines = self.entry_lines(self.pay("cash", 50.00, "cash bill"))
         self.assertEqual(lines["1000"][1], Decimal("50.00"))
         self.assertEqual(self.expected_cash(), before - Decimal("50.00"))
+
+    def test_each_path_names_the_methods_it_accepts(self):
+        # A sale's refusal names the methods a sale takes. An expense and a payroll run take bank and not credit, so
+        # they carry their own code and their own words instead of the sale's, which told the owner their bank
+        # transfer was invalid.
+        r = self.c.post("/api/finance/expenses", headers=self.h,
+                        json={"branch_id": self.branch, "category": "rent", "description": "bad method",
+                              "amount": 10, "payment_method": "credit"})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "expense_payment_method_invalid")
+        r = self.c.post("/api/payroll/run", headers=self.h, json={"month": "2026-11", "payment_method": "credit"})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "payroll_payment_method_invalid")
