@@ -22,7 +22,7 @@ from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
-from app.models import DeliveryEvent, DeliveryRemittance, Driver, Sale, SaleItem, User
+from app.models import DeliveryEvent, DeliveryRemittance, Driver, Sale, SaleItem, SaleReturn, User
 from app.shared.services import D, money_float, money_round
 
 STAFF_ROLES = ("admin", "pharmacist")          # assign, reassign, cancel
@@ -78,6 +78,27 @@ def remitted_totals(db: Session, sale_ids) -> dict:
     return {sale_id: D(total or 0) for sale_id, total in rows}
 
 
+def returned_before_delivery_totals(db: Session, sales) -> dict:
+    """Value returned before the goods reached the door, per sale, for a whole list of orders in one query.
+
+    A return made while the order was still with the pharmacist comes off the bill the driver collects, so the
+    queue has to read it. One grouped query keeps the queue's cost independent of how many orders it lists."""
+    ids = [s.id for s in sales]
+    if not ids:
+        return {}
+    rows = (db.query(SaleReturn.sale_id, SaleReturn.created_at, func.sum(SaleReturn.refund_amount))
+            .filter(SaleReturn.sale_id.in_(ids))
+            .group_by(SaleReturn.sale_id, SaleReturn.created_at).all())
+    delivered_at = {s.id: s.delivered_at for s in sales}
+    out: dict = {}
+    for sale_id, created_at, amount in rows:
+        cut = delivered_at.get(sale_id)
+        if cut is not None and created_at is not None and created_at > cut:
+            continue
+        out[sale_id] = out.get(sale_id, Decimal("0")) + D(amount or 0)
+    return out
+
+
 def _event_row(e: DeliveryEvent) -> dict:
     return {"id": e.id, "event": e.event, "actor_id": e.actor_id, "driver_id": e.driver_id,
             "driver_name": e.driver.name if e.driver else "", "note": e.note or "",
@@ -114,7 +135,8 @@ def _sale_loaders() -> tuple:
 
 
 def _serialize_order(db: Session, sale: Sale, events: Optional[list] = None,
-                     remitted: Optional[Decimal] = None) -> dict:
+                     remitted: Optional[Decimal] = None,
+                     returned_before: Optional[Decimal] = None) -> dict:
     from app.modules.pos.sales_service import hide_cost, serialize_sale
     data = hide_cost(serialize_sale(sale))  # the delivery page never needs what the stock cost
     if remitted is None:
@@ -123,6 +145,13 @@ def _serialize_order(db: Session, sale: Sale, events: Optional[list] = None,
     data["cash_at_door"] = bool(sale.cash_at_door)
     data["delivery_remitted"] = money_float(remitted)
     data["delivery_unremitted"] = money_float(max(Decimal("0"), collected - remitted)) if sale.cash_at_door else 0.0
+    # what the driver should come back with, which is not the invoice's gross total once something was returned
+    if sale.cash_at_door:
+        if returned_before is None:
+            returned_before = _returned_before_delivery(sale)
+        data["delivery_expected"] = money_float(_cash_due(sale, returned_before))
+    else:
+        data["delivery_expected"] = 0.0
     data["delivery_events"] = events if events is not None else _events_by_sale(db, [sale.id]).get(sale.id, [])
     return data
 
@@ -148,19 +177,24 @@ def _returned_before_delivery(sale: Sale) -> Decimal:
     return D(q.scalar() or 0)
 
 
-def expected_cash(sale: Sale, net_returns: bool = True) -> Decimal:
-    """Cash the driver should come back with: the full bill for cash orders, the cash legs of a split, else zero.
-    Goods returned before the delivery came off the bill; a return after it is settled by the return itself.
-    A return being written passes net_returns=False: it already subtracts the debt earlier returns cancelled."""
+def _cash_due(sale: Sale, returned_before: Decimal) -> Decimal:
+    """The bill at the door with the pre-delivery returns already taken off."""
     if sale.payments:
         due = sum((D(p.amount) for p in sale.payments if p.method == "cash"), Decimal("0")) - D(sale.change_amount or 0)
     elif sale.payment_method == "cash":
         due = D(sale.total_amount) + D(sale.wallet_fee or 0)
     else:
         return Decimal("0")
-    if net_returns and sale.cash_at_door:
-        due = max(Decimal("0"), due - _returned_before_delivery(sale))
+    if sale.cash_at_door:
+        due = max(Decimal("0"), due - returned_before)
     return due
+
+
+def expected_cash(sale: Sale, net_returns: bool = True) -> Decimal:
+    """Cash the driver should come back with: the full bill for cash orders, the cash legs of a split, else zero.
+    Goods returned before the delivery came off the bill; a return after it is settled by the return itself.
+    A return being written passes net_returns=False: it already subtracts the debt earlier returns cancelled."""
+    return _cash_due(sale, _returned_before_delivery(sale) if net_returns else Decimal("0"))
 
 
 def assign(db: Session, sale_id: int, driver_id: int, note: str, current_user: User) -> dict:
@@ -371,7 +405,9 @@ def queue(db: Session, branch_id: int, current_user: User) -> list:
     keep = [s for s in rows
             if s.delivery_status != "delivered" or D(s.delivery_collected or 0) - sums.get(s.id, Decimal("0")) > 0]
     events = _events_by_sale(db, [s.id for s in keep])
-    return [_serialize_order(db, s, events=events.get(s.id, []), remitted=sums.get(s.id, Decimal("0"))) for s in keep]
+    returned = returned_before_delivery_totals(db, keep)
+    return [_serialize_order(db, s, events=events.get(s.id, []), remitted=sums.get(s.id, Decimal("0")),
+                             returned_before=returned.get(s.id, Decimal("0"))) for s in keep]
 
 
 def history(db: Session, sale_id: int, current_user: User) -> list:
