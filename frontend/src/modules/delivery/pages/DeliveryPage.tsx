@@ -11,6 +11,7 @@ import { hasAnyRole } from '@/shared/lib/roles';
 interface Order {
   id: number; invoice_number: string; total_amount: number; payment_method: string; delivery_status: string; driver_id: number | null; driver_name: string;
   cash_at_door?: boolean; delivery_collected?: number; delivery_remitted?: number; delivery_unremitted?: number;
+  delivery_expected?: number;
   customer_name: string; customer_name_en?: string; customer_name_ar?: string; customer_phone: string; customer_address: string; created_at: string;
   delivery_events: { id: number; event: string; driver_name: string; note: string; amount: number | null; created_at: string | null }[];
 }
@@ -54,8 +55,13 @@ export const DeliveryPage: React.FC = () => {
     apiRequest<any>(`/api/shifts/current?branch_id=${branch}`).then((c) => setDrawer(c?.shift?.register_name || '')).catch(() => setDrawer(''));
   }, [branch, user]);
 
+  // What the driver should come back with. It is not the invoice total once something was returned while the order
+  // was still with the pharmacist: the server nets those returns into delivery_expected, and the page must ask for
+  // the same money the door accepts (a gross figure is refused as delivery_overcollected).
+  const expectedAtDoor = (o: Order): number => o.delivery_expected ?? o.total_amount;
+
   const collectedValue = (o: Order): number => {
-    const raw = (got[o.id] ?? String(o.total_amount)).trim();
+    const raw = (got[o.id] ?? String(expectedAtDoor(o))).trim();
     // an emptied box is not "the driver collected nothing": reading it as 0 would book the whole bill as
     // the customer's debt and leave the cash with the driver. Zero has to be typed on purpose.
     if (raw === '') return NaN;
@@ -132,7 +138,7 @@ export const DeliveryPage: React.FC = () => {
                 </div>
                 {o.cash_at_door && (
                   <div data-testid="door-cash" className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 space-y-1">
-                    <div className="font-bold">{pick('Pay on delivery', 'الدفع عند التسليم')}: <bdi dir="ltr" className="tabular-nums">{money(o.total_amount)}</bdi></div>
+                    <div className="font-bold">{pick('Pay on delivery', 'الدفع عند التسليم')}: <bdi dir="ltr" className="tabular-nums">{money(expectedAtDoor(o))}</bdi></div>
                     {(o.delivery_unremitted ?? 0) > 0 && (
                       <div>{pick('Driver still holds', 'لسه مع السائق')}: <b className="tabular-nums"><bdi dir="ltr">{money(o.delivery_unremitted ?? 0)}</bdi></b></div>
                     )}
@@ -153,14 +159,14 @@ export const DeliveryPage: React.FC = () => {
                   {st === 'out_for_delivery' && o.cash_at_door && (
                     <div className="w-full space-y-1">
                       <label className="text-xs text-slate-600">{pick('Cash collected at the door', 'الكاش المحصّل عند الباب')}
-                        <input dir="ltr" inputMode="decimal" autoComplete="off" value={got[o.id] ?? String(o.total_amount)} onFocus={(e) => e.target.select()}
+                        <input dir="ltr" inputMode="decimal" autoComplete="off" value={got[o.id] ?? String(expectedAtDoor(o))} onFocus={(e) => e.target.select()}
                           onChange={(e) => setGot({ ...got, [o.id]: digitsToAscii(e.target.value) })}
                           className="block w-28 mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs tabular-nums" />
                       </label>
-                      {collectedValue(o) < o.total_amount && (
+                      {collectedValue(o) < expectedAtDoor(o) && (
                         <p data-testid="door-shortfall" className="text-[11px] text-rose-700">
-                          {pick(`Short by ${money(Math.max(0, o.total_amount - (Number.isFinite(collectedValue(o)) ? collectedValue(o) : 0)))}. The difference is added to the customer's debt.`,
-                            `ناقص ${money(Math.max(0, o.total_amount - (Number.isFinite(collectedValue(o)) ? collectedValue(o) : 0)))}. الفرق بيتسجل دين على العميل.`)}
+                          {pick(`Short by ${money(Math.max(0, expectedAtDoor(o) - (Number.isFinite(collectedValue(o)) ? collectedValue(o) : 0)))}. The difference is added to the customer's debt.`,
+                            `ناقص ${money(Math.max(0, expectedAtDoor(o) - (Number.isFinite(collectedValue(o)) ? collectedValue(o) : 0)))}. الفرق بيتسجل دين على العميل.`)}
                         </p>
                       )}
                     </div>
