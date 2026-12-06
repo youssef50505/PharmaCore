@@ -501,9 +501,36 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
 
     def test_08_cashier_cannot_zero_out_customer_debt_balance(self):
         """CRITICAL RBAC BUG: Cashier attempts PUT /api/customers/{id} to erase customer's debt_balance."""
+        # The demo opens every customer card at zero: a balance with no document behind it is exactly what makes
+        # the trial balance disagree with the cards, so the seed does not write one. This test makes its own debt
+        # the legitimate way - a credit sale at the till - and then tries to erase it.
+        db = SessionLocal()
+        try:
+            med = (
+                db.query(Medicine.id)
+                .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
+                .filter(MedicineBatch.branch_id == 1, MedicineBatch.quantity > 0,
+                        MedicineBatch.status == "active", MedicineBatch.expiry_date > date.today())
+                .order_by(Medicine.id.asc())
+                .first()
+            )
+        finally:
+            db.close()
+        self.assertIsNotNone(med, "the audit database needs at least one medicine on the shelf at branch 1")
+        st, body = SERVER.req("/api/customers", "POST", {
+            "name_en": "Audit Debtor", "name_ar": "مدين", "phone": "01000000987", "address": "Cairo",
+        }, token=self.admin_tok)
+        self.assertEqual(st, 200, body)
+        debtor_id = json.loads(body)["id"]
+        st, body = SERVER.req("/api/sales", "POST", {
+            "branch_id": 1, "customer_id": debtor_id, "payment_method": "credit", "amount_paid": 0.0,
+            "items": [{"medicine_id": med[0], "quantity": 1}],
+        }, token=self.admin_tok)
+        self.assertEqual(st, 200, body)
         custs = json.loads(SERVER.req("/api/customers", token=self.admin_tok)[1])
-        debtor = next(c for c in custs if c["debt_balance"] > 0)
+        debtor = next(c for c in custs if c["id"] == debtor_id)
         orig_debt = debtor["debt_balance"]
+        self.assertGreater(orig_debt, 0, "the credit sale above is what puts a balance on this card")
 
         st, body = SERVER.req(
             f"/api/customers/{debtor['id']}",
