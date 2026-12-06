@@ -336,6 +336,89 @@ class ShellScripts(unittest.TestCase):
         self.assertIn("verify summary", script)
         self.assertIn("ALL GATES PASSED", script)
 
+    # --- the nightly reporter's npm-advisory path ---------------------------------------------
+    def _nightly_jobs(self) -> dict:
+        body = NIGHTLY.split("\njobs:\n", 1)[1]
+        blocks = re.findall(r"(?m)^  ([A-Za-z][\w-]*):\n(.*?)(?=^  [A-Za-z][\w-]*:\n|\Z)", body, re.S)
+        self.assertTrue(blocks, "could not parse jobs out of nightly.yml")
+        return {name: text for name, text in blocks}
+
+    def _reporter_script(self) -> str:
+        """The reporter step's own shell, dedented, so a test can run it exactly as the runner does."""
+        step = self._nightly_jobs()["nightly-report"]
+        match = re.search(r"(?m)^( +)run: \|\n((?:\1  .*\n)+)", step)
+        self.assertIsNotNone(match, "the nightly reporter has no run script")
+        indent = len(match.group(1)) + 2
+        return "".join(line[indent:] + "\n" for line in match.group(2).splitlines())
+
+    def _run_reporter(self, results: dict, npm_desktop: str = "", npm_frontend: str = "") -> list[str]:
+        """Run the reporter with a stub gh that records its calls, and return the recorded calls."""
+        import json as _json
+        import os
+        tmp = Path(tempfile.mkdtemp(prefix="nightly_report_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        script = tmp / "report.sh"
+        script.write_text(self._reporter_script())
+        log = tmp / "gh.log"
+        log.write_text("")
+        gh = tmp / "gh"
+        # one recorded line per call: the issue body carries newlines, so they are flattened for the assertions
+        gh.write_text('#!/bin/sh\nprintf "gh %s\\n" "$*" | tr "\\n" "|" >> "$GH_LOG"\n'
+                      'if [ "$1" = "issue" ] && [ "$2" = "list" ]; then echo 42; fi\nexit 0\n')
+        gh.chmod(0o755)
+        env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", GH_LOG=str(log), GH_TOKEN="x",
+                   GH_REPO="owner/repo", RUN_URL="https://example.invalid/run/1", SHA="abc123",
+                   RESULTS=_json.dumps(results), NPM_DESKTOP=npm_desktop, NPM_FRONTEND=npm_frontend)
+        subprocess.run(["bash", str(script)], env=env, check=True, capture_output=True, text=True)
+        return [line for line in log.read_text().splitlines() if line.strip()]
+
+    def test_an_npm_advisory_opens_the_issue_even_though_its_step_is_report_only(self):
+        """npm audit runs with continue-on-error, so its job result is always success.
+
+        The first version of this reporter watched the dependency-audit job, so an npm advisory filed nothing at
+        all while the issue body claimed the dependency audit was covered. Each npm step now writes a marker and
+        the reporter files on the marker; this runs the reporter's own script to prove an advisory with every job
+        green still opens the issue, and that the body names what actually failed.
+        """
+        audit = self._nightly_jobs()["dependency-audit"]
+        for step_id in ("npm_audit_desktop", "npm_audit_frontend"):
+            self.assertIn(f"id: {step_id}", audit, f"{step_id} needs an id for its marker to reach the reporter")
+            self.assertRegex(audit, r"(?s)" + step_id + r".*?GITHUB_OUTPUT",
+                             f"{step_id} never writes its advisory marker")
+        self.assertRegex(audit, r"(?s)continue-on-error: true.*?GITHUB_OUTPUT",
+                         "npm audit must stay report-only: the marker, not a failed step, is what files the issue")
+        self.assertIn("npm_desktop: ${{ steps.npm_audit_desktop.outputs.advisory }}", audit)
+        self.assertIn("npm_frontend: ${{ steps.npm_audit_frontend.outputs.advisory }}", audit)
+        reporter = self._nightly_jobs()["nightly-report"]
+        self.assertIn("needs.dependency-audit.outputs.npm_desktop", reporter,
+                      "the reporter reads the job result, not the npm marker")
+        self.assertIn("needs.dependency-audit.outputs.npm_frontend", reporter)
+
+        all_green = {job: {"result": "success"} for job in ("backend-full", "restore-drill", "dependency-audit")}
+        calls = self._run_reporter(all_green, npm_desktop="true")
+        creates = [c for c in calls if "issue create" in c]
+        self.assertEqual(len(creates), 1, f"an npm advisory with every job green filed no issue: {calls}")
+        self.assertIn("npm audit (desktop) found advisories", creates[0],
+                      "the issue body has to name the ecosystem that failed")
+        self.assertIn("What failed:", creates[0])
+
+        calls = self._run_reporter(all_green, npm_desktop="true", npm_frontend="true")
+        creates = [c for c in calls if "issue create" in c]
+        self.assertEqual(len(creates), 1)
+        self.assertIn("npm audit (desktop) found advisories", creates[0])
+        self.assertIn("npm audit (frontend) found advisories", creates[0])
+
+        calls = self._run_reporter(all_green)
+        self.assertFalse([c for c in calls if "issue create" in c],
+                         f"a clean night with no markers filed an issue: {calls}")
+        self.assertTrue([c for c in calls if "issue close" in c],
+                        "a clean night has to close the issue an earlier night opened")
+
+        calls = self._run_reporter(dict(all_green, **{"backend-full": {"result": "failure"}}))
+        creates = [c for c in calls if "issue create" in c]
+        self.assertEqual(len(creates), 1)
+        self.assertIn("backend-full (failure)", creates[0])
+
 
 if __name__ == "__main__":
     unittest.main()
