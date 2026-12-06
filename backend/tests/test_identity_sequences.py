@@ -2,7 +2,7 @@
 
 That is not a hypothetical: the demo seed wrote sales, their lines, receipts and stock movements with explicit ids,
 Postgres does not move the sequence for those, and the first stock movement the shop writes after upgrading died on
-`duplicate key value violates unique constraint "stock_movements_pkey", Key (id)=(1) already exists`. The 0082
+`duplicate key value violates unique constraint "stock_movements_pkey", Key (id)=(1) already exists`. The 0084
 migration (and the seed itself) now re-sync the sequences, and these tests hold that repair in place.
 """
 import pytest

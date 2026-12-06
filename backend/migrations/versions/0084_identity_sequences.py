@@ -15,8 +15,8 @@ from alembic import op
 
 from app.core.sequences import sync_identity_sequences
 
-revision = "0082_identity_sequences"
-down_revision = "0081_customer_write_offs"
+revision = "0084_identity_sequences"
+down_revision = "0083_sale_item_sold_unit"
 branch_labels = None
 depends_on = None
 

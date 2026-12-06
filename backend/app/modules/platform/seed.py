@@ -85,7 +85,7 @@ def _seed_minimal(db: Session) -> bool:
 def _sync_id_sequences(db: Session) -> None:
     """Sales and their lines carry explicit ids (a line names its sale before either row is written), which leaves
     the Postgres identity sequence at 1 while the table is full: the next insert without an id collides. The same
-    repair runs as the 0082 migration, for databases that were seeded by an older build."""
+    repair runs as the 0084 migration, for databases that were seeded by an older build."""
     sync_identity_sequences(db.connection())
 
 
