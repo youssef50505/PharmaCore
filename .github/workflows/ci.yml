@@ -447,7 +447,9 @@ jobs:
           PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
             -c "CREATE DATABASE pharmacore_payables"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_payables \
-            PYTHONUNBUFFERED=1 python -m pytest tests/test_payables_aging_perf.py -v -rA \
+            # -s: pytest's fd capture would send a faulthandler dump, and anything the hung test printed, to a
+          # temp file that dies with the test. This job exists to capture that hang, so nothing is captured.
+          PYTHONUNBUFFERED=1 python -m pytest tests/test_payables_aging_perf.py -v -rA -s \
             --timeout=300 --timeout-method=signal
 
   postgres-migration-drill:
