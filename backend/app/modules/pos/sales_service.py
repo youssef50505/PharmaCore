@@ -220,6 +220,24 @@ def _line_gross(allocs, med, pricing_policy: str) -> Decimal:
     return line_gross
 
 
+_PACK_REFUSAL_AR = {
+    "This medicine is not sold by strip.": "الدواء ده بيتباع بالعلبة بس، مش بالشريط",
+    "This medicine is not sold by tablet.": "الدواء ده بيتباع بالعلبة بس، مش بالحبة",
+}
+
+
+def _pack_refusal(med, exc: ValueError) -> str:
+    """The counter's refusal when the pack cannot be sold in the unit the till asked for.
+
+    The pharmacist reads Arabic and the till shows this detail verbatim, so the sentence is Arabic and names the
+    medicine; the server's own English sentence follows in brackets for an English client. The code stays
+    quantity_invalid, which is what the till branches on."""
+    ar = _PACK_REFUSAL_AR.get(str(exc))
+    if ar is None:
+        return f"{med.name_en}: {exc}"
+    return f"{med.name_ar or med.name_en}: {ar}. ({med.name_en}: {exc})"
+
+
 def preview_line_price(db: Session, current_user: User, medicine_id: int, branch_id: int, quantity: int, unit: str = "box") -> dict:
     """The unit price the server will charge for this exact quantity, under the shop's pricing policy.
 
@@ -243,7 +261,7 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
             price_per_unit = money_round(D(med.selling_price) * D(usize) / D(tablets_per_box(med)))
             gross = money_round(price_per_unit * D(quantity))
     except ValueError as exc:
-        raise ApiError(400, "quantity_invalid", f"{med.name_en}: {exc}")
+        raise ApiError(400, "quantity_invalid", _pack_refusal(med, exc))
     return {
         "medicine_id": med.id,
         "branch_id": branch_id,
@@ -341,7 +359,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             try:
                 size_chk = tablets_per_box(med_chk) if u_chk == "box" else unit_size(med_chk, u_chk)
             except ValueError as exc:
-                raise ApiError(400, "quantity_invalid", f"{med_chk.name_en}: {exc}")
+                raise ApiError(400, "quantity_invalid", _pack_refusal(med_chk, exc))
             need_tablets[med_chk.id] = need_tablets.get(med_chk.id, 0) + item.quantity * size_chk
         for mid_chk, need_chk in need_tablets.items():
             med_chk = active_meds[mid_chk]
@@ -379,7 +397,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 try:
                     allocs = allocate_fefo_batches(db, med.id, payload.branch_id, item.quantity)
                 except ValueError as exc:
-                    raise ApiError(400, "quantity_invalid", f"{med.name_en}: {exc}")
+                    raise ApiError(400, "quantity_invalid", _pack_refusal(med, exc))
                 # Exact line gross respecting pricing policy (batch_price vs default_price)
                 line_gross = _line_gross(allocs, med, pricing_policy)
             else:
@@ -387,7 +405,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     usize = unit_size(med, unit)
                     allocs = allocate_fefo_tablets(db, med, payload.branch_id, item.quantity * usize)
                 except ValueError as exc:
-                    raise ApiError(400, "quantity_invalid", f"{med.name_en}: {exc}")
+                    raise ApiError(400, "quantity_invalid", _pack_refusal(med, exc))
                 price_per_unit = money_round(D(med.selling_price) * D(usize) / D(tablets_per_box(med)))
                 line_gross = money_round(price_per_unit * D(item.quantity))
 
