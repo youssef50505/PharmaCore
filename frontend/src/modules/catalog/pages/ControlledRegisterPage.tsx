@@ -73,8 +73,12 @@ export const ControlledRegisterPage: React.FC = () => {
 
   const shown = rows;
   const missingHere = rows.filter((r) => r.missing_prescription).length;
-  const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
-  const td = 'px-3 py-2.5 text-xs';
+  // 1024 is the width where the sidebar appears and squeezes the page to 718px, while nine columns of a real
+  // dispensing row (a patient national id and a prescriber licence among them) need more: the last columns then sit
+  // behind a horizontal scroll nobody can see. The cells tighten to px-2 below xl and the headers may wrap, which
+  // brings the table inside its box at 1024 without touching the 1366 layout.
+  const th = 'px-2 xl:px-3 py-2.5 text-start text-xs font-bold text-slate-500';
+  const td = 'px-2 xl:px-3 py-2.5 text-xs';
   return (
     <div className="space-y-4" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Controlled drugs register', 'سجل المواد المخدرة والخاضعة للرقابة')}</h1>
