@@ -1,6 +1,6 @@
 import { na } from '@/shared/i18n/na';
 import React, { useEffect, useState } from 'react';
-import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin } from 'lucide-react';
+import { Search, Plus, Award, Shield, Calendar, History, Upload, X, MapPin, Trash2 } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
@@ -16,7 +16,7 @@ import { RefillRadarPanel } from '@/modules/customers/components/RefillRadarPane
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
-import { isOwnerRole } from '@/shared/lib/roles';
+import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 
 // The list answers "Restricted (Pharmacist/Admin)" in place of clinical data for roles that may not read it,
 // and older records still carry the "N/A" the form used to write for an empty field. Neither belongs on an
@@ -122,6 +122,32 @@ export const CustomersPage: React.FC = () => {
   };
 
   const methodLabel = (m: string) => ({ cash: pick('Cash', 'كاش'), card: pick('Card', 'كارت'), instapay: pick('InstaPay', 'إنستا باي'), wallet: pick('Wallet', 'محفظة') } as Record<string, string>)[m] || m;
+
+  // A duplicate card (the same person added twice) has to be clearable, or their debt and history stay
+  // split for good. A card holding an invoice, a payment or an insurance policy is never deleted - the
+  // server sets it inactive instead, and answers which of the two happened.
+  const deleteCustomer = (c: any) => {
+    const who = customerRecordName(c, lang);
+    const ok = window.confirm(pick(
+      `Remove ${who}? A card with no invoices, payments or insurance is deleted. A card that has any of them is set inactive instead, and its invoices stay.`,
+      `إزالة ${who}؟ الكارت اللي مفيهوش فواتير ولا دفعات ولا تأمين بيتمسح. الكارت اللي عليه أي حاجة من دول بيتوقف بدل ما يتمسح، وفواتيره بتفضل زي ما هي.`));
+    if (!ok) return;
+    return guard(async () => {
+      try {
+        const res: any = await apiRequest(`/api/customers/${c.id}`, { method: 'DELETE' });
+        if (res?.status === 'inactive') {
+          notify(pick(
+            `${who} has invoices or payments on file, so the card was set inactive instead of deleted. The invoices are still there.`,
+            `${who} عليه فواتير أو دفعات مسجلة، فالكارت اتعمله إيقاف بدل ما يتمسح. الفواتير زي ما هي.`));
+        } else {
+          notify(pick('Customer deleted', 'اتمسح العميل'));
+        }
+        load();
+      } catch (err: any) {
+        notify(err.message, 'error');
+      }
+    });
+  };
 
   const openHistory = async (c: any) => {
     // A slow answer for the customer opened first must not land in the list of the customer opened next:
@@ -257,6 +283,15 @@ export const CustomersPage: React.FC = () => {
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-semibold cursor-pointer"
                 >
                   {lang === 'ar' ? 'دمج' : 'Merge'}
+                </button>
+              )}
+              {hasAnyRole(user?.role, ['admin', 'pharmacist']) && (
+                <button
+                  onClick={() => deleteCustomer(c)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {lang === 'ar' ? 'حذف' : 'Delete'}
                 </button>
               )}
               <button

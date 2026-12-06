@@ -12,7 +12,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
-from app.models import Customer, Driver, Sale, SaleReturn, User
+from app.models import Customer, CustomerPayment, CustomerPolicy, Driver, PartyOpeningBalance, Sale, SaleReturn, User
 from app.modules.customers.customers_schemas import DriverIn
 from app.modules.purchasing.suppliers_service import row_with_etag
 from app.schemas import CustomerCreate, CustomerUpdate
@@ -284,6 +284,54 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
     db.commit()
     db.refresh(cust)
     return row_with_etag(cust, customer_etag(cust))
+
+
+_HISTORY_HOLDS = ("invoices, payments or an insurance policy on file")
+
+
+def _has_history(db: Session, customer_id: int) -> bool:
+    """Anything that makes this card a real account rather than a duplicate: an invoice, a payment, an
+    insurance policy, or the opening balance the shop entered for the person."""
+    if db.query(Sale.id).filter(Sale.customer_id == customer_id).first():
+        return True
+    if db.query(CustomerPayment.id).filter(CustomerPayment.customer_id == customer_id).first():
+        return True
+    if db.query(CustomerPolicy.id).filter(CustomerPolicy.customer_id == customer_id).first():
+        return True
+    return db.query(PartyOpeningBalance.id).filter_by(kind="customer", party_id=customer_id).first() is not None
+
+
+_INACTIVE_DETAIL = f"This customer has {_HISTORY_HOLDS}; the card was set inactive instead of deleted."
+
+
+def delete_customer(db: Session, current_user: User, customer_id: int, if_match: Optional[str]) -> dict:
+    """Remove a duplicate card; a card that holds anything real is set inactive instead.
+
+    A pharmacy ends up with the same person twice - a mistyped number, an import, a cashier in a hurry - and
+    without a way to clear the duplicate the person's debt and history stay split between two cards for good.
+    A card with an invoice, a payment, a policy, an opening balance or money owed is not a duplicate: it is an
+    account the pharmacy reports on. It is never deleted, not even here - it is set inactive, which takes it
+    out of the customers list and leaves every invoice it holds readable. Both outcomes answer 200; `status`
+    says which one happened, and the detail says why."""
+    if not has_role(current_user, "admin", "pharmacist"):
+        raise ApiError(403, "customer_delete_forbidden", "Your role cannot delete customers.")
+    with WRITE_LOCK:
+        cust = db.query(Customer).filter(Customer.id == customer_id).with_for_update().first()
+        if not cust:
+            raise ApiError(404, "customer_not_found", "Customer not found.")
+        if not if_match_ok(if_match, customer_etag(cust)):
+            raise ApiError(412, "customer_changed_elsewhere", PRECONDITION_DETAIL)
+        name = cust.name_en or cust.name_ar or str(customer_id)
+        if D(cust.debt_balance) != 0 or _has_history(db, customer_id):
+            cust.is_active = False
+            log_audit(db, "CUSTOMER_DEACTIVATED", "customer", str(customer_id),
+                      f"Deactivated customer {name} instead of deleting a card with history", user=current_user)
+            db.commit()
+            return {"status": "inactive", "id": customer_id, "detail": _INACTIVE_DETAIL}
+        log_audit(db, "CUSTOMER_DELETED", "customer", str(customer_id), f"Deleted customer {name}", user=current_user)
+        db.delete(cust)
+        db.commit()
+    return {"status": "deleted", "id": customer_id}
 
 
 def customer_purchases(db: Session, current_user: User, customer_id: int) -> list:

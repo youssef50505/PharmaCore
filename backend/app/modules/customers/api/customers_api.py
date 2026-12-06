@@ -1,8 +1,9 @@
 """Customers and delivery drivers: HTTP routes only. The rules live in `app.modules.customers.customers_service`."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from app.core.guards import export_guard_dependency
+from app.core.i18n import translate_detail, wants_arabic
 from app.shared.pagination import MAX_LIMIT
 from sqlalchemy.orm import Session
 
@@ -69,6 +70,22 @@ def update_customer(
     if_match: Optional[str] = Header(default=None),
 ):
     return svc.update_customer(db, current_user, customer_id, payload, if_match)
+
+
+@router.delete("/api/customers/{customer_id}")
+def delete_customer(
+    customer_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    if_match: Optional[str] = Header(default=None),
+):
+    out = svc.delete_customer(db, current_user, customer_id, if_match)
+    # The answer is a 200 either way, so the reason travels in the body and is translated here rather than
+    # by the exception handler (which only sees errors).
+    if out.get("detail") and wants_arabic(request):
+        out["detail"] = translate_detail(out["detail"])
+    return out
 
 
 @router.get("/api/customers/{customer_id}/purchases")

@@ -200,6 +200,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "customer_merge_preview_required": "The merge carries no preview snapshot; preview it first (400).",
     "customer_merge_stale": "One of the two cards changed after the preview; preview again (409).",
     "customer_merge_inactive_card": "One of the two cards is inactive; there is nothing to join (409).",
+    "customer_delete_forbidden": "This role cannot remove customers (403).",
     "customer_debt_forbidden": "Only the owner or a pharmacist may change a customer debt balance (403).",
     "credit_limit_owner_only": "Only the owner may set a customer credit limit (403).",
     "credit_limit_exceeded": "The credit sale would take the customer over their credit limit (400).",
