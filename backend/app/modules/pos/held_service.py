@@ -461,8 +461,10 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     if _expire_row(db, row):
         db.commit()
     if row.status != "held":
+        # Arabic only, and never the raw status: the cashier is told what happened to the slip and what to do (#1474)
         raise ApiError(409, "held_invoice_decided",
-                       f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
+                       "This held invoice is no longer held: another till resumed it or it was discarded. Refresh the held list.",
+                       detail_ar="الفاتورة المعلقة دي مابقتش معلقة — جهاز تاني فتحها أو اتلغت. اعمل تحديث لقائمة الفواتير المعلقة.")
     stored = json.loads(row.payload or "{}")
     snapshot = stored.pop("insurance_snapshot", None)  # what the cover was at the park, never part of the sale
     settings = get_settings_dict(db)
@@ -526,7 +528,8 @@ def resume(db: Session, held_id: int, user: User) -> dict:
         if res.rowcount != 1:
             db.rollback()
             raise ApiError(409, "held_invoice_decided",
-                         "هذه الفاتورة المعلقة لم تعد معلقة. (This held invoice was already decided by another till.)")
+                           "This held invoice was already resumed by another till. Refresh the held list.",
+                           detail_ar="الفاتورة دي اتفتحت على جهاز تاني. اعمل تحديث لقائمة الفواتير المعلقة.")
         log_audit(db, "HELD_INVOICE_RESUMED", "held_invoice", str(row.id),
                   f"{row.item_count} items resumed at {cart['total']:.2f} EGP"
                   + (f", {len(price_changes)} line(s) re-priced" if price_changes else "")
@@ -547,8 +550,10 @@ def discard(db: Session, held_id: int, reason: str, user: User) -> dict:
     if _expire_row(db, row):
         db.commit()
     if row.status != "held":
+        # Arabic only, and never the raw status: the cashier is told what happened to the slip and what to do (#1474)
         raise ApiError(409, "held_invoice_decided",
-                       f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
+                       "This held invoice is no longer held: another till resumed it or it was discarded. Refresh the held list.",
+                       detail_ar="الفاتورة المعلقة دي مابقتش معلقة — جهاز تاني فتحها أو اتلغت. اعمل تحديث لقائمة الفواتير المعلقة.")
     with WRITE_LOCK:
         # Same conditional UPDATE as resume: the first decision wins, the stale one is refused.
         res = db.execute(

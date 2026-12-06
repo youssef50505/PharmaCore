@@ -216,6 +216,22 @@ class HeldInvoiceTests(unittest.TestCase):
         self.assertEqual(again.status_code, 409, again.text)
         self.assertEqual(again.json()["code"], "held_invoice_decided")
 
+    def test_c2_the_refusal_is_arabic_only_and_names_no_raw_status(self):
+        # #1474: the cashier read "هذه الفاتورة المعلقة لم تعد معلقة (resumed). (This held invoice is resumed...)" in an
+        # Arabic-only till. The sentence must say what happened to the slip and what to do, in Arabic, with no raw
+        # status value and no English half.
+        held_id = self.hold().json()["id"]
+        self.assertEqual(self.c.post(f"/api/held-invoices/{held_id}/resume", headers=self.pharm).status_code, 200)
+        again = self.c.post(f"/api/held-invoices/{held_id}/resume",
+                            headers={**self.pharm, "Accept-Language": "ar"})
+        self.assertEqual(again.status_code, 409, again.text)
+        detail = again.json()["detail"]
+        self.assertTrue(any("\u0600" <= ch <= "\u06ff" for ch in detail), detail)
+        self.assertFalse(any("A" <= ch <= "z" for ch in detail), f"the refusal carries Latin text: {detail}")
+        for status in ("resumed", "discarded", "held"):
+            self.assertNotIn(status, detail)
+        self.assertIn("تحديث", detail, f"the refusal does not say what to do: {detail}")
+
     def test_d_discarding_needs_a_reason_and_leaves_an_audit_line(self):
         held_id = self.hold().json()["id"]
         bare = self.c.post(f"/api/held-invoices/{held_id}/discard", headers=self.pharm, json={"reason": "  "})
