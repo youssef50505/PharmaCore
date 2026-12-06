@@ -213,9 +213,8 @@ def sale_view(c: Optional[SaleClaim]) -> Optional[dict]:
             "settled_amount": money_float(D(c.settled_amount)), "outstanding": money_float(claim_outstanding(c))}
 
 
-def reverse_for_return(sale: Sale, refund_total: Decimal, refunded_before: Decimal) -> Decimal:
-    """The company's part of a return: its share of the refund, so the claim shrinks in the same proportion as the invoice.
-    The last piece takes the rounding rest. Returns the insurer part of refund_total (0 when the sale is not insured)."""
+def company_part_of_return(sale: Sale, refund_total: Decimal, refunded_before: Decimal) -> Decimal:
+    """The insurer's part of a return, read only: what `reverse_for_return` would take off the claim."""
     claim = sale.claim
     if claim is None or D(sale.total_amount) <= 0:
         return Decimal("0")
@@ -224,8 +223,15 @@ def reverse_for_return(sale: Sale, refund_total: Decimal, refunded_before: Decim
         target = D(claim.company_share)
     else:
         target = money_round(D(claim.company_share) * after / D(sale.total_amount))
-    part = max(Decimal("0"), min(target - D(claim.reversed_amount), refund_total))
-    claim.reversed_amount = money_float(D(claim.reversed_amount) + part)
+    return max(Decimal("0"), min(target - D(claim.reversed_amount), refund_total))
+
+
+def reverse_for_return(sale: Sale, refund_total: Decimal, refunded_before: Decimal) -> Decimal:
+    """The company's part of a return: its share of the refund, so the claim shrinks in the same proportion as the invoice.
+    The last piece takes the rounding rest. Returns the insurer part of refund_total (0 when the sale is not insured)."""
+    part = company_part_of_return(sale, refund_total, refunded_before)
+    if part and sale.claim is not None:
+        sale.claim.reversed_amount = money_float(D(sale.claim.reversed_amount) + part)
     return part
 
 

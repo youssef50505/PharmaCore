@@ -49,7 +49,7 @@ export function ReturnApprovals() {
         {rows.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center gap-2 text-xs bg-amber-50 rounded-xl px-3 py-2">
             <span className="font-medium flex-1 min-w-[160px]">
-              {L('مرتجع', 'Return')} #{r.id} — {money(r.total)}
+              {L('مرتجع', 'Return')} #{r.id}{r.invoice_number ? ` ${L('على فاتورة', 'on invoice')} ${r.invoice_number}` : ''} — {money(r.total)}
               <span className="text-slate-500"> ({r.refund_method}{r.requested_by?.en || r.requested_by?.ar ? ` • ${ar ? r.requested_by.ar : r.requested_by.en}` : ''})</span>
             </span>
             {isOwner ? (
