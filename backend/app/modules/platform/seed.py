@@ -557,18 +557,19 @@ def seed_database(db: Session) -> dict:
     # every medicine the demo sells. One receipt per batch, dated at its manufacture plus a delivery day and so
     # before the trading month opens: no day of the demo starts on negative stock.
     medicines_by_id = {m.id: m for m in medicines}
-    next_move_id = int(db.query(func.coalesce(func.max(StockMovement.id), 0)).scalar() or 0) + 1
     receipt_rows = []
     for b in batches:
         med = medicines_by_id[b.medicine_id]
         receipt_rows.append(dict(
-            id=next_move_id, medicine_id=b.medicine_id, batch_id=b.id, branch_id=b.branch_id,
+            medicine_id=b.medicine_id, batch_id=b.id, branch_id=b.branch_id,
             movement_type="purchase", **ledger_row(med, b.initial_quantity),
             **movement_cost(b.purchase_price, med),
             reference_type="PO", reason="Stock received from supplier", user_id=u_admin.id,
             created_at=datetime.combine(b.manufacture_date + timedelta(days=2), time(10, 0)),
         ))
-        next_move_id += 1
+    # Nothing references a movement's id, so the database assigns it. A hand-allocated id leaves the Postgres
+    # identity sequence where it was, and the next movement anything inserts then collides with a seeded row
+    # ("duplicate key value violates unique constraint stock_movements_pkey") - a green SQLite run cannot see it.
     db.bulk_insert_mappings(StockMovement, receipt_rows)
     db.flush()
 
