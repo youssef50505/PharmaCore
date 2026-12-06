@@ -71,11 +71,11 @@ class PgClientVersionGuardTests(unittest.TestCase):
         self.assertIn("14", ctx.exception.detail)
         self.assertIn("16", ctx.exception.detail)
 
-    def test_a_newer_client_is_refused_too(self):
-        with self.versions(17, 16):
-            with self.assertRaises(ApiError) as ctx:
-                backups.require_matching_pg_client()
-        self.assertEqual(ctx.exception.code, "pg_client_version_mismatch")
+    def test_a_newer_client_is_allowed(self):
+        """A maintained host runs a newer client than the server image, and pg_dump dumps an older server fine.
+        Refusing that blocked every backup on a healthy machine, which the CI postgres smoke flow caught."""
+        with self.versions(18, 16):
+            backups.require_matching_pg_client()  # must not raise
 
     def test_a_matching_client_is_allowed(self):
         with self.versions(16, 16):

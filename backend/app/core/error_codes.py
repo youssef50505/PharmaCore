@@ -420,7 +420,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "diagnostics_invalid": "The uploaded file is not a diagnostics bundle (400).",
     "diagnostics_too_large": "The uploaded diagnostics bundle exceeds the 5 MB limit (413).",
     "pg_restore_missing": "pg_restore is not installed on the server (400).",
-    "pg_client_version_mismatch": "pg_dump/pg_restore are not the server's major version, so a backup cannot be taken (400).",
+    "pg_client_version_mismatch": "pg_dump/pg_restore are older than the server's major version, so a backup cannot be taken (400).",
     "muted_invalid": "Muted alert categories must be a list of known categories (422).",
     "einvoice_invalid": "The receipt cannot be built, `detail.problems` lists why (422).",
     "einvoice_conflict": "The receipt cannot be re-issued in its current state (409).",

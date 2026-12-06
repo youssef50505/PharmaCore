@@ -195,16 +195,19 @@ def pg_server_major() -> Optional[int]:
 
 
 def pg_client_mismatch() -> Optional[tuple[int, int]]:
-    """(client major, server major) when the pg_dump on PATH is not the server's major version, else None.
+    """(client major, server major) when the pg_dump on PATH is OLDER than the server, else None.
 
-    A mismatch is not a degraded backup: pg_dump refuses the server outright, so every backup answers 500 and a
-    branch purge refuses after taking no snapshot. Both fail closed, which is why the app kept looking healthy
-    while it had no backups at all. None also means "cannot tell", and a backup is not blocked on a version we
-    could not read."""
+    Only an older client is a problem: pg_dump cannot read a server newer than itself. A newer client dumps an
+    older server fine, and that is the ordinary state of a maintained host (client 18 against a server 16 image),
+    so refusing it would block every backup on a healthy machine - the CI postgres smoke flow caught exactly
+    that. An older client is not a degraded backup either: pg_dump refuses the server outright, so every backup
+    answers 500 and a branch purge refuses after taking no snapshot. Both fail closed, which is why the app kept
+    looking healthy while it had no backups at all. None also means "cannot tell", and a backup is not blocked on
+    a version we could not read."""
     if IS_SQLITE:
         return None
     client, server = pg_client_major(), pg_server_major()
-    if client is None or server is None or client == server:
+    if client is None or server is None or client >= server:
         return None
     return client, server
 
@@ -218,7 +221,7 @@ PG_CLIENT_MISMATCH = (
 
 
 def require_matching_pg_client() -> None:
-    """Refuse, before anything is written, when the client tools on PATH are not the server's major version."""
+    """Refuse, before anything is written, when the client tools on PATH are older than the server."""
     mismatch = pg_client_mismatch()
     if mismatch:
         client, server = mismatch
