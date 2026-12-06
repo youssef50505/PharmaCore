@@ -121,10 +121,12 @@ class ErrorI18nTests(unittest.TestCase):
         # closing again with a different count -> already closed, in Arabic (an identical repeat is the #325 double-submit replay)
         r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=h)
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(r.json()["detail"], "الشفت ده مقفول بالفعل.")
-        # and in English without the header
+        # the server sentence is Arabic itself now (slice 7 of #1641), so the table has nothing to translate
+        self.assertIn("الوردية دي مقفولة خلاص", r.json()["detail"])
+        self.assertTrue(_has_arabic(r.json()["detail"]), r.json())
+        # and the English is still there without the header: the sentence keeps it in brackets
         r = self.c.post(f"/api/shifts/{sid}/close", json={"counted_cash": 51, "difference_reason": "test reason"}, headers=self.h["shift_manager"])
-        self.assertEqual(r.json()["detail"], "This shift is already closed.")
+        self.assertIn("This shift is already closed.", r.json()["detail"])
 
     def test_fstring_detail_translated(self):
         r = self.c.post(
