@@ -256,7 +256,7 @@
 | `GET /api/controlled/register` | سجل المواد المخدرة والخاضعة للرقابة: كل حركة مع الرصيد بعدها، وحركات البيع فيها بيانات الروشتة والمريض والطبيب (فلاتر: `branch_id`, `medicine_id`, `date_from`, `date_to`, `missing_only` لمبيعات بدون روشتة بس؛ 400 `date_range_invalid` لو البداية بعد النهاية، 400 `date_range_too_long` لو المدة أكتر من سنتين). الرقم القومي للمريض متخفي (آخر 4 أرقام) لـ inventory_manager | admin, pharmacist, inventory_manager |
 | `GET /api/controlled/register/export` | نفس السجل كملف CSV للمفتشين (UTF-8 مع BOM ورؤوس عربية/إنجليزية حسب `lang`، كل حركات المدة من غير paging، نفس تخفية الرقم القومي)، والتصدير نفسه بينكتب في سجل التدقيق | admin, pharmacist, inventory_manager |
 | `GET /api/transfers/in-transit` | التحويلات اللي في الطريق (غير المالك بيشوف تحويلات فرعه بس، مصدر أو وجهة) | admin, pharmacist, inventory_manager |
-| `POST /api/transfers/ship` | شحن تحويل: خصم FEFO من رفوف فرع المصدر فورًا ورقم `TR-السنة-تسلسل`؛ 400 `transfer_same_branch` / `stock_insufficient` | admin, pharmacist, inventory_manager (من فرعه بس) |
+| `POST /api/transfers/ship` | شحن تحويل: خصم FEFO من رفوف فرع المصدر فورًا ورقم `TR-السنة-تسلسل`؛ 400 `transfer_same_branch` / `stock_insufficient`. `unit`: `box` (الافتراضي) أو `tablet` للأقراص السايبة اللي فاضلة من علبة مفتوحة، والكمية بتتقرا بالوحدة اللي بعتها | admin, pharmacist, inventory_manager (من فرعه بس) |
 | `POST /api/transfers/{transfer_id}/receive` | تأكيد الاستلام: الوحدات تنزل على رفوف فرع الوجهة؛ 400 `transfer_not_in_transit` لو مش في الطريق | admin, pharmacist, inventory_manager (فرع الوجهة بس) |
 | `POST /api/transfers/{transfer_id}/cancel` | إلغاء تحويل في الطريق وترجع الوحدات لرفوف فرع المصدر | admin, pharmacist, inventory_manager (فرع المصدر بس) |
 
@@ -339,6 +339,7 @@
 | `transfer_not_in_transit` | The transfer is not in transit, so it cannot be received or cancelled (400). |
 | `transfer_same_branch` | A transfer needs two different branches (400). |
 | `transfer_branch_inactive` | A transfer cannot start or end at a deactivated branch (400). |
+| `transfer_unit_unsupported` | A one-step transfer moves whole boxes; loose tablets travel as a shipped transfer (400). |
 | `record_not_found` | The record does not exist or does not belong to this shift/branch (404). |
 | `amount_too_small` | Amount is below 0.01 (400). |
 | `reason_required` | A written reason is required, for example when the drawer count differs (409). |
