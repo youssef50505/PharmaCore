@@ -232,7 +232,7 @@ export const POSTenderBar: React.FC<Props> = ({
       </div>
       {hasCart && underpaid && (
         <div className="min-w-[64px] text-end">
-          <div className="text-[10px] font-semibold text-slate-500">{paymentMethod === 'credit' ? L('على الحساب', 'On account') : L('المتبقي', 'Remaining')}</div>
+          <div className="text-[10px] font-semibold text-slate-500">{paymentMethod === 'credit' ? L('هيترحّل على حساب العميل', 'On the customer account') : L('المتبقي', 'Remaining')}</div>
           <div className="text-sm font-extrabold text-rose-700 tabular-nums">{money(-diff)}</div>
         </div>
       )}
