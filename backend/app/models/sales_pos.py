@@ -270,10 +270,11 @@ class ReturnApprovalRequest(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # the invoice a sale-linked return is against; NULL for an invoice-less one
     refund_method = Column(String(40), default="cash")
     reason = Column(String(255), default="")
     lines = Column(Text, nullable=False)  # JSON list of the return lines as the till sent them
-    total = Column(Money, nullable=False)
+    total = Column(Money, nullable=False)  # what leaves the drawer: the whole refund of an invoice-less return, the cash part of a sale-linked one
     requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     status = Column(String(20), default="pending", index=True)  # pending, approved, rejected
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
