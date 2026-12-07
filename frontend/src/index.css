@@ -294,6 +294,12 @@ keeps its colour and its border, exactly like the e-invoice notice on a slip. */
 .a4-slip { page: a4; }
 @page a4 { size: A4; margin: 12mm; }
 
+/* A document that leaves the building is a page, not a till slip. The page is named so the sheet says which paper it
+   is instead of inheriting `.print-area`'s receipt roll: a dashboard or a summary printed on 80mm comes out as a
+   narrow strip of cards (#2109). */
+@page document { size: A4; margin: 12mm; }
+.document-sheet { page: document; }
+
 /* The charts are plain SVG: keep the drawing LTR inside RTL documents so Arabic labels are not mirrored */
 .chart-wrap { direction: ltr; }
 .chart-text { fill: #64748b; }
