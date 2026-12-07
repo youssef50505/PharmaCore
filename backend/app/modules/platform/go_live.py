@@ -17,6 +17,7 @@ from app.models import User
 from app.core.permissions import OWNER_ROLES
 from app.core.security import verify_password
 from app.modules.platform.seed import _demo_enabled
+from app.shared.print_format import document_count
 
 DOCS = Path(__file__).resolve().parents[4] / "docs"
 # The owner-side default and the demo passwords that must not exist on a live system.
@@ -147,16 +148,16 @@ def first_day_checklist(db: Session, env: dict) -> dict:
               "اطلب من اللي مشغّل السيرفر يظبط PHARMACORE_SECRET_KEY بقيمة عشوائية طويلة.",
               "Ask whoever runs the server to set PHARMACORE_SECRET_KEY to a long random value."),
         _step("backup_made", "عملت نسخة احتياطية", "A backup has been made", bool(backups),
-              f"{len(backups)} نسخة محفوظة", f"{len(backups)} backup(s) saved",
+              f"{document_count(len(backups), 'ar', digits=False, ar_forms=('نسخة', 'نسختان', 'نسخ', 'نسخة'), en_forms=('backup', 'backups'))} محفوظة", f"{len(backups)} backup(s) saved",
               "اضغط «إنشاء نسخة احتياطية الآن» في الصفحة دي.", "Press “Create Backup Snapshot Now” on this page.", "security"),
         _step("restore_tested", "جرّبت إن النسخة بتتفتح (فحص قبل الاسترجاع)", "A backup was checked (restore dry run)", dry > 0,
               "اتعمل فحص لنسخة احتياطية", "A backup dry run was done",
               "من قايمة النسخ اضغط «فحص» على نسخة. ده بيتأكد إنها سليمة من غير ما يغيّر بياناتك.",
               "In the backup list press the check button on a backup. It verifies the file without changing your data.", "security"),
         _step("branches", "الفروع مضافة", "Branches added", branches >= 1,
-              f"{branches} فرع", f"{branches} branch(es)", "ضيف فرع من «إدارة الفروع».", "Add a branch under Branches.", "branches"),
+              f"{document_count(branches, 'ar', digits=False, ar_forms=('فرع', 'فرعان', 'فروع', 'فرع'), en_forms=('branch', 'branches'))}", f"{branches} branch(es)", "ضيف فرع من «إدارة الفروع».", "Add a branch under Branches.", "branches"),
         _step("staff", "الموظفين مضافين بأدوارهم", "Staff created with roles", staff >= 1,
-              f"{staff} موظف شغال", f"{staff} active staff", "ضيف الموظفين من «الموظفون والورديات» وادّي كل واحد دوره.",
+              f"{document_count(staff, 'ar', digits=False, ar_forms=('موظف', 'موظفان', 'موظفين', 'موظف'), en_forms=('staff member', 'staff'))}", f"{staff} active staff", "ضيف الموظفين من «الموظفون والورديات» وادّي كل واحد دوره.",
               "Add your staff under Employees and give each one a role.", "employees"),
         _step("opening_balances", "سجّلت الأرصدة الافتتاحية (الخزنة، المخزون، الموردين، العملاء)", "Opening balances recorded (cash, stock, suppliers, customers)", bool(opening),
               "الأرصدة الافتتاحية مسجلة بتاريخ " + (opening["as_of"].isoformat() if opening else ""),

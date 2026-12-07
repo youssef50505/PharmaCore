@@ -28,6 +28,7 @@ from app.core.security import (
 from app.models import Notification, User
 from app.modules.auth import session_hooks
 from app.shared.services import get_settings_dict
+from app.shared.print_format import document_count
 
 
 PIN_RE = re.compile(r"[0-9]{4,8}")
@@ -153,7 +154,7 @@ def switch_user_flow(payload: SwitchRequest, request: Request, db: Session, curr
                 title_en="Repeated wrong PIN on the shared computer",
                 title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
                 message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
-                message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
+                message_ar=f"{document_count(LOGIN_FREE_TRIES, 'ar', digits=False, ar_forms=('محاولة', 'محاولتان', 'محاولات', 'محاولة'), en_forms=('attempt', 'attempts'))} PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
                 category="security",
                 severity="warning",
             ))

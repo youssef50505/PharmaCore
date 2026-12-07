@@ -63,7 +63,8 @@ class LowStockAlertUnitTests(unittest.TestCase):
             )
             self.assertEqual(
                 note.message_ar,
-                "3 صنف وصل للحد الأدنى أو أقل: مفرود (5 أقراص)، مختلط (2 علبتين و5 أقراص)، كامل (4 علب).",
+                # the count leads in parentheses now: "3 صنف وصل" agreed in neither the noun nor the verb (#1716)
+                "أصناف وصلت للحد الأدنى أو أقل (3): مفرود (5 أقراص)، مختلط (2 علبتين و5 أقراص)، كامل (4 علب).",
                 note.message_ar,
             )
         finally:

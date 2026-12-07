@@ -51,6 +51,7 @@ def test_zero_counts_as_the_many_form_not_a_dual():
 
 def test_no_sheet_builds_a_counted_row_by_hand():
     """The shape of #1716: `f"{count} " + pick(..., "فاتورة")`. A counted row goes through count_label."""
-    source = pathlib.Path("app/modules/analytics/report_export.py").read_text(encoding="utf-8")
+    backend = pathlib.Path(__file__).resolve().parents[1]
+    source = (backend / "app/modules/analytics/report_export.py").read_text(encoding="utf-8")
     assert 'f"{count} " + req.pick' not in source
     assert 'f"{count} ' not in source

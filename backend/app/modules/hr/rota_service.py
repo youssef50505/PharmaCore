@@ -15,6 +15,7 @@ from app.core.monthcheck import check_year_month
 from app.models import Attendance, Leave, RotaEntry, User
 from app.modules.hr.attendance_service import forgotten_checkout_end
 from app.modules.hr.session_hours import _union_seconds
+from app.shared.print_format import document_count
 
 def _mins(t: str) -> int:
     return int(t[:2]) * 60 + int(t[3:])
@@ -162,7 +163,7 @@ def _warnings(db: Session, entries: list[RotaEntry], week_start: date) -> dict[i
     for e in entries:
         if hours[e.user_id] > MAX_WEEK_HOURS:
             out[e.id].append({"code": "week_hours",
-                              "message_ar": f"إجمالي ساعات الأسبوع {hours[e.user_id]:.0f} ساعة (أكثر من {MAX_WEEK_HOURS})".translate(_AR_DIGITS),
+                              "message_ar": f"إجمالي ساعات الأسبوع {document_count(int(round(hours[e.user_id])), 'ar', ar_forms=('ساعة', 'ساعتان', 'ساعات', 'ساعة'), en_forms=('hour', 'hours'))} (أكثر من {MAX_WEEK_HOURS})".translate(_AR_DIGITS),
                               "message_en": f"Weekly total is {hours[e.user_id]:.0f} h (over {MAX_WEEK_HOURS})"})
     return out
 

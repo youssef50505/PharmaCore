@@ -36,6 +36,7 @@ from app.shared.services import D, money_float, money_round, movement_cost, rest
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
+from app.shared.print_format import document_count
 from app.modules.pos.shift_read_model import (
     cash_out_threshold, credit_down_payment, debt_cancelled, debt_paid_allocation, return_rails, split_return_rails,
 )
@@ -844,10 +845,13 @@ def _allowance_words(med, tablets: int) -> tuple[str, str]:
     and one tablet is one strip for a medicine sold by the strip), so the figure stays exact in every case.
     """
     if int(med.tablets_per_strip or 1) > 1:
-        return f"{tablets} قرص", f"{tablets} tablets"
+        return (document_count(tablets, 'ar', digits=False, ar_forms=('قرص', 'قرصان', 'أقراص', 'قرص'),
+                               en_forms=('tablet', 'tablets')), f"{tablets} tablets")
     if int(med.strips_per_box or 1) > 1:
-        return f"{tablets} شريط", f"{tablets} strips"
-    return f"{tablets} علبة", f"{tablets} boxes"
+        return (document_count(tablets, 'ar', digits=False, ar_forms=('شريط', 'شريطان', 'شرائط', 'شريط'),
+                               en_forms=('strip', 'strips')), f"{tablets} strips")
+    return (document_count(tablets, 'ar', digits=False, ar_forms=('علبة', 'علبتان', 'علب', 'علبة'),
+                           en_forms=('box', 'boxes')), f"{tablets} boxes")
 
 
 def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None,

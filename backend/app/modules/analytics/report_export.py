@@ -139,7 +139,7 @@ def ar_payment_terms(terms: str) -> str:
     t = (terms or "").strip()
     m = re.fullmatch(r"net\s*(\d+)(\s*days?)?", t, re.IGNORECASE)
     if m:
-        return f"صافي {m.group(1)} يوم"
+        return f"صافي {document_count(int(m.group(1)), 'ar', ar_forms=('يوم', 'يومان', 'أيام', 'يوم'), en_forms=('day', 'days'))}"
     if t.lower() in ("cash on delivery", "cod", "cash"):
         return "عند الاستلام"
     return terms or ""

@@ -14,6 +14,7 @@ from app.core.permissions import is_owner
 from app.core.security import log_audit
 from app.models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User, WorkSession
 from app.schemas import BranchCreate, BranchUpdate, StockTransferCreate
+from app.shared.print_format import document_count
 from app.shared.services import (
     D,
     allocate_fefo_batches,
@@ -187,7 +188,7 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
             raise ApiError(400, "branch_last_active", "لا يمكن إيقاف آخر فرع نشط.")
         staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
         if staff:
-            raise ApiError(400, "branch_has_staff", f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
+            raise ApiError(400, "branch_has_staff", f"لا يمكن إيقاف فرع به موظفون نشطون ({staff}). انقل الموظفين لفرع آخر أولاً.")
         # loose tablets of opened boxes are stock too: a branch holding only loose tablets still has stock
         units = (
             db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0) + func.coalesce(func.sum(MedicineBatch.loose_units), 0))
@@ -199,9 +200,9 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         on_road = db.query(StockTransfer).filter(
             StockTransfer.status == "in_transit", or_(StockTransfer.from_branch_id == b.id, StockTransfer.to_branch_id == b.id)).count()
         if on_road:
-            raise ApiError(400, "branch_has_in_transit", f"لا يمكن إيقاف فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
+            raise ApiError(400, "branch_has_in_transit", f"لا يمكن إيقاف فرع به {document_count(on_road, 'ar', digits=False, ar_forms=('تحويل', 'تحويلان', 'تحويلات', 'تحويل'), en_forms=('transfer', 'transfers'))} في الطريق. استلم التحويلات أو الغيها أولاً.")
         if units:
-            raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
+            raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({document_count(int(units), 'ar', digits=False, ar_forms=('وحدة', 'وحدتان', 'وحدات', 'وحدة'), en_forms=('unit', 'units'))}). حوّل المخزون لفرع آخر أولاً.")
     changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
     diff = "; ".join(f"{k}: {getattr(b, k)} -> {changed[k]}" for k in sorted(changed))
     for k, v in changed.items():
@@ -415,12 +416,12 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
             raise ApiError(400, "branch_last_active", "لا يمكن مسح آخر فرع نشط.")
         staff = db.query(User).filter(User.branch_id == b.id).count()
         if staff:
-            raise ApiError(400, "branch_has_staff", f"لا يمكن مسح فرع به {staff} موظف. انقل الموظفين لفرع آخر أولاً.")
+            raise ApiError(400, "branch_has_staff", f"لا يمكن مسح فرع به موظفون ({staff}). انقل الموظفين لفرع آخر أولاً.")
         on_road = db.query(StockTransfer).filter(
             StockTransfer.status == "in_transit", or_(StockTransfer.from_branch_id == b.id, StockTransfer.to_branch_id == b.id)
         ).count()
         if on_road:  # the purge would erase these shipments: units already left a shelf and would never land anywhere
-            raise ApiError(400, "branch_has_in_transit", f"لا يمكن مسح فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
+            raise ApiError(400, "branch_has_in_transit", f"لا يمكن مسح فرع به {document_count(on_road, 'ar', digits=False, ar_forms=('تحويل', 'تحويلان', 'تحويلات', 'تحويل'), en_forms=('transfer', 'transfers'))} في الطريق. استلم التحويلات أو الغيها أولاً.")
         name, code = b.name_en, b.code
         # This purge cannot be undone, so take a full restorable snapshot first. No snapshot, no delete.
         try:

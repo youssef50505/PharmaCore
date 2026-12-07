@@ -84,7 +84,9 @@ class ReturnAllowanceUnitWords(unittest.TestCase):
         detail = body["detail"]
         self.assertIn("5 boxes", detail, "a box-only medicine is counted in boxes")
         self.assertIn("2 boxes", detail, "and the refusal says how many boxes are still returnable")
-        self.assertIn("علبة", detail, "the Arabic sentence counts boxes too")
+        # the count agrees with its noun now (#1716): five takes علب, and the two still returnable take the dual
+        self.assertIn("5 علب", detail, "the Arabic sentence counts boxes too")
+        self.assertIn("علبتان", detail, "and the two still returnable carry the dual")
         self.assertNotIn("tablet", detail, "a box-only item must never talk about tablets")
         self.assertNotIn("قرص", detail)
 

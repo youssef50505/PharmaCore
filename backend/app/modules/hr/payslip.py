@@ -9,7 +9,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.shared.services import _escape, _register_fonts, shape_ar
-from app.shared.print_format import document_digits, document_money, document_month
+from app.shared.print_format import document_count, document_digits, document_money, document_month
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
            "delivery": "مندوب توصيل", "cashier": "كاشير"}
@@ -35,6 +35,23 @@ def _money(v: float, ar: bool) -> str:
 
 
 _CLOCK = re.compile(r"(?<![0-9])[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(?![0-9])")
+
+
+def _hours(value) -> str:
+    """Hours on an Arabic payslip line: 8 ساعة, 12 ساعة, 8.5 ساعة - a fraction takes the singular, and a whole number
+    agrees with it (ساعتان for two), so a line never reads "8 ساعتان" (#1716)."""
+    whole = _whole_hours(value)
+    if whole is None:
+        return f"{_num(value, True)} ساعة"
+    return document_count(whole, "ar", ar_forms=("ساعة", "ساعتان", "ساعات", "ساعة"), en_forms=("hour", "hours"))
+
+
+def _whole_hours(value):
+    try:
+        f = float(value or 0)
+    except (TypeError, ValueError):
+        return None
+    return int(f) if f == int(f) else None
 
 
 def _num(value, ar: bool) -> str:
@@ -68,9 +85,9 @@ def payslip_blocks(e: dict, ar: bool, month: str) -> list[tuple[str, list[tuple[
     earn = [
         ("المرتب الأساسي" if ar else "Base salary", _money(e["salary"], ar)),
         ("سعر الساعة" if ar else "Hourly rate", _money(e["hourly_rate"], ar)),
-        ((f"أجر الساعات العادية ({_num(reg_h, ar)} ساعة)") if ar else "Regular pay (%.2f h)" % reg_h,
+        ((f"أجر الساعات العادية ({_hours(reg_h)})") if ar else "Regular pay (%.2f h)" % reg_h,
          _money(e["regular_pay"], ar)),
-        ((f"أجر الإضافي ({_num(e.get('overtime_paid_hours', 0), ar)} ساعة × {_num(e.get('overtime_multiplier'), ar)})")
+        ((f"أجر الإضافي ({_hours(e.get('overtime_paid_hours', 0))} × {_num(e.get('overtime_multiplier'), ar)})")
          if ar else "Overtime pay (%.2f h x %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier")),
          _money(e["overtime_pay"], ar)),
         (("مكافأة" + (f" ({e['bonus_note']})" if e.get("bonus_note") else "")) if ar
@@ -93,10 +110,12 @@ def payslip_blocks(e: dict, ar: bool, month: str) -> list[tuple[str, list[tuple[
         ded.append(("خصومات" if ar else "Deductions", _money(0, ar)))
     flags = [
         ("تأخير" if ar else "Late",
-         f"{_num(e['late_count'], ar)} مرة، {_num(e['late_minutes'], ar)} دقيقة" if ar
+         f"{document_count(e['late_count'], 'ar', ar_forms=('مرة', 'مرتان', 'مرات', 'مرة'), en_forms=('time', 'times'))}، "
+          f"{document_count(e['late_minutes'], 'ar', ar_forms=('دقيقة', 'دقيقتان', 'دقائق', 'دقيقة'), en_forms=('minute', 'minutes'))}" if ar
          else f"{e['late_count']} ({e['late_minutes']} min)"),
         ("خروج بدري" if ar else "Early leave",
-         f"{_num(e['early_leave_count'], ar)} مرة، {_num(e['early_leave_minutes'], ar)} دقيقة" if ar
+         f"{document_count(e['early_leave_count'], 'ar', ar_forms=('مرة', 'مرتان', 'مرات', 'مرة'), en_forms=('time', 'times'))}، "
+          f"{document_count(e['early_leave_minutes'], 'ar', ar_forms=('دقيقة', 'دقيقتان', 'دقائق', 'دقيقة'), en_forms=('minute', 'minutes'))}" if ar
          else f"{e['early_leave_count']} ({e['early_leave_minutes']} min)"),
         ("غياب (أيام)" if ar else "Absent (days)", _num(e["absent_count"], ar)),
         ("قيمة الغياب (غير مستحقة)" if ar else "Absent pay (not earned)", _money(e.get("absence_pay", 0), ar)),
@@ -164,7 +183,7 @@ def pay_basis(e: dict, ar: bool = False) -> str:
     """How the month's pay was worked out: pro rata for a leaver's or a new hire's month, otherwise the hours."""
     if e.get("pro_rata"):
         days, total = e.get("pro_rata_days", 0), e.get("pro_rata_scheduled_days", 0)
-        return (f"أجر نسبي {days} من {total} يوم" if ar else f"Pro rata {days} of {total} days")
+        return (f"أجر نسبي {days} من {document_count(total, 'ar', ar_forms=('يوم', 'يومان', 'أيام', 'يوم'), en_forms=('day', 'days'))}" if ar else f"Pro rata {days} of {total} days")
     return "بالساعات" if ar else "Hours worked"
 
 

@@ -76,7 +76,7 @@ def document_digits(text: str, lang: str) -> str:
     return str(text).translate(ARABIC_DIGITS)
 
 
-def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple) -> str:
+def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple, digits: bool = True) -> str:
     """A number and the noun it counts, in the form the language requires: 1 invoice, 3 invoices, ١ فاتورة,
     فاتورتان, ٣ فواتير, ١١ فاتورة.
 
@@ -88,7 +88,8 @@ def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple) -> str:
 
     The digits follow the sheet: Arabic-Indic in Arabic, Latin in English, so a counted row never reads "3 فواتير"
     beside a money cell that says ١٥٬٣٠٠٫٩٥. The English pair stays Latin for the same reason (#1716, decided
-    2026-12-07).
+    2026-12-07). A screen that already prints Latin digits passes digits=False and keeps them: there the fix is the
+    word, not the numeral.
 
     ar_forms: (singular, dual, few, many) - (فاتورة, فاتورتان, فواتير, فاتورة)
     en_forms: (singular, plural) - (invoice, invoices)
@@ -98,8 +99,9 @@ def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple) -> str:
         singular, plural = en_forms
         return f"{n} {singular if n == 1 else plural}"
     singular, dual, few, many = ar_forms
+    number = (lambda value: document_digits(str(value), lang)) if digits else str
     if n == 1:
-        return f"{document_digits('1', lang)} {singular}"
+        return f"{number(1)} {singular}"
     if n == 2:
         return dual
-    return f"{document_digits(str(n), lang)} {few if 3 <= n % 100 <= 10 else many}"
+    return f"{number(n)} {few if 3 <= n % 100 <= 10 else many}"

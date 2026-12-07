@@ -16,6 +16,7 @@ from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, Sys
 from app.core.permissions import effective_roles
 from app.shared.services import D, get_settings_dict, money_float, stock_qty_label
 from app.core import clock
+from app.shared.print_format import document_count
 
 RULE_KEYS = {
     "low_stock": "alert_low_stock",
@@ -176,7 +177,7 @@ def _low_stock_alert(db: Session, bid: int, br, avail: dict, min_stock: dict, tp
         db, category="low_stock", branch_id=bid, severity="warning",
         title_en=f"Low stock alert: {bn_en}", title_ar=f"تنبيه نواقص: {bn_ar}",
         message_en=f"{len(low)} medicines at or below minimum stock: {names_en}" + (f" and {more} more." if more > 0 else "."),
-        message_ar=f"{len(low)} صنف وصل للحد الأدنى أو أقل: {names_ar}" + (f" و{more} أصناف أخرى." if more > 0 else "."),
+        message_ar=f"أصناف وصلت للحد الأدنى أو أقل ({len(low)}): {names_ar}" + (f" وأصناف أخرى ({more})." if more > 0 else "."),
     )
 
 
@@ -191,16 +192,16 @@ def _expiry_alerts(db: Session, bid: int, br, expired: dict, near: dict, near_da
             db, category="expiry", branch_id=bid, severity="critical",
             title_en=f"Expired stock: {bn_en}", title_ar=f"مخزون منتهي الصلاحية: {bn_ar}",
             message_en=f"{len(exp)} batches are expired and still in stock, cost value {money_float(value):,.2f} EGP. Remove them from sale and dispose or return.",
-            message_ar=f"{len(exp)} تشغيلة منتهية الصلاحية ولسه في المخزون، قيمتها بالتكلفة {money_float(value):,.2f} ج.م. اسحبها من البيع وتخلص منها أو رجّعها.",
+            message_ar=f"{document_count(len(exp), 'ar', digits=False, ar_forms=('تشغيلة', 'تشغيلتان', 'تشغيلات', 'تشغيلة'), en_forms=('batch', 'batches'))} منتهية الصلاحية ولسه في المخزون، قيمتها بالتكلفة {money_float(value):,.2f} ج.م. اسحبها من البيع وتخلص منها أو رجّعها.",
         )
     nr = near.get(bid, [])
     if nr:
         value = sum((D(qty) * D(cost) for qty, cost in nr), Decimal("0"))
         created += _upsert(
             db, category="expiry", branch_id=bid, severity="warning",
-            title_en=f"Expiring within {near_days} days: {bn_en}", title_ar=f"قرب انتهاء الصلاحية خلال {near_days} يوم: {bn_ar}",
+            title_en=f"Expiring within {near_days} days: {bn_en}", title_ar=f"قرب انتهاء الصلاحية خلال {document_count(near_days, 'ar', digits=False, ar_forms=('يوم', 'يومان', 'أيام', 'يوم'), en_forms=('day', 'days'))}: {bn_ar}",
             message_en=f"{len(nr)} batches expire within {near_days} days, cost value {money_float(value):,.2f} EGP.",
-            message_ar=f"{len(nr)} تشغيلة تنتهي خلال {near_days} يوم، قيمتها بالتكلفة {money_float(value):,.2f} ج.م.",
+            message_ar=f"{document_count(len(nr), 'ar', digits=False, ar_forms=('تشغيلة', 'تشغيلتان', 'تشغيلات', 'تشغيلة'), en_forms=('batch', 'batches'))} تنتهي خلال {document_count(near_days, 'ar', digits=False, ar_forms=('يوم', 'يومان', 'أيام', 'يوم'), en_forms=('day', 'days'))}، قيمتها بالتكلفة {money_float(value):,.2f} ج.م.",
         )
     return created
 
@@ -244,7 +245,7 @@ def _payables(db: Session) -> int:
         db, category="payables_overdue", branch_id=None, severity="warning",
         title_en="Overdue supplier payables", title_ar="مستحقات موردين متأخرة",
         message_en=f"{len(overdue)} suppliers are overdue, total {money_float(total):,.2f} EGP. Longest: {worst['name_en']} ({worst['max_days_overdue']} days).",
-        message_ar=f"{len(overdue)} مورد متأخر سداده، الإجمالي {money_float(total):,.2f} ج.م. الأطول تأخيرا: {worst['name_ar']} ({worst['max_days_overdue']} يوم).",
+        message_ar=f"موردون متأخرون في السداد ({len(overdue)})، الإجمالي {money_float(total):,.2f} ج.م. الأطول تأخيرا: {worst['name_ar']} ({worst['max_days_overdue']} يوم).",
     )
 
 

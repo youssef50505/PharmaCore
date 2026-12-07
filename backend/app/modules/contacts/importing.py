@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from app.modules.customers.customers_service import phone_key
+from app.shared.print_format import document_count
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_ROWS = 50_000
@@ -279,7 +280,7 @@ def _too_long(kind: str, v: dict, name_en: str, name_ar: str, line: int):
         return None
     lim = name_limit if long_field.startswith("name_") else MAX_LEN[long_field]
     return RowOutcome(line, "error", f"{long_field} is longer than {lim} characters.",
-                      f"{long_field} أطول من {lim} حرفًا.")
+                      f"{long_field} أطول من {document_count(lim, 'ar', digits=False, ar_forms=('حرف', 'حرفان', 'أحرف', 'حرفًا'), en_forms=('character', 'characters'))}.")
 
 
 def _phone_for_row(kind: str, v: dict, line: int):
