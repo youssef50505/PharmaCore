@@ -7,10 +7,10 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Sale, SaleReturn, StockMovement, User
+from app.models import Sale, SaleReturn, User
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.finance.accounting import cashier_effects
 from app.shared.services import D, money_float
@@ -66,20 +66,14 @@ def _add_whole_invoice_refunds(db: Session, rows: dict, lo: datetime, hi: dateti
     who made the sale. A whole-invoice refund counts once on the day the refund happened (its REFUND stock
     movement, falling back to the invoice day for old rows); an invoice settled through returns is booked per
     return on each return's day instead. Same keying as finance.accounting."""
-    first_refund = (
-        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-        .filter(StockMovement.reference_type == "REFUND")
-        .group_by(StockMovement.reference_id)
-        .subquery()
-    )
+    first_refund = first_refund_subquery(db)
+    day = refund_day(first_refund)
     whole_q = (
         db.query(Sale.cashier_id, Sale.total_amount)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
-        .filter(Sale.status == "refunded",
-                func.coalesce(first_refund.c.at, Sale.created_at) >= lo,
-                func.coalesce(first_refund.c.at, Sale.created_at) < hi)
+        .filter(Sale.status == "refunded", day >= lo, day < hi)
         # an invoice settled through returns is booked per return below (refund day = the day of each return)
-        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+        .filter(not_settled_by_returns(db))
     )
     if branch_id:
         whole_q = whole_q.filter(Sale.branch_id == branch_id)
