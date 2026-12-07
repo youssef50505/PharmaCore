@@ -110,11 +110,18 @@ def _open_invoice_rows(db: Session, c: Customer, today: date):
     `paid` is what the invoice no longer asks for, less the part a return took off it: total - returned - open. It is
     arithmetic, not a stored column, because the stored `amount_paid` never followed a cross-invoice allocation.
     """
+    invoices = _open_invoices(db, c.id)
+    # one query per chunk of invoice ids, never one per invoice: a customer with 1100 invoices made this endpoint run
+    # 1120 statements before the fix, and the statement is opened on every visit to the card (#2042)
+    ids = [sale.id for sale, _ in invoices]
+    returned_by_sale: dict = {}
+    for i in range(0, len(ids), _CHUNK):
+        for r in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(ids[i:i + _CHUNK])).all():
+            part = D(r.debt_part) if r.debt_part is not None else Decimal("0")
+            returned_by_sale[r.sale_id] = returned_by_sale.get(r.sale_id, Decimal("0")) + part
     rows, buckets = [], {k: Decimal("0") for k in _BUCKET_KEYS}
-    for sale, open_amount in _open_invoices(db, c.id):
-        returned = Decimal("0")
-        for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all():
-            returned += D(r.debt_part) if r.debt_part is not None else Decimal("0")
+    for sale, open_amount in invoices:
+        returned = returned_by_sale.get(sale.id, Decimal("0"))
         total = D(sale.total_amount)
         days = (today - sale.created_at.date()).days if sale.created_at else 0
         buckets[_age_bucket(days)] += open_amount

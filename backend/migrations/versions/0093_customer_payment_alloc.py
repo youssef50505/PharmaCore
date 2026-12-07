@@ -38,6 +38,9 @@ def upgrade() -> None:
         sa.Column("amount", sa.Numeric(14, 2), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=True),
     )
+    # the model declares `id` with index=True, the same as every other table here (0037 and its neighbours), so the
+    # migration has to create it or autogenerate reports drift the first time it runs (#2042)
+    op.create_index("ix_customer_payment_allocations_id", "customer_payment_allocations", ["id"])
     op.create_index("ix_customer_payment_allocations_payment_id", "customer_payment_allocations", ["payment_id"])
     op.create_index("ix_customer_payment_allocations_sale_id", "customer_payment_allocations", ["sale_id"])
     op.create_index("ix_customer_payment_allocations_created_at", "customer_payment_allocations", ["created_at"])
