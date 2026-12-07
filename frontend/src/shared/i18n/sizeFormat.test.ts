@@ -27,16 +27,20 @@ describe('formatSize', () => {
   });
 
   it('translates the unit and keeps the digits Latin in the Arabic UI', () => {
+    // Sizes are technical readings: the owner wants 104 ك.ب, not ١٠٤ ك.ب. Money and counts stay Arabic-Indic.
     expect(formatSize(104 * 1024, 'ar')).toBe('104 ك.ب');
     expect(formatSize(1536, 'ar')).toBe('1.5 ك.ب');
     expect(formatSize(3 * 1024 ** 3, 'ar')).toBe('3 ج.ب');
+    expect(formatSize(0, 'ar')).toBe('0 ب');
   });
 
-  it('never mixes Arabic-Indic digits or a Latin unit into the Arabic wording', () => {
+  it('never leaves an Arabic-Indic digit or a Latin unit in a size', () => {
     for (const bytes of [0, 512, 1536, 104 * 1024, 0.42 * 1024 * 1024, 3 * 1024 ** 3]) {
-      const ar = formatSize(bytes, 'ar');
-      expect(ar).not.toMatch(/[\u0660-\u0669]/); // sizes are technical: Latin digits in both languages
-      expect(ar).not.toMatch(/(^|\s)(B|KB|MB|GB)$/); // unit translated, not left in English
+      for (const lang of ['ar', 'en'] as const) {
+        const s = formatSize(bytes, lang);
+        expect(s).not.toMatch(/[\u0660-\u0669]/); // no Arabic-Indic digits: one digit system per screen
+        if (lang === 'ar') expect(s).not.toMatch(/(^|\s)(B|KB|MB|GB)$/); // unit translated, not left in English
+      }
     }
   });
 
