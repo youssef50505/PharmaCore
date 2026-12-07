@@ -311,7 +311,11 @@ jobs:
     # Main-only: it runs on every push to main and nightly, minutes after the merge, and the pull request lane
     # keeps the required py3.12 suite. Three shards plus the fan-in are a third of a PR's jobs.
     if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
-    name: backend tests (py3.13 shard ${{ matrix.shard }}/3)
+    # The shard number stays out of the job name on purpose. This job is skipped on every pull request
+    # (if: github.event_name != "pull_request"), and GitHub reports a matrix job skipped before its matrix
+    # expands under its literal name - so the check list read "backend tests (py3.13 shard ${{ matrix.shard }}/3)"
+    # with the expression unresolved. The shard is in the step name, which only exists once the job runs.
+    name: backend tests (py3.13)
     needs: [tip-guard]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -335,7 +339,7 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
-      - name: Backend tests (py3.13, shard ${{ matrix.shard }} of 3)
+      - name: Shard ${{ matrix.shard }}/3 - backend tests (py3.13)
         working-directory: backend
         run: |
           rc=0
