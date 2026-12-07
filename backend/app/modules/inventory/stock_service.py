@@ -167,13 +167,14 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         available = int(r.available_tablets or 0) // r_tpb  # box-equivalents, whole boxes down
         per_day = daily.get(r.id, Decimal("0"))
         # the shelf must last until the order ARRIVES (supplier lead days on the cheapest quote), then
-        # through the cover window; the old rules (twice the minimum, at least 10) stay as the floor
+        # through the cover window. Twice the minimum stays as the floor; there is no invented minimum
+        # quantity (#1868): a medicine with no threshold and no sales suggests ordering nothing.
         lead = int((quotes.get(r.id) or {}).get("lead_days") or 0)
         by_sales = math.ceil(per_day * (COVER_DAYS + lead)) - available
         incoming = on_order.get(r.id, 0)
         # the raw need minus what an open order already brings; never below zero - a covered medicine
         # stays listed (it is still under its minimum) but suggests ordering nothing more
-        suggested_qty = max(0, max(r.min_stock * 2 - available, 10, by_sales) - incoming)
+        suggested_qty = max(0, max(r.min_stock * 2 - available, by_sales) - incoming)
         suggestions.append(
             {
                 "medicine_id": r.id,

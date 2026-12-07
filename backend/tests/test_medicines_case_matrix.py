@@ -60,7 +60,8 @@ class MedicinesMatrix(unittest.TestCase):
         r = self.new()
         self.assertEqual(r.status_code, 200, r.text)
         m = r.json()
-        self.assertEqual((m["category"], m["dosage_form"], m["min_stock"], m["is_active"]), ("General", "Tablet", 15, True))
+        # min_stock defaults to 0, not 15 (#1868): a threshold nobody typed is not the owner's number
+        self.assertEqual((m["category"], m["dosage_form"], m["min_stock"], m["is_active"]), ("General", "Tablet", 0, True))
         self.assertEqual(m["available_quantity"], 0)
 
     def test_med_02_create_arabic_and_english_names_roundtrip(self):

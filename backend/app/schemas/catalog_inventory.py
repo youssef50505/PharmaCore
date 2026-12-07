@@ -45,7 +45,9 @@ class MedicineCreate(_Base):
     package_size: str = Field(default="", max_length=80)
     purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    min_stock: int = Field(default=15, ge=0, le=MAX_UNITS)
+    # Zero, not fifteen (#1868): a threshold the program invents is then measured against every new medicine as if
+    # the owner had set it. Zero is a real answer - "tell me when the shelf is empty" - and the form says so.
+    min_stock: int = Field(default=0, ge=0, le=MAX_UNITS)
     storage_requirements: str = Field(default="Room temp (<25°C)", max_length=160)
     image_url: str = Field(default="", max_length=255)
     requires_prescription: bool = False

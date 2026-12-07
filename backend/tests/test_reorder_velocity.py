@@ -90,10 +90,10 @@ class ReorderVelocityTests(_Base):
         return r.json()["id"]
 
     def test_open_order_shrinks_the_suggestion(self):
-        mid = self.make("VEL-PO", stock=2, min_stock=5)  # raw need 10 (the floor)
+        mid = self.make("VEL-PO", stock=2, min_stock=5)  # raw need is twice the minimum: 10 - 2 = 8
         self._open_po(mid, 6, "a")
         s = self.suggestion(mid)
-        self.assertEqual((s["on_order_qty"], s["suggested_order_qty"]), (6, 4))  # 10 - 6 already coming
+        self.assertEqual((s["on_order_qty"], s["suggested_order_qty"]), (6, 2))  # 8 - 6 already coming
 
     def test_covered_by_open_order_suggests_zero_but_stays_listed(self):
         mid = self.make("VEL-PO2", stock=2, min_stock=5)
@@ -114,7 +114,7 @@ class ReorderVelocityTests(_Base):
         self.assertEqual((s["on_order_qty"], s["suggested_order_qty"]), (0, 12))
 
     def test_supplier_minimum_order_prices_the_real_order_without_inflating_the_suggestion(self):
-        mid = self.make("VEL-MOQ", stock=2, min_stock=5)  # raw need is the floor: 10
+        mid = self.make("VEL-MOQ", stock=2, min_stock=5)  # raw need is twice the minimum: 10 - 2 = 8
         db = SessionLocal()
         try:
             sup = Supplier(name_en="MoqS", name_ar="مورد", is_active=True)
@@ -127,8 +127,8 @@ class ReorderVelocityTests(_Base):
                       {"prices": [{"medicine_id": mid, "unit_price": 9, "lead_days": 0, "min_order_qty": 25}]})
         self.assertEqual(r.status_code, 200, r.text)
         s = self.suggestion(mid)
-        # the suggestion stays the need (10); the supplier will only ship 25, and the estimate prices that
-        self.assertEqual((s["suggested_order_qty"], s["best_min_order_qty"], s["estimated_cost_best"]), (10, 25, 225.0))
+        # the suggestion stays the need (8); the supplier will only ship 25, and the estimate prices that
+        self.assertEqual((s["suggested_order_qty"], s["best_min_order_qty"], s["estimated_cost_best"]), (8, 25, 225.0))
 
     def test_no_sales_keeps_the_old_rule(self):
         mid = self.make("VEL-NONE", stock=1, min_stock=20)
@@ -140,7 +140,8 @@ class ReorderVelocityTests(_Base):
         refunded = self.make("VEL-REF", stock=0, min_stock=3, sold_boxes=300, status="refunded")
         for mid in (old, refunded):
             self.assertEqual(self.suggestion(mid)["avg_daily_sales"], 0.0)
-            self.assertEqual(self.suggestion(mid)["suggested_order_qty"], 10)
+            # twice the minimum of 3, and no invented floor of 10 on top of it (#1868)
+            self.assertEqual(self.suggestion(mid)["suggested_order_qty"], 6)
 
     def test_strip_and_tablet_sales_count_as_a_share_of_a_box(self):
         # 3 strips x 10 tablets = 30 tablets a box; 900 tablets sold in the window = 30 boxes = 1 a day

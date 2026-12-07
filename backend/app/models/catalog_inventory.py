@@ -43,7 +43,8 @@ class Medicine(Base):
     package_size = Column(String(80), default="")
     purchase_price = Column(Price, nullable=False, default=0.0)
     selling_price = Column(Price, nullable=False, default=0.0)
-    min_stock = Column(Integer, default=15)
+    # Zero, not fifteen (#1868): a threshold nobody typed must not be measured against every new medicine.
+    min_stock = Column(Integer, default=0)
     storage_requirements = Column(String(160), default="Room temperature (15-25°C)")
     image_url = Column(String(255), default="")
     requires_prescription = Column(Boolean, default=False)

@@ -29,7 +29,7 @@ class MedSnap:
     purchase_price: Decimal = Decimal("0")
     selling_price: Decimal = Decimal("0")
     official_price: Optional[Decimal] = None
-    min_stock: int = 15
+    min_stock: int = 0
     is_active: bool = True
 
     @property

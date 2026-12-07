@@ -54,7 +54,7 @@ def load_snapshots(db: Session) -> list[MedSnap]:
             strips_per_box=m.strips_per_box or 1, tablets_per_strip=m.tablets_per_strip or 1,
             requires_prescription=bool(m.requires_prescription), storage_requirements=m.storage_requirements or "",
             purchase_price=_dec(m.purchase_price) or Decimal("0"), selling_price=_dec(m.selling_price) or Decimal("0"),
-            official_price=_dec(m.official_price), min_stock=m.min_stock if m.min_stock is not None else 15,
+            official_price=_dec(m.official_price), min_stock=m.min_stock if m.min_stock is not None else 0,
             is_active=bool(m.is_active)))
     return out
 

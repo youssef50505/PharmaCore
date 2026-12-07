@@ -262,7 +262,7 @@ def _fill_create_prices(rec: dict, item: PlanItem):
         item.issues.append(Issue("no_price", "selling_price", "No price in the file: selling price is 0. Set it before selling.", "warning"))
     rec["selling_price"] = selling
     rec.setdefault("purchase_price", ZERO)
-    rec.setdefault("min_stock", 15)
+    rec.setdefault("min_stock", 0)
     item.data = rec
     return official
 
