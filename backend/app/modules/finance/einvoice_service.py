@@ -10,11 +10,18 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import ApiError
-from app.modules.finance.einvoice import ReceiptBuildError, build_sale_receipt, qr_content
+from app.modules.finance.einvoice import ReceiptBuildError, build_return_receipt, build_sale_receipt, qr_content
 from app.models import EtaOutbox
 from app.modules.finance.einvoice_config import load_config
-from app.modules.finance.einvoice_queue import queue_summary, reissue, run_once
-from app.modules.finance.einvoice_serialization import to_wire_json
+from app.modules.finance.einvoice_queue import (
+    previous_uuid_for,
+    queue_summary,
+    reissue,
+    return_items_for,
+    run_once,
+    stored_receipt,
+)
+from app.modules.finance.einvoice_serialization import from_wire_json, to_wire_json
 from app.modules.finance.einvoice_validation import validate_receipt
 from app.models import Sale, SaleItem, User
 from app.core.permissions import is_owner
@@ -109,6 +116,140 @@ def run_now(db: Session, request: Request, current_user: User) -> dict:
     return run_once(db)
 
 
+def _stored_eta(row, cfg) -> Optional[dict[str, str]]:
+    """The identity of a receipt that is already in the outbox, read from the exact document ETA was given."""
+    if row is None or not (row.payload or "").strip():
+        return None
+    try:
+        doc = from_wire_json(row.payload)
+    except (ValueError, KeyError):
+        return None
+    uuid = (row.uuid or doc["header"]["uuid"] or "").strip()
+    if not uuid:
+        return None
+    return {"uuid": uuid, "qr": qr_content(cfg, uuid, doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+            if cfg is not None else ""}
+
+
+def _seller_address(cfg) -> str:
+    """The seller's address exactly as the document sent to ETA carries it (#1781): street, building, city, governorate."""
+    if cfg is None:
+        return ""
+    parts = [cfg.street, cfg.building_number, cfg.region_city, cfg.governorate]
+    if (cfg.postal_code or "").strip():
+        parts.append(cfg.postal_code)
+    return ", ".join(str(p).strip() for p in parts if str(p or "").strip())
+
+
+def _strip_eta_identity(eta: dict[str, str]) -> None:
+    """Nothing on the paper may look like an e-receipt when the system is not sending one (#1780)."""
+    for key in ("rin", "branch_code", "pos_serial", "uuid", "qr"):
+        eta[key] = ""
+
+
+def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bool = True, db: Optional[Session] = None) -> dict[str, str]:
+    """What a printed receipt carries besides its lines: seller identity, buyer identity, UUID and the QR.
+
+    Built from the same config and the same document builder the screen uses, so the paper and the screen cannot
+    disagree about the UUID, the RIN or the total. Never raises: a branch that has not registered with ETA still
+    prints a receipt, and the page says the e-invoice was not submitted instead of losing the QR silently - the sale
+    always completes, only the e-invoice is refused (the rule the till already follows).
+    """
+    branch = getattr(sale, "branch", None)
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        cfg = None
+    eta: dict[str, str] = {
+        "rin": (cfg.rin if cfg else "") or "",
+        "seller_name": (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "").strip(),
+        "seller_address": _seller_address(cfg),
+        "branch_code": (getattr(sale, "eta_branch_code", "") or (cfg.branch_code if cfg else "") or "").strip(),
+        "pos_serial": (getattr(sale, "eta_pos_serial", "") or (cfg.pos_serial if cfg else "") or "").strip(),
+        "buyer_name": (getattr(sale, "customer_name", "") or "").strip(),
+        "buyer_id": (getattr(sale, "buyer_national_id", "") or getattr(sale, "buyer_registration_number", "") or "").strip(),
+        "payment": (getattr(sale, "payment_method", "") or "").upper(),
+        "reference": (reference or "").strip(),
+        "uuid": "",
+        "qr": "",
+        "state": "ok",
+        "state_detail": "",
+    }
+    # The paper reflects what the system is doing, not what the settings say (#1780): off, not configured, and not
+    # submitted yet are three different papers, and none of them may look like a submitted e-receipt.
+    if cfg is None or not cfg.enabled:
+        eta.update(state="disabled")
+        _strip_eta_identity(eta)
+        return eta
+    missing = cfg.missing_for_submission()
+    if missing:
+        absent = ", ".join(missing)
+        eta.update(state="missing", state_detail=absent)
+        _strip_eta_identity(eta)
+        return eta
+    if not with_qr:
+        return eta
+    if db is not None:
+        # A receipt already in the outbox has its identity decided: print exactly what ETA has, never a new hash.
+        stored = _stored_eta(stored_receipt(db, sale_id=getattr(sale, "id", None)), cfg)
+        if stored is not None:
+            eta.update(stored)
+            return eta
+        # No row: the sale path could not queue it (or it is blocked). Print no UUID and no QR, and let the block say
+        # the invoice was not submitted. A UUID we cannot stand behind is worse than an honest blank (#1772).
+        eta.update(state="pending")
+        return eta
+    try:
+        doc = build_sale_receipt(sale, cfg, settings, previous_uuid="")
+    except (ReceiptBuildError, ValueError, KeyError):
+        # the branch cannot issue an e-receipt for this sale; the paper still prints, with no QR and "not submitted"
+        eta["uuid"] = (getattr(sale, "eta_uuid", "") or "").strip()
+        return eta
+    uuid = (getattr(sale, "eta_uuid", "") or doc["header"]["uuid"]).strip()
+    eta["uuid"] = uuid
+    eta["qr"] = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"],
+                           Decimal(str(doc["totalAmount"])))
+    return eta
+
+
+def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[dict[str, str]]:
+    """A return receipt's own identity: its UUID and the QR built from that UUID (#1774).
+
+    The return is a document of its own at ETA - it is submitted with a UUID of its own and a referenceUUID naming
+    the sale receipt - so the paper has to carry that UUID. The seller and buyer lines stay the sale's: it is the
+    same shop, the same customer and the same original invoice named on the paper.
+    """
+    sale = getattr(ret, "sale", None)
+    if sale is None:
+        return None
+    eta = receipt_eta(sale, settings, reference=sale.invoice_number, with_qr=False)
+    branch = getattr(ret, "branch", None) or getattr(sale, "branch", None)
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        return eta
+    stored = _stored_eta(stored_receipt(db, return_id=getattr(ret, "id", None)), cfg)
+    if stored is not None:
+        eta.update(stored)
+        return eta
+    sale_row = stored_receipt(db, sale_id=sale.id)
+    try:
+        doc = build_return_receipt(
+            ret, sale, cfg, settings,
+            previous_uuid=previous_uuid_for(db, sale, cfg),
+            reference_uuid=(sale_row.uuid if sale_row is not None else "") or "",
+            reference_old_uuid=(getattr(sale_row, "reference_old_uuid", "") or "") if sale_row is not None else "",
+            return_items=return_items_for(ret, sale),
+            receipt_number=f"RET-{ret.id}",
+        )
+    except (ReceiptBuildError, ValueError, KeyError):
+        return eta  # the paper still prints; the identity block says the return is not submitted yet
+    uuid = doc["header"]["uuid"]
+    eta["uuid"] = uuid
+    eta["qr"] = qr_content(cfg, uuid, doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    return eta
+
+
 def sale_payload(db: Session, sale_id: int, request: Request, current_user: User) -> dict:
     """Preview of the ETA receipt for a sale. The real chain value (previousUUID) is set when it is queued."""
     sale = (
@@ -136,19 +277,44 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         "eta_status": eta_status,
         "preview": True,
     }
+    # What the till prints comes from here, so the screen answers the same question the paper does (#1780): a branch
+    # whose sending is off, or whose credentials are incomplete, gets no QR to print - a code that resolves to
+    # nothing on the portal is worse than a paper that says the invoice was not submitted.
+    if cfg is None or not cfg.enabled:
+        # Still names what is missing: an owner who switches sending on later should learn from the screen what is
+        # left to fill, but the state stays "switched off" so nothing prints as an e-receipt meanwhile.
+        absent = cfg.missing_for_submission() if cfg is not None else []
+        return {**base, "state": "disabled", "state_detail": "", "ready": False,
+                "problems": [f"missing setting: {m}" for m in absent],
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
+    missing = cfg.missing_for_submission()
+    if missing:
+        return {**base, "state": "missing", "state_detail": ", ".join(missing), "ready": False,
+                "problems": [f"missing setting: {m}" for m in missing],
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
     try:
-        doc = build_sale_receipt(sale, cfg, settings, previous_uuid="")
+        doc = build_sale_receipt(sale, cfg, settings, previous_uuid=previous_uuid_for(db, sale, cfg))
     except ReceiptBuildError as exc:
-        return {**base, "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
+        return {**base, "state": "missing", "state_detail": ", ".join(exc.problems) or "settings",
+                "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
                 "payload": None, "qr_content": "", "qr_tlv": ""}
     qr = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    # A receipt that is not in the outbox yet has no UUID ETA will ever know: the paper prints the notice instead of
+    # a QR for a document nobody sent (#1772). Only a queued or accepted row may put a code on the paper.
+    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), cfg)
+    if stored is None:
+        return {**base, "state": "pending", "state_detail": "", "ready": True,
+                "problems": validate_receipt(doc), "eta_uuid": "",
+                "payload": json.loads(to_wire_json(doc)), "qr_content": "", "qr_tlv": ""}
     return {
         **base,
+        "state": "ok",
+        "state_detail": "",
         "ready": True,
         "problems": validate_receipt(doc),
-        "eta_uuid": (sale.eta_uuid or "").strip() or doc["header"]["uuid"],
+        "eta_uuid": stored["uuid"],
         "payload": json.loads(to_wire_json(doc)),
-        "qr_content": qr,
-        # The POS page renders this field as the receipt QR; it now carries the ETA portal link.
-        "qr_tlv": qr,
+        "qr_content": stored["qr"],
+        # The POS page renders this field as the receipt QR; it carries the UUID the outbox actually holds.
+        "qr_tlv": stored["qr"],
     }

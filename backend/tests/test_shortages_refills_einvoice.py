@@ -476,7 +476,11 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
         self.assertTrue(any("eta_pos_serial" in p for p in pdata["problems"]))
         self.assertIsNone(pdata["payload"])
 
+        # Sending is switched on here on purpose (#1780). Without it the preview has to answer "switched off" and
+        # carry no UUID and no QR at all: a shop that is not sending never printed an e-receipt, and a test that
+        # pinned a QR on that paper was pinning the defect.
         eta_settings = {
+            "eta_enabled": "true",
             "eta_pos_serial": "POS-TEST-1",
             "eta_branch_code": "0",
             "eta_branch_governorate": "Ismailia",
@@ -484,6 +488,9 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
             "eta_branch_street": "Main street",
             "eta_branch_building": "12",
         }
+        os.environ.setdefault("PHARMACORE_ETA_CLIENT_ID", "cid-test")
+        os.environ.setdefault("PHARMACORE_ETA_CLIENT_SECRET", "secret-test")
+        os.environ.setdefault("PHARMACORE_ETA_PRESHARED_KEY", "psk-test")
         db = SessionLocal()
         try:
             for k, v in eta_settings.items():
@@ -496,23 +503,27 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
             pdata = pr.json()
             self.assertTrue(pdata["ready"], pdata)
             self.assertEqual(pdata["problems"], [])
-            self.assertEqual(len(pdata["eta_uuid"]), 64)
             eta = pdata["payload"]
+            self.assertEqual(len(eta["header"]["uuid"]), 64)
+            # Nothing is in the outbox for this sale, so the screen hands the till no UUID and no QR to print: the
+            # paper says "not submitted" instead of carrying a code the tax authority never received (#1772, #1780).
+            self.assertEqual(pdata["state"], "pending")
+            self.assertEqual(pdata["eta_uuid"], "")
+            self.assertEqual(pdata["qr_tlv"], "")
+            self.assertEqual(pdata["qr_content"], "")
             self.assertEqual(eta["documentType"], {"receiptType": "SR", "typeVersion": "1.2"})
-            self.assertEqual(eta["header"]["uuid"], pdata["eta_uuid"])
             self.assertEqual(eta["itemData"][0]["itemType"], "EGS")
             self.assertEqual(eta["itemData"][0]["itemCode"], "EG-100001-0001")
             self.assertEqual(eta["totalAmount"], 114.0)
             self.assertEqual(eta["netAmount"], 100.0)
             self.assertEqual(eta["taxTotals"], [{"taxType": "T1", "amount": 14.0}])
-            self.assertIn("#Total:114.000,IssuerRIN:774552901", pdata["qr_content"])
 
             db = SessionLocal()
             try:
                 sale = db.query(Sale).filter(Sale.id == self.sale_b1_id).first()
                 settings = {r.key: r.value for r in db.query(SystemSetting).all()}
                 direct = build_sale_receipt(sale, load_config(settings, sale.branch), settings, previous_uuid="")
-                self.assertEqual(direct["header"]["uuid"], pdata["eta_uuid"])
+                self.assertEqual(direct["header"]["uuid"], eta["header"]["uuid"])
             finally:
                 db.close()
         finally:
