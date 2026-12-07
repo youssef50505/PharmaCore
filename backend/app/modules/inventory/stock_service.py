@@ -373,6 +373,11 @@ def _pick_batch(db: Session, payload: StockAdjustmentIn, today: date) -> Optiona
 
 def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User):
     today = clock.today()
+    # The adjustment books its own ledger entry on today's date, so a closed month must refuse it before anything is
+    # written (#2145 G7). Guarded on the movement's own day, like every other writer: a month the owner closed keeps
+    # the figures it was closed with.
+    from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+    assert_expense_day_open(db, today, "The accounting month this adjustment is booked in is closed. The owner can reopen it to record it.")
     if payload.movement_type == "return_supplier":
         # A supplier return is not a shelf correction: it owes a credit note against what we still owe that
         # supplier, and this screen knows neither the supplier nor the credit. Booked here it took the stock off

@@ -160,6 +160,21 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
                         json={"kind": "supplier", "party_id": self.sup, "amount": 70, "reason": "typed wrong"})
         self.refused(r, "accounting month is closed")
 
+    def test_a_stock_adjustment_cannot_be_booked_into_a_closed_month(self):
+        """A shelf correction books its own ledger entry, so a closed month must refuse it before anything moves (#2145 G7)."""
+        db = SessionLocal()
+        try:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med,
+                                                   MedicineBatch.status == "active").first().id
+        finally:
+            db.close()
+        worked = datetime(int(self.month[:4]), int(self.month[5:7]), 20, 12, 0)
+        with mock.patch("app.core.clock.now", return_value=worked):
+            r = self.c.post("/api/inventory/adjust", headers=self.h, json={
+                "medicine_id": self.med, "batch_id": batch, "branch_id": 1, "movement_type": "damage",
+                "quantity": 2, "reason": "broken in transit"})
+        self.refused(r, "The owner can reopen it to record it")
+
     def test_writes_dated_today_leave_a_closed_month_alone(self):
         c, h = self.c, self.h
         self.ok(c.post("/api/shifts/open", headers=h, json={"branch_id": 1, "opening_cash": 100}))
