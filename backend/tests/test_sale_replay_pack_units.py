@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, Sale, User  # noqa: E402
+from app.models import Branch, Medicine, Sale, SaleItem, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -63,12 +63,41 @@ class SaleReplayPackUnitsTests(unittest.TestCase):
         return {"medicine_id": self.med_id, "quantity": quantity, "unit": unit,
                 "unit_price": q["unit_price"], "discount_amount": 0}, q["line_total"]
 
+    # The seeded shop charges 14%, and #2281 makes a stated 0% on a rated shop a refusal (`tax_rate_missing`), not a
+    # silent exemption. This file is about the replay, so it states the shop's own rate and pays the tax on top.
+    SHOP_TAX_RATE = 14
+
     def sell(self, line, total, key):
-        body = {"branch_id": self.branch, "items": [line], "tax_rate": 0,
-                "payment_method": "cash", "amount_paid": total}
+        body = {"branch_id": self.branch, "items": [line], "tax_rate": self.SHOP_TAX_RATE,
+                "payment_method": "cash", "amount_paid": round(total * (1 + self.SHOP_TAX_RATE / 100), 2)}
         h = dict(self.h)
         h["Idempotency-Key"] = key
         return self.c.post("/api/sales", headers=h, json=body)
+
+    def stored_rate(self, sale_id):
+        """The rate the sold lines actually recorded, so a passing sale cannot hide a silently exempt one."""
+        db = SessionLocal()
+        try:
+            rows = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).all()
+            self.assertTrue(rows, "the sale recorded no line at all")
+            rates = {float(r.tax_rate_pct) for r in rows}
+            self.assertEqual(len(rates), 1, f"the lines disagree about the rate: {rates}")
+            treatments = {(r.tax_treatment, r.tax_reason_code) for r in rows}
+            self.assertEqual(len(treatments), 1, f"the lines disagree about the treatment: {treatments}")
+            return rates.pop(), treatments.pop()
+        finally:
+            db.close()
+
+    def assert_recorded_tax(self, sale_id):
+        """The sale must record the treatment it was sold under: the shop's 14% on a taxable medicine, or an explicit
+        exemption with its reason. A sale that merely succeeds can hide a line that silently kept a 0% it never chose."""
+        rate, (treatment, reason) = self.stored_rate(sale_id)
+        if treatment == "exempt":
+            self.assertEqual(rate, 0.0, "an exempt line recorded a rate")
+            self.assertTrue(reason, "an exempt line recorded no reason code")
+        else:
+            self.assertEqual(rate, float(self.SHOP_TAX_RATE),
+                             "a taxable line did not record the shop's own rate")
 
     def sales_with_key(self, key):
         db = SessionLocal()
@@ -88,6 +117,7 @@ class SaleReplayPackUnitsTests(unittest.TestCase):
                          "the retry must hand back the invoice it already booked")
         self.assertEqual(again.json()["id"], first.json()["id"])
         self.assertEqual(self.sales_with_key(key), 1, "the retry booked a second sale")
+        self.assert_recorded_tax(first.json()["id"])
         return first.json()
 
     def test_a_strip_line_replays_as_the_same_cart(self):
@@ -105,6 +135,7 @@ class SaleReplayPackUnitsTests(unittest.TestCase):
         first = self.sell(line, total, "replay-changed")
         self.assertEqual(first.status_code, 200, first.text)
         box, box_total = self.priced_line("box", 1)
+        self.assert_recorded_tax(first.json()["id"])
         other = self.sell(box, box_total, "replay-changed")
         self.assertEqual(other.status_code, 422, other.text)
         self.assertEqual(other.json()["code"], "idempotency_key_reused")
