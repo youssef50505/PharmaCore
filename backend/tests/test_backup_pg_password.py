@@ -11,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy.engine import make_url  # noqa: E402
 
-from app.modules.platform import backups  # noqa: E402
+# the pg_dump/pg_restore half moved to backups_pg; these tests are all about that half, so `backups`
+# here means the module that owns the functions under test, not the module they used to sit in
+from app.modules.platform import backups_pg as backups  # noqa: E402
 
 SECRET = "s3cr3t/pa:ss@word"
 

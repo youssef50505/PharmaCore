@@ -1,3 +1,25 @@
+
+from app.modules.platform.backups_pg import (  # noqa: F401  (moved out; these names stay importable here)
+    _pg_conn,
+    pg_tools_available,
+    _run_pg,
+    _run_pg_restore,
+    pg_dump_to,
+    pg_restore_from,
+    DUMP_SUFFIX
+)
+from app.modules.platform.backup_crypto import (  # noqa: F401  (moved out; these names stay importable here)
+    _KEY_SALT,
+    ENC_SUFFIX,
+    _encryption_key,
+    encrypt_backup,
+    _write_private,
+    materialize_backup
+)
+from app.modules.platform.backup_inspect import (  # noqa: F401  (moved out; these names stay importable here)
+    inspect_backup,
+    _inspect_plain_backup
+)
 """Database backup helpers, shared by the security router and the scheduled-backup task.
 
 SQLite: the file is copied with the native SQLite Online Backup API, which is consistent
@@ -12,14 +34,10 @@ Scheduled backup is driven by three settings (editable from PUT /api/settings):
   backup_keep_last       how many automatic+manual snapshots to keep (default 14)
 Pre-restore safety copies are never pruned.
 """
-import base64
 import logging
-import hashlib
 import os
 import re
-import shutil
 import sqlite3
-import subprocess
 import time
 from pathlib import Path
 from typing import Optional
@@ -28,7 +46,6 @@ from sqlalchemy.orm import Session
 
 from app.core import database as _db
 from app.core.database import IS_SQLITE, SessionLocal, engine
-from app.modules.platform.pg_restore_errors import restore_errors, restore_failure
 from app.core.security import log_audit
 from app.core import clock
 
@@ -36,32 +53,9 @@ logger = logging.getLogger(__name__)
 
 BACKUP_PREFIX = "pharmacore_backup_"
 SAFETY_PREFIX = "pre_restore_safety_"
-DUMP_SUFFIX = ".dump"
-ENC_SUFFIX = ".enc"
 BACKUP_SUFFIXES = (".db", DUMP_SUFFIX)
 
-# Optional encryption at rest: set PHARMACORE_BACKUP_KEY to a passphrase (or a ready-made
-# Fernet key) and every new snapshot is stored encrypted; restore, dry-run and download
-# decrypt on the fly with the same variable. Without it nothing changes.
-_KEY_SALT = b"pharmacore-backup-v1"
-
-
-def _encryption_key() -> Optional[bytes]:
-    raw = os.environ.get("PHARMACORE_BACKUP_KEY", "").strip()
-    if not raw:
-        return None
-    from cryptography.fernet import Fernet
-    try:
-        Fernet(raw.encode())  # a ready-made Fernet key
-        return raw.encode()
-    except Exception:
-        pass
-    dk = hashlib.pbkdf2_hmac("sha256", raw.encode(), _KEY_SALT, 200_000, dklen=32)
-    return base64.urlsafe_b64encode(dk)
-
-
 _BACKUP_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\Z")
-
 
 def resolve_backup_path(base, name: str) -> Path:
     """The one place a client-supplied backup filename becomes a path.
@@ -77,7 +71,6 @@ def resolve_backup_path(base, name: str) -> Path:
         raise ValueError("backup path escapes the backup folder")
     return Path(full)
 
-
 def backup_kind(name: str) -> Optional[str]:
     """The snapshot format from a backup filename, seeing through the .enc wrapper."""
     if name.startswith("."):
@@ -87,37 +80,6 @@ def backup_kind(name: str) -> Optional[str]:
         if inner.endswith(suf):
             return suf
     return None
-
-
-def encrypt_backup(path: Path) -> Path:
-    """Encrypt a snapshot in place, returning the .enc path. No-op without a key."""
-    key = _encryption_key()
-    if key is None:
-        return path
-    from cryptography.fernet import Fernet
-    dest = path.with_name(path.name + ENC_SUFFIX)
-    tmp = dest.with_name(dest.name + ".partial")
-    try:
-        _write_private(tmp, Fernet(key).encrypt(path.read_bytes()))
-        os.replace(tmp, dest)  # the .enc either exists complete or not at all
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-    path.unlink()  # only after the encrypted copy is safely in place
-    return dest
-
-
-def _write_private(path: Path, data: bytes) -> None:
-    """Write data to path readable by the server user only, and flush it to disk."""
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-
 
 def cleanup_stale_temp_files(max_age_seconds: int = 3600) -> list[str]:
     """Remove leftover working files (.decrypting_*, *.partial) from a crash. A decrypted copy
@@ -136,102 +98,6 @@ def cleanup_stale_temp_files(max_age_seconds: int = 3600) -> list[str]:
             pass
     return removed
 
-
-def materialize_backup(path: Path) -> tuple[Path, bool]:
-    """A readable snapshot path: the file itself, or a decrypted temp copy for .enc files.
-    The caller deletes the temp copy when the second element is True. Raises ValueError
-    with a clear message when the key is missing or wrong."""
-    if not path.name.endswith(ENC_SUFFIX):
-        return path, False
-    key = _encryption_key()
-    if key is None:
-        raise ValueError("This backup is encrypted. Set PHARMACORE_BACKUP_KEY to the backup key first.")
-    from cryptography.fernet import Fernet, InvalidToken
-    inner = path.name[:-len(ENC_SUFFIX)]
-    tmp = path.with_name(f".decrypting_{inner}")
-    try:
-        _write_private(tmp, Fernet(key).decrypt(path.read_bytes()))
-    except InvalidToken:
-        raise ValueError("This backup cannot be decrypted: the backup key is wrong.")
-    return tmp, True
-
-
-def _pg_conn() -> tuple[str, dict]:
-    """(connection URL without the password, environment carrying PGPASSWORD). The password
-    goes through the environment because command-line arguments are visible to every process
-    on the host."""
-    u = engine.url.set(drivername="postgresql")
-    env = dict(os.environ)
-    if u.password:
-        env["PGPASSWORD"] = u.password
-    from sqlalchemy.engine import URL
-    bare = URL.create(u.drivername, username=u.username, host=u.host, port=u.port, database=u.database, query=u.query)
-    return bare.render_as_string(hide_password=False), env
-
-
-def pg_tools_available() -> bool:
-    return shutil.which("pg_dump") is not None and shutil.which("pg_restore") is not None
-
-
-def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> None:
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-    except FileNotFoundError:
-        raise RuntimeError("pg_dump/pg_restore are not installed on this server.")
-    if proc.returncode != 0:
-        tail = (proc.stderr or "").strip().splitlines()[-1:] or ["unknown error"]
-        raise RuntimeError(f"{Path(cmd[0]).name} failed: {tail[0]}")
-
-
-def _run_pg_restore(cmd: list[str], timeout: int, env: Optional[dict], stdin=None) -> None:
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, stdin=stdin)
-    except FileNotFoundError:
-        raise RuntimeError("pg_dump/pg_restore are not installed on this server.")
-    for e in restore_errors(proc.stderr or ""):
-        logger.warning("pg_restore reported: %s", e)
-    failure = restore_failure(proc.returncode, proc.stderr or "")
-    if failure:
-        raise RuntimeError(failure)
-
-
-def pg_dump_to(dest: Path) -> None:
-    """Consistent snapshot of the live PostgreSQL database (pg_dump custom format).
-
-    Written to a side file and moved into place only when pg_dump succeeded, like the SQLite snapshot: a
-    failed or killed dump (server restart, full disk) used to leave a truncated file that listed as the
-    newest backup, hid the failure from the scheduler for a whole interval and pushed real backups out
-    of the retention window."""
-    url, env = _pg_conn()
-    dest = Path(dest)
-    tmp = dest.with_name(dest.name + ".partial")
-    try:
-        _run_pg(["pg_dump", "--format=custom", "--file", str(tmp), url], env=env)
-        try:
-            os.chmod(tmp, 0o600)  # a dump holds every record: server user only
-        except OSError:
-            pass
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
-
-
-def pg_restore_from(source: Path) -> None:
-    """Replace the live PostgreSQL database with a snapshot. Drops existing objects first.
-
-    The archive (pg_dump custom format) is piped to pg_restore's standard input instead of being
-    named on the command line, so a snapshot path is never a command-line argument at all and
-    neither option injection nor argument-list taint is possible."""
-    url, env = _pg_conn()
-    with open(source, "rb") as fh:
-        _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-                         "--dbname", url], timeout=900, env=env, stdin=fh)
-
-
 def _backup_dir() -> Path:
     """Read BACKUP_DIR from the database module at call time, so tests that redirect
     it (never touching production backups) keep working."""
@@ -239,13 +105,11 @@ def _backup_dir() -> Path:
 
 _TRUE = {"1", "true", "yes", "on"}
 
-
 def live_sqlite_path() -> Optional[Path]:
     """The SQLite file the app is actually using (from DATABASE_URL), or None on PostgreSQL."""
     if not IS_SQLITE:
         return None
     return Path(engine.url.database)
-
 
 def consistent_backup(src_path: Path, dst_path: Path) -> None:
     """100% consistent, WAL-safe SQLite snapshot using the native SQLite Online Backup API.
@@ -277,7 +141,6 @@ def consistent_backup(src_path: Path, dst_path: Path) -> None:
     finally:
         src_conn.close()
 
-
 def _mirror_to_second_destination(dest: Path) -> Optional[str]:
     """Copy the new snapshot to the owner's second destination (backup_second_dir setting).
 
@@ -300,7 +163,6 @@ def _mirror_to_second_destination(dest: Path) -> Optional[str]:
     except ValueError:
         keep_last = 14
     return mirror_snapshot(dest, target, keep_last)
-
 
 def create_backup_file() -> Path:
     """Snapshot the live database into BACKUP_DIR and return the new file's path.
@@ -325,67 +187,12 @@ def create_backup_file() -> Path:
         logger.info("Backup second destination: %s", mirror_status)
     return dest
 
-
 def list_backup_files() -> list[Path]:
     """Every snapshot in BACKUP_DIR, newest first, including pre-restore safety copies
     (they are real recovery points the owner may need to download)."""
     files = [p for suf in BACKUP_SUFFIXES + (ENC_SUFFIX,) for p in _backup_dir().glob(f"*{suf}")]
     files = [p for p in files if not p.name.startswith(".")]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
-
-
-def inspect_backup(path: Path) -> dict:
-    """Deep-check a snapshot without touching the live database. SQLite: header, PRAGMA
-    integrity_check, core tables, row counts. PostgreSQL custom dump: pg_restore --list
-    table of contents. Encrypted (.enc) files are decrypted with PHARMACORE_BACKUP_KEY first.
-    Raises ValueError when the file cannot serve as a restore source."""
-    real, is_temp = materialize_backup(path)
-    try:
-        return _inspect_plain_backup(real)
-    finally:
-        if is_temp:
-            try:
-                real.unlink()
-            except OSError:
-                pass
-
-
-def _inspect_plain_backup(path: Path) -> dict:
-    if path.suffix == DUMP_SUFFIX:
-        try:
-            proc = subprocess.run(["pg_restore", "--list", str(path)], capture_output=True, text=True, timeout=120)
-        except FileNotFoundError:
-            raise ValueError("pg_restore is not installed on this server; cannot inspect PostgreSQL backups.")
-        if proc.returncode != 0:
-            raise ValueError("Backup file is corrupted or not a valid pg_dump archive.")
-        tables = sorted({ln.split()[5] for ln in proc.stdout.splitlines()
-                         if len(ln.split()) > 5 and ln.split()[3] == "TABLE"})
-        if "users" not in tables or "medicines" not in tables:
-            raise ValueError("Backup file is incomplete (missing core pharmacy tables).")
-        return {"integrity": "ok", "tables": tables, "counts": {}}
-    with open(path, "rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        raise ValueError("Backup file is corrupted or not a valid SQLite database.")
-    try:
-        conn = sqlite3.connect(str(path))
-    except sqlite3.DatabaseError:
-        raise ValueError("Backup file is corrupted or not a valid SQLite database.")
-    try:
-        try:
-            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
-        except sqlite3.DatabaseError as exc:
-            raise ValueError(f"Backup file failed its integrity check: {exc}")
-        if integrity != "ok":
-            raise ValueError(f"Backup file failed its integrity check: {integrity}")
-        tables = sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
-        if "users" not in tables or "medicines" not in tables:
-            raise ValueError("Backup file is incomplete (missing core pharmacy tables).")
-        counts = {t: conn.execute('SELECT COUNT(*) FROM "%s"' % t.replace('"', '""')).fetchone()[0] for t in tables}
-    finally:
-        conn.close()
-    return {"integrity": "ok", "tables": tables, "counts": counts}
-
 
 def prune_backups(keep_last: int) -> list[str]:
     """Delete the oldest snapshots beyond keep_last. Returns the deleted filenames."""
@@ -399,7 +206,6 @@ def prune_backups(keep_last: int) -> list[str]:
         except OSError:
             pass
     return deleted
-
 
 def _scheduled_settings(db: Session) -> tuple[bool, float, int]:
     from app.shared.services import get_settings_dict
@@ -415,7 +221,6 @@ def _scheduled_settings(db: Session) -> tuple[bool, float, int]:
     except ValueError:
         keep_last = 14
     return enabled, interval, keep_last
-
 
 def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
     """Create a scheduled backup when enabled and the newest snapshot is older than the interval.

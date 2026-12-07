@@ -13,6 +13,8 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'pg.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.platform import backups  # noqa: E402
+from app.modules.platform import backups_pg  # noqa: E402  (the pg half; patch it where the work happens)
+from app.modules.platform import backup_inspect  # noqa: E402  (the inspector; patch it where it runs)
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -45,8 +47,8 @@ class PgBackupUnitTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
         with mock.patch.object(backups, "IS_SQLITE", False), \
-             mock.patch.object(backups.shutil, "which", return_value="/usr/bin/pg_dump"), \
-             mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+             mock.patch.object(backups_pg.shutil, "which", return_value="/usr/bin/pg_dump"), \
+             mock.patch.object(backups_pg.subprocess, "run", side_effect=fake_run):
             out = backups.create_backup_file()
         self.assertTrue(out.name.endswith(".dump"), out.name)
         self.assertTrue(out.name.startswith(backups.BACKUP_PREFIX))
@@ -59,15 +61,15 @@ class PgBackupUnitTests(unittest.TestCase):
     def test_pg_conn_drops_driver_suffix_and_keeps_password_out_of_the_url(self):
         from sqlalchemy.engine import make_url
         fake = mock.Mock(url=make_url("postgresql+psycopg2://u:p@db:5432/x"))
-        with mock.patch.object(backups, "engine", fake):
-            url, env = backups._pg_conn()
+        with mock.patch.object(backups_pg, "engine", fake):
+            url, env = backups_pg._pg_conn()
         self.assertEqual(url, "postgresql://u@db:5432/x")
         self.assertEqual(env["PGPASSWORD"], "p")
 
     def test_pg_restore_drops_existing_objects(self):
         src = Path(tempfile.mkdtemp()) / "x.dump"
         src.write_bytes(b"PGDMP")
-        with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+        with mock.patch.object(backups_pg.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             backups.pg_restore_from(src)
         cmd = run.call_args[0][0]
         self.assertEqual(cmd[0], "pg_restore")
@@ -80,7 +82,7 @@ class PgBackupUnitTests(unittest.TestCase):
     def _restore_with(self, code, stderr):
         src = Path(tempfile.mkdtemp()) / "x.dump"
         src.write_bytes(b"PGDMP")
-        with mock.patch.object(backups.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr)):
+        with mock.patch.object(backups_pg.subprocess, "run", return_value=subprocess.CompletedProcess([], code, "", stderr)):
             backups.pg_restore_from(src)
 
     def test_pg_restore_ignores_only_a_harmless_extension_comment_error(self):
@@ -128,7 +130,7 @@ class PgBackupUnitTests(unittest.TestCase):
             side.chmod(0o644)  # what pg_dump leaves under a normal umask
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+        with mock.patch.object(backups_pg.subprocess, "run", side_effect=fake_run):
             backups.pg_dump_to(dest)
         if sys.platform == "win32":
             self.skipTest("POSIX 0o077 mode bits not enforced on Windows NTFS")
@@ -141,14 +143,14 @@ class PgBackupUnitTests(unittest.TestCase):
             Path(cmd[cmd.index("--file") + 1]).write_bytes(b"PGDMP half")  # pg_dump died mid-way
             return subprocess.CompletedProcess(cmd, 1, "", "server closed the connection unexpectedly")
 
-        with mock.patch.object(backups.subprocess, "run", side_effect=fake_run):
+        with mock.patch.object(backups_pg.subprocess, "run", side_effect=fake_run):
             with self.assertRaises(RuntimeError):
                 backups.pg_dump_to(dest)
         self.assertFalse(dest.exists())
         self.assertEqual(list(TMP.glob("dump_fail*")), [])
 
     def test_pg_inspect_reads_the_table_of_contents(self):
-        with mock.patch.object(backups.subprocess, "run",
+        with mock.patch.object(backup_inspect.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 0, TOC, "")):
             report = backups.inspect_backup(Path("/tmp/any.dump"))
         self.assertEqual(report["integrity"], "ok")
@@ -156,15 +158,15 @@ class PgBackupUnitTests(unittest.TestCase):
         self.assertIn("medicines", report["tables"])
 
     def test_pg_inspect_rejects_a_broken_archive(self):
-        with mock.patch.object(backups.subprocess, "run",
+        with mock.patch.object(backup_inspect.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 1, "", "pg_restore: error")):
             with self.assertRaises(ValueError):
                 backups.inspect_backup(Path("/tmp/bad.dump"))
 
     def test_pg_dump_failure_is_a_clear_error(self):
         with mock.patch.object(backups, "IS_SQLITE", False), \
-             mock.patch.object(backups.shutil, "which", return_value="/usr/bin/pg_dump"), \
-             mock.patch.object(backups.subprocess, "run",
+             mock.patch.object(backups_pg.shutil, "which", return_value="/usr/bin/pg_dump"), \
+             mock.patch.object(backups_pg.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 1, "", "connection refused")):
             with self.assertRaises(RuntimeError) as ctx:
                 backups.create_backup_file()
@@ -195,7 +197,7 @@ class PgBackupIntegrationTests(unittest.TestCase):
         with eng.connect() as c:
             n0 = c.execute(text("SELECT COUNT(*) FROM users")).scalar()
         with mock.patch.object(backups, "IS_SQLITE", False), \
-             mock.patch.object(backups.engine, "url", eng.url):
+             mock.patch.object(backups_pg.engine, "url", eng.url):
             dest = backups.create_backup_file()
             self.assertTrue(dest.name.endswith(".dump"))
             report = backups.inspect_backup(dest)
