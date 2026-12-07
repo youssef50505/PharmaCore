@@ -9,6 +9,7 @@ import { ProfitLoss } from '@/modules/finance/components/ProfitLoss';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { ProductMovement } from '@/modules/inventory/components/ProductMovement';
+import { VatTreatmentPanel } from '@/modules/reports/components/VatTreatmentPanel';
 import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 
@@ -638,6 +639,9 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Which items are sold VAT-free (#1683): owner only, one decision per item */}
+      {isOwner && <VatTreatmentPanel branchId={selectedBranchId} />}
 
       {/* Top Profit & Employee Performance */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
