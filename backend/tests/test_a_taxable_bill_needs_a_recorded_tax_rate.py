@@ -128,6 +128,24 @@ class TaxRateMustBeRecorded(unittest.TestCase):
         self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
         self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
 
+    def test_a_till_that_sends_no_rate_is_charged_the_shop_rate(self):
+        """0 in the body means "charge the shop's rate", not "charge nothing": a zero in the request never talks the
+        shop out of its recorded rate, and a till that sends no field at all is charged the same. This used to be
+        invisible because the shop's rate was 0 by default. It is pinned here rather than in the shared pos_golden
+        fixture, because the till has to reproduce every number in that fixture and it has one rate for the whole
+        basket, so a zero-VAT case cannot live there (#2163). Not a red-before-green fix: it is the coverage the
+        deleted fixture case carried, moved to the backend where the rule lives."""
+        set_tax_rate("14")
+        for body_extra in ({"tax_rate": 0}, {}):
+            with self.subTest(body=body_extra):
+                r = self.c.post("/api/sales", headers=self.h, json={
+                    "branch_id": 1, "payment_method": "cash", "amount_paid": 1000,
+                    "items": [{"medicine_id": self.taxable_id, "quantity": 1}], **body_extra})
+                self.assertEqual(r.status_code, 200, r.text)
+                sale = r.json().get("sale", r.json())
+                self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
+                self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
+
     def test_a_rate_written_as_zero_is_not_a_recorded_rate(self):
         set_tax_rate("0")
         r = self.sell(self.taxable_id)
