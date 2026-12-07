@@ -20,7 +20,7 @@ from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, Em
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
-from app.modules.purchasing.purchases_service import po_received_value
+from app.modules.purchasing.purchases_service import po_received_value, po_tax_share
 from app.shared.services import D, money_float, money_round
 
 ACCOUNTS = {
@@ -217,11 +217,11 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
         day = po.received_date or po.order_date
         if day and first <= day <= last:
             v = _dec(po_received_value(po))
-            # Input VAT (issue 242): unit costs are NET of the supplier invoice's VAT, so the payable is the
-            # received value PLUS the tax (matching what receive adds to the supplier balance). The tax is a
-            # 2100 debit - it nets against the output VAT credit - booked in full on the first receipt day,
-            # the same day rule this entry already uses for the goods.
-            tax = _dec(po.tax_amount) if po.tax_amount else ZERO
+            # Input VAT (issue 242, #1878): unit costs are NET of the supplier invoice's VAT, so the payable is the
+            # received value PLUS the tax that belongs to the goods that arrived - the same proportion the receipt
+            # loads onto the supplier balance. A half-received order carries half its tax, not the whole invoice's,
+            # because VAT on goods that never came is not input VAT. The 2100 debit nets against the output VAT.
+            tax = _dec(po_tax_share(po))
             out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
                               [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
                               [("1200", v, ZERO), ("2000", ZERO, v)]))

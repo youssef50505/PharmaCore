@@ -16,6 +16,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.modules.analytics.report_export import pct_of
+from app.modules.purchasing.purchases_service import po_tax_share
 from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
                                                   withheld_parts, withheld_total)
@@ -189,7 +190,8 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     for po in pq.all():
         day = po.received_date or po.order_date
         if day and first <= day <= last and po.tax_amount:
-            input_vat += D(po.tax_amount)
+            # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
+            input_vat += po_tax_share(po)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
