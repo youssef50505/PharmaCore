@@ -52,7 +52,7 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # lot recalls: open / close quarantine
                    "recall_service.py",
                    # controlled-drug register and dispensing
-                   "controlled_service.py",
+                   "controlled_service.py", "controlled_register.py",
                    # suppliers and purchase orders
                    "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py",
                    "settings_service.py",
