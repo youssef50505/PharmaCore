@@ -121,3 +121,8 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+# The one closed-period guard: a row dated inside a month the owner closed cannot be written by any route.
+# It lives on the session flush because the journal is derived, so no single function writes an entry.
+from app.core import period_guard  # noqa: E402,F401

@@ -159,12 +159,25 @@ AUTH_ERROR_RESPONSES = {
 }
 
 
+async def closed_period_handler(request: Request, exc: Exception):
+    """A write that would change a month the owner closed. The guard is a domain rule (app/core/period_guard.py);
+    this is the only place it becomes an HTTP answer, so every route gets the same 409 without its own guard."""
+    month, day = getattr(exc, "month", ""), getattr(exc, "day", None)
+    detail = (f"شهر {month} مقفول؛ مفيش حركة مالية بتاريخ {day.isoformat() if day else ''} بتتسجل فيه. "
+              f"افتح الشهر الأول بسبب، وبعدين سجّل الحركة. "
+              f"(The accounting month {month} is closed; nothing dated inside it can be recorded. "
+              f"Reopen it with a reason first.)")
+    return JSONResponse(status_code=409, content=error_body(409, detail, "period_closed", request))
+
+
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(IntegrityError, integrity_exception_handler)
     app.add_exception_handler(OverflowError, out_of_range_exception_handler)
     app.add_exception_handler(DataError, out_of_range_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    from app.core.period_guard import ClosedPeriodWrite  # local: the guard module stays domain-only
+    app.add_exception_handler(ClosedPeriodWrite, closed_period_handler)
 
 
 IDEMPOTENCY_KEY_MAX = 120  # the width of every idempotency_key column
