@@ -16,7 +16,8 @@ from app.core.permissions import can_see_profit, is_owner
 from app.core.security import log_audit
 from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
 from app.modules.finance import ledger, opening_parties, period_close, statutory_dues
-from app.shared.services import money_float
+from app.modules.finance.period_close import closed_at, closed_figures, closed_month_of
+from app.shared.services import D, money_float
 
 
 def _check(db: Session, current_user: User, date_from: date, date_to: date, branch_id: Optional[int]) -> None:
@@ -120,19 +121,45 @@ def chart_of_accounts_view(current_user: User) -> list:
 def journal_view(date_from: date, date_to: date, branch_id: Optional[int], db: Session, current_user: User) -> dict:
     _check(db, current_user, date_from, date_to, branch_id)
     entries = ledger.journal(db, date_from, date_to, branch_id)
-    return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id, "entries": [
+    out = {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id, "entries": [
         {"date": e["date"].isoformat(), "source": e["source"], "memo": e["memo"],
          "lines": [{"account": a, "debit": money_float(d), "credit": money_float(c)} for a, d, c in e["lines"]]}
         for e in entries]}
+    # a closed month's figures are the ones it was closed with; the entries above are the ledger as it reads today, and
+    # anything they now say differently is named here instead of quietly replacing the closed month's numbers
+    month = closed_month_of(date_from, date_to, branch_id)
+    stored = closed_figures(db, month, "ledger")
+    if stored:
+        live = ledger.trial_balance(entries)
+        out.update({"closed": True, "closed_at": closed_at(db, month), "entries_are_live": True,
+                    "after_close": _after_close(stored, live)})
+    return out
+
+
+def _after_close(stored: dict, live: dict) -> dict:
+    """The named differences between what a closed month kept and what the movements say today (empty when equal)."""
+    out = {}
+    for k in ("total_debit", "total_credit", "net_income"):
+        if k in stored:
+            delta = D(str(live.get(k, 0))) - D(str(stored[k]))
+            if delta:
+                out[k] = money_float(delta)
+    return out
 
 
 def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int], db: Session, current_user: User) -> dict:
     _check(db, current_user, date_from, date_to, branch_id)
     tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id))
     op = ledger.current_opening(db)
-    return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
-            "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
-            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
+    out = {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
+           "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+           "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
+    # a whole month that was closed reports the trial balance it was closed with, with today's figures named beside it
+    month = closed_month_of(date_from, date_to, branch_id)
+    stored = closed_figures(db, month, "ledger")
+    if stored:
+        out.update({**stored, "closed": True, "closed_at": closed_at(db, month), "after_close": _after_close(stored, tb)})
+    return out
 
 
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
