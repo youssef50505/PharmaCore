@@ -877,16 +877,16 @@ def _allowance_words(med, tablets: int) -> tuple[str, str]:
 
 
 def _open_sale_lines(db: Session, branch_id: int, medicine_id: int) -> list:
-    """Every sale line of this medicine in this branch, newest first, with the tablets still returnable on it.
+    """Every sale line of this medicine in this branch, oldest first, with the tablets still returnable on it.
 
     A return entered without the invoice reads the split from one of these: how much of that line the insurer carried
-    and how much the customer paid. The newest line is tried first - the goods a customer brings back are the ones they
-    bought last - and a line that is already fully returned is not a source at all."""
+    and how much the customer paid. The oldest line is drawn first - the goods a customer brings back are the ones
+    that have been on the shelf longest - and a line that is already fully returned is not a source at all."""
     rows = (
         db.query(SaleItem, Sale)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .filter(Sale.branch_id == branch_id, Sale.status == "completed", SaleItem.medicine_id == medicine_id)
-        .order_by(Sale.created_at.desc(), SaleItem.id.desc())
+        .order_by(Sale.created_at.asc(), SaleItem.id.asc())
         .all()
     )
     out = []
@@ -901,23 +901,46 @@ def _open_sale_lines(db: Session, branch_id: int, medicine_id: int) -> list:
     return out
 
 
-def _newest_line_for(lines: list, tablets: int, batch_id: Optional[int] = None):
-    """The still-returnable sale line that can carry this many tablets, taken out of `lines` so one request cannot
-    draw the same line twice.
+def _consume_sale_lines(lines: list, tablets: int, batch_id: Optional[int] = None):
+    """Take this many tablets off the oldest still-returnable sale lines, in order, out of `lines`.
+
+    Returns [(sale, item, tablets_taken)] and the tablets it could not cover. The goods a customer brings back are the
+    ones that have been on the shelf longest, so the oldest open line is drawn first, and a request that spans two
+    lines is split across both instead of being pinned on one of them (#2089). Every line it takes from is shrunk in
+    `lines`, so a second request line in the same return cannot draw the same goods twice.
 
     The batch the customer handed back decides when the till named one: the same medicine can be sold twice, once on a
-    claim and once for cash, and reading the wrong line would take money off the wrong customer's insurer. Only when no
-    line was sold from that batch does the newest open line answer."""
+    claim and once for cash, and reading the wrong line would take money off the wrong customer's insurer."""
+    queue = list(lines)
     if batch_id is not None:
-        for i, (sale, item, left) in enumerate(lines):
-            if getattr(item, "batch_id", None) == batch_id and left >= tablets:
-                lines.pop(i)
-                return sale, item, left
-    for i, (sale, item, left) in enumerate(lines):
-        if left >= tablets:
-            lines.pop(i)
-            return sale, item, left
-    return None
+        queue.sort(key=lambda entry: 0 if getattr(entry[1], "batch_id", None) == batch_id else 1)
+    taken, left = [], tablets
+    for entry in queue:
+        if left <= 0:
+            break
+        sale, item, available = entry
+        take = min(available, left)
+        index = lines.index(entry)
+        if available - take > 0:
+            lines[index] = (sale, item, available - take)
+        else:
+            lines.pop(index)
+        taken.append((sale, item, take))
+        left -= take
+    return taken, left
+
+
+def _net_refund_price(db: Session, branch_id: int, med: Medicine, unit: str) -> Optional[Decimal]:
+    """The net price of one selling unit of this medicine in this branch: what the customer actually paid for the
+    units still unrefunded, spread evenly over them. Never the pack's catalog price (#2089).
+
+    A box sold at 133.20 with a 14.80 discount comes back at 133.20. A catalog price above what is left in the branch
+    is what refused the customer's own money outright with a 409, and what overpaid them when a dearer box sold
+    earlier covered the difference."""
+    quantity, value = _no_invoice_return_allowance(db, branch_id, med)
+    if quantity <= 0:
+        return None
+    return D(value) / D(quantity) * D(unit_size(med, unit))
 
 
 def _returned_off_this_sale_without_it(db: Session, sale: Sale) -> Decimal:
@@ -1006,7 +1029,13 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # and put part of a box back on the shelf, so it is refused like any unit the medicine is not sold in
                 raise ApiError(400, "return_unit_invalid",
                                f"{med.name_en}: This medicine is not sold by strip.")
-            if unit == "strip":
+            # What the till may give back for one unit is what the customer actually paid for the units still
+            # unrefunded in this branch, never the pack's price (#2089). A catalog price is not a fact about this
+            # customer's money: it either refuses their own refund or pays back more than they ever handed over.
+            net_unit_price = _net_refund_price(db, branch_id, med, unit)
+            if net_unit_price is not None:
+                default_price = net_unit_price
+            elif unit == "strip":
                 default_price = D(med.selling_price) / D(strips)
             elif unit == "tablet":
                 default_price = D(med.selling_price) / D(tpb)
@@ -1063,20 +1092,36 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             tablets = _quantity_in_tablets(line.quantity, unit, med)
             # A price the pharmacist typed is a deliberate figure (a damaged box comes back for less), so it stands and
             # the allowance still caps it. With no price given, the sale line decides - never the pack's price (#1979).
-            source = None
+            pieces: list = []
             if line.unit_price is None:
-                source = _newest_line_for(source_lines.setdefault(med.id, _open_sale_lines(db, branch_id, med.id)),
-                                          tablets, getattr(batch, "id", None))
-            amount = None
-            src_item_id = None
-            if source is not None:
-                src_sale, src_item, _left = source
-                # the money side of the line is the refund the till computed (its price and quantity); what the sale
-                # line adds is the split - how much of that money the insurer carried (#1979)
-                sourced.append((src_sale, money_round(price * D(line.quantity))))
-                # the line this came off is recorded on the item: without it the same sale line reads as still
-                # returnable on the next return, and the customer is paid twice for one box (#1979)
-                src_item_id = src_item.id
+                pieces, short = _consume_sale_lines(
+                    source_lines.setdefault(med.id, _open_sale_lines(db, branch_id, med.id)), tablets,
+                    getattr(batch, "id", None))
+                if short:
+                    # the branch cannot cover this many tablets: the allowance refuses the quantity below, and a
+                    # split that quietly dropped the rest would let it through as a smaller return
+                    pieces = []
+            if pieces:
+                # One plan row per sale line the request drew on, so the tax, the insurer's share and the reports
+                # each read the line the goods actually came off (#1979). The money stays the till's own figure and is
+                # split across the pieces by the tablets each one took, so the rows still add up to the refund (#2089).
+                amount_total = money_round(price * D(line.quantity))
+                left_amount = amount_total
+                size = max(1, unit_size(med, unit))
+                for index, (src_sale, src_item, taken) in enumerate(pieces):
+                    last_piece = index == len(pieces) - 1
+                    piece_amount = left_amount if last_piece else money_round(amount_total * D(taken) / D(tablets))
+                    left_amount -= piece_amount
+                    sourced.append((src_sale, piece_amount))
+                    whole, rest = divmod(taken, size)
+                    whole_amount = money_round(piece_amount * D(whole * size) / D(taken)) if whole else Decimal("0")
+                    if whole:
+                        plan.append((med, batch, unit, whole, price, tpb, quarantine.get(id(line)),
+                                     whole_amount, src_item.id))
+                    if rest:
+                        # part of a box is never written as a fraction of one: it goes back as tablets
+                        plan.append((med, batch, "tablet", rest, price, tpb, quarantine.get(id(line)),
+                                     piece_amount - whole_amount, src_item.id))
             elif _sold_insured_here(db, branch_id, med.id):
                 # guessing here pays the customer the insurer's share and leaves the claim standing (#1979)
                 raise ApiError(
@@ -1086,7 +1131,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     f"({med.name_en}: this item was sold on an insurance claim; the invoice is needed to know the "
                     f"customer's share. Bring the invoice, or return it from the invoice in the sales history.)",
                 )
-            plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line)), amount, src_item_id))
+            else:
+                plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line)), None, None))
 
         # Pool duplicate request lines by medicine so splitting a large return across
         # multiple lines cannot bypass either the quantity or value allowance.
@@ -1097,7 +1143,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 {"medicine": med, "quantity": 0, "amount": Decimal("0")},
             )
             request["quantity"] += _quantity_in_tablets(quantity, unit, med)
-            request["amount"] += money_round(price * D(quantity))
+            request["amount"] += D(_amount) if _amount is not None else money_round(price * D(quantity))
 
         for request in requested_by_medicine.values():
             med = request["medicine"]
@@ -1304,12 +1350,13 @@ def list_return_approval_requests(db: Session, current_user: User, status: Optio
     return [_return_request_out(r, db) for r in rows]
 
 
-def _quote_return_total(db: Session, items: list) -> Decimal:
+def _quote_return_total(db: Session, items: list, branch_id: Optional[int] = None) -> Decimal:
     """What these stored lines price at right now, without touching stock, cash or a shift.
 
     A line that carries its own unit price (the till quoted one, or a pharmacist set it) keeps that price; a line
-    without one follows the medicine's current selling price, which is why an approval has to re-quote: the price can
-    move between the request and the decision."""
+    without one is priced the way the till prices it, at the net the customer paid for what is still unrefunded in the
+    branch (#2089), which is why an approval has to re-quote: a sale or a return between the request and the decision
+    can move that figure."""
     total = Decimal("0")
     for line in items:
         med = db.get(Medicine, line.medicine_id)
@@ -1317,7 +1364,11 @@ def _quote_return_total(db: Session, items: list) -> Decimal:
             raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
         unit = (line.unit or "box").lower()
         tpb = tablets_per_box(med)
-        default_price = D(med.selling_price) / D(tpb) if unit == "tablet" else D(med.selling_price)
+        net_unit_price = _net_refund_price(db, branch_id, med, unit) if branch_id else None
+        if net_unit_price is not None:
+            default_price = net_unit_price
+        else:
+            default_price = D(med.selling_price) / D(tpb) if unit == "tablet" else D(med.selling_price)
         price = default_price if line.unit_price is None else D(line.unit_price)
         total += money_round(price * D(line.quantity))
     return money_round(total)
@@ -1362,7 +1413,7 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
         # price moved since the request would pay a different amount than the one signed off (half of it, or ten times
         # it), so nothing moves and the owner is shown both figures instead.
         approved_total = money_round(D(req.total))
-        quoted_total = _quote_return_total(db, payload.items)
+        quoted_total = _quote_return_total(db, payload.items, payload.branch_id)
         if quoted_total != approved_total:
             log_audit(db, "RETURN_APPROVAL_BLOCKED", "return_approval_request", str(req.id),
                       f"Owner approval of request #{req.id} refused: approved at {money_float(approved_total):.2f} EGP, "
