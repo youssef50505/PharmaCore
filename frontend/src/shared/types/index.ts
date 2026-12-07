@@ -113,6 +113,9 @@ export interface SaleRecord {
   subtotal: number;
   discount_amount: number;
   tax_amount: number;
+  /** the shop rate this sale was taxed at; printed beside the tax line, and only when the sale carries it, so a
+   * reprint never shows today's setting instead of the rate the customer was charged (#2269, #2245) */
+  tax_rate?: number;
   total_amount: number;
   total_cost: number;
   profit: number;
