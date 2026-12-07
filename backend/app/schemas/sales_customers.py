@@ -6,6 +6,9 @@ from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _c
 
 
 class SaleItemIn(_Base):
+    # an unknown field is a field the server never reads: a `discount` that is not `discount_amount` used to be
+    # accepted and ignored while the customer paid full price. Refuse it by name instead (#2103).
+    model_config = ConfigDict(extra="forbid")
     medicine_id: int
     quantity: int = Field(gt=0, le=100_000)
     discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
@@ -28,12 +31,18 @@ class ControlledCaptureIn(_Base):
 
 
 class PaymentIn(_Base):
+    # an unknown field is a field the server never reads: a `discount` that is not `discount_amount` used to be
+    # accepted and ignored while the customer paid full price. Refuse it by name instead (#2103).
+    model_config = ConfigDict(extra="forbid")
     """One tender leg of a split payment, e.g. 60 cash + 40 card."""
     method: str
     amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class SaleCreate(_Base):
+    # an unknown field is a field the server never reads: a `discount` that is not `discount_amount` used to be
+    # accepted and ignored while the customer paid full price. Refuse it by name instead (#2103).
+    model_config = ConfigDict(extra="forbid")
     branch_id: int
     customer_id: Optional[int] = None
     items: List[SaleItemIn]
