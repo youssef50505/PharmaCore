@@ -50,8 +50,10 @@ describe('ReturnVoucherModal e-receipt block', () => {
   it('prints the return\'s own UUID, split where the slip splits it', () => {
     setup({ etaUuid: UUID, etaIdentity: IDENTITY });
     const uuid = screen.getByTestId('eta-uuid');
-    expect(uuid.textContent).toContain(`${UUID.slice(0, 36)} ${UUID.slice(36)}`);
-    expect(uuid.textContent?.replace(/\s+/g, '')).toContain(UUID);
+    // the same break the sale slip prints (#1826 follow-up): four lines of sixteen, not wherever the roll ends
+    const chunks = Array.from(uuid.querySelectorAll('bdi')).map((l) => l.textContent || '');
+    expect(chunks).toEqual([0, 1, 2, 3].map((i) => UUID.slice(i * 16, i * 16 + 16)));
+    expect(chunks.join('')).toBe(UUID);
   });
 
   it('prints the QR with its caption, and the notice when the return is not an e-receipt yet', () => {

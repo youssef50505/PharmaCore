@@ -31,8 +31,9 @@ describe('POSReceiptModal e-invoice reference', () => {
     renderSlip({ etaUuid: UUID });
     const line = screen.getByTestId('eta-uuid');
     expect(line.getAttribute('dir')).toBe('ltr');
-    // the break is fixed at 36 + 28 so the number reads the same on every printer, not wherever 80mm ends
-    expect(line.textContent).toContain(`${UUID.slice(0, 36)} ${UUID.slice(36)}`);
+    // the break is fixed at four lines of sixteen (#1826 follow-up), not wherever the roll happens to end
+    const chunks = Array.from(line.querySelectorAll('bdi')).map((l) => l.textContent || '');
+    expect(chunks).toEqual([0, 1, 2, 3].map((i) => UUID.slice(i * 16, i * 16 + 16)));
     expect(line.textContent?.replace(/\s/g, '')).toContain(UUID);
   });
 

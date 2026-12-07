@@ -270,6 +270,7 @@ export function buildThermalReceiptDocument(
   .w-24 { width: 24mm; max-width: 24mm; }
   .h-24 { height: 24mm; max-height: 24mm; }
   .text-center { text-align: center; }
+  .text-left { text-align: left; }
   .font-mono { font-family: 'Courier New', Courier, monospace; }
   .font-semibold { font-weight: 600; }
   .font-bold { font-weight: 700; }
