@@ -381,7 +381,7 @@ def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int, lo
             # take that row, locked and fresh, so the caller's absolute restore builds on the final values
             db.expunge(target)  # the pending insert stays queued otherwise and re-fails at commit
             target = db.query(MedicineBatch).filter(*same_lot).with_for_update().populate_existing().one()
-    if recall and not expired:
+    if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == target.id).first()
         if item is None:
             db.add(BatchRecallItem(recall_id=recall.id, batch_id=target.id, branch_id=target.branch_id,

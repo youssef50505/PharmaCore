@@ -29,6 +29,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from sqlalchemy import func  # noqa: E402
+
 from app.models import Branch, Medicine, MedicineBatch, StockMovement, Supplier  # noqa: E402
 from app.modules.finance.ledger import journal  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
@@ -80,6 +82,10 @@ class ReturnOfExpiredBatchTests(unittest.TestCase):
                              (self.late, clock.today() + timedelta(days=400))):
                 b = db.get(MedicineBatch, bid)
                 b.expiry_date, b.quantity, b.loose_units, b.status = exp, 10, 0, "active"
+            # the rows earlier cases returned into belong to the same shelf: empty them too
+            db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med_id,
+                                           MedicineBatch.id.notin_([self.early, self.late])).update(
+                {"quantity": 0, "loose_units": 0}, synchronize_session=False)
             db.commit()
         finally:
             db.close()
@@ -152,6 +158,36 @@ class ReturnOfExpiredBatchTests(unittest.TestCase):
                                msg=f"inventory must end where the sale left it (cost out, never back in): delta {inv}")
         self.assertAlmostEqual(exp, BOX_COST, places=2,
                                msg=f"the cost of an expired return belongs in expenses: 6900 delta {exp}")
+
+    def test_the_returned_units_keep_their_lot_so_a_recall_still_finds_them(self):
+        """A recall is per lot, not per row: a return that moved the units must not hide them from it."""
+        opened = self.c.post("/api/recalls", headers=self.h,
+                             json={"medicine_id": self.med_id, "batch_number": "B-EARLY", "reason": "defect"})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        recall_id = opened.json()["id"]
+        ret, _sid, _b, _a = self._sell_then_return()
+        self.assertEqual(ret.status_code, 200, ret.text)
+        db = SessionLocal()
+        try:
+            source = db.get(MedicineBatch, self.early)
+            landed = (db.query(MedicineBatch)
+                      .filter(MedicineBatch.medicine_id == self.med_id,
+                              MedicineBatch.id != self.early,
+                              func.lower(MedicineBatch.batch_number) == "b-early")
+                      .order_by(MedicineBatch.id.desc()).first())
+            self.assertIsNotNone(landed, "the returned units have no row of their own")
+            self.assertEqual(landed.batch_number, source.batch_number, "the lot number must survive the return")
+            self.assertEqual(landed.expiry_date, source.expiry_date, "the lot's expiry must survive the return")
+            self.assertEqual(landed.status, "expired")
+            self.assertEqual(landed.quantity, 1,
+                             "the units sit in the expired lot, so the shelf shows them and the write-off values them at zero")
+        finally:
+            db.close()
+        detail = self.c.get(f"/api/recalls/{recall_id}", headers=self.h)
+        self.assertEqual(detail.status_code, 200, detail.text)
+        rows = detail.json()["batches"]
+        self.assertTrue(any(r["batch_status"] == "expired" and r["quantity_at_recall"] == 1 for r in rows),
+                        f"the recall must list the row the units came back to: {rows}")
 
     def test_the_return_is_recorded_as_a_write_off_not_a_refund_of_stock(self):
         """Whoever reads the movements has to see the box did not go back on the shelf."""
