@@ -1029,6 +1029,13 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
             raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
             raise ApiError(400, "sale_has_returns", "This invoice already has returns. Use a return for the rest.")
+        # Same guard as a return, and for the same reason: the refund is money moving today, and a closed month must
+        # not gain an entry behind the owner's back (#1967 follow-up).
+        from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+        today = clock.today()
+        assert_expense_day_open(db, today,
+                                f"The accounting month {today.year:04d}-{today.month:02d} of this refund is closed. "
+                                f"The owner can reopen it to refund.")
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
         res = db.execute(
             update(Sale)
