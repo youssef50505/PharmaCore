@@ -316,7 +316,10 @@ export const VatReturnPanel: React.FC = () => {
 
           {shown.days.length > 0 && (
             <div className="pt-1">
-              <div className="font-bold text-slate-700 pb-1">{pick('Day by day', 'تفصيل يوم بيوم')}</div>
+              {/* The day table carries the output side only: input VAT comes from purchase orders, which have no daily
+                  sales row, so its net column adds up to net output tax and never to the net payable. Saying so in the
+                  heading is what stops an accountant adding the column and expecting the month's last line. */}
+              <div className="font-bold text-slate-700 pb-1">{pick('Day by day (output tax)', 'تفصيل يوم بيوم (ضريبة المخرجات)')}</div>
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-slate-200">
