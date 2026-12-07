@@ -64,6 +64,12 @@ class CiWorkflow(unittest.TestCase):
     # work on a head that is no longer main, and that run says so in its own job list.
     TIP_GATE = "needs.tip-guard.outputs.is_tip == 'true'"
 
+    # A path gate: the tip guard, then the flags the `changes` job answers. It must always include `run_all`, which is
+    # what keeps the gate fail-open - a change nobody classified runs the whole matrix instead of nothing.
+    PATH_GATE = re.compile(
+        re.escape(TIP_GATE) + r" && \(needs\.changes\.outputs\.\w+ == 'true'( \|\| needs\.changes\.outputs\.\w+ == 'true')*\)"
+    )
+
     def jobs(self) -> dict[str, str]:
         body = CI.split("\njobs:\n", 1)[1]
         blocks = re.findall(r"(?m)^  ([A-Za-z][\w-]*):\n(.*?)(?=^  [A-Za-z][\w-]*:\n|\Z)", body, re.S)
@@ -197,13 +203,30 @@ class CiWorkflow(unittest.TestCase):
                 continue
             if condition is None:
                 continue
-            self.assertEqual(
-                condition.group(1),
+            self.assertIn(
                 self.TIP_GATE,
-                f"CI job '{name}' narrows itself ({condition.group(1)}), so a push to main skips it and its "
-                "matrix never expands",
+                condition.group(1),
+                f"CI job '{name}' narrows itself ({condition.group(1)}) without checking the tip guard",
             )
             self.assertIn("tip-guard", job, f"CI job '{name}' gates on the tip guard without depending on it")
+            if condition.group(1) == self.TIP_GATE:
+                continue
+            if condition.group(1) == "always() && " + self.TIP_GATE:
+                self.assertEqual(name, "backend-py312", "only the required py3.12 fan-in may run with always()")
+                continue
+            self.assertIsNotNone(
+                self.PATH_GATE.fullmatch(condition.group(1)),
+                f"CI job '{name}' narrows itself ({condition.group(1)}); the allowed shapes are the tip guard, the "
+                "tip guard plus a path gate, and always() on the required fan-in",
+            )
+            self.assertIn(
+                "needs.changes.outputs.run_all == 'true'",
+                condition.group(1),
+                f"CI job '{name}' gates on a path without failing open: an unclassified change would skip it",
+            )
+            needs = re.search(r"(?m)^    needs: \[(.*)\]$", job)
+            self.assertIsNotNone(needs, f"CI job '{name}' gates on a path but depends on nothing")
+            self.assertIn("changes", needs.group(1), f"CI job '{name}' gates on a path without depending on 'changes'")
 
     def test_a_superseded_main_push_skips_its_jobs_instead_of_taking_runners(self):
         """A queued run for a head that is no longer main must not take the full matrix.
@@ -259,9 +282,10 @@ class CiWorkflow(unittest.TestCase):
                 continue
             deps = re.findall(r"[\w.-]+", need.group(1))
             self.assertTrue(deps, f"required check '{name}' has an empty needs list")
-            # The tip guard decides whether this run does its work at all. It is not a test job, so it is not what
-            # a fan-in is checked against; a check that depends on it still has to fan in over the suite.
-            deps = [dep for dep in deps if dep != "tip-guard"]
+            # The tip guard decides whether this run does its work at all, and `changes` decides which paths it has
+            # to cover. Neither is a test job, so neither is what a fan-in is checked against; a check that depends
+            # on them still has to fan in over the suite.
+            deps = [dep for dep in deps if dep not in ("tip-guard", "changes")]
             if not deps:
                 self.assertRegex(job, r"(?m)^\s+(?:- )?run: ", f"required check '{name}' runs nothing")
                 continue
@@ -294,6 +318,38 @@ class CiWorkflow(unittest.TestCase):
                       "the shard modulus is not the job total, so a shard would not be a partition")
         self.assertIn("${{ strategy.job-total }}", job.split("name: postgres suite", 1)[1].split("\n", 1)[0],
                       "the check name does not carry the shard total, so a PR and a main run report the same name")
+
+    def test_the_changes_job_answers_before_the_matrix_does(self):
+        """The flags have to be known before any heavy job takes a runner, and they have to come from the diff.
+
+        A job that guesses its own paths from `github.event` cannot tell a docs change from a sale change, and a job
+        that reads the diff itself pays a checkout for every answer. One job answers, everyone else asks it.
+        """
+        job = self.jobs()["changes"]
+        for flag in ("backend", "frontend", "desktop", "docker", "run_all"):
+            self.assertIn(f"      {flag}: ${{{{ steps.paths.outputs.{flag} }}}}", job,
+                          f"the changes job does not publish '{flag}'")
+        self.assertIn("backend/scripts/ci_changed_paths.py", job, "the changes job runs no classifier")
+        self.assertIn("fetch-depth: 0", job, "the classifier cannot see the base commit")
+
+    def test_the_classifier_is_driven_by_tests(self):
+        """A fail-open rule that nobody tests is a rule that quietly starts failing closed."""
+        tests = (ROOT / "backend" / "tests" / "test_ci_changed_paths.py")
+        self.assertTrue(tests.exists(), "the path classifier has no tests")
+        body = tests.read_text()
+        for case in ("run_all", "classify(", "push", "schedule"):
+            self.assertIn(case, body, f"the classifier tests never exercise '{case}'")
+
+    def test_the_required_py312_fan_in_cannot_be_green_on_a_skipped_shard(self):
+        """A skipped job reports Success, so `needs` alone would let a red shard through as a green required check.
+
+        The fan-in therefore runs with always() and asserts the shards' result itself: success passes, skipped means
+        nothing backend changed, and anything else fails the required context.
+        """
+        job = self.jobs()["backend-py312"]
+        self.assertIn("always()", job, "the fan-in relies on `needs` to skip it, which reports Success")
+        self.assertIn("needs.backend-312.result", job, "the fan-in never looks at what the shards concluded")
+        self.assertIn("exit 1", job, "the fan-in cannot fail, so a red shard would merge")
 
     def test_a_failing_nightly_opens_an_issue_and_a_passing_one_closes_it(self):
         """A red scheduled run is too quiet to be the only trace of a drift break on main."""
@@ -797,6 +853,7 @@ class CiTipGuardCancel(unittest.TestCase):
         self.assertRegex(guard, r"(?m)^    permissions:\n      contents: read\n      actions: write")
         self.assertIn("--cancel-run-id", guard)
         self.assertEqual(len(re.findall(r"(?m)^\s+actions: write$", CI)), 1, "actions: write must be on the guard job alone")
+
 
 
 if __name__ == "__main__":
