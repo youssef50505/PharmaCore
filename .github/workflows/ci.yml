@@ -339,7 +339,7 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
-      - name: Backend tests (py3.13, shard ${{ matrix.shard }} of 3)
+      - name: Shard ${{ matrix.shard }}/3 - backend tests (py3.13)
         working-directory: backend
         run: |
           rc=0
