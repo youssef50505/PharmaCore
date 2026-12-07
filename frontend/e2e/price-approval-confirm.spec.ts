@@ -54,7 +54,7 @@ test('a pharmacist is told the owner approves, and given no button that can only
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible({ timeout: 20_000 });
   await expect(dialog.getByRole('button', { name: 'أوافق على السعر الجديد' })).toHaveCount(0);
-  await expect(dialog).toContainText('كلّم المالك');
+  await expect(dialog).toContainText('كلّمه');
   await expect(dialog).not.toContainText('Changing the selling price');
   await page.screenshot({ path: testInfo.outputPath('price_confirm_pharmacist_ar.png'), fullPage: false });
 });

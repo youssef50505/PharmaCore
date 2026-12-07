@@ -335,12 +335,13 @@ export const MedicinesPage: React.FC = () => {
       : (oldPrice > 0 ? ((newPrice - oldPrice) * 100) / oldPrice : null);
     const limit = detail.limit != null ? Number(detail.limit) : await priceChangeLimit();
     if (lang !== 'ar') return String(err?.message || '');
-    const limitText = limit == null ? 'الحد المسموح للمحل' : `والحد ${limit}%`;
+    const limitText = limit == null ? 'فوق الحد المسموح للمحل' : `فوق الحد المسموح ${limit}%`;
     if (pct == null) {
-      return `سعر البيع كان ${figure(oldPrice)}، والتغيير لـ ${figure(newPrice)} مفيش نسبة تتقاس بيه، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
+      return `السعر بيتغيّر من ${figure(oldPrice)} ج.م إلى ${figure(newPrice)}، ومفيش نسبة تتقاس بيه، و${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
     }
-    const sign = pct > 0 ? '+' : '';
-    return `تغيير سعر البيع من ${figure(oldPrice)} إلى ${figure(newPrice)} نسبة ${sign}${pct.toFixed(1)}%، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
+    // A full sentence with a verb, then the instruction: the previous wording hung «أكّد» in the middle of the line and
+    // left the cashier to re-read it. No sign on the percentage either, «فوق الحد» already says it is a rise.
+    return `السعر بيتغيّر من ${figure(oldPrice)} ج.م إلى ${figure(newPrice)}، بنسبة ${Math.abs(pct).toFixed(1)}% ${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
   };
 
   // the owner's yes to a price past the limit: the same edit, sent with the approval the server named
@@ -1007,7 +1008,7 @@ export const MedicinesPage: React.FC = () => {
             {!canApprovePriceChange && (
               <p className="w-full text-start rounded-lg bg-amber-50 px-3 py-2 mb-4 text-sm font-semibold leading-relaxed text-amber-800">
                 {pick("Approving a price above the limit is the owner's call. Ask the owner.",
-                  'الموافقة على السعر الجديد للمالك. كلّم المالك.')}
+                  'السعر الجديد محتاج موافقة المالك. كلّمه.')}
               </p>
             )}
             <div className="flex justify-end gap-2">

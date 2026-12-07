@@ -53,8 +53,8 @@ describe('a price past the limit on an Arabic screen', () => {
     mountAs(OWNER);
     await askForApproval();
     const dialog = await screen.findByRole('dialog');
-    expect(dialog.textContent).toContain('تغيير سعر البيع من');
-    expect(dialog.textContent).toContain('والحد 25%');
+    expect(dialog.textContent).toContain('السعر بيتغيّر من');
+    expect(dialog.textContent).toContain('25%');
     expect(dialog.textContent).not.toContain('Changing the selling price');
     expect(dialog.textContent).not.toContain('Confirm the new price');
   });
@@ -71,7 +71,7 @@ describe('a price past the limit on an Arabic screen', () => {
     await askForApproval();
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByRole('button', { name: 'أوافق على السعر الجديد' })).toBeNull();
-    expect(dialog.textContent).toContain('كلّم المالك');
+    expect(dialog.textContent).toContain('كلّمه');
     // a cashier cannot approve, so nothing may tell them the approval would be recorded under their name
     expect(dialog.textContent).not.toContain('باسمك');
   });
