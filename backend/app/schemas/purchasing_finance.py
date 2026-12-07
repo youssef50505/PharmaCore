@@ -94,6 +94,9 @@ class SupplierReturnIn(_Base):
 class SupplierPaymentIn(_Base):
     supplier_id: int
     purchase_order_id: Optional[int] = None
+    # A sub-piastre amount is refused at the page, where the person is told "two decimals at most", and rounded
+    # half-up here by design (decided 2026-12-06, see tests/test_finance_page_api.py): the human never gets a
+    # silent round, and the API keeps the documented edge a script or an integration already relies on.
     amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
     # lengths match the SupplierPayment columns, so a long value is a clean 422 and not a database error
     payment_method: str = Field(default="bank_transfer", max_length=40)
