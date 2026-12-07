@@ -120,7 +120,7 @@ class MedicinesMatrix(unittest.TestCase):
     def test_med_10_update_with_stale_etag_412_fresh_ok(self):
         m = self.new().json()
         h = dict(self.h["admin"], **{"If-Match": m["etag"]})
-        self.assertEqual(self.c.put(f"/api/medicines/{m['id']}", headers=h, json={"selling_price": 20}).status_code, 200)
+        self.assertEqual(self.c.put(f"/api/medicines/{m['id']}", headers=h, json={"selling_price": 20, "allow_large_price_change": True}).status_code, 200)
         r = self.c.put(f"/api/medicines/{m['id']}", headers=h, json={"selling_price": 21})
         self.assertEqual((r.status_code, r.json()["code"]), (412, "medicine_changed_elsewhere"))
 
@@ -157,7 +157,7 @@ class MedicinesMatrix(unittest.TestCase):
 
     def test_med_16_deactivate_stale_etag_412(self):
         m = self.new().json()
-        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 99})
+        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 99, "allow_large_price_change": True})
         r = self.c.delete(f"/api/medicines/{m['id']}", headers=dict(self.h["admin"], **{"If-Match": m["etag"]}))
         self.assertEqual(r.status_code, 412)
 
@@ -426,7 +426,7 @@ class MedicinesMatrix(unittest.TestCase):
     # ---- audit
     def test_med_90_price_change_is_audited_create_and_delete_too(self):
         m = self.new().json()
-        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 77})
+        self.c.put(f"/api/medicines/{m['id']}", headers=self.h["admin"], json={"selling_price": 77, "allow_large_price_change": True})
         self.c.delete(f"/api/medicines/{m['id']}", headers=self.h["admin"])
         from app.models import AuditLog
         db = SessionLocal()

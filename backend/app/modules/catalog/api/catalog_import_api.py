@@ -8,9 +8,11 @@ from app.core.database import get_db
 from app.core.guards import export_guard_dependency
 from app.core.security import get_current_user, require_roles
 from app.models import User
+from app.modules.catalog import price_change_guard
 from app.modules.catalog.importing import service
 from app.modules.catalog.importing.readers import MAX_FILE_BYTES, FileProblem
 from app.modules.catalog.importing.schema import ImportOptions
+from app.shared.services import get_settings_dict
 
 router = APIRouter(prefix="/api/catalog", tags=["catalog-import"])
 
@@ -35,6 +37,11 @@ def _read_upload(file: UploadFile) -> bytes:
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(status_code=413, detail=f"The file is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB.")
     return data
+
+
+def _price_limit(db: Session, asked: Optional[int]) -> int:
+    """The limit this run holds prices to: the caller's own number, else the shop's setting."""
+    return int(asked) if asked else int(price_change_guard.limit_pct(get_settings_dict(db)))
 
 
 def _options(overwrite: bool, generate_missing_barcodes: bool, allow_large_price_changes: bool, max_price_change_pct: int,
@@ -69,7 +76,9 @@ def preview_import(
     overwrite: bool = Form(False),
     generate_missing_barcodes: bool = Form(False),
     allow_large_price_changes: bool = Form(False),
-    max_price_change_pct: int = Form(50, ge=1, le=1000),
+    # Unset means the shop's own limit (the `max_price_change_pct` setting, 25% by default) - the same number the
+    # medicine form enforces on a manual edit, so an import cannot be the looser of the two (#1969, #1973).
+    max_price_change_pct: Optional[int] = Form(None, ge=1, le=1000),
     add_stock_to_existing: bool = Form(False),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_CATALOG_ROLES)),
@@ -78,7 +87,8 @@ def preview_import(
     data = _read_upload(file)
     try:
         return service.analyze(db, data, file.filename or "", kind,
-                               _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct, add_stock_to_existing))
+                               _options(overwrite, generate_missing_barcodes, allow_large_price_changes, _price_limit(db, max_price_change_pct),
+                                    add_stock_to_existing))
     except FileProblem as e:
         raise _file_error(e)
 
@@ -92,7 +102,9 @@ def apply_import(
     overwrite: bool = Form(False),
     generate_missing_barcodes: bool = Form(False),
     allow_large_price_changes: bool = Form(False),
-    max_price_change_pct: int = Form(50, ge=1, le=1000),
+    # Unset means the shop's own limit (the `max_price_change_pct` setting, 25% by default) - the same number the
+    # medicine form enforces on a manual edit, so an import cannot be the looser of the two (#1969, #1973).
+    max_price_change_pct: Optional[int] = Form(None, ge=1, le=1000),
     add_stock_to_existing: bool = Form(False),
     confirm_duplicate: bool = Form(False),
     db: Session = Depends(get_db),
@@ -103,7 +115,8 @@ def apply_import(
     data = _read_upload(file)
     try:
         return service.apply(db, data, file.filename or "", kind,
-                             _options(overwrite, generate_missing_barcodes, allow_large_price_changes, max_price_change_pct, add_stock_to_existing),
+                             _options(overwrite, generate_missing_barcodes, allow_large_price_changes, _price_limit(db, max_price_change_pct),
+                                    add_stock_to_existing),
                              current_user, expected_sha256, source_label, confirm_duplicate)
     except FileProblem as e:
         raise _file_error(e)

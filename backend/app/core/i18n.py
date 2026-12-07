@@ -47,6 +47,7 @@ EXACT: dict[str, str] = {
     "No image.": "مفيش صورة للصنف ده.",
     "Invalid image data.": "بيانات الصورة غير صالحة.",
     "Medicine not found.": "الدواء غير موجود.",
+    "Only the owner can approve a selling-price change past the limit.": "موافقة تغيير سعر البيع فوق الحد دي للمالك بس.",
     "Image must be JPEG, PNG or WebP.": "الصورة لازم تكون JPEG أو PNG أو WebP.",
     "Image is larger than 100 KB after resizing.": "الصورة أكبر من 100 كيلوبايت بعد التصغير.",
     "No medicine found matching this barcode.": "مفيش دواء بالباركود ده.",
@@ -463,6 +464,12 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Row (\d+): lot (.+) is under an open recall and cannot be added\. Nothing was imported\.$"), "السطر {0}: التشغيلة {1} عليها سحب من السوق مفتوح ومينفعش تتضاف. مفيش حاجة اتستوردت."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be added as opening stock\. Nothing was imported\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف كمخزون افتتاحي. مفيش حاجة اتستوردت."),
     (re.compile(r"^Lot (.+) is under an open recall and cannot be added\.$"), "التشغيلة {0} عليها سحب من السوق مفتوح ومينفعش تتضاف."),
+    # a selling price moved past the shop's limit: the old price, the new one, the percentage and the limit all stay
+    # in the sentence, because the person confirming has to see every one of them
+    (re.compile(r"^Changing the selling price from (.+?) to (.+?) is (.+?)%, above the (.+?) limit\. Confirm the new price to save it\.$"),
+     "تغيير سعر البيع من {0} لـ{1} نسبة {2}%، والحد {3}%. أكّد السعر الجديد عشان يتحفظ."),
+    (re.compile(r"^The selling price is (.+?), so this move to (.+?) has no percentage to measure; the limit is (.+?)\. Confirm the new price to save it\.$"),
+     "سعر البيع {0}، فمفيش نسبة تتقاس بيها الحركة دي لـ{1}؛ والحد {2}%. أكّد السعر الجديد عشان يتحفظ."),
 ]
 
 
