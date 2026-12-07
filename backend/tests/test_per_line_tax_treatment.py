@@ -49,14 +49,17 @@ class PerLineTaxTreatment(unittest.TestCase):
             exempt = Medicine(name_en="EXEMPT-MED", name_ar="دواء معفى", barcode="PHC-TAX-02",
                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                               tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
-            db.add_all([plain, exempt])
+            classify = Medicine(name_en="CLASSIFY-ME", name_ar="صنف للمراجعة", barcode="PHC-TAX-03",
+                                purchase_price=40, selling_price=100, min_stock=0, category="Analgesics",
+                                egs_tax_code="EG-100001-01")
+            db.add_all([plain, exempt, classify])
             db.flush()
-            for med, lot in ((plain, "TAX-B1"), (exempt, "TAX-B2")):
+            for med, lot in ((plain, "TAX-B1"), (exempt, "TAX-B2"), (classify, "TAX-B3")):
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=lot, quantity=50, loose_units=0,
                                      initial_quantity=50, purchase_price=40, expiry_date=clock.today() + timedelta(days=300),
                                      status="active"))
             db.commit()
-            cls.plain_id, cls.exempt_id = plain.id, exempt.id
+            cls.plain_id, cls.exempt_id, cls.classify_id = plain.id, exempt.id, classify.id
             row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
             if row:
                 row.value = "14"
@@ -234,11 +237,109 @@ class PerLineTaxTreatment(unittest.TestCase):
         got = self.c.get(url, headers=self.h)
         self.assertEqual(got.status_code, 200, got.text)
         body = got.json()
-        delta = lambda k: Decimal(str(body[k])) - Decimal(str(before[k]))  # noqa: E731
+        delta = lambda k: (Decimal(str(body[k])) - Decimal(str(before[k]))).quantize(Decimal("0.01"))  # noqa: E731
         self.assertEqual(delta("taxable_turnover"), Decimal("200"))
         self.assertEqual(delta("exempt_turnover"), Decimal("100"))
         self.assertEqual(delta("output_vat"), Decimal("28"), "200.00 at 14%")
+        self.assertEqual(delta("output_vat"), Decimal(str(r.json()["tax_amount"])), "the report and the sale agree")
         self.assertEqual(delta("zero_rated_turnover"), Decimal("0"))
+
+
+    # --- the owner screen (#1683): classification is one item at a time, audited, and it moves the report at once ---
+
+    def _classify(self, medicine_id, treatment, reason, note="", headers=None):
+        return self.c.patch(f"/api/catalog/vat-treatment/{medicine_id}", headers=headers or self.h,
+                            json={"treatment": treatment, "reason_code": reason, "note": note})
+
+    def _report(self):
+        from app.core import clock
+        today = clock.today()
+        r = self.c.get(f"/api/reports/vat-by-treatment?date_from={today}&date_to={today}", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def _audit_actions(self, medicine_id):
+        from app.core.database import SessionLocal
+        from app.models import AuditLog
+        db = SessionLocal()
+        try:
+            return [(a.action, a.username, a.details) for a in
+                    db.query(AuditLog).filter(AuditLog.entity_id == str(medicine_id),
+                                              AuditLog.action == "MEDICINE_VAT_TREATMENT_SET")
+                    .order_by(AuditLog.id).all()]
+        finally:
+            db.close()
+
+    def test_a_cashier_cannot_classify_and_the_endpoint_says_so(self):
+        cash = login(self.c, "cashier", "cash123")
+        r = self._classify(self.classify_id, "exempt", "vat_exempt_medicine", headers=cash)
+        self.assertEqual(r.status_code, 403, r.text)
+        got = self.c.get("/api/catalog/vat-treatment", headers=cash)
+        self.assertEqual(got.status_code, 403, "the list is the owner's too")
+        from app.core.database import SessionLocal
+        from app.models import Medicine
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.get(Medicine, self.classify_id).tax_treatment, "shop", "a refused call changes nothing")
+        finally:
+            db.close()
+
+    def test_classifying_an_item_moves_the_report_and_writes_one_audit_line(self):
+        try:
+            before = self._report()
+            review = self.c.get("/api/catalog/vat-treatment", headers=self.h)
+            self.assertEqual(review.status_code, 200, review.text)
+            listed = {c["id"]: c for c in review.json()["candidates"]}
+            self.assertIn(self.classify_id, listed, "a prescription-free item in a medicine category still shows")
+            self.assertIn("medicine_category", listed[self.classify_id]["hints"])
+            self.assertGreaterEqual(review.json()["unclassified"], 1)
+
+            r = self._classify(self.classify_id, "exempt", "vat_exempt_medicine")
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["tax_treatment"], "exempt")
+
+            sold = self._sell([{"medicine_id": self.classify_id, "quantity": 1}])
+            self.assertEqual(sold.status_code, 200, sold.text)
+            self.assertEqual(Decimal(str(sold.json()["tax_amount"])), Decimal("0"), "an exempt item charges no VAT")
+            after = self._report()
+            self.assertEqual(Decimal(str(after["exempt_turnover"])) - Decimal(str(before["exempt_turnover"])),
+                             Decimal("100"))
+            self.assertEqual(Decimal(str(after["output_vat"])), Decimal(str(before["output_vat"])),
+                             "no VAT came out of an exempt sale")
+
+            audit = self._audit_actions(self.classify_id)
+            self.assertEqual(len(audit), 1, audit)
+            action, username, details = audit[0]
+            self.assertEqual(username, "admin", "the audit line names who classified it")
+            self.assertIn("shop", details)
+            self.assertIn("exempt", details)
+            self.assertIn("vat_exempt_medicine", details)
+        finally:
+            self._classify(self.classify_id, "shop", "shop_default")
+
+    def test_setting_it_back_to_the_shop_rate_is_a_normal_action(self):
+        try:
+            start = len(self._audit_actions(self.classify_id))
+            self.assertEqual(self._classify(self.classify_id, "exempt", "owner_manual", "verified with the accountant").status_code, 200)
+            back = self._classify(self.classify_id, "shop", "shop_default")
+            self.assertEqual(back.status_code, 200, back.text)
+            self.assertEqual(back.json()["tax_treatment"], "shop")
+            sold = self._sell([{"medicine_id": self.classify_id, "quantity": 1}])
+            self.assertEqual(sold.status_code, 200, sold.text)
+            self.assertEqual(Decimal(str(sold.json()["tax_amount"])), Decimal("14"), "back at the shop rate")
+            audit = self._audit_actions(self.classify_id)
+            self.assertEqual(len(audit) - start, 2, "each direction is its own audit line")
+            self.assertIn("verified with the accountant", audit[-2][2])
+            self.assertIn("-> shop", audit[-1][2])
+        finally:
+            self._classify(self.classify_id, "shop", "shop_default")
+
+    def test_a_reason_that_does_not_belong_to_the_treatment_is_refused(self):
+        r = self._classify(self.classify_id, "exempt", "zero_rated_export")
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn("vat_exempt_medicine", r.text, "the refusal lists the reasons that are allowed")
+        r = self._classify(self.classify_id, "zero", "shop_default")
+        self.assertEqual(r.status_code, 422, r.text)
 
     def _rows(self, sale_id):
         from app.models import SaleItem
