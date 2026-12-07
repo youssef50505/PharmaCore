@@ -43,7 +43,6 @@ from app.shared.services import (
 
 # movement types that take stock out of a batch. quantity_change is signed, so a negative row is already outgoing;
 # the names are listed too because a type that means "gone" must not become correctable through a sign mistake.
-OUTGOING_MOVEMENT_TYPES = ("sale", "transfer_out", "adjustment_out", "damage", "disposal", "return_supplier")
 
 MEDICINES_DEFAULT_LIMIT = 100
 MEDICINES_MAX_LIMIT = 500
@@ -821,6 +820,40 @@ def correct_batch_expiry(db: Session, current_user: User, batch_id: int, payload
         return _correct_batch_expiry_locked(db, current_user, batch_id, payload)
 
 
+def _lot_date_taken(batch_number: str, expiry, *, adding: bool = False) -> str:
+    """The refusal when two rows of one lot would carry the same expiry date (#1906).
+
+    The sentence this replaces - "Batch 'X' already exists for this medicine at this branch" - was true of the row
+    the user was editing, named neither field in conflict, and told them nothing to do. It also made the correction
+    path circular: it used to advise adding the lot again with the corrected date, and this same sentence refused
+    that add. Both refusals now name the date that is taken and the way out.
+    """
+    day = expiry.strftime("%d/%m/%Y")
+    if adding:
+        return (f"Batch '{batch_number}' with expiry {day} already exists for this medicine at this branch. "
+                f"Add the stock to that batch, or use the expiry date printed on the box.")
+    return (f"Lot '{batch_number}' already has a batch in this branch expiring on {day}. "
+            f"Choose a different expiry date for this batch, or correct that one instead.")
+
+
+def _refuse_taken_lot_date(db: Session, batch: MedicineBatch, expiry) -> None:
+    """Refuse a correction onto a date another active row of the same lot already carries, naming the date.
+
+    The partial unique index is the authority; this reads the row it would collide with so the refusal can say
+    which date is taken instead of "the batch exists" to a user who is editing that batch.
+    """
+    clash = db.query(MedicineBatch).filter(
+        MedicineBatch.id != batch.id,
+        MedicineBatch.medicine_id == batch.medicine_id,
+        MedicineBatch.branch_id == batch.branch_id,
+        func.lower(MedicineBatch.batch_number) == batch.batch_number.lower(),
+        MedicineBatch.expiry_date == expiry,
+        MedicineBatch.status == "active",
+    ).first()
+    if clash:
+        raise ApiError(400, "batch_duplicate", _lot_date_taken(clash.batch_number, expiry))
+
+
 def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int, payload: BatchExpiryCorrect) -> dict:
     batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
     if not batch:
@@ -828,27 +861,19 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
     if batch.status in ("disposed", "returned", "recalled"):
         # the stock is off the shelf or quarantined: its dates are history, and a later sale cannot read them
         raise ApiError(400, "batch_not_editable", "This batch is disposed, returned or under recall; its expiry cannot be changed.")
-    # Once any quantity has left this batch the date is no longer only a label: it says what the units that left
-    # were. Extending it can make an expired sale look valid, shortening it can make a valid sale look expired, and
-    # either way the batch jumps between the expiry buckets and the FEFO order the reports and the sweep read.
-    # Sold, transferred or adjusted stock therefore locks the date; only an untouched batch can be corrected.
-    # What counts is stock that LEFT, not how many rows the ledger holds: a lot that arrives in two deliveries
-    # (#1468) has two incoming rows and nothing gone, so its date is still only a label and must stay correctable.
-    outgoing = (
-        db.query(func.count(StockMovement.id))
-        .filter(StockMovement.batch_id == batch.id)
-        .filter(or_(StockMovement.quantity_change < 0, StockMovement.movement_type.in_(OUTGOING_MOVEMENT_TYPES)))
-        .scalar()
-        or 0
-    )
-    if outgoing > 0 or batch.quantity != batch.initial_quantity or (batch.loose_units or 0) > 0:
-        raise ApiError(400, "batch_not_editable", "This batch has already sold, moved or been adjusted, so its expiry cannot be changed. Add a new batch with the correct expiry for the stock that is left, then write this one off.")
+    # A wrong expiry on the shelf is a safety problem, not a bookkeeping one: it can make an expired box look
+    # sellable, and it hides a good box from the FEFO order. The correction is therefore allowed even when units
+    # have left the lot - the alternative the refusal used to name (write the lot off and re-add it) threw the
+    # remaining good stock away as an expense and erased the profit on what had already been sold (#1790). What
+    # still refuses is a date another row of the same lot already carries, which the index enforces below.
     manufacture = payload.manufacture_date if payload.manufacture_date is not None else batch.manufacture_date
     if manufacture and payload.expiry_date <= manufacture:
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
     previous = batch.expiry_date
     changed = previous != payload.expiry_date or (payload.manufacture_date is not None and payload.manufacture_date != batch.manufacture_date)
     if changed:
+        number = batch.batch_number
+        _refuse_taken_lot_date(db, batch, payload.expiry_date)
         batch.expiry_date = payload.expiry_date
         if payload.manufacture_date is not None:
             batch.manufacture_date = payload.manufacture_date
@@ -866,8 +891,9 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
             db.commit()
         except IntegrityError:
             db.rollback()
-            # the corrected date collides with another active batch of the same lot number in this branch
-            raise ApiError(400, "batch_duplicate", f"Batch '{batch.batch_number}' already exists for this medicine at this branch.")
+            # the check above normally names the row this collides with; this is the race losing its backstop, and
+            # the date to report is the one the user asked for either way
+            raise ApiError(400, "batch_duplicate", _lot_date_taken(number, payload.expiry_date))
         db.refresh(batch)
     return {
         "id": batch.id,
@@ -903,13 +929,17 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
     from app.modules.inventory.recall_service import is_recalled
     if is_recalled(db, payload.medicine_id, payload.batch_number):  # same rule as receiving a purchase
         raise ApiError(400, "batch_recalled", f"Lot {payload.batch_number} is under an open recall and cannot be added.")
+    # the same conditions as uq_batch_active_number: the number AND the expiry. A corrected expiry for the same
+    # printed number is a different lot row on purpose (that is how a supplier's corrected date is taken in), so the
+    # guard must not refuse what the index allows (#1790).
     if db.query(MedicineBatch.id).filter(
         MedicineBatch.medicine_id == payload.medicine_id,
         MedicineBatch.branch_id == payload.branch_id,
         func.lower(MedicineBatch.batch_number) == payload.batch_number.lower(),  # 'zz1' is the lot 'ZZ1' (recalls match the same way)
+        MedicineBatch.expiry_date == payload.expiry_date,
         MedicineBatch.status == "active",
     ).first():
-        raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.")
+        raise ApiError(400, "batch_duplicate", _lot_date_taken(payload.batch_number, payload.expiry_date, adding=True))
 
     batch = MedicineBatch(
         medicine_id=payload.medicine_id,
@@ -943,7 +973,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise ApiError(400, "batch_duplicate", f"Batch '{payload.batch_number}' already exists for this medicine at this branch.") from exc
+        raise ApiError(400, "batch_duplicate", _lot_date_taken(payload.batch_number, payload.expiry_date, adding=True)) from exc
     return {"id": batch.id, "batch_number": batch.batch_number, "quantity": batch.quantity}
 
 

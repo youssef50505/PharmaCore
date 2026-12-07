@@ -150,7 +150,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "batch_unavailable": "The batch was disposed or returned to the supplier, so stock cannot go back into it (400).",
     "batch_dates_invalid": "Expiry date must be after manufacture date (400).",
     "batch_number_required": "Batch number is empty (400).",
-    "batch_duplicate": "The batch number already exists for this medicine and branch (400).",
+    "batch_duplicate": "A batch with this number and expiry already exists for this medicine and branch (400).",
     "batch_not_found": "No such batch (404).",
     "batch_not_editable": "The batch is disposed, returned or under recall, so its expiry cannot be changed (400).",
     "stocktake_not_found": "No such stocktake (404).",
