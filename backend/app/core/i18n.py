@@ -408,6 +408,9 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Negative price or stock not allowed in CSV row (\d+)\.$"), "السعر أو المخزون لا يمكن أن يكون سالب في صف CSV رقم {0}."),
     (re.compile(r"^Price is too large in CSV row (\d+)\.$"), "السعر كبير جدا في صف CSV رقم {0}."),
     (re.compile(r"^Batch '(.+)' already exists for this medicine at this branch\.$"), "التشغيلة '{0}' موجودة بالفعل لنفس الدواء في الفرع ده."),
+    # two rows of one lot cannot carry one expiry: the refusal names the date that is taken and the way out (#1906)
+    (re.compile(r"^Lot '(.+)' already has a batch in this branch expiring on (\d{2}/\d{2}/\d{4})\. Choose a different expiry date for this batch, or correct that one instead\.$"), "التشغيلة '{0}' فيها بالفعل دفعة في الفرع ده بتنتهي في {1}. اختار تاريخ انتهاء تاني للدفعة دي، أو صحّح الدفعة التانية."),
+    (re.compile(r"^Batch '(.+)' with expiry (\d{2}/\d{2}/\d{4}) already exists for this medicine at this branch\. Add the stock to that batch, or use the expiry date printed on the box\.$"), "التشغيلة '{0}' بتاريخ انتهاء {1} موجودة بالفعل لنفس الدواء في الفرع ده. ضيف الكمية على الدفعة دي، أو استخدم تاريخ الانتهاء اللي على العلبة."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
