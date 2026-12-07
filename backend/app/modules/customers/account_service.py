@@ -296,6 +296,20 @@ def _movements(db: Session, customer_id: int) -> list:
     return moves
 
 
+def unexplained_part(db: Session, customer: Customer, moves: Optional[list] = None,
+                     purged_refs: frozenset = frozenset()) -> Decimal:
+    """The part of the customer's `debt_balance` that the recorded movements do not explain.
+
+    `purged_refs` names documents about to be deleted (their invoice numbers and `PAY-<id>` payment references): the
+    movements pointing at them are taken out first, so a caller can ask what the balance would look like after a purge
+    without doing it. Returns a Decimal, so a caller comparing to zero is comparing money, not floats."""
+    moves = _movements(db, customer.id) if moves is None else moves
+    explained = sum((m[6] - m[7] for m in moves), Decimal("0"))
+    if purged_refs:
+        explained -= sum((m[6] - m[7] for m in moves if m[3] in purged_refs), Decimal("0"))
+    return D(customer.debt_balance) - explained
+
+
 def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: Optional[str], user: User) -> dict:
     """Running-balance statement of a customer's debt. Balances are rebuilt from the movements; `unreconciled` is the part of the
     current debt_balance they do not explain (an owner's manual edit, or debt from before payments were recorded)."""
@@ -317,14 +331,11 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
             continue
         lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc, "description_ar": desc_ar,
                       "debit": money_float(debit), "credit": money_float(credit), "balance": money_float(balance)})
-    total = Decimal("0")
-    for _w, _o, _k, _r, _d, _da, debit, credit in moves:
-        total += debit - credit
     return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
             "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "opening_balance": money_float(opening), "lines": lines,
             "closing_balance": money_float(balance), "current_debt_balance": money_float(D(c.debt_balance)),
-            "unreconciled": money_float(D(c.debt_balance) - total)}
+            "unreconciled": money_float(unexplained_part(db, c, moves))}
 
 
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")

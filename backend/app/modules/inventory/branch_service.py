@@ -12,7 +12,22 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import is_owner
 from app.core.security import log_audit
-from app.models import Branch, Medicine, MedicineBatch, Sale, StockMovement, StockTransfer, User, WorkSession
+from app.models import (
+    Branch,
+    Customer,
+    CustomerPayment,
+    Medicine,
+    MedicineBatch,
+    PurchaseOrder,
+    Sale,
+    StockMovement,
+    StockTransfer,
+    Supplier,
+    SupplierCreditNote,
+    SupplierPayment,
+    User,
+    WorkSession,
+)
 from app.schemas import BranchCreate, BranchUpdate, StockTransferCreate
 from app.shared.services import (
     D,
@@ -406,6 +421,73 @@ def _purge_rows(db: Session, found: dict) -> dict:
     return counts
 
 
+def _party_balances_losing_their_documents(db: Session, found: dict) -> list:
+    """The parties whose balance the purge would leave less explained than it is now, as (kind, name, balance).
+
+    A customer's or supplier's balance lives on the party row, not on the branch's documents, so deleting a branch
+    deletes the invoices that explain a debt and leaves the debt standing (issue #1449). The purge is refused instead:
+    forgiving money a party owes is the owner's decision on that party's own screen, not a side effect of deleting a
+    branch. Only a purge that actually changes what explains the balance blocks it, so a balance that was already
+    unexplained before the purge does not turn every delete of an unrelated branch into a refusal."""
+    from app.modules.customers.account_service import unexplained_part
+    from app.modules.purchasing.purchases_service import po_owed_value
+
+    blocked: list = []
+    sale_ids = list(found.get("sales") or ())
+    pay_ids = list(found.get("customer_payments") or ())
+    refs: set = set()
+    customer_ids: set = set()
+    if sale_ids:
+        for cid, invoice in db.execute(select(Sale.customer_id, Sale.invoice_number).where(Sale.id.in_(sale_ids))).all():
+            customer_ids.add(cid)
+            refs.add(invoice)
+    if pay_ids:
+        for (cid,) in db.execute(select(CustomerPayment.customer_id).where(CustomerPayment.id.in_(pay_ids))).all():
+            customer_ids.add(cid)
+        refs |= {f"PAY-{i}" for i in pay_ids}
+    customer_ids.discard(None)
+    if customer_ids:
+        for c in db.query(Customer).filter(Customer.id.in_(customer_ids)).all():
+            before = unexplained_part(db, c)
+            after = unexplained_part(db, c, purged_refs=frozenset(refs))
+            if after != before:
+                blocked.append(("customer", c.name_en or c.name_ar or f"#{c.id}", D(c.debt_balance)))
+
+    po_ids = list(found.get("purchase_orders") or ())
+    sp_ids = list(found.get("supplier_payments") or ())
+    note_ids = list(found.get("supplier_credit_notes") or ())
+    supplier_ids: set = set()
+    per_supplier: dict = {}
+    if po_ids:
+        for po in db.query(PurchaseOrder).filter(PurchaseOrder.id.in_(po_ids)).all():
+            supplier_ids.add(po.supplier_id)
+            if po.status in ("received", "partial"):
+                per_supplier[po.supplier_id] = per_supplier.get(po.supplier_id, D(0)) + po_owed_value(po)
+    if sp_ids:
+        for sp in db.query(SupplierPayment).filter(SupplierPayment.id.in_(sp_ids)).all():
+            supplier_ids.add(sp.supplier_id)
+            per_supplier[sp.supplier_id] = per_supplier.get(sp.supplier_id, D(0)) - D(sp.amount)
+    if note_ids:
+        for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.id.in_(note_ids)).all():
+            supplier_ids.add(n.supplier_id)
+            per_supplier[n.supplier_id] = per_supplier.get(n.supplier_id, D(0)) - D(n.applied_amount)
+    supplier_ids.discard(None)
+    for s in db.query(Supplier).filter(Supplier.id.in_(supplier_ids)).all() if supplier_ids else []:
+        if per_supplier.get(s.id, D(0)) != 0:  # the purge takes documents away and leaves the balance they explained
+            blocked.append(("supplier", s.name_en or s.name_ar or f"#{s.id}", D(s.balance_due)))
+    return blocked
+
+
+def _party_balance_refusal(blocked: list) -> str:
+    """The refusal a person can act on: who, how much, and where to go and settle it."""
+    parts = []
+    for kind, name, balance in blocked[:3]:
+        parts.append(f"{'عميل' if kind == 'customer' else 'مورد'} {name} {money_float(balance):.2f} ج")
+    more = f" وغيرهم {len(blocked) - 3}" if len(blocked) > 3 else ""
+    return (f"لا يمكن مسح الفرع: أرصدة {len(blocked)} عميل/مورد مشروحة بفواتير أو دفعات هتتمسح مع الفرع"
+            f" ({'، '.join(parts)}{more}). سدّد الرصيد أو اعمل تسوية من كشف حساب العميل أو المورد الأول، وبعدها امسح الفرع.")
+
+
 def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str) -> dict:
     """Admin deletes a branch together with its operational data (sales, purchases, stock, shifts, transfers).
     Medicines and people are untouched. The branch row stays hidden as a tombstone so the audit chain stays valid."""
@@ -430,6 +512,10 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         if on_road:  # the purge would erase these shipments: units already left a shelf and would never land anywhere
             raise ApiError(400, "branch_has_in_transit", f"لا يمكن مسح فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
         name, code = b.name_en, b.code
+        found = _branch_scope_rows(db, b.id)
+        blocked = _party_balances_losing_their_documents(db, found)
+        if blocked:  # the balance would outlive the invoices that explain it, so nothing is deleted
+            raise ApiError(400, "branch_has_party_balance", _party_balance_refusal(blocked))
         # This purge cannot be undone, so take a full restorable snapshot first. No snapshot, no delete.
         try:
             from app.modules.platform.backups import create_backup_file
@@ -437,7 +523,7 @@ def delete_branch(db: Session, current_user: User, branch_id: int, confirm: str)
         except Exception:
             raise ApiError(500, "branch_delete_backup_failed", "المسح اتلغى: معرفناش ناخد نسخة احتياطية قبل المسح. محدش اتأثر.")
         try:
-            counts = _purge_rows(db, _branch_scope_rows(db, b.id))
+            counts = _purge_rows(db, found)
             b.code = f"{DELETED_CODE_PREFIX}{b.id}"
             b.name_en = b.name_ar = "(deleted)"
             b.address = b.phone = b.manager_name = ""

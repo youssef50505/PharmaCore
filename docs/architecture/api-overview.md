@@ -339,6 +339,7 @@
 | `branch_last_active` | The last active branch cannot be deactivated (400). |
 | `branch_has_staff` | The branch still has active staff (400). |
 | `branch_has_in_transit` | The branch still has in-transit transfers (400). |
+| `branch_has_party_balance` | A customer or supplier balance is explained by invoices or payments in this branch; settle or adjust it first (400). |
 | `branch_has_stock` | The branch still has stock (400). |
 | `transfer_not_found` | Transfer not found (404). |
 | `transfer_not_in_transit` | The transfer is not in transit, so it cannot be received or cancelled (400). |
