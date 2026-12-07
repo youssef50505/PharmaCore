@@ -25,6 +25,7 @@ from app.models import (
     SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
+from app.shared.values import refund_tax
 
 CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport", "purchases", "hawader"}
 CORRECTION_TYPES = {"cash_adjustment", "drawer_short", "drawer_over", "other"}
@@ -441,7 +442,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     start, opening = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     sales = (
-        db.query(Sale).options(selectinload(Sale.payments))
+        db.query(Sale).options(selectinload(Sale.payments), selectinload(Sale.items))
         .filter(drawer_condition(Sale, shift, start, end), Sale.status.in_(("completed", "refunded")))
         .all()
     )
@@ -530,6 +531,26 @@ def shift_figures(db: Session, shift: Shift) -> dict:
          if s.shift_id is not None or untagged_cash_counts(drawers, s.paid_at)),
         Decimal("0"),
     )
+    # the VAT the shift charged less the VAT it handed back: the close has to agree with what will be filed, so a
+    # returned line's VAT comes off here exactly as it comes off the return itself (#2121). Per-line invoices carry
+    # the tax on their lines; an older invoice carries it on the header, and that figure is the same VAT.
+    #
+    # A sale refunded whole through the refund flow writes no SaleReturn row, but it is a return all the same: that
+    # path puts the goods back on the shelf (`_put_sale_item_back` plus a `refund` stock movement), so its VAT leaves
+    # with them. Only completed sales are counted here, which is also the set `by_method` is built from, so the net
+    # the drawer shows and the VAT on it describe the same invoices (#2121).
+    tax_collected = Decimal("0")
+    for s in sales:
+        if s.status != "completed":
+            continue
+        line_tax = sum((D(it.tax_amount or 0) for it in s.items), Decimal("0"))
+        tax_collected += line_tax if line_tax > 0 else D(getattr(s, "tax_amount", 0) or 0)
+    return_items = {ri.sale_item_id: ri for r in returns for ri in r.items if ri.sale_item_id}
+    return_sale_items = ({i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(return_items)).all()}
+                         if return_items else {})
+    tax_refunded = sum((refund_tax(r, r.sale, return_sale_items) for r in returns), Decimal("0"))
+    tax = money_round(tax_collected - tax_refunded)
+
     expected = money_round(opening + cash_sales + debt_cash + remit_cash + settle_cash - refunds_cash - expenses_cash
                            - supplier_cash - statutory_cash)
     return {
@@ -546,6 +567,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "cash_claim_settlements": money_float(settle_cash),
         "cash_refunds": money_float(refunds_cash),
         "returns_total": money_float(returns_total),
+        "tax": money_float(tax),
         "returns_cash": money_float(returns_parts["cash"]),
         "returns_insurance": money_float(returns_parts["insurance"]),
         "returns_debt_cancelled": money_float(returns_parts["debt_cancelled"]),
@@ -761,7 +783,7 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         # the staff copy shows what was sold and handed back, never what the drawer should hold
         # what the customers gave back, not what left the drawer: the cash is one part of it (cash_refunds), the
         # insurer's share and the debt cancelled are the others, and the three add up to returns_total (#1543)
-        "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
+        "returns_total": fig["returns_total"], "tax": fig["tax"], "top_items": slip_top_items(db, shift),
         "invoices_rung": fig["invoices_rung"], "gross_sales": fig["gross_sales"],
         "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
                     "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"]},
