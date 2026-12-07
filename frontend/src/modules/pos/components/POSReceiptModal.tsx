@@ -4,7 +4,6 @@ import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDateLong, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
-import { na } from '@/shared/i18n/na';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
 import { digitsToAscii } from '@/shared/lib/countInput';
@@ -163,6 +162,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
+        {/* On the screen and outside .print-area: the pharmacist needs to know the sale was not sent to ETA, and the
+            customer's copy must not say it (#2271). */}
+        {etaNotice && <div className="mb-3">{etaNotice}</div>}
         <div ref={receiptRef} className="print-area">
           {Array.from({ length: copies }).map((_, ci) => (
             <div
@@ -199,9 +201,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{formatDateLong(sale.created_at, lang)} {formatTime(sale.created_at, lang)}</div>
               </div>
-              {/* Above the lines, where the e-invoice block belongs: a paper that is not an e-receipt says so
-                  before the customer reads a total, not in a footnote under it. */}
-              {etaNotice}
+              {/* the e-invoice state is the pharmacist's, not the customer's: it is on the screen above the slip and
+                  outside the printed area, so the customer's copy carries no warning about the shop's tax setup
+                  (#2271). A slip that is not an e-receipt is still a sale receipt. */}
               <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
                 {sale.order_type === 'delivery'
                   ? `${L('نوع الطلب: توصيل', 'Order type: Delivery')}${
@@ -209,20 +211,33 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     }`
                   : L('نوع الطلب: استلام من الصيدلية', 'Order type: Pickup')}
               </div>
-              <div className="space-y-0.5 text-[11px] border-b border-dashed border-slate-300 pb-2" dir="auto">
-                <div>
-                  <b>{L('كود العميل', 'Customer code')}:</b> {na(sale.customer_code)}
+              {/* A line is printed when it has something to say. A walk-in sale has no code, no name, no phone and no
+                  address, and four grey "N/A" lines on a paper handed to the customer say only that the slip was
+                  built for someone else - the same rule the tax number and the phone above already follow (#2270). */}
+              {(sale.customer_code || sale.customer_name || sale.customer_phone || sale.customer_address) && (
+                <div className="space-y-0.5 text-[11px] border-b border-dashed border-slate-300 pb-2" dir="auto">
+                  {sale.customer_code ? (
+                    <div>
+                      <b>{L('كود العميل', 'Customer code')}:</b> {sale.customer_code}
+                    </div>
+                  ) : null}
+                  {sale.customer_name ? (
+                    <div>
+                      <b>{L('العميل', 'Customer')}:</b> {customerDisplayName(sale, lang)}
+                    </div>
+                  ) : null}
+                  {sale.customer_phone ? (
+                    <div>
+                      <b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{sale.customer_phone}</span>
+                    </div>
+                  ) : null}
+                  {sale.customer_address ? (
+                    <div>
+                      <b>{L('العنوان', 'Address')}:</b> {sale.customer_address}
+                    </div>
+                  ) : null}
                 </div>
-                <div>
-                  <b>{L('العميل', 'Customer')}:</b> {na(sale.customer_name ? customerDisplayName(sale, lang) : '')}
-                </div>
-                <div>
-                  <b>{L('التليفون', 'Phone')}:</b> <span dir="ltr">{na(sale.customer_phone)}</span>
-                </div>
-                <div>
-                  <b>{L('العنوان', 'Address')}:</b> {na(sale.customer_address)}
-                </div>
-              </div>
+              )}
               <div className="space-y-1.5">
                 {sale.items.map((it) => {
                   // A line sold by strip or tablet is stored as its tablets, so printing the stored basis handed the
@@ -275,6 +290,21 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     {/* the discount reads as an accounting deduction, not as a minus glued to the currency: "-EGP
                         36.45" looked like a currency symbol with a dash in front of it */}
                     <span className="whitespace-nowrap">(<span className="amount">{money(sale.discount_amount)}</span>)</span>
+                  </div>
+                )}
+                {/* The tax the bill was charged, printed where the arithmetic reads top to bottom: subtotal, then
+                    the tax, then the total. Without it a taxable bill jumps from 22.80 to 25.99 on a tax document
+                    with the jump unexplained (#2269). The rate prints only when the sale carries one: reading today's
+                    settings on a reprint of an older invoice would print a rate that sale was never charged (#2245). */}
+                {sale.tax_amount > 0 && (
+                  <div className="flex justify-between" data-testid="receipt-tax-line">
+                    <span>
+                      {L('الضريبة', 'Tax')}
+                      {typeof sale.tax_rate === 'number' && sale.tax_rate > 0
+                        ? ` (${formatPct(sale.tax_rate, lang)})`
+                        : ''}
+                    </span>
+                    <span><span className="amount">{money(sale.tax_amount)}</span></span>
                   </div>
                 )}
                 {/* the one line the customer looks for: label and amount on one line at 80mm, so it is the row that
