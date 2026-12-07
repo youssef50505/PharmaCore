@@ -163,3 +163,15 @@ def medicine_history(
     current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     return medicines_service.medicine_history(db, current_user, medicine_id)
+
+
+@router.get("/api/medicines/{medicine_id}")
+def get_medicine(
+    medicine_id: int,
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_READ_ROLES)),
+):
+    """One medicine by id, or 404. Declared after /barcode/{barcode} and /export/csv so those still win the path."""
+    return medicines_service.get_medicine(db, current_user, medicine_id, branch_id)
+

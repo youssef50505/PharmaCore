@@ -75,6 +75,16 @@ def list_companies(db: Session, include_inactive: bool, user: User) -> list:
     return [company_out(c) for c in q.order_by(InsuranceCompany.name_en).all()]
 
 
+def get_company(db: Session, company_id: int, user: User) -> dict:
+    """One insurance company by id, in the shape the list returns, or 404."""
+    if not has_role(user, "admin", "pharmacist", "assistant"):
+        raise ApiError(403, "role_forbidden", "Your role cannot see insurance companies.")
+    c = db.get(InsuranceCompany, company_id)
+    if not c:
+        raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
+    return company_out(c)
+
+
 def _apply_company(c: InsuranceCompany, payload) -> None:
     if payload.kind not in KINDS:
         raise ApiError(400, "insurance_kind_invalid", "Kind must be insurer or company.")

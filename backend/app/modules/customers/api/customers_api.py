@@ -164,3 +164,10 @@ def create_driver(payload: DriverIn, db: Session = Depends(get_db), current_user
 @router.put("/api/drivers/{driver_id}")
 def update_driver(driver_id: int, payload: DriverIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return svc.update_driver(db, current_user, driver_id, payload)
+
+
+@router.get("/api/customers/{customer_id}")
+def get_customer(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """One customer by id, or 404. Declared after /recent and the /merge routes so those still win the path."""
+    return svc.get_customer(db, current_user, customer_id)
+

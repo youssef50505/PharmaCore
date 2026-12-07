@@ -109,6 +109,24 @@ def list_medicines(
     return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
 
 
+def get_medicine(db: Session, current_user: User, medicine_id: int, branch_id: Optional[int] = None) -> dict:
+    """One medicine by id in the shape the list returns, or 404.
+
+    The detail page needs one row; without this route it had to scan the list for it, and the path answered
+    405 ("verb not allowed") for an id that simply does not exist. Cost is stripped for a viewer who may not
+    see it, exactly as in the list.
+    """
+    m = (
+        db.query(Medicine)
+        .options(selectinload(Medicine.batches).joinedload(MedicineBatch.branch))
+        .filter(Medicine.id == medicine_id)
+        .first()
+    )
+    if not m:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    return _for_viewer(current_user, [serialize_medicine(m, branch_id)])[0]
+
+
 def get_medicine_image(db: Session, medicine_id: int) -> tuple[bytes, str]:
     row = db.query(MedicineImage).filter(MedicineImage.medicine_id == medicine_id).first()
     if not row:

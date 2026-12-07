@@ -66,6 +66,42 @@ DEFAULT_LIMIT = 200
 MAX_LIMIT = 1000
 
 
+def _supplier_row(s: Supplier, po_count: int, total_purchased) -> dict:
+    """One supplier as the list shows them, with its purchase-order roll-up."""
+    return {
+        "id": s.id,
+        "etag": supplier_etag(s),
+        "name_en": s.name_en,
+        "name_ar": s.name_ar,
+        "contact_person": s.contact_person,
+        "phone": s.phone,
+        "email": s.email,
+        "address": s.address,
+        "tax_id": s.tax_id,
+        "payment_terms": s.payment_terms,
+        "is_active": s.is_active,
+        "balance_due": money_float(D(s.balance_due)),
+        "po_count": po_count,
+        "total_purchased": money_float(D(total_purchased)),
+    }
+
+
+def get_supplier(supplier_id: int, db: Session, current_user: User) -> dict:
+    """One supplier by id, in the shape the list returns, or 404."""
+    s = db.get(Supplier, supplier_id)
+    if not s:
+        raise ApiError(404, "supplier_not_found", "Supplier not found.")
+    po_count, total_purchased = (
+        db.query(
+            func.count(PurchaseOrder.id),
+            func.coalesce(func.sum(case((PurchaseOrder.status != "cancelled", PurchaseOrder.total_amount), else_=0)), 0),
+        )
+        .filter(PurchaseOrder.supplier_id == s.id)
+        .one()
+    )
+    return _supplier_row(s, int(po_count or 0), total_purchased)
+
+
 def list_suppliers(include_inactive: bool, db: Session, current_user: User,
                    limit: Optional[int] = None, offset: int = 0, search: Optional[str] = None):
     """One page of suppliers plus how many match in total.
@@ -114,27 +150,7 @@ def list_suppliers(include_inactive: bool, db: Session, current_user: User,
             .all()
         ):
             po_stats[sid] = (cnt or 0, tot)
-    out = []
-    for s in suppliers:
-        po_count, total_purchased = po_stats.get(s.id, (0, 0))
-        out.append(
-            {
-                "id": s.id,
-                "etag": supplier_etag(s),
-                "name_en": s.name_en,
-                "name_ar": s.name_ar,
-                "contact_person": s.contact_person,
-                "phone": s.phone,
-                "email": s.email,
-                "address": s.address,
-                "tax_id": s.tax_id,
-                "payment_terms": s.payment_terms,
-                "is_active": s.is_active,
-                "balance_due": money_float(D(s.balance_due)),
-                "po_count": po_count,
-                "total_purchased": money_float(D(total_purchased)),
-            }
-        )
+    out = [_supplier_row(s, *po_stats.get(s.id, (0, 0))) for s in suppliers]
     return out, total
 
 
