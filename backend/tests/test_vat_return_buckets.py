@@ -242,5 +242,24 @@ class VatReturnBucketsTests(unittest.TestCase):
         self.assertAlmostEqual(float(after["refund_gap"]) - float(before["refund_gap"]), 0.00, places=2)
 
 
+    # ---- 7. an invoice refunded in one step: no return row, and the base must still come down ---------------
+    def test_a_whole_invoice_refund_leaves_the_taxable_base_and_the_tax(self):
+        """`POST /api/sales/{id}/refund` refunds an invoice without writing a return, so the book still counts it as
+        sold. The report must not: 200.00 taxable and 28.00 of VAT given back is 0.00 of each, matching the ledger."""
+        before = self._vat()
+        sale = self._sell([{"medicine_id": self._med("RET-TAXABLE"), "quantity": 2}])
+        self.assertAlmostEqual(float(sale["tax_amount"]), 28.00, places=2, msg=str(sale))
+        r = self.c.post(f"/api/sales/{sale['id']}/refund", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        after = self._vat()
+        self.assertEqual(self._delta(before, after, self.KEYS),
+                         {"taxable_sales": 0.00, "exempt_sales": 0.00, "zero_rated_sales": 0.00,
+                          "tax_collected": 28.00, "tax_refunded": 28.00, "net_tax_due": 0.00},
+                         msg="the invoice came back whole: no taxable base and no tax left from it")
+        self.assertAlmostEqual(float(after["refunded_sales"]) - float(before["refunded_sales"]), 200.00, places=2)
+        self.assertAlmostEqual(float(after["refund_gap"]) - float(before["refund_gap"]), 0.00, places=2,
+                               msg="the invoice's own lines say which treatment it was sold under")
+
+
 if __name__ == "__main__":
     unittest.main()
