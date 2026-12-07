@@ -26,7 +26,7 @@ from app.core.errors import ApiError
 from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
                             Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
-from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
+from app.shared.services import get_settings_dict, D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.vat_book import TREATMENTS, vat_book
@@ -180,10 +180,14 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     The taxable base is read from the invoice's lines by their own `tax_treatment`, not from the invoice total
     (#1915): `taxable_sales + exempt_sales + zero_rated_sales` is the month's net sales, and the taxable part is the
     only part that carries the collected tax. Refunds are split the same way, each one coming off the treatment it
-    was sold under, so the three parts are the month's net base rather than its gross sales."""
+    was sold under, so the three parts are the month's net base rather than its gross sales.
+
+    `tax_rate` is the shop's VAT rate as a percentage, printed so the return can be checked against itself: the paper
+    that shows a taxable base beside a tax figure has to be able to say what the rate is (#2077)."""
     _owner(current_user)
     check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
+    settings = get_settings_dict(db)
     lo = datetime.combine(first, datetime.min.time())
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
     rows = sale_effects(db, lo, hi, branch_id, by_day=True)
@@ -276,6 +280,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         # the part of the month's refunds the book could not place in a bucket; it is a warning on the paper, not a
         # figure that reduces a base, so a month whose refunds all have a line behind them reports 0.00 (#2077)
         "refund_gap": money_float(refund_gap),
+        # the shop's VAT rate as a percentage, so the paper can check its own figures instead of trusting them: a
+        # screen that prints 100.00 of taxable sales beside 28.00 of tax has to be able to say 14 and stop (#2077)
+        "tax_rate": float(settings.get("tax_rate") or 0),
         "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
         "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
     }
