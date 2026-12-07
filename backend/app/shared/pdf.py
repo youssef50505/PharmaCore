@@ -439,13 +439,18 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
             it.batch_number or "-",
             sold_unit_qty(it) if not ar else _qty_ar(sold_unit_qty(it)),
             sold_unit_price_text(it),
-            f"{it.line_total:.2f}",
+            # the line prints what the customer pays for it: the amount stored on it, to the piaster (#2088)
+            f"{D(it.line_total):.2f}",
         ]
         for it in sale.items
     ]
     rows.append(["", "", "", label("Subtotal"), f"{sale.subtotal:.2f}"])
-    if sale.discount_amount > 0:
-        rows.append(["", "", "", label("Discount"), f"-{sale.discount_amount:.2f}"])
+    # every discount on the invoice, in one row: the one put on the invoice and the ones put on its lines, which the
+    # line amounts above still carry (they print as rung) so that the table adds up to the subtotal (#2088)
+    total_discount = D(sale.discount_amount) + sum((D(getattr(it, "discount_amount", 0) or 0) for it in sale.items),
+                                                   Decimal("0"))
+    if total_discount > 0:
+        rows.append(["", "", "", label("Discount"), f"-{total_discount:.2f}"])
     if sale.tax_amount > 0:
         rows.append(["", "", "", label("Tax"), f"{sale.tax_amount:.2f}"])
     rows.append(["", "", "", label("TOTAL"),

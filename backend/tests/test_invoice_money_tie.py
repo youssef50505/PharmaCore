@@ -90,22 +90,31 @@ class InvoiceMoneyTieTests(unittest.TestCase):
 
     def test_the_stored_invoice_adds_up_from_its_own_lines(self):
         sale, stored, _rows = self.sell()
+        # the subtotal is the gross of the lines, so it is the lines plus the discounts they were given (#2088):
+        # 124.66 + 0.01 = 124.67, and the discounts are subtracted once, in their own column
         line_sum = sum((money(it["line_total"]) for it in sale["items"]), Decimal("0"))
-        self.assertEqual(line_sum, money(stored.subtotal), (sale["items"], stored.subtotal))
-        self.assertEqual(money(stored.subtotal), Decimal("124.66"))
+        line_discounts = sum((money(it["discount_amount"]) for it in sale["items"]), Decimal("0"))
+        self.assertEqual(line_sum + line_discounts, money(stored.subtotal), (sale["items"], stored.subtotal))
+        self.assertEqual(money(stored.subtotal), Decimal("124.67"))
+        self.assertEqual(line_sum, Decimal("124.66"))
 
     def test_tax_is_charged_on_what_is_left_after_the_discount(self):
-        _sale, stored, _rows = self.sell()
-        taxable = money(stored.subtotal) - money(stored.discount_amount)
+        sale, stored, _rows = self.sell()
+        # every discount comes off the gross subtotal: the invoice's own and the ones given on the lines (#2088)
+        discounts = money(stored.discount_amount) + sum((money(it["discount_amount"]) for it in sale["items"]), Decimal("0"))
+        taxable = money(stored.subtotal) - discounts
         self.assertEqual(money(stored.tax_amount), money(taxable * Decimal("0.14")))
         self.assertEqual(money(stored.total_amount), money(taxable + money(stored.tax_amount)))
         self.assertEqual(money(stored.total_amount), Decimal("140.85"))
 
     def test_the_printed_total_is_the_stored_total(self):
-        _sale, stored, rows = self.sell()
+        sale, stored, rows = self.sell()
         labels = {r[3]: r[4] for r in rows if r[3]}
+        # the paper shows one Discount row carrying every discount, so the customer sees the piaster they were let off
+        all_discounts = money(stored.discount_amount) + sum((money(it["discount_amount"]) for it in sale["items"]),
+                                                            Decimal("0"))
         self.assertEqual(labels["Subtotal"], f"{money(stored.subtotal):.2f}")
-        self.assertEqual(labels["Discount"], f"-{money(stored.discount_amount):.2f}")
+        self.assertEqual(labels["Discount"], f"-{all_discounts:.2f}")
         self.assertEqual(labels["Tax"], f"{money(stored.tax_amount):.2f}")
         self.assertEqual(labels["TOTAL"], f"{money(stored.total_amount):.2f} EGP")
 
