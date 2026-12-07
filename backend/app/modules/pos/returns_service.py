@@ -32,7 +32,8 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.services import D, money_float, money_round, movement_cost, restore_tablets, tablets_per_box, unit_size
+from app.shared.services import (D, get_settings_dict, money_float, money_round, movement_cost, restore_tablets,
+                                 tablets_per_box, unit_size)
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
@@ -81,6 +82,43 @@ def unremitted_delivery_cash(db: Session, sale_id: int, collected) -> Decimal:
     from app.models import DeliveryRemittance
     remitted = sum((D(r.amount) for r in db.query(DeliveryRemittance).filter(DeliveryRemittance.sale_id == sale_id).all()), Decimal("0"))
     return max(Decimal("0"), D(collected or 0) - remitted)
+
+
+RETURN_WINDOW_KEY = "returns.window_days"
+
+
+def return_window_days(db: Session) -> int:
+    """The shop's return window in days. 0 - the default - means no limit, so nothing changes for a shop that has
+    never set one."""
+    try:
+        return int(get_settings_dict(db).get(RETURN_WINDOW_KEY, "0") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _window_sentence(sale_date: str, days: int, taken_back: bool) -> str:
+    tail = ("اتعمل بأمر صيدلي أو المالك. (Taken back on a pharmacist's or the owner's decision.)" if taken_back
+            else "صيدلي أو المالك يقدر يعمل المرتجع. (A pharmacist or the owner can still take it back.)")
+    return (f"الفاتورة دي من {sale_date}، والمرتجع بعد {days} يوم من تاريخ البيع. {tail}")
+
+
+def return_window_warning(db: Session, sale, current_user) -> Optional[str]:
+    """The window is the shop's policy, not a wall (#1702).
+
+    Inside it, or with no window set, nothing is said. Outside it a pharmacist or the owner still takes the goods
+    back and the answer carries the sentence, so the till can show it; anyone else is told the sale's date, the
+    limit and who can take it back, rather than the customer being turned away with no explanation."""
+    days = return_window_days(db)
+    created = getattr(sale, "created_at", None)
+    if not days or created is None:
+        return None
+    age = (clock.today() - created.date()).days
+    if age <= days:
+        return None
+    date_text = created.date().isoformat()
+    if is_owner(current_user) or has_role(current_user, "pharmacist", "shift_manager"):
+        return _window_sentence(date_text, days, True)
+    raise ApiError(409, "return_window_exceeded", _window_sentence(date_text, days, False))
 
 
 def refuse_unremitted_delivery_cash(db: Session, sale) -> None:
@@ -529,6 +567,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
         refuse_while_with_driver(sale.order_type, sale.delivery_status)
         refuse_unremitted_delivery_cash(db, sale)
+        window_warning = return_window_warning(db, sale, current_user)
         refund_shift = (_refund_drawer(db, sale.branch_id, approved_by, current_user) if approved_by is not None
                         else require_open_shift(db, sale.branch_id, current_user))
 
@@ -555,8 +594,11 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                       f"Return of {money_float(cash_out):.2f} EGP out of the drawer on invoice {sale.invoice_number} is above "
                       f"{threshold:.2f}; waiting for the owner.", user=current_user, severity="warning")
             db.commit()
-            return {"pending": True, "request_id": request.id, "total": money_float(cash_out),
-                    "threshold": money_float(threshold)}
+            pending = {"pending": True, "request_id": request.id, "total": money_float(cash_out),
+                       "threshold": money_float(threshold)}
+            if window_warning:
+                pending["window_warning"] = window_warning
+            return pending
         if approved_by is not None and approved_cash is not None and cash_out != approved_cash:
             log_audit(db, "RETURN_APPROVAL_BLOCKED", "sale", str(sale.id),
                       f"Owner approval refused: approved at {money_float(approved_cash):.2f} EGP out of the drawer, the return "
@@ -686,7 +728,10 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         )
         db.commit()
         db.refresh(ret)
-        return _serialize_return(ret)
+        out = _serialize_return(ret)
+        if window_warning:
+            out["window_warning"] = window_warning
+        return out
 
 def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
     """What a return would hand back, before it is recorded: the same plan and the same split create_return stores,
@@ -705,6 +750,13 @@ def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleR
         raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
     refuse_while_with_driver(sale.order_type, sale.delivery_status)
     refuse_unremitted_delivery_cash(db, sale)
+    try:
+        window_warning = return_window_warning(db, sale, current_user)
+    except ApiError as exc:
+        # the preview is where the till finds out before the customer is told: show the sentence, do not refuse here
+        if getattr(exc, "code", "") != "return_window_exceeded":
+            raise
+        window_warning = exc.detail
     wanted = _wanted_lines(payload)
 
     savepoint = db.begin_nested()
@@ -728,6 +780,7 @@ def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleR
         "net_to_customer": money_float(net),
         "refund_method": method,
         "rails": {m: money_float(v) for m, v in rails.items()} if rails else None,
+        "window_warning": window_warning,
     }
 
 

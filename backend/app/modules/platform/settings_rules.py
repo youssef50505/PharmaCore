@@ -126,6 +126,8 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "assistant_can_purchase": _choice("true", "false"),
     "cash_out_approval_threshold": _decimal(Decimal("0"), Decimal("1000000")),
     "held_invoice_ttl_hours": _int(1, 168),  # how long a cart parked at the till waits before it drops off the list
+    # the shop's own return window in days; 0 means no limit, so a shop that never sets it sees no change (#1702)
+    "returns.window_days": _int(0, 3650),
     "alert_low_stock": _flag,
     "alert_expiry": _flag,
     "alert_payables": _flag,
@@ -155,7 +157,10 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "session_max_hours": _int(1, 24),
 }
 
-_KEY = re.compile(r"^[a-z0-9_]{1,60}$")
+# a name is a plain key, and since #1702 a namespaced one: "returns.window_days" reads as the return family's
+# window rather than one more flat key nobody can find again. A namespace is dot-separated segments, so a trailing
+# dot, a leading dot or two dots in a row are still refused.
+_KEY = re.compile(r"^(?=.{1,60}$)[a-z0-9_]+(\.[a-z0-9_]+)*$")
 _HIDE = {"pharmacy_logo"}  # too big to write into the audit trail
 
 

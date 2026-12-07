@@ -16,6 +16,9 @@ export interface ReturnSplit {
   /** The rail the money actually goes back on, and how much of it on each: {card: 68.00} on a card sale. */
   refund_method?: string | null;
   rails?: Record<string, number> | null;
+  /** Set when the return falls outside the shop's own return window (#1702): the server's Arabic sentence, naming the
+   * sale's date and the limit. A pharmacist or the owner may still take the goods back. */
+  window_warning?: string | null;
 }
 
 export interface POSReturnModalProps {
@@ -189,7 +192,8 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
           onDone();
           return;
         }
-        notify(L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
+        // a return the shop's window does not cover still goes through for a pharmacist or the owner: say why it did
+        notify(res.window_warning || L('تم تسجيل المرتجع وإرجاع الكميات للمخزون', 'Return saved and stock restored'), 'info');
         onClose();
         onDone(res);
       } catch (err: any) {
@@ -310,6 +314,11 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                 {split.debt_part > 0 && (
                   <div className="text-[11px] text-slate-500" data-testid="preview-debt">
                     {L('منها إلغاء مديونية', 'Of it debt cancelled')}: <b>{money(split.debt_part)}</b>
+                  </div>
+                )}
+                {split.window_warning && (
+                  <div className="text-[11px] font-semibold text-amber-700" data-testid="preview-window-warning">
+                    {split.window_warning}
                   </div>
                 )}
                 {returnRails(split).length > 1 ? (
