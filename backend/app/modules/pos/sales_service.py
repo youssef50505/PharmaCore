@@ -1046,7 +1046,7 @@ def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lan
     # return receipt resolves it in (#1828). A request for a language the paper cannot speak is refused by the route.
     paper_lang = "ar" if str(lang or settings.get("default_language") or "en").strip().lower() == "ar" else "en"
     from app.modules.finance.einvoice_service import receipt_eta
-    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db), lang=paper_lang)
+    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db, lang=paper_lang), lang=paper_lang)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

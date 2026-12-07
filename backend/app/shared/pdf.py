@@ -482,7 +482,7 @@ _RECEIPT_LABELS = {
 }
 
 # How a payment rail reads on Arabic paper. A method the table does not know prints as stored, never as a guess.
-_AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "wallet": "محفظة",
+_AR_METHODS = {"cash": "نقدي", "card": "كارت", "instapay": "إنستاباي", "wallet": "محفظة",
                "credit": "آجل", "insurance": "تأمين"}
 _AR_STATUS = {"completed": "مكتمل", "refunded": "مرتجع", "cancelled": "ملغي", "held": "معلّق",
               "pending": "قيد الانتظار"}
@@ -727,8 +727,8 @@ def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
         # The setting's own name stays out of the Arabic sentence: a Latin key inside RTL text breaks the line's
         # direction and makes a paper an inspector reads look sloppy. It prints on its own line below
         # (receipt_eta_detail) where it reads left to right as the key it is.
-        return ("E-invoice: not configured. Nothing was submitted.",
-                "الإيصال الإلكتروني: ناقص إعداد. مفيش حاجة اتبعتت.")
+        return ("E-invoice: submission is stopped, the settings are incomplete. This paper is NOT an e-receipt.",
+                "الإرسال للضريبة متوقف — الإعدادات ناقصة. الورقة دي مش فاتورة إلكترونية.")
     return ("E-invoice: not submitted yet.", "الإيصال الإلكتروني لسه ما اتبعتش.")
 
 
@@ -754,24 +754,39 @@ _IDENTITY_LABELS = {
 }
 
 
+def _payment_label(raw: str, lang: str) -> str:
+    """The payment method as the paper's own language names it (#1828).
+
+    The block printed the raw column value, so an Arabic receipt told the customer "Payment method: CASH" - the till's
+    word, in the till's alphabet, on a paper written in his. English keeps the value the document carries.
+    """
+    text = str(raw or "").strip()
+    if not text or lang != "ar":
+        return text
+    return " + ".join(_AR_METHODS.get(part.strip().lower(), part.strip()) for part in text.split("+"))
+
+
 def receipt_identity_rows(eta: dict[str, str], lang: str = "en") -> List[tuple[str, str]]:
     """The lines a legal e-receipt carries besides its items (Law 206/2020 art. 37, Executive Regulations art. 42).
 
     An empty value is left out rather than printed as a blank field: a page that says "Registration no. (RIN):" with
     nothing after it looks complete and is not, so the missing piece stays visibly missing.
     """
-    if receipt_eta_notice(eta)[0]:
-        return []  # no identity block at all: a page that is not an e-receipt must not look like one
+    # The seller's own identity is not conditional on the e-invoice having been sent: the tax registration number, the
+    # branch code and the till's serial are facts of the pharmacy whatever the submission state is. A paper that hides
+    # them because ETA is switched off leaves the customer holding a receipt with no issuer on it (P1 on the paper).
     L = _IDENTITY_LABELS["ar" if str(lang or "").strip().lower() == "ar" else "en"]
     rows = [
         (L["seller"], eta.get("seller_name", "")),
         (L["address"], eta.get("seller_address", "")),
         (L["rin"], eta.get("rin", "")),
-        (L["branch"], eta.get("branch_code", "")),
+        # "0" is the column's default, not a branch code: a receipt that says "Branch code: 0" reads as an unfinished
+        # form in the customer's hand, the same rule the statement and the purchase order follow (#1829)
+        (L["branch"], _branch_code_text(eta.get("branch_code", ""))),
         (L["pos"], eta.get("pos_serial", "")),
         (L["buyer"], eta.get("buyer_name", "")),
         (L["buyer_id"], eta.get("buyer_id", "")),
-        (L["payment"], eta.get("payment", "")),
+        (L["payment"], _payment_label(eta.get("payment", ""), lang)),
         (L["reference"], eta.get("reference", "")),
         (L["uuid"], eta.get("uuid", "")),
     ]
@@ -810,14 +825,34 @@ def _identity_paragraph(text: str, style, use_font: bool):
     return Paragraph(_escape(value), style)
 
 
+def receipt_eta_notice_lines(eta: dict[str, str], lang: str = "en") -> List[str]:
+    """The notice's lines in the order the paper prints them: the paper's own language comes first (#1828).
+
+    An Arabic receipt that opens its warning in English makes the customer read a sentence he may not read at all
+    before the one written for him.
+    """
+    en, ar = receipt_eta_notice(eta)
+    if not en:
+        return []
+    if str(lang or "").strip().lower() == "ar" and ar:
+        return [ar, en]
+    return [en] + ([ar] if ar else [])
+
+
 def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
-                    notice_eta: Optional[dict[str, str]] = None) -> List:
-    """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
+                    notice_eta: Optional[dict[str, str]] = None, lang: str = "en") -> List:
+    """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape.
+
+    The paper's own language comes first: an Arabic receipt that opens its warning in English makes the customer read
+    a sentence he may not read at all before the one written for him (#1828).
+    """
     style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
     ar_style = ParagraphStyle("etana", parent=style)
-    lines = [_identity_paragraph(notice[0], style, use_font)]
-    if notice[1]:
-        lines.append(_identity_paragraph(notice[1], ar_style, use_font))
+    ordered = receipt_eta_notice_lines(notice_eta if notice_eta is not None else {}, lang) or [notice[0]]
+    lines = []
+    for text in ordered:
+        style_for = ar_style if text == notice[1] and notice[1] else style
+        lines.append(_identity_paragraph(text, style_for, use_font))
     detail = receipt_eta_detail(notice_eta) if notice_eta is not None else ""
     if detail:
         detail_style = ParagraphStyle("etand", fontName=base_font, fontSize=7.4, leading=9.4, alignment=0)
@@ -836,17 +871,29 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
                lang: str = "en") -> List:
     """Identity table plus the QR, above the item table on a receipt - or a boxed notice when it is not an e-receipt."""
     notice = receipt_eta_notice(eta)
+    # The notice says what the paper is not; the identity says who issued it. Both belong on the page: a boxed warning
+    # is not a replacement for the pharmacy's registration number and the till's serial (P1 on the paper).
+    blocks: List = []
     if notice[0]:
-        return _eta_notice_box(notice, base_font, bold_font, align, use_font, eta)
+        blocks.extend(_eta_notice_box(notice, base_font, bold_font, align, use_font, eta, lang))
     rows = receipt_identity_rows(eta, lang)
     qr = receipt_qr_drawing(eta.get("qr", ""))
     if not rows and qr is None:
-        return []
+        return blocks
     style = ParagraphStyle("etav", fontName=base_font, fontSize=7.6, leading=9.8, alignment=align)
     label_style = ParagraphStyle("etal", parent=style, fontName=bold_font)
-    body = [[_identity_paragraph(label, label_style, use_font), _identity_paragraph(value, style, use_font)]
-            for label, value in rows]
-    identity = Table(body, colWidths=[104, 316])
+    # The label sits on the right and its value to its left on an Arabic paper, the same way the statement prints the
+    # same block (#1829): a mirrored block is what RTL means, and the value column is the wide one so the value ends
+    # beside its label instead of being flung to the far edge of the page.
+    rtl = lang == "ar"
+    body = []
+    for label, value in rows:
+        label_cell = _identity_paragraph(label, label_style, use_font)
+        value_cell = _identity_paragraph(value, style, use_font)
+        body.append([value_cell, label_cell] if rtl else [label_cell, value_cell])
+    # 132pt for the Arabic label column, the width the statement gives it: "رقم التسجيل الضريبي (RIN)" wraps below
+    # that and leaves the number on a line of its own, which reads as a value without a label (#1829 measured it)
+    identity = Table(body, colWidths=[296, 132] if rtl else [104, 324])
     identity.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -862,7 +909,8 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
     outer = Table(cells, colWidths=[428, 104] if qr is not None else [532])
     outer.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-    return [outer]
+    blocks.append(outer)
+    return blocks
 
 
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,

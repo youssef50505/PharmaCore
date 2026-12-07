@@ -142,13 +142,34 @@ def _seller_address(cfg) -> str:
     return ", ".join(str(p).strip() for p in parts if str(p or "").strip())
 
 
+def _seller_name(settings: dict[str, str], lang: str = "en") -> str:
+    """The pharmacy's name on a paper in this language: its trade name, then its legal name, in that language."""
+    if str(lang or "").strip().lower() == "ar":
+        keys = ("pharmacy_trade_name", "pharmacy_trade_name_ar", "trade_name",
+                "pharmacy_name_ar", "pharmacy_name_en")
+    else:
+        keys = ("pharmacy_trade_name_en", "pharmacy_name_en", "pharmacy_trade_name", "trade_name",
+                "pharmacy_name_ar")
+    for key in keys:
+        value = (settings.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _strip_eta_identity(eta: dict[str, str]) -> None:
-    """Nothing on the paper may look like an e-receipt when the system is not sending one (#1780)."""
-    for key in ("rin", "branch_code", "pos_serial", "uuid", "qr"):
+    """Nothing on the paper may look like a *submitted* e-receipt when the system is not sending one (#1780).
+
+    That is the UUID and the QR code - the two things only a submitted e-receipt has. The pharmacy's own registration
+    number, branch code and till serial are not e-receipt artefacts: they are who issued the paper, and a receipt that
+    hides them because the submission is off leaves the customer holding an anonymous page (P1 on the paper).
+    """
+    for key in ("uuid", "qr"):
         eta[key] = ""
 
 
-def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bool = True, db: Optional[Session] = None) -> dict[str, str]:
+def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bool = True, db: Optional[Session] = None,
+                lang: str = "en") -> dict[str, str]:
     """What a printed receipt carries besides its lines: seller identity, buyer identity, UUID and the QR.
 
     Built from the same config and the same document builder the screen uses, so the paper and the screen cannot
@@ -163,7 +184,10 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
         cfg = None
     eta: dict[str, str] = {
         "rin": (cfg.rin if cfg else "") or "",
-        "seller_name": (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "").strip(),
+        # The customer knows the shop by its trade name; the legal name is the fallback, not the other way round. The
+        # name follows the paper's language too: an English receipt that opens with the Arabic name tells an English
+        # reader nothing, and the settings' own English name is not an invention (#1828).
+        "seller_name": _seller_name(settings, lang).strip(),
         "seller_address": _seller_address(cfg),
         "branch_code": (getattr(sale, "eta_branch_code", "") or (cfg.branch_code if cfg else "") or "").strip(),
         "pos_serial": (getattr(sale, "eta_pos_serial", "") or (cfg.pos_serial if cfg else "") or "").strip(),

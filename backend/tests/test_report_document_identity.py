@@ -94,6 +94,12 @@ def test_a_zero_branch_code_is_not_printed():
     assert real["Branch code"] == "BR-NSR-01", real
 
 
+# The two tests below lock the ORDER of the flowables a document draws: the issuer above the party it addresses on a
+# statement, and the order's own dates above the letterhead on a purchase order. They are deliberately structural, so
+# they fail together whenever build_pdf_report's signature or the order of its blocks changes - which is the point:
+# it means someone rearranged a document that leaves the building, and that is not a change to make quietly.
+
+
 def _story_of(**kwargs):
     """The flowables build_pdf_report hands to the document, in the order the page draws them."""
     from app.shared import pdf as pdfmod
@@ -185,3 +191,32 @@ def test_an_internal_sheet_prints_no_identity_and_no_signature():
     assert "Signature" not in text
     assert "Period:" not in text
     assert not [el for el in elements if isinstance(el, pdf.Table) and el._cellvalues and len(el._cellvalues[0]) == 2]
+
+
+def test_the_receipt_and_the_statement_name_the_issuer_the_same_way():
+    """One branch, two papers, one issuer: the shared rows of the receipt block and the document block have to
+    match label for label, in the same order (#1828). The receipt is the paper the customer holds and the statement
+    is the paper that goes to the customer, so a name, an address or a registration number that reads differently
+    on the two of them is the pharmacy telling two stories about itself."""
+    from types import SimpleNamespace
+
+    branch = SimpleNamespace(id=1, eta_branch_code="3")
+    settings = dict(
+        SETTINGS,
+        eta_branch_code_1="3",
+        eta_pos_serial_1="POS-7",
+        eta_branch_street_1="12 El Geish St.",
+        eta_branch_building_1="Building 4",
+        phone_1="064 391 2288",
+    )
+    eta = {
+        "rin": "774552901",
+        "seller_name": settings["pharmacy_name_ar"],
+        "seller_address": "12 El Geish St., Building 4, Ismailia, Ismailia",
+        "branch_code": "3",
+        "pos_serial": "POS-7",
+    }
+    shared = ["البائع", "العنوان", "رقم التسجيل الضريبي (RIN)", "كود الفرع"]
+    receipt_rows = [row for row in pdf.receipt_identity_rows(eta, "ar") if row[0] in shared]
+    statement_rows = [row for row in pharmacy_identity(settings, branch, "ar") if row[0] in shared]
+    assert receipt_rows == statement_rows, f"receipt {receipt_rows} vs statement {statement_rows}"
