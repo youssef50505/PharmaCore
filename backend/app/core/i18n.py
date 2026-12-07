@@ -323,6 +323,7 @@ EXACT: dict[str, str] = {
     "Supplier is already active.": "المورد ده شغال بالفعل.",
     "Supplier is already deactivated.": "المورد ده موقوف بالفعل.",
     "This batch was not supplied by this supplier.": "التشغيلة دي مش من المورد ده.",
+    "This batch has no supplier to return it to. Dispose of it instead: the disposal records the loss.": "التشغيلة دي مالهاش مورد تترجع له. اعملها إتلاف بدل كده: الإتلاف بيسجل الخسارة.",
     "Payment amount must be at least 0.01 EGP.": "مبلغ الدفعة لازم يكون 0.01 جنيه على الأقل.",
     "This supplier has no outstanding balance to pay.": "المورد ده مفيش عليه رصيد مستحق للسداد.",
     "This purchase order belongs to a different supplier.": "أمر الشراء ده تابع لمورد تاني.",

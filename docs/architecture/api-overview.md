@@ -438,6 +438,7 @@
 | `batch_mismatch` | The batch does not belong to that medicine and branch (400). |
 | `batch_not_active` | The batch is expired, disposed or returned (400). |
 | `batch_empty` | The batch has no stock (400). |
+| `batch_no_supplier` | A supplier return on a batch with no supplier is refused; dispose of it instead (400). |
 | `batch_changed` | The batch changed while being handled; retry (409). |
 | `batch_wrong_supplier` | The batch was not supplied by this supplier (400). |
 | `batch_not_returnable` | Only active or recalled batches can be returned to a supplier (400). |
