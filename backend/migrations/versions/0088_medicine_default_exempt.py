@@ -29,14 +29,22 @@ def _set_defaults(treatment: str, reason: str) -> None:
 
 def upgrade() -> None:
     _set_defaults("exempt", "vat_exempt_medicine")
-    # a default nobody chose is flagged rather than trusted: an item created by an import or by a caller that sent
-    # no treatment carries this until someone classifies it, and the settings screen counts them
-    with op.batch_alter_table("medicines") as batch:
-        batch.add_column(sa.Column("tax_review_needed", sa.Boolean(), nullable=False,
-                                   server_default=sa.text("0")))
+    # A default nobody chose is flagged rather than trusted: an item created by an import, or by a caller that sent no
+    # treatment, carries this until someone classifies it. The column is added only if it is not there already: the
+    # baseline revision builds its tables from the current models, so on a database created from scratch the column
+    # exists before this revision runs and an unconditional add fails with DuplicateColumn (the migration drill).
+    bind = op.get_bind()
+    if "medicines" not in set(sa.inspect(bind).get_table_names()):
+        return
+    if "tax_review_needed" not in {c["name"] for c in sa.inspect(bind).get_columns("medicines")}:
+        op.add_column("medicines", sa.Column("tax_review_needed", sa.Boolean(), nullable=False,
+                                             server_default=sa.text("0")))
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("medicines") as batch:
-        batch.drop_column("tax_review_needed")
+    bind = op.get_bind()
+    if "medicines" in set(sa.inspect(bind).get_table_names()):
+        if "tax_review_needed" in {c["name"] for c in sa.inspect(bind).get_columns("medicines")}:
+            with op.batch_alter_table("medicines") as batch:
+                batch.drop_column("tax_review_needed")
     _set_defaults("shop", "shop_default")
