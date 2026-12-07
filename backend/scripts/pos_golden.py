@@ -381,7 +381,7 @@ def build_fixture() -> dict:
         set_setting("wallet_fee_pct", str(case.get("wallet_fee_pct", 1.0)))
         # The shop's recorded rate is a setting, not something the till picks: a case that wants a shop at 0% says so,
         # and the till still sends 0 in `payment.tax_rate`, which the server reads as "the shop's rate" (#2165).
-        set_setting("tax_rate", str(case.get("shop_rate", 14.0)))
+        set_setting("tax_rate", str(case.get("shop_rate", case["payment"]["tax_rate"])))
         want_customer = case.get("customer") == "points"
         want_policy = policy_id if case.get("insurance_pct") is not None else None
         # the probe asks the server what the basket is worth; the tender is then sized from that answer

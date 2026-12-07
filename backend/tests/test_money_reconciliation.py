@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
+from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -128,6 +128,14 @@ class MoneyReconciliationTests(unittest.TestCase):
         return r.json()
 
     # ---- 1. discount + tax rounding to the piaster ---------------------------------------
+    def _shop_rate(self, value):
+        session = SessionLocal()
+        try:
+            session.merge(SystemSetting(key="tax_rate", value=value))
+            session.commit()
+        finally:
+            session.close()
+
     def test_discount_and_tax_rounding_lands_on_the_piaster(self):
         # medicines are exempt, so the VAT test sells the taxable lines it made for itself
         (m1, p1, _), (m2, p2, _), (m3, p3, _) = self.taxables[0], self.taxables[1], self.taxables[2]
@@ -143,6 +151,9 @@ class MoneyReconciliationTests(unittest.TestCase):
             finally:
                 session.close()
         _taxable((m1, m2, m3), "shop")
+        # #2281: a stated rate has to be the shop's rate, so this 7% bill says the shop charges 7% while it runs
+        self._shop_rate("7")
+        self.addCleanup(self._shop_rate, "14")
         self.addCleanup(_taxable, (m1, m2, m3), "exempt")  # the rest of the file keeps the seed's exemption
         gross = q2(Decimal(str(p1)) + Decimal(str(p2)) * 2 + Decimal(str(p3)) * 3)
         disc = Decimal("5.55")
