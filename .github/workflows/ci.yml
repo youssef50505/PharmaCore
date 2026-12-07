@@ -40,6 +40,11 @@ on:
 # postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else is skipped on a pull
 # request, and no required check is main-only.
 #
+# A skipped required check is a PASS to GitHub, which is why a required check that a path filter skips on a pull
+# request is a delay, not a guard: `frontend`, `frontend-tests` and `desktop` are required and skip on a
+# backend-only diff, and the guarantee they carry lives on main, where every job runs in full. That is on
+# purpose. Never turn a required check main-only on the strength of a comment.
+#
 # There is deliberately NO py3.13 fan-in. A fan-in job is created only after its shards finish, so it always
 # enters at the back of the queue: on 2026-12-06 three main heads sat unfinished for 36 to 64 minutes with
 # every shard green, waiting on the two fan-ins while 20+ runs queued behind them. The py3.13 fan-in was never
@@ -354,6 +359,9 @@ jobs:
             *) echo "::error::backend (py3.12) cannot be green: its shards concluded $SHARDS"; exit 1 ;;
           esac
   frontend:
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
@@ -377,6 +385,9 @@ jobs:
         run: node scripts/check-bundle-budget.mjs
 
   frontend-tests:
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
@@ -396,6 +407,9 @@ jobs:
         working-directory: frontend
 
   desktop:
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
@@ -429,6 +443,9 @@ jobs:
     # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
     # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
     needs: [tip-guard, changes]
+    # Required, but skipped on a pull request whose diff has no paths for it (a backend-only diff, say). GitHub
+    # treats a skipped required check as a pass, so on that pull request this check is a delay and not a guard:
+    # main runs it in full, and that is where the guarantee lives. Skipped on purpose, not by accident.
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -765,7 +782,10 @@ jobs:
     # It boots the stack with the compose defaults a pharmacy actually runs, PHARMACORE_STRICT_CONFIG=1
     # included: with the strict checks switched off in CI the fail-fast path was never exercised and the
     # stack was proven in a configuration nobody deploys.
-    # Not in branch protection yet: prove it stable first, then require it.
+    # REQUIRED in branch protection: `required_status_checks` on main is
+    # [frontend, frontend-tests, desktop, backend (py3.12), compose-smoke]. This comment used to say the opposite,
+    # and the stale line was enough for a decision to be built on it. Do not trust this file over
+    # `GET /repos/<owner>/<repo>/branches/main/protection`, and do not make a required check main-only.
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
