@@ -18,6 +18,7 @@ from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
+from app.modules.analytics.reports_figures import margin_pct
 from app.shared.print_format import (
     document_date,
     document_datetime,
@@ -233,6 +234,7 @@ def pct_of(part: Decimal, whole: Decimal) -> Decimal:
 
 
 _pct = pct_of
+_margin = margin_pct
 
 
 def _rota_cells(e: dict) -> list[str]:
@@ -320,7 +322,8 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
     # Same ledger rows as the analytics daily series and the finance page (accounting.sale_effects): a refund
     # counts negative on the day it was made and takes its tax and cost back; the sale keeps its sale day.
     per_day: dict[date, dict] = {
-        start + timedelta(days=i): {"sales": Decimal("0"), "profit": Decimal("0"), "n": 0} for i in range((end - start).days + 1)
+        start + timedelta(days=i): {"sales": Decimal("0"), "revenue": Decimal("0"), "profit": Decimal("0"), "n": 0}
+        for i in range((end - start).days + 1)
     }
     by_day: dict[date, list] = {}
     for r in sale_effects(req.db, lo, hi, req.branch_id or None, by_day=True):
@@ -329,13 +332,16 @@ def _daily_profit_sheet(req: ExportRequest) -> Sheet:
         t = acct_totals(day_rows)
         if d in per_day:
             per_day[d]["sales"] = t["sales_total"] - t["refund_total"]
+            per_day[d]["revenue"] = t["revenue"]   # the margin's base, net of VAT, like every other screen (#2196)
             per_day[d]["profit"] = t["revenue"] - t["cogs"]
             per_day[d]["n"] = t["invoices"] - sum(r["count"] for r in day_rows if r["sign"] < 0 and r.get("whole"))
-    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_pct(v['profit'], v['sales'])}"]
+    rows = [[d.isoformat(), str(v["n"]), _money(v["sales"]), _money(v["profit"]), f"{_margin(v['profit'], v['revenue'])}"]
             for d, v in per_day.items()]
     tot_s = _sum(v["sales"] for v in per_day.values())
     tot_p = _sum(v["profit"] for v in per_day.values())
-    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p), f"{_pct(tot_p, tot_s)}"])
+    tot_r = _sum(v["revenue"] for v in per_day.values())
+    rows.append([req.total_label(), str(sum(v["n"] for v in per_day.values())), _money(tot_s), _money(tot_p),
+                 f"{_margin(tot_p, tot_r)}"])
     return Sheet(["Date", "Invoices", "Sales (EGP)", "Profit (EGP)", "Margin %"], rows, money_cols=[2, 3], text_cols=[0],
                  period=req.range_title(start, end))
 
