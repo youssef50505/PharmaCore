@@ -12,9 +12,12 @@ import { test, expect, Page } from '@playwright/test';
 // and no cell whose content is wider than the cell. The numbers for all three viewports are in the PR.
 
 const VIEWPORTS = [1024, 1280, 1366];
+// both languages: the English headers and names are longer than the Arabic ones, and a fix that only fits
+// Arabic is half a fix - the product runs in both.
+const LANGS: ('ar' | 'en')[] = ['ar', 'en'];
 
-async function login(page: Page) {
-  await page.addInitScript(() => localStorage.setItem('pharmacore_lang', 'ar'));
+async function login(page: Page, lang: 'ar' | 'en') {
+  await page.addInitScript((l) => localStorage.setItem('pharmacore_lang', l), lang);
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.locator('input[type="text"]').first().fill('admin');
   await page.locator('input[type="password"]').first().fill('admin123');
@@ -112,23 +115,29 @@ function expectFits(m: any, columnThatMatters: string) {
   expect(m.fontPx).toBeGreaterThanOrEqual(12);
 }
 
-for (const width of VIEWPORTS) {
-  test(`medicines table fits its card at ${width} and إجراءات is not cut off`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 768 });
-    await login(page);
-    await page.goto('/#/medicines', { waitUntil: 'domcontentloaded' });
-    await page.locator('table').first().waitFor({ timeout: 30_000 });
-    await page.waitForTimeout(800);
-    expectFits(await measure(page), 'إجراءات');
-  });
+for (const lang of LANGS) {
+  for (const width of VIEWPORTS) {
+    test(`medicines table fits its card at ${width} ${lang} and the actions column is not cut off`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 768 });
+      await login(page, lang);
+      await page.goto('/#/medicines', { waitUntil: 'domcontentloaded' });
+      await page.locator('table').first().waitFor({ timeout: 30_000 });
+      await page.waitForTimeout(800);
+      const m = await measure(page);
+      console.log(`MEASURED medicines ${lang} ${width}: table ${m.tableW} in card ${m.cardClient}`);
+      expectFits(m, lang === 'ar' ? 'إجراءات' : 'Actions');
+    });
 
-  test(`controlled register fits its card at ${width} and الطبيب is not cut off`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 768 });
-    await seedControlledMovement(page);
-    await login(page);
-    await page.goto('/#/controlled', { waitUntil: 'domcontentloaded' });
-    await page.locator('table').first().waitFor({ timeout: 30_000 });
-    await page.waitForTimeout(800);
-    expectFits(await measure(page), 'الطبيب');
-  });
+    test(`controlled register fits its card at ${width} ${lang} and the prescriber column is not cut off`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 768 });
+      await seedControlledMovement(page);
+      await login(page, lang);
+      await page.goto('/#/controlled', { waitUntil: 'domcontentloaded' });
+      await page.locator('table').first().waitFor({ timeout: 30_000 });
+      await page.waitForTimeout(800);
+      const m = await measure(page);
+      console.log(`MEASURED controlled ${lang} ${width}: table ${m.tableW} in card ${m.cardClient}`);
+      expectFits(m, lang === 'ar' ? 'الطبيب' : 'Prescriber');
+    });
+  }
 }

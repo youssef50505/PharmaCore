@@ -436,7 +436,7 @@ export const MedicinesPage: React.FC = () => {
                   <td className="px-2 xl:px-4 py-3">
                     <div className="flex items-center gap-2">
                       <MedImage src={m.image_url} name={m.name_en} size={40} />
-                      <span className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</span>
+                      <span className="font-bold text-slate-900 break-all">{pick(m.name_en, m.name_ar)}</span>
                       {m.requires_prescription && (
                         <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Rx</span>
                       )}
@@ -445,7 +445,7 @@ export const MedicinesPage: React.FC = () => {
                     <div className="text-[11px] text-slate-400">{na(lang === 'ar' ? m.name_en : m.name_ar)}</div>
                   </td>
                   <td className="px-2 xl:px-4 py-3">
-                    <div className="font-mono text-xs text-slate-700">{na(m.barcode)}</div>
+                    <div className="font-mono text-xs text-slate-700 break-all">{na(m.barcode)}</div>
                     <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
                       {na(m.category)}
                     </span>
@@ -501,7 +501,7 @@ export const MedicinesPage: React.FC = () => {
                       <button
                         onClick={() => openHistory(m)}
                         title={pick('History & Batches', 'السجل والتشغيلات')}
-                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                        className="p-1 xl:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
                       >
                         <History className="w-4 h-4" />
                       </button>
