@@ -1088,7 +1088,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         return _serialize_return(ret)
 
 
-def download_return_receipt_pdf(return_id: int, db: Session, current_user: User):
+def download_return_receipt_pdf(return_id: int, db: Session, current_user: User, lang: str = ""):
     ret = (db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
            .filter(SaleReturn.id == return_id).first())
     if not ret:
@@ -1097,7 +1097,11 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
         raise ApiError(404, "return_not_found", "Return not found.")  # another branch's receipt is not visible to staff
     from fastapi import Response
     from app.shared.services import build_return_receipt_pdf, get_settings_dict
-    pdf_bytes = build_return_receipt_pdf(ret, get_settings_dict(db))
+    settings = get_settings_dict(db)
+    # the language asked for, else the shop's own: a counter set to Arabic hands out Arabic credit notes without
+    # every call having to say so (#1768). An unknown value falls back to English rather than 422 on a print.
+    chosen = (lang or "").strip().lower() or (settings.get("default_language") or "en")
+    pdf_bytes = build_return_receipt_pdf(ret, settings, chosen if chosen in ("ar", "en") else "en")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
