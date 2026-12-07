@@ -965,8 +965,8 @@ def _like_term(value: str) -> str:
 def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session,
                current_user: User, q: str = "", date_from=None, date_to=None):
     """The invoice history, filtered by what the person at the counter has: the invoice number, the customer's name or
-    phone, and a date range (#1949). The filters are applied on the server, so the window the till shows is a page of
-    the matches, not the only invoices it can reach.
+    phone, the barcode of a line on the invoice, and a date range (#1949). The filters are applied on the server, so
+    the window the till shows is a page of the matches, not the only invoices it can reach.
 
     Dates are the pharmacy's own wall clock: `Sale.created_at` is stored naive and means local time (app/core/clock.py),
     so the bounds are built from the date as given, with no timezone arithmetic that would move a 23:30 invoice into
@@ -986,11 +986,18 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     term = (q or "").strip()
     if term:
         pattern = _like_term(term)
+        # A scanned barcode is how the counter looks an invoice up: the pharmacist has the box in hand, not the number.
+        # Matching a line's barcode means reaching through the items, and a sale with two lines of the same medicine
+        # would then come back twice - so the query is distinct, and the count below counts the same distinct rows.
         base_q = (base_q.outerjoin(Customer, Customer.id == Sale.customer_id)
+                  .outerjoin(SaleItem, SaleItem.sale_id == Sale.id)
+                  .outerjoin(Medicine, Medicine.id == SaleItem.medicine_id)
                   .filter(or_(func.coalesce(Sale.invoice_number, "").ilike(pattern, escape="\\"),
                               func.coalesce(Customer.name_ar, "").ilike(pattern, escape="\\"),
                               func.coalesce(Customer.name_en, "").ilike(pattern, escape="\\"),
-                              func.coalesce(Customer.phone, "").ilike(pattern, escape="\\"))))
+                              func.coalesce(Customer.phone, "").ilike(pattern, escape="\\"),
+                              func.coalesce(Medicine.barcode, "").ilike(pattern, escape="\\")))
+                  .distinct())
     # newest first, said out loud: the till's window is the top of the list, not whatever order the rows came back in
     base_q = base_q.order_by(Sale.created_at.desc(), Sale.id.desc())
     response.headers["X-Total-Count"] = str(base_q.count())

@@ -130,6 +130,40 @@ export const POSPage: React.FC = () => {
   const [customers, setCustomers] = useState<any[]>([]);
   const [recentCusts, setRecentCusts] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
+  // Invoice history filters (#1949): the server filters and pages the history, so what the till shows is a window of
+  // the matches rather than the only invoices it can reach. The search box is applied on Enter, not on every
+  // keystroke, so typing an invoice number does not fire a request per character.
+  const todayISO = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const HIST_PAGE = 25;
+  // The boxes show the pharmacy's own order, DD/MM/YYYY. The value sent to the server stays ISO, so the day the
+  // cashier reads on screen and the day the query filters are the same day, never a month and a day swapped.
+  const isoToDmy = (iso: string) => (iso && iso.length === 10 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+  const dmyToIso = (txt: string) => {
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(txt.trim());
+    if (!m) return '';
+    const [d, mo, y] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+    const probe = new Date(Date.UTC(y, mo - 1, d));
+    if (probe.getUTCDate() !== d || probe.getUTCMonth() !== mo - 1) return '';
+    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
+  const [histQ, setHistQ] = useState('');
+  const [histQuery, setHistQuery] = useState('');
+  const [histFrom, setHistFrom] = useState(todayISO);
+  const [histTo, setHistTo] = useState(todayISO);
+  const [fromText, setFromText] = useState(() => isoToDmy(todayISO()));
+  const [toText, setToText] = useState(() => isoToDmy(todayISO()));
+  // the boxes follow the state, so the Today and All-dates buttons write the same dates the query runs on
+  useEffect(() => { setFromText(isoToDmy(histFrom)); }, [histFrom]);
+  useEffect(() => { setToText(isoToDmy(histTo)); }, [histTo]);
+  const [histAll, setHistAll] = useState(false);
+  const [histOffset, setHistOffset] = useState(0);
+  const [histTotal, setHistTotal] = useState(0);
+  const [histLoading, setHistLoading] = useState(false);
+  const histSeq = useRef(0);
   const [search, setSearch] = useState('');
   const [hi, setHi] = useState(0); // highlighted search result
   const [searchOpen, setSearchOpen] = useState(false);
@@ -330,20 +364,47 @@ export const POSPage: React.FC = () => {
       if (mine === shiftSeq.current && currentShift === undefined) setCurrentShift(undefined);
     }
   };
+  // One place builds the history URL, so the first page and every later page ask the same question.
+  const historyUrl = (offset: number) => {
+    const qs = new URLSearchParams({ branch_id: String(activeBranchId), limit: String(HIST_PAGE), offset: String(offset) });
+    const term = histQuery.trim();
+    if (term) qs.set('q', term);
+    // A search is a search: someone typing an invoice number or a customer's name is looking for that invoice, not
+    // for it inside today. The date range narrows browsing; it does not hide the row the cashier is hunting for.
+    if (!histAll && !term) {
+      if (histFrom) qs.set('date_from', histFrom);
+      if (histTo) qs.set('date_to', histTo);
+    }
+    return `/api/sales?${qs.toString()}`;
+  };
+  const loadHistory = async (offset: number) => {
+    const mine = ++histSeq.current;
+    const meta: { total?: number } = {};
+    setHistLoading(true);
+    try {
+      const rows = await apiRequest<SaleRecord[]>(historyUrl(offset), {}, meta);
+      if (mine !== histSeq.current) return;
+      setSalesHistory(rows);
+      setHistTotal(meta.total ?? rows.length);
+      setHistOffset(offset);
+    } catch (err: any) {
+      if (mine === histSeq.current) notify(err.message, 'error');
+    } finally {
+      if (mine === histSeq.current) setHistLoading(false);
+    }
+  };
   const loadData = async () => {
     const mine = ++loadSeq.current;
     refreshShift();
     try {
-      const [meds, custs, sales, recent] = await Promise.all([
+      const [meds, custs, recent] = await Promise.all([
         fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
         apiRequest<any[]>('/api/customers?limit=1000'),
-        apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
         apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
       ]);
       if (mine !== loadSeq.current) return;
       setMedicines(meds);
       setCustomers(custs);
-      setSalesHistory(sales);
       setRecentCusts(recent);
     } catch (err: any) {
       if (mine === loadSeq.current) notify(err.message, 'error');
@@ -353,6 +414,14 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [activeBranchId]);
+
+  // The history tab asks the server for the page the filters describe: when the tab opens, and whenever the applied
+  // search, the date range or the page number changes. Typing alone changes nothing until Enter.
+  useEffect(() => {
+    if (tab !== 'history') return;
+    loadHistory(histOffset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, histQuery, histFrom, histTo, histAll, histOffset, activeBranchId]);
 
   useEffect(() => {
     const again = () => { refreshShift(); };
@@ -1633,12 +1702,139 @@ export const POSPage: React.FC = () => {
           />
         </div>
       ) : (
-        /* Sales History & Refunds */
-        <POSSalesHistoryTable sales={salesHistory} onViewReceipt={setReceiptSale} onReturn={openReturn} />
+        /* Sales History & Refunds: the filters run on the server (#1949), so the window is a page of the matches */
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200 px-3 py-2 flex flex-wrap items-end gap-2">
+            <div className="flex-1 min-w-[220px]">
+              <label htmlFor="hist-q" className="block text-[10px] font-bold text-slate-500 mb-1">
+                {L('بحث', 'Search')}
+              </label>
+              <div className="relative">
+                <input
+                  id="hist-q"
+                  value={histQ}
+                  onChange={(e) => setHistQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    setHistOffset(0);
+                    setHistQuery(histQ);
+                  }}
+                  placeholder={L('رقم الفاتورة أو الباركود أو اسم العميل أو التليفون ثم Enter', 'Invoice no., barcode, customer name or phone, then Enter')}
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 text-xs pe-8"
+                />
+                {(histQ || histQuery) && (
+                  <button
+                    type="button"
+                    aria-label={L('مسح البحث', 'Clear search')}
+                    title={L('مسح البحث', 'Clear search')}
+                    onClick={() => { setHistQ(''); setHistOffset(0); setHistQuery(''); }}
+                    className="absolute inset-y-0 end-1 my-auto h-6 w-6 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+            <div>
+              <label htmlFor="hist-from" className="block text-[10px] font-bold text-slate-500 mb-1">{L('من', 'From')}</label>
+              <input
+                id="hist-from"
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                value={fromText}
+                disabled={histAll || !!histQuery.trim()}
+                onChange={(e) => { setFromText(e.target.value); const iso = dmyToIso(e.target.value); if (iso) { setHistOffset(0); setHistFrom(iso); } }}
+                onBlur={() => setFromText(isoToDmy(histFrom))}
+                placeholder={L('DD/MM/YYYY', 'DD/MM/YYYY')}
+                className="w-[104px] px-2 py-1.5 rounded-xl border border-slate-200 text-xs text-center disabled:bg-slate-50 disabled:text-slate-400"
+              />
+            </div>
+            <div>
+              <label htmlFor="hist-to" className="block text-[10px] font-bold text-slate-500 mb-1">{L('إلى', 'To')}</label>
+              <input
+                id="hist-to"
+                type="text"
+                inputMode="numeric"
+                dir="ltr"
+                value={toText}
+                disabled={histAll || !!histQuery.trim()}
+                onChange={(e) => { setToText(e.target.value); const iso = dmyToIso(e.target.value); if (iso) { setHistOffset(0); setHistTo(iso); } }}
+                onBlur={() => setToText(isoToDmy(histTo))}
+                placeholder={L('DD/MM/YYYY', 'DD/MM/YYYY')}
+                className="w-[104px] px-2 py-1.5 rounded-xl border border-slate-200 text-xs text-center disabled:bg-slate-50 disabled:text-slate-400"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => { setHistOffset(0); setHistAll(true); }}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer ${histAll ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
+            >
+              {L('كل الفترات', 'All dates')}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setHistOffset(0); setHistAll(false); setHistFrom(todayISO()); setHistTo(todayISO()); }}
+              className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              {L('النهاردة', 'Today')}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setHistOffset(0); setHistQuery(histQ); }}
+              className="px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
+            >
+              {L('تطبيق', 'Apply')}
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 flex flex-col">
+            <POSSalesHistoryTable sales={salesHistory} onViewReceipt={setReceiptSale} onReturn={openReturn} />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span data-testid="hist-range" className="inline-flex flex-wrap items-center gap-1 text-[13px] font-semibold text-slate-700">
+              {histQuery.trim() && !histLoading && histTotal > 0 && <span>{L('بحث في كل الفترات •', 'Searching all dates •')}</span>}
+              {histLoading ? (
+                <span>{L('جاري التحميل...', 'Loading...')}</span>
+              ) : histTotal === 0 ? (
+                <span>{L('مفيش فواتير مطابقة', 'No matching invoices')}</span>
+              ) : (
+                // the numbers sit in their own left-to-right run, so a page like 1-25 of 46 cannot be reordered
+                // by the right-to-left sentence around it
+                <>
+                  <span>{L('عرض', 'Showing')}</span>
+                  <span dir="ltr" className="tabular-nums">{N(histOffset + 1)}–{N(Math.min(histOffset + HIST_PAGE, histTotal))}</span>
+                  <span>{L('من', 'of')}</span>
+                  <span dir="ltr" className="tabular-nums">{N(histTotal)}</span>
+                </>
+              )}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={histOffset === 0 || histLoading}
+                onClick={() => setHistOffset(Math.max(0, histOffset - HIST_PAGE))}
+                className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {L('السابق', 'Previous')}
+              </button>
+              <button
+                type="button"
+                disabled={histOffset + HIST_PAGE >= histTotal || histLoading}
+                onClick={() => setHistOffset(histOffset + HIST_PAGE)}
+                className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {L('التالي', 'Next')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Return invoice dialog */}
-      <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={(ret) => { if (ret) setSavedReturn(ret); loadData(); }} />
+      <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={(ret) => { if (ret) setSavedReturn(ret); loadData(); loadHistory(histOffset); }} />
 
       {/* Printable Receipt Modal */}
       <ReturnVoucherModal ret={savedReturn} shop={shop} onClose={() => setSavedReturn(null)} />
@@ -1646,7 +1842,7 @@ export const POSPage: React.FC = () => {
         sale={receiptSale}
         shop={shop}
         onClose={() => setReceiptSale(null)}
-        etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} /> : undefined}
+        etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} lang={lang} /> : undefined}
         etaUuid={receiptEtaUuid}
         qrSlot={
           receiptQrDataUrl ? (
