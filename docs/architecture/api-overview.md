@@ -189,11 +189,11 @@
 | `POST /api/cash-out-requests/{id}/approve` / `reject`، `DELETE /api/cash-out-requests/{id}` | موافقة/رفض/إلغاء | admin، والطالب يلغي طلبه |
 | `GET /api/shifts/{id}/summary` | ملخص قفل A4 (شيفت مقفول) | admin |
 | `GET /api/finance/daily-closing` (+ `/export`) | إقفال اليوم | admin |
-| `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية | admin |
-| `GET /api/reports/vat?month=&branch_id=` | تقرير ضريبة القيمة المضافة الشهري (مبيعات خاضعة، ضريبة محصلة، ضريبة مرتجعات يوم المرتجع، الصافي، صف لكل يوم). ضريبة المشتريات غير مسجلة | admin |
+| `GET /api/reports/profit-loss` (+ `/export`) | أرباح وخسائر شهرية. و409 `report_not_frozen` لو الشهر مقفول ومفيش لقطة متجمّدة للتقرير ده (الأرقام اللايف مش بتتعرض لشهر مقفول — افتح الشهر واقفله تاني) | admin |
+| `GET /api/reports/vat?month=&branch_id=` | تقرير ضريبة القيمة المضافة الشهري (مبيعات خاضعة، ضريبة محصلة، ضريبة مرتجعات يوم المرتجع، الصافي، صف لكل يوم). ضريبة المشتريات غير مسجلة. و409 `report_not_frozen` لو الشهر مقفول ومفيش لقطة متجمّدة للتقرير ده (الأرقام اللايف مش بتتعرض لشهر مقفول — افتح الشهر واقفله تاني) | admin |
 | `GET /api/ledger/accounts` | دليل الحسابات الثابت (كود، اسم عربي وإنجليزي، نوع) | admin |
 | `GET /api/ledger/journal?date_from=&date_to=&branch_id=` | قيود يومية متوازنة مشتقة من المبيعات والمرتجعات واستلام البضاعة ودفعات الموردين وإشعارات الدائن والمصروفات (قراءة فقط، كل قيد يذكر مصدره) | admin |
-| `GET /api/ledger/trial-balance?date_from=&date_to=&branch_id=` | ميزان المراجعة: مدين ودائن لكل حساب، `balanced`، `net_income`. الأرصدة الافتتاحية تدخل من `/api/ledger/opening-balances` (`opening_balances_recorded`, `opening_as_of`; `opening_included` is true when they fall inside the period and the view is shop-wide) | admin |
+| `GET /api/ledger/trial-balance?date_from=&date_to=&branch_id=` | ميزان المراجعة: مدين ودائن لكل حساب، `balanced`، `net_income`. الأرصدة الافتتاحية تدخل من `/api/ledger/opening-balances` (`opening_balances_recorded`, `opening_as_of`; `opening_included` is true when they fall inside the period and the view is shop-wide). و409 `report_not_frozen` لو الشهر مقفول ومفيش لقطة متجمّدة للتقرير ده (الأرقام اللايف مش بتتعرض لشهر مقفول — افتح الشهر واقفله تاني) | admin |
 | `GET /api/ledger/opening-balances` | الأرصدة الافتتاحية المعمول بها (`recorded=false` لو لم تُدخل) | admin |
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, receivables, insurance_receivables, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
 | `GET/POST /api/ledger/opening-balances/parties` | الرصيد الافتتاحي لكل مورد (اللي علينا) ولكل عميل (اللي علينا). POST: `as_of`, `suppliers:[{id,amount}]`, `customers:[{id,amount}]`, `already_in_balance` (لدين اتكتب بإيد على كارت العميل قبل كده). بيتكرر بأمان: نفس المبلغ بيتخطى، مبلغ مختلف 409 `opening_already_recorded` ومفيش حاجة بتتحفظ. بيزوّد رصيد المورد/العميل وإجمالي 2000/1100 فالمطابقة تقفل | admin |

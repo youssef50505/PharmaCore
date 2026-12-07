@@ -339,6 +339,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "opening_not_recorded": "No opening balance is recorded for this supplier or customer (404).",
     "opening_balance_negative": "The correction would take the balance below zero (409).",
     "period_closed": "The accounting month is closed; expenses and advances dated in it cannot change (409).",
+    "report_not_frozen": "A closed month has no frozen payload for this report, and live figures are never shown for a closed month. Reopen and close the month again so it freezes with the report (409).",
     "expense_shift_closed": "A cash expense of a closed shift cannot be edited or deleted (409).",
     "payroll_expense_locked": "Editing or deleting the expense a payroll run recorded for an employee (409).",
     "period_already_closed": "The month is already closed (409).",
