@@ -95,12 +95,16 @@ class CodeTableTests(unittest.TestCase):
     def test_no_service_module_raises_a_bare_http_exception(self):
         """Business rules live in *_service.py / shift_*.py / cash_out.py and raise ApiError with a code."""
         offenders = []
+        scanned = 0
         for py in (APP_DIR / "modules").rglob("*.py"):
             if "api" in py.parts:
                 continue
             if py.name.endswith("_service.py") or py.name in {"shift_lifecycle.py", "shift_read_model.py", "cash_out.py"}:
+                scanned += 1
                 if re.search(r"raise HTTPException", py.read_text(encoding="utf-8")):
                     offenders.append(py.name)
+        # a scan that read nothing proves nothing: the module tree is where the business rules live
+        self.assertGreaterEqual(scanned, 40, "the scan found no service modules to read")
         self.assertEqual(offenders, [])
 
 

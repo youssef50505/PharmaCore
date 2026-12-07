@@ -152,11 +152,15 @@ class PackSizeOnePlaceTests(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         build = re.compile(r"case\(\s*\(\s*[\w.]*strips_per_box\s*>\s*1")
         offenders = []
+        scanned = 0
         for path in (root / "app").rglob("*.py"):
             if path.parent.name == "shared" and path.name == "services.py":
                 continue
+            scanned += 1
             if build.search(path.read_text(encoding="utf-8")):
                 offenders.append(str(path.relative_to(root)))
+        # a scan that read nothing proves nothing
+        self.assertGreaterEqual(scanned, 200, "the scan found no modules to read")
         self.assertEqual(offenders, [], "these modules build their own pack-size CASE instead of calling tablets_per_box_expr()")
 
 
