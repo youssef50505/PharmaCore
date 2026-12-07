@@ -208,6 +208,16 @@ html:not(.dark) main .bg-white.rounded-2xl {
     box-shadow: none !important;
     max-width: none !important;
   }
+  /* The e-invoice notice on a slip is the one block that must NOT print as plain paper (#1780): the generic rule
+     above forces every child of .print-area to white, which turned the warning box into a white box with a grey
+     border - invisible next to a normal slip. An inspector has to see at a glance that this paper is not an
+     e-receipt, so the box keeps its colour and its border on paper. */
+  .print-area .eta-notice,
+  .print-area .eta-notice * {
+    background: #FEF2F2 !important;
+    color: #B91C1C !important;
+    border-color: #B91C1C !important;
+  }
   /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
      flatten their ancestors so print paginates instead of clipping. */
   body *:has(.print-area) {

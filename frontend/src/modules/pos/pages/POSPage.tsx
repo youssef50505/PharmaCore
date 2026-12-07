@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
 import { qrToDataURL } from '@/shared/lib/qrCode';
+import ReceiptEtaNotice, { etaNoticeText } from '../components/ReceiptEtaNotice';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatEGP, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { matchesSearch, normalizeSearch } from '@/shared/lib/searchText';
@@ -228,6 +229,11 @@ export const POSPage: React.FC = () => {
   const [shortageOpen, setShortageOpen] = useState(false);
   const [shortageSeed, setShortageSeed] = useState<{ itemName?: string; medicineId?: number | null }>({});
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
+  // The slip says what the e-invoice is doing, not just whether a QR could be drawn (#1780): the state comes from
+  // the same endpoint that decides the QR, so screen and paper cannot disagree.
+  const [receiptEta, setReceiptEta] = useState<{ state: string; detail: string; etaStatus: string } | undefined>();
+  // the receipt's UUID, printed on the slip whenever the outbox holds a row (it is how ETA finds the sale)
+  const [receiptEtaUuid, setReceiptEtaUuid] = useState('');
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
   // Draft tabs and snapshots restore the medicine object from when the line was added. Prices and
   // stock move on (another till, an owner edit): swap in the latest snapshot so the screen shows
@@ -421,17 +427,37 @@ export const POSPage: React.FC = () => {
   useEffect(() => {
     if (!receiptSale || !user || !hasAnyRole(user.role, ['admin', 'pharmacist'])) {
       setReceiptQrDataUrl('');
+      setReceiptEtaUuid('');
+      setReceiptEta(undefined);
       return;
     }
     const ctl = new AbortController();
-    apiRequest<{ qr_tlv?: string }>(`/api/einvoice/sales/${receiptSale.id}/payload`, { signal: ctl.signal })
+    apiRequest<{ qr_tlv?: string; state?: string; state_detail?: string; eta_status?: string; eta_uuid?: string }>(
+      `/api/einvoice/sales/${receiptSale.id}/payload`,
+      { signal: ctl.signal },
+    )
       .then(async (res) => {
-        if (!res?.qr_tlv || ctl.signal.aborted) return;
+        if (ctl.signal.aborted) return;
+        setReceiptEta({
+          state: res?.state || (res?.qr_tlv ? 'ok' : 'pending'),
+          detail: res?.state_detail || '',
+          etaStatus: res?.eta_status || '',
+        });
+        setReceiptEtaUuid(res?.eta_uuid || '');
+        if (!res?.qr_tlv) {
+          setReceiptQrDataUrl('');
+          return;
+        }
         const url = await qrToDataURL(res.qr_tlv, { width: 112, margin: 1 });
         if (!ctl.signal.aborted) setReceiptQrDataUrl(url);
       })
       .catch(() => {
-        if (!ctl.signal.aborted) setReceiptQrDataUrl('');
+        // the till could not ask: the slip must not claim an e-receipt it cannot prove
+        if (!ctl.signal.aborted) {
+          setReceiptQrDataUrl('');
+          setReceiptEtaUuid('');
+          setReceiptEta({ state: 'pending', detail: '', etaStatus: 'unknown' });
+        }
       });
     return () => ctl.abort();
   }, [receiptSale?.id, user?.role]);
@@ -1614,11 +1640,15 @@ export const POSPage: React.FC = () => {
         sale={receiptSale}
         shop={shop}
         onClose={() => setReceiptSale(null)}
+        etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} /> : undefined}
+        etaUuid={receiptEtaUuid}
         qrSlot={
           receiptQrDataUrl ? (
             <div className="text-center">
               <img src={receiptQrDataUrl} alt={pick('ETA E-Receipt QR', 'QR الإيصال الإلكتروني')} className="w-24 h-24 mx-auto rounded" />
-              <div className="text-[9px] font-mono text-slate-400 mt-0.5">ETA / TLV QR</div>
+              {/* The code is the ETA portal link for this receipt, not a TLV block: a slip that mislabels it
+                  misleads whoever reads it. */}
+              <div className="text-[9px] text-slate-400 mt-0.5">{pick('E-invoice — ETA', 'إيصال إلكتروني — مصلحة الضرائب')}</div>
             </div>
           ) : undefined
         }

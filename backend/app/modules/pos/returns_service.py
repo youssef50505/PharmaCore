@@ -1104,8 +1104,13 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     if not in_own_branch(current_user, ret.branch_id):
         raise ApiError(404, "return_not_found", "Return not found.")  # another branch's receipt is not visible to staff
     from fastapi import Response
+    from app.modules.finance.einvoice_service import return_receipt_eta
     from app.shared.services import build_return_receipt_pdf, get_settings_dict
-    pdf_bytes = build_return_receipt_pdf(ret, get_settings_dict(db))
+    settings = get_settings_dict(db)
+    # A return receipt names the original sale (Executive Regulations art. 42) and carries its own UUID and QR: the
+    # return is a document of its own, submitted with referenceUUID pointing at the sale (#1774).
+    eta = return_receipt_eta(db, ret, settings)
+    pdf_bytes = build_return_receipt_pdf(ret, settings, eta=eta)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

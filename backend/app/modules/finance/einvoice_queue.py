@@ -159,6 +159,83 @@ def _full_refund_rows(sale: Sale) -> list[Any]:
     ]
 
 
+def stored_receipt(db: Session, sale_id: Optional[int] = None, return_id: Optional[int] = None) -> Optional[EtaOutbox]:
+    """The outbox row for a sale or a return, newest first: what ETA will receive, or what it already has."""
+    q = db.query(EtaOutbox)
+    if return_id is not None:
+        q = q.filter(EtaOutbox.doc_kind == "return", EtaOutbox.return_id == return_id)
+    elif sale_id is not None:
+        q = q.filter(EtaOutbox.doc_kind == "sale", EtaOutbox.sale_id == sale_id)
+    return q.order_by(EtaOutbox.id.desc()).first()
+
+
+def previous_uuid_for(db: Session, sale, cfg=None) -> str:
+    """The chain value the outbox will build this sale's receipt with, so the paper prints the UUID ETA will receive.
+
+    The UUID is the hash of the whole document, previousUUID included. Building the paper with an empty chain value
+    gave the first receipt of a POS the right UUID and every later one a UUID that exists nowhere: the customer walks
+    out with a QR that points at a receipt the tax authority never got (#1772).
+    """
+    row = stored_receipt(db, sale_id=getattr(sale, "id", None))
+    if row is not None:
+        return row.previous_uuid or ""
+    serial = (getattr(sale, "eta_pos_serial", "") or (cfg.pos_serial if cfg is not None else "") or "").strip()
+    if not serial:
+        return ""
+    chain = db.query(EtaPosChain).filter(EtaPosChain.pos_serial == serial).first()
+    return (chain.last_uuid if chain is not None else "") or ""
+
+
+def enqueue_sale_receipt(db: Session, sale, now: Optional[datetime] = None) -> Optional[EtaOutbox]:
+    """Queue one sale's receipt right away, with the chain value it will be sent with.
+
+    The receipt's UUID is the hash of a document that carries the POS chain, so it cannot be known before the row
+    exists. Deciding it here, when the sale is made, is what lets the paper the customer takes home print the UUID
+    ETA will receive (#1772) instead of one that changes a minute later.
+    """
+    from app.shared.services import get_settings_dict
+
+    now = now or clock.now()
+    settings = get_settings_dict(db)
+    cfg = load_config(settings, getattr(sale, "branch", None))
+    start = parse_start(settings)
+    if not cfg.enabled or start is None:
+        return None
+    if getattr(sale, "created_at", None) is not None and sale.created_at < start:
+        return None  # a sale from before eta_start_at is never sent by accident
+    existing = stored_receipt(db, sale_id=sale.id)
+    if existing is not None:
+        return existing
+    return _store(
+        db, cfg=cfg, branch_id=sale.branch_id, kind="sale", sale_id=sale.id, return_id=None,
+        receipt_number=sale.invoice_number,
+        build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
+        now=now,
+    )
+
+
+def enqueue_sale_receipt_quietly(db: Session, sale, now: Optional[datetime] = None) -> None:
+    """The same, for the sale path: a receipt that cannot be queued must never fail the sale.
+
+    The sale is already committed when this runs. Whatever goes wrong - settings, a build the branch cannot issue, a
+    database error - is logged and rolled back, and the paper then prints no QR and says the invoice was not
+    submitted: a wrong UUID on the customer's paper is worse than a paper that admits it (#1772).
+    """
+    try:
+        enqueue_sale_receipt(db, sale, now)
+    except Exception:  # noqa: BLE001 - the sale already happened; nothing here may undo or block it
+        db.rollback()
+        log.warning("ETA: the receipt for sale %s was not queued at sale time", getattr(sale, "id", "?"), exc_info=True)
+
+
+def return_items_for(ret, sale) -> Optional[list]:
+    """The lines the return receipt is built from: the return's own items, or every line for a whole-invoice refund."""
+    items = list(getattr(ret, "items", None) or [])
+    if items:
+        return None  # the builder reads them from the return itself
+    return _full_refund_rows(sale) if sale is not None else None
+
+
 def _sale_receipt_uuid(db: Session, sale_id: int) -> str:
     row = (
         db.query(EtaOutbox)

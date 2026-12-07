@@ -24,6 +24,10 @@ export interface POSReceiptModalProps {
   onClose: () => void;
   onPrint?: (copies: number) => void;
   qrSlot?: React.ReactNode;
+  /** the e-invoice notice for a slip that is not a submitted e-receipt (#1780); replaces the QR, never joins it */
+  etaNotice?: React.ReactNode;
+  /** the receipt's own UUID: the reference the tax authority finds this sale by, printed whenever a row exists */
+  etaUuid?: string;
   extraActions?: React.ReactNode;
 }
 
@@ -33,6 +37,8 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   onClose,
   onPrint,
   qrSlot,
+  etaNotice,
+  etaUuid,
   extraActions,
 }) => {
   const { lang, t, pick, money, notify } = useApp();
@@ -170,6 +176,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{formatDate(sale.created_at, lang, true)}</div>
               </div>
+              {/* Above the lines, where the e-invoice block belongs: a paper that is not an e-receipt says so
+                  before the customer reads a total, not in a footnote under it. */}
+              {etaNotice}
               <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
                 {sale.order_type === 'delivery'
                   ? `${L('نوع الطلب: توصيل', 'Order type: Delivery')}${
@@ -302,7 +311,25 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{money(sale.change_amount)}</span>
                 </div>
               </div>
-              {qrSlot && <div className="pt-2 border-t border-dashed border-slate-200 flex justify-center">{qrSlot}</div>}
+              {(qrSlot || etaUuid) && (
+                <div className="pt-2 border-t border-dashed border-slate-200 flex flex-col items-center gap-1">
+                  {/* The UUID is the reference an inspector and the pharmacy both use to find this sale at ETA, so
+                      it prints as soon as the receipt has one - a QR alone is not something anyone can type in. */}
+                  {etaUuid ? (
+                    <div className="text-center" data-testid="eta-uuid" dir="ltr">
+                      <div className="text-[9px] font-semibold text-slate-500">
+                        {L('رقم الإيصال الإلكتروني', 'E-invoice UUID')}
+                      </div>
+                      {/* split where it is meant to be split (36 + 28), not wherever the 80mm line happens to end:
+                          the same two lines on every printer, and the reader can read the number out in halves */}
+                      <div className="text-[8.5px] font-mono text-slate-600 break-all">
+                        {etaUuid.length > 36 ? `${etaUuid.slice(0, 36)} ${etaUuid.slice(36)}` : etaUuid}
+                      </div>
+                    </div>
+                  ) : null}
+                  {qrSlot}
+                </div>
+              )}
               <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-200">
                 {L(
                   'نتمنى لكم دوام الصحة والعافية!',
