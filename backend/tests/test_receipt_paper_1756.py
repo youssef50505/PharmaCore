@@ -14,6 +14,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
+# the paper only prints an e-receipt identity when the shop can actually send one (#1780), so these tests hold the
+# credentials the queue's own tests hold
+os.environ.setdefault("PHARMACORE_ETA_CLIENT_ID", "id")
+os.environ.setdefault("PHARMACORE_ETA_CLIENT_SECRET", "secret")
+os.environ.setdefault("PHARMACORE_ETA_PRESHARED_KEY", "key")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.finance.einvoice import build_sale_receipt, qr_content  # noqa: E402
@@ -26,6 +31,10 @@ from app.shared.services import (  # noqa: E402
 )
 
 SETTINGS = {
+    # sending has to be ON for the paper to print an e-receipt identity at all (#1780): these tests pinned a QR on a
+    # paper the app would never have sent, which is the defect that issue names.
+    "eta_enabled": "true",
+    "eta_start_at": "2026-01-01T00:00:00",
     "tax_number": "EG-774-552-901",
     "pharmacy_name_en": "PharmaCore Care Pharmacy",
     "pharmacy_name_ar": "صيدلية الاختبار",
@@ -86,7 +95,8 @@ def test_identity_rows_carry_seller_buyer_and_device():
     eta = receipt_eta(sale(customer_name="Mona", buyer_national_id="29001011234567"), SETTINGS)
     rows = dict(receipt_identity_rows(eta))
     assert rows["Seller"] == "صيدلية الاختبار"
-    assert rows["Address"] == "Main street"
+    # #1781: the paper prints the address the document to ETA carries, not the street alone
+    assert rows["Address"] == "Main street, 12, Ismailia, Ismailia"
     assert rows["Registration no. (RIN)"] == "774552901"
     assert rows["Branch code"] == "0"
     assert rows["POS serial"] == "POS-1"

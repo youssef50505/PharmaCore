@@ -382,12 +382,33 @@ def payment_label(sale) -> str:
     return (sale.payment_method or "cash").upper()
 
 
+def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
+    """(English, Arabic) line for a paper that is not a submitted e-receipt; ("", "") when it is one.
+
+    The three states are told apart on the paper itself (#1780): switched off is a different paper from not
+    configured, and both are different from a receipt that is simply not submitted yet.
+    """
+    state = str(eta.get("state", "") or "").strip().lower()
+    if state in ("", "ok"):
+        return ("", "")
+    detail = str(eta.get("state_detail", "") or "").strip()
+    if state == "disabled":
+        return ("E-invoice: switched off in settings. This paper is NOT an e-receipt.",
+                "الإيصال الإلكتروني مقفول من الإعدادات. الورقة دي مش فاتورة إلكترونية.")
+    if state == "missing":
+        return (f"E-invoice: not configured - missing {detail or 'settings'}. Nothing was submitted.",
+                f"الإيصال الإلكتروني ناقص إعداد - الناقص: {detail or 'إعدادات'}. مفيش حاجة اتبعتت.")
+    return ("E-invoice: not submitted yet.", "الإيصال الإلكتروني لسه ما اتبعتش.")
+
+
 def receipt_identity_rows(eta: dict[str, str]) -> List[tuple[str, str]]:
     """The lines a legal e-receipt carries besides its items (Law 206/2020 art. 37, Executive Regulations art. 42).
 
     An empty value is left out rather than printed as a blank field: a page that says "Registration no. (RIN):" with
     nothing after it looks complete and is not, so the missing piece stays visibly missing.
     """
+    if receipt_eta_notice(eta)[0]:
+        return []  # no identity block at all: a page that is not an e-receipt must not look like one
     rows = [
         ("Seller", eta.get("seller_name", "")),
         ("Address", eta.get("seller_address", "")),
@@ -425,8 +446,28 @@ def _identity_paragraph(text: str, style, use_font: bool):
     return Paragraph(_escape(value), style)
 
 
+def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+    """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
+    style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
+    ar_style = ParagraphStyle("etana", parent=style)
+    lines = [_identity_paragraph(notice[0], style, use_font)]
+    if notice[1]:
+        lines.append(_identity_paragraph(notice[1], ar_style, use_font))
+    box = Table([[lines]], colWidths=[532])
+    box.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 1.1, colors.HexColor("#B91C1C")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FEF2F2")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    return [box]
+
+
 def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
-    """Identity table plus the QR, above the item table on a receipt."""
+    """Identity table plus the QR, above the item table on a receipt - or a boxed notice when it is not an e-receipt."""
+    notice = receipt_eta_notice(eta)
+    if notice[0]:
+        return _eta_notice_box(notice, base_font, bold_font, align, use_font)
     rows = receipt_identity_rows(eta)
     qr = receipt_qr_drawing(eta.get("qr", ""))
     if not rows and qr is None:

@@ -131,6 +131,22 @@ def _stored_eta(row, cfg) -> Optional[dict[str, str]]:
             if cfg is not None else ""}
 
 
+def _seller_address(cfg) -> str:
+    """The seller's address exactly as the document sent to ETA carries it (#1781): street, building, city, governorate."""
+    if cfg is None:
+        return ""
+    parts = [cfg.street, cfg.building_number, cfg.region_city, cfg.governorate]
+    if (cfg.postal_code or "").strip():
+        parts.append(cfg.postal_code)
+    return ", ".join(str(p).strip() for p in parts if str(p or "").strip())
+
+
+def _strip_eta_identity(eta: dict[str, str]) -> None:
+    """Nothing on the paper may look like an e-receipt when the system is not sending one (#1780)."""
+    for key in ("rin", "branch_code", "pos_serial", "uuid", "qr"):
+        eta[key] = ""
+
+
 def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bool = True, db: Optional[Session] = None) -> dict[str, str]:
     """What a printed receipt carries besides its lines: seller identity, buyer identity, UUID and the QR.
 
@@ -147,7 +163,7 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
     eta: dict[str, str] = {
         "rin": (cfg.rin if cfg else "") or "",
         "seller_name": (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "").strip(),
-        "seller_address": ((cfg.street if cfg else "") or "").strip(),
+        "seller_address": _seller_address(cfg),
         "branch_code": (getattr(sale, "eta_branch_code", "") or (cfg.branch_code if cfg else "") or "").strip(),
         "pos_serial": (getattr(sale, "eta_pos_serial", "") or (cfg.pos_serial if cfg else "") or "").strip(),
         "buyer_name": (getattr(sale, "customer_name", "") or "").strip(),
@@ -156,8 +172,21 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
         "reference": (reference or "").strip(),
         "uuid": "",
         "qr": "",
+        "state": "ok",
+        "state_detail": "",
     }
-    if not cfg or not with_qr:
+    # The paper reflects what the system is doing, not what the settings say (#1780): off, not configured, and not
+    # submitted yet are three different papers, and none of them may look like a submitted e-receipt.
+    if cfg is None or not cfg.enabled:
+        eta.update(state="disabled")
+        _strip_eta_identity(eta)
+        return eta
+    missing = cfg.missing_for_submission()
+    if missing:
+        eta.update(state="missing", state_detail=", ".join(missing))
+        _strip_eta_identity(eta)
+        return eta
+    if not with_qr:
         return eta
     if db is not None:
         # A receipt already in the outbox has its identity decided: print exactly what ETA has, never a new hash.
@@ -167,6 +196,7 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
             return eta
         # No row: the sale path could not queue it (or it is blocked). Print no UUID and no QR, and let the block say
         # the invoice was not submitted. A UUID we cannot stand behind is worse than an honest blank (#1772).
+        eta.update(state="pending")
         return eta
     try:
         doc = build_sale_receipt(sale, cfg, settings, previous_uuid="")
