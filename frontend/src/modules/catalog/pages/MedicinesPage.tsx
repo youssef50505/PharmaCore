@@ -420,7 +420,7 @@ export const MedicinesPage: React.FC = () => {
         <div className="overflow-x-auto">
           {/* Six columns with an action-icon column: below this width the card scrolls sideways and every column
               keeps a readable width, instead of the edit/delete icons sitting outside the card (#1557). */}
-          <table className="w-full text-sm min-w-[880px]">
+          <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
                 <th className="px-1 xl:px-4 py-3 text-start">{lang === 'ar' ? 'الدواء / المادة الفعالة' : 'Medicine / Active Ingredient'}</th>
