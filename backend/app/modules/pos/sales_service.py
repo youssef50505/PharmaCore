@@ -992,7 +992,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
             raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
-            raise ApiError(400, "sale_has_returns", "This invoice already has returns. Use a return for the rest.")
+            raise ApiError(400, "sale_has_returns", "الفاتورة دي عليها مرتجع خلاص، كمّل الباقي من شاشة المرتجع (This invoice already has returns. Use a return for the rest.)")
         # Atomic compare-and-swap prevents concurrent double-refund stock inflation!
         res = db.execute(
             update(Sale)
