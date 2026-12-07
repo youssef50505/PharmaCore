@@ -52,7 +52,9 @@ class ExemptLineReturnTests(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             plain = Medicine(name_en="TAXABLE-ITEM", name_ar="صنف خاضع", barcode="EXR-TAX-01",
-                             purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                             purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                             # a medicine row defaults to exempt, so a line this test wants taxed says so itself
+                             tax_treatment="shop", tax_reason_code="shop_default")
             exempt = Medicine(name_en="EXEMPT-MED", name_ar="دواء معفى", barcode="EXR-TAX-02",
                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                               tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
@@ -86,6 +88,14 @@ class ExemptLineReturnTests(unittest.TestCase):
             "branch_id": 1, "payment_method": "cash", "amount_paid": 10000,
             "items": [{"medicine_id": self.plain_id, "quantity": 1},
                       {"medicine_id": self.exempt_id, "quantity": 1}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        return body.get("sale", body)
+
+    def exempt_only_sale(self):
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 10000,
+            "items": [{"medicine_id": self.exempt_id, "quantity": 1}]})
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         return body.get("sale", body)
@@ -143,12 +153,28 @@ class ExemptLineReturnTests(unittest.TestCase):
         pdf = TMP / "mixed.pdf"
         pdf.write_bytes(r.content)
         text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True).stdout
-        # the cell wraps a long name, so the marker is checked on its own: the exempt line says so, the taxed one does not
+        # The item name stays exactly as the customer reads it on the box: no marker is appended to it. The
+        # exemption is said once, under the totals, and only because this bill is mixed (main agent decision,
+        # 7 Dec 2026). This test used to look for "(exempt)" on the line itself.
         self.assertIn("EXEMPT-MED", text)
-        self.assertIn("(exempt)", text)
+        self.assertNotIn("EXEMPT-MED (exempt)", text, "the name is printed plain")
+        self.assertEqual(text.count("Exempt items carry no VAT"), 1, "said once for the bill, not once per line")
         self.assertIn("TAXABLE-ITEM", text)
         self.assertIn("14.00", text)
         self.assertIn("214.00", text)
+
+
+    def test_an_all_exempt_bill_carries_no_note(self):
+        sale = self.exempt_only_sale()
+        r = self.c.get(f"/api/sales/{sale['id']}/receipt/pdf", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        pdf = TMP / "all-exempt.pdf"
+        pdf.write_bytes(r.content)
+        text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True).stdout
+        # nothing on this bill was taxed, so the sentence that separates the two kinds of line has nothing to
+        # separate, and a note on a bill with no tax line only raises a question the receipt then does not answer
+        self.assertNotIn("Exempt items carry no VAT", text)
+        self.assertNotIn("(exempt)", text)
 
 
 if __name__ == "__main__":
