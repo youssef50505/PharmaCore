@@ -105,7 +105,10 @@ class ReturnReceiptUuidTests(unittest.TestCase):
     def test_the_uuid_is_stored_when_the_return_is_made_not_when_the_queue_runs(self):
         stored = self.stored()
         self.assertTrue(stored, "the return has its own receipt row the moment it is made, before any queue run")
-        self.assertEqual(stored, self.payload()["eta_uuid"], "the paper and the outbox name the same document")
+        # the row exists and holds the uuid before anything ran - that is what this test is about. The paper still
+        # says nothing: a queued document has no identity on the customer's voucher (#1837), which the sibling test
+        # below covers from the other side once it has been submitted.
+        self.assertEqual("", self.payload()["eta_uuid"], "a queued voucher prints no identity")
         # nothing has run: this is the row the return created, not one a queue run made afterwards
         self.assertEqual("queued", self.stored_row().status, "no submission has happened in this test")
 
@@ -176,10 +179,28 @@ class ReturnReceiptUuidTests(unittest.TestCase):
                 db.close()
 
     def test_reprinting_the_same_return_names_the_same_document(self):
-        first = self.payload()["eta_uuid"]
-        second = self.payload()["eta_uuid"]
-        self.assertEqual(first, second)
-        self.assertEqual(self.stored(), second)
+        # reprinted after ETA took it: a queued voucher prints no identity at all (#1837), so the document it names
+        # can only be compared once there is one to name
+        db = SessionLocal()
+        try:
+            db.query(EtaOutbox).filter(EtaOutbox.doc_kind == "return",
+                                       EtaOutbox.return_id == self.ret["id"]).update({"status": "submitted"})
+            db.commit()
+        finally:
+            db.close()
+        try:
+            first = self.payload()["eta_uuid"]
+            second = self.payload()["eta_uuid"]
+            self.assertEqual(first, second)
+            self.assertEqual(self.stored(), second)
+        finally:
+            db = SessionLocal()
+            try:  # leave the row as the return created it, for the tests after this one
+                db.query(EtaOutbox).filter(EtaOutbox.doc_kind == "return",
+                                           EtaOutbox.return_id == self.ret["id"]).update({"status": "queued"})
+                db.commit()
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":
