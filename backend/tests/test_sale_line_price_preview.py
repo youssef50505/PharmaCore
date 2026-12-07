@@ -34,6 +34,10 @@ class LinePricePreviewTests(unittest.TestCase):
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
         opened = cls.client.post("/api/shifts/open", json={"branch_id": 1, "opening_cash": 0.0}, headers=cls.h)
         assert opened.status_code in (200, 201), opened.text
+        # Deliberate: this file measures the price the preview quotes against the price the server charges.
+        # The rate is pinned to zero here instead of inherited from the seed, so no VAT sits between the two.
+        pinned = cls.client.put("/api/settings", json={"settings": {"tax_rate": "0"}}, headers=cls.h)
+        assert pinned.status_code == 200, pinned.text
 
     @classmethod
     def tearDownClass(cls):

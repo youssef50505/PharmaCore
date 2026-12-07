@@ -253,26 +253,31 @@ def seed_database(db: Session) -> dict:
 
     # 4. Medicines
     med_specs = [
-        ("Panadol Extra", "بنادول إكسترا", "Panadol", "Paracetamol + Caffeine", "6221001000014", "Analgesics", "GSK / Haleon", "Tablet", "500mg / 65mg", "24 Tablets", 52.0, 68.0, 25, "Room temp (<25°C)", False, 2, 12),
-        ("Augmentin 1g", "أوجمنتين 1 جم", "Augmentin", "Amoxicillin + Clavulanic Acid", "6221001000021", "Antibiotics", "GSK", "Tablet", "1000mg", "14 Tablets", 132.0, 165.0, 20, "Dry place (<25°C)", True, 2, 7),
-        ("Cataflam 50mg", "كتافلام 50 مجم", "Cataflam", "Diclofenac Potassium", "6221001000038", "Analgesics", "Novartis", "Tablet", "50mg", "20 Tablets", 62.0, 79.0, 20, "Room temp (<25°C)", False, 2, 10),
-        ("Concor 5mg", "كونكور 5 مجم", "Concor", "Bisoprolol Fumarate", "6221001000045", "Cardiovascular", "Merck", "Tablet", "5mg", "30 Tablets", 74.0, 96.0, 20, "Room temp (<30°C)", True, 3, 10),
-        ("Glucophage 1000mg", "جلوكوفاج 1000 مجم", "Glucophage", "Metformin HCl", "6221001000052", "Diabetes", "Merck", "Tablet", "1000mg", "30 Tablets", 55.0, 72.0, 20, "Room temp (<25°C)", True, 3, 10),
-        ("Controloc 40mg", "كونترولوك 40 مجم", "Controloc", "Pantoprazole Sodium", "6221001000069", "Gastrointestinal", "Takeda", "Tablet", "40mg", "14 Tablets", 98.0, 126.0, 15, "Room temp (<25°C)", True, 2, 7),
-        ("Zithromax 500mg", "زيثروماكس 500 مجم", "Zithromax", "Azithromycin", "6221001000076", "Antibiotics", "Pfizer", "Capsule", "500mg", "3 Capsules", 82.0, 108.0, 15, "Room temp (<30°C)", True, 1, 3),
-        ("Ventolin Evohaler", "فنتولين بخاخ", "Ventolin", "Salbutamol Sulfate", "6221001000083", "Respiratory", "GSK", "Inhaler", "100mcg/dose", "200 Doses", 88.0, 115.0, 12, "Keep away from heat (<30°C)", True, 1, 1),
-        ("Clexane 40mg", "كلكسان 40 مجم", "Clexane", "Enoxaparin Sodium", "6221001000090", "Anticoagulants", "Sanofi", "Injection", "40mg/0.4ml", "2 Prefilled Syringes", 215.0, 268.0, 10, "Store below 25°C, do not freeze", True, 1, 1),
-        ("Brufen 400mg", "بروفين 400 مجم", "Brufen", "Ibuprofen", "6221001000106", "Analgesics", "Abbott", "Tablet", "400mg", "30 Tablets", 48.0, 64.0, 20, "Room temp (<25°C)", False, 3, 10),
-        ("Oplex-N Syrup", "أوبلكس شراب", "Oplex", "Oxomemazine + Guaifenesin", "6221001000113", "Respiratory", "Amoun", "Syrup", "125ml", "1 Bottle", 26.0, 36.0, 18, "Room temp (<25°C)", False, 1, 1),
-        ("Hibiotic 1g", "هايبوتيك 1 جم", "Hibiotic", "Amoxicillin + Clavulanic Acid", "6221001000120", "Antibiotics", "Amoun", "Tablet", "1000mg", "16 Tablets", 96.0, 124.0, 20, "Dry place (<25°C)", True, 2, 8),
-        ("Antinal 200mg", "أنتينال 200 مجم", "Antinal", "Nifuroxazide", "6221001000137", "Gastrointestinal", "Amoun", "Capsule", "200mg", "24 Capsules", 34.0, 46.0, 20, "Room temp (<30°C)", False, 2, 12),
-        ("Comtrex Maximum", "كومتريكس", "Comtrex", "Paracetamol + Pseudoephedrine", "6221001000144", "Cold & Flu", "GSK", "Tablet", "500mg", "20 Tablets", 38.0, 52.0, 25, "Room temp (<25°C)", False, 2, 10),
-        ("C-Retard 500mg", "سي ريتارد 500 مجم", "C-Retard", "Ascorbic Acid (Vitamin C)", "6221001000151", "Vitamins", "Hikma", "Capsule", "500mg", "10 Capsules", 28.0, 39.0, 20, "Dry place (<25°C)", False, 2, 5),
-        ("Lipitor 20mg", "ليبيتور 20 مجم", "Lipitor", "Atorvastatin Calcium", "6221001000168", "Cardiovascular", "Pfizer", "Tablet", "20mg", "28 Tablets", 172.0, 218.0, 15, "Room temp (<25°C)", True, 4, 7),
-        ("Lantus SoloStar", "لانتوس سولوستار", "Lantus", "Insulin Glargine", "6221001000175", "Diabetes", "Sanofi", "Injection", "100 U/ml", "5 Pens", 760.0, 910.0, 8, "Refrigerate (2-8°C)", True, 1, 1),
-        ("Voltaren Emulgel", "فولتارين جيل", "Voltaren", "Diclofenac Diethylamine", "6221001000182", "Topical", "Haleon", "Gel", "1% / 50g", "50g Tube", 72.0, 95.0, 15, "Room temp (<30°C)", False, 1, 1),
-        ("Telfast 180mg", "تلفاست 180 مجم", "Telfast", "Fexofenadine HCl", "6221001000199", "Allergy", "Sanofi", "Tablet", "180mg", "20 Tablets", 118.0, 148.0, 15, "Room temp (<25°C)", False, 2, 10),
-        ("Betadine Antiseptic", "بيتادين مطهر", "Betadine", "Povidone-Iodine 10%", "6221001000205", "First Aid", "Mundipharma", "Solution", "10% / 120ml", "120ml Bottle", 58.0, 76.0, 15, "Room temp (<25°C)", False, 1, 1),
+        ("Panadol Extra", "بنادول إكسترا", "Panadol", "Paracetamol + Caffeine", "6221001000014", "Analgesics", "GSK / Haleon", "Tablet", "500mg / 65mg", "24 Tablets", 52.0, 68.0, 25, "Room temp (<25°C)", False, 2, 12, "exempt"),
+        ("Augmentin 1g", "أوجمنتين 1 جم", "Augmentin", "Amoxicillin + Clavulanic Acid", "6221001000021", "Antibiotics", "GSK", "Tablet", "1000mg", "14 Tablets", 132.0, 165.0, 20, "Dry place (<25°C)", True, 2, 7, "exempt"),
+        ("Cataflam 50mg", "كتافلام 50 مجم", "Cataflam", "Diclofenac Potassium", "6221001000038", "Analgesics", "Novartis", "Tablet", "50mg", "20 Tablets", 62.0, 79.0, 20, "Room temp (<25°C)", False, 2, 10, "exempt"),
+        ("Concor 5mg", "كونكور 5 مجم", "Concor", "Bisoprolol Fumarate", "6221001000045", "Cardiovascular", "Merck", "Tablet", "5mg", "30 Tablets", 74.0, 96.0, 20, "Room temp (<30°C)", True, 3, 10, "exempt"),
+        ("Glucophage 1000mg", "جلوكوفاج 1000 مجم", "Glucophage", "Metformin HCl", "6221001000052", "Diabetes", "Merck", "Tablet", "1000mg", "30 Tablets", 55.0, 72.0, 20, "Room temp (<25°C)", True, 3, 10, "exempt"),
+        ("Controloc 40mg", "كونترولوك 40 مجم", "Controloc", "Pantoprazole Sodium", "6221001000069", "Gastrointestinal", "Takeda", "Tablet", "40mg", "14 Tablets", 98.0, 126.0, 15, "Room temp (<25°C)", True, 2, 7, "exempt"),
+        ("Zithromax 500mg", "زيثروماكس 500 مجم", "Zithromax", "Azithromycin", "6221001000076", "Antibiotics", "Pfizer", "Capsule", "500mg", "3 Capsules", 82.0, 108.0, 15, "Room temp (<30°C)", True, 1, 3, "exempt"),
+        ("Ventolin Evohaler", "فنتولين بخاخ", "Ventolin", "Salbutamol Sulfate", "6221001000083", "Respiratory", "GSK", "Inhaler", "100mcg/dose", "200 Doses", 88.0, 115.0, 12, "Keep away from heat (<30°C)", True, 1, 1, "exempt"),
+        ("Clexane 40mg", "كلكسان 40 مجم", "Clexane", "Enoxaparin Sodium", "6221001000090", "Anticoagulants", "Sanofi", "Injection", "40mg/0.4ml", "2 Prefilled Syringes", 215.0, 268.0, 10, "Store below 25°C, do not freeze", True, 1, 1, "exempt"),
+        ("Brufen 400mg", "بروفين 400 مجم", "Brufen", "Ibuprofen", "6221001000106", "Analgesics", "Abbott", "Tablet", "400mg", "30 Tablets", 48.0, 64.0, 20, "Room temp (<25°C)", False, 3, 10, "exempt"),
+        ("Oplex-N Syrup", "أوبلكس شراب", "Oplex", "Oxomemazine + Guaifenesin", "6221001000113", "Respiratory", "Amoun", "Syrup", "125ml", "1 Bottle", 26.0, 36.0, 18, "Room temp (<25°C)", False, 1, 1, "exempt"),
+        ("Hibiotic 1g", "هايبوتيك 1 جم", "Hibiotic", "Amoxicillin + Clavulanic Acid", "6221001000120", "Antibiotics", "Amoun", "Tablet", "1000mg", "16 Tablets", 96.0, 124.0, 20, "Dry place (<25°C)", True, 2, 8, "exempt"),
+        ("Antinal 200mg", "أنتينال 200 مجم", "Antinal", "Nifuroxazide", "6221001000137", "Gastrointestinal", "Amoun", "Capsule", "200mg", "24 Capsules", 34.0, 46.0, 20, "Room temp (<30°C)", False, 2, 12, "exempt"),
+        ("Comtrex Maximum", "كومتريكس", "Comtrex", "Paracetamol + Pseudoephedrine", "6221001000144", "Cold & Flu", "GSK", "Tablet", "500mg", "20 Tablets", 38.0, 52.0, 25, "Room temp (<25°C)", False, 2, 10, "exempt"),
+        ("C-Retard 500mg", "سي ريتارد 500 مجم", "C-Retard", "Ascorbic Acid (Vitamin C)", "6221001000151", "Vitamins", "Hikma", "Capsule", "500mg", "10 Capsules", 28.0, 39.0, 20, "Dry place (<25°C)", False, 2, 5, "exempt"),
+        ("Lipitor 20mg", "ليبيتور 20 مجم", "Lipitor", "Atorvastatin Calcium", "6221001000168", "Cardiovascular", "Pfizer", "Tablet", "20mg", "28 Tablets", 172.0, 218.0, 15, "Room temp (<25°C)", True, 4, 7, "exempt"),
+        ("Lantus SoloStar", "لانتوس سولوستار", "Lantus", "Insulin Glargine", "6221001000175", "Diabetes", "Sanofi", "Injection", "100 U/ml", "5 Pens", 760.0, 910.0, 8, "Refrigerate (2-8°C)", True, 1, 1, "exempt"),
+        ("Voltaren Emulgel", "فولتارين جيل", "Voltaren", "Diclofenac Diethylamine", "6221001000182", "Topical", "Haleon", "Gel", "1% / 50g", "50g Tube", 72.0, 95.0, 15, "Room temp (<30°C)", False, 1, 1, "exempt"),
+        ("Telfast 180mg", "تلفاست 180 مجم", "Telfast", "Fexofenadine HCl", "6221001000199", "Allergy", "Sanofi", "Tablet", "180mg", "20 Tablets", 118.0, 148.0, 15, "Room temp (<25°C)", False, 2, 10, "exempt"),
+        ("Betadine Antiseptic", "بيتادين مطهر", "Betadine", "Povidone-Iodine 10%", "6221001000205", "First Aid", "Mundipharma", "Solution", "10% / 120ml", "120ml Bottle", 58.0, 76.0, 15, "Room temp (<25°C)", False, 1, 1, "exempt"),
+        # The one product here that is not a medicine: a cosmetic a pharmacy sells off the shelf, and the only item
+        # that carries the shop's 14% rate. It is here on purpose - the demo has to show both VAT paths, and every
+        # drug above it is exempt (VAT law 67/2016: medicines and the active ingredients in them are exempt), so
+        # without it the return would print one rate and prove nothing. Do not read this as a mis-set treatment.
+        ("Herbal Shampoo 400ml", "شامبو أعشاب 400 مل", "Herbal Care", "-", "6221001000212", "Cosmetics", "Local", "Bottle", "400ml", "400ml Bottle", 45.0, 68.0, 10, "Dry place (<25°C)", False, 1, 1, "shop"),
     ]
 
     medicines = []
@@ -296,6 +301,8 @@ def seed_database(db: Session) -> dict:
                 requires_prescription=spec[14],
                 strips_per_box=spec[15],
                 tablets_per_strip=spec[16],
+                # the VAT treatment of the item itself: a drug is exempt, a shelf product carries the shop rate
+                tax_treatment=spec[17],
             )
         )
     db.add_all(medicines)
@@ -772,7 +779,7 @@ def seed_database(db: Session) -> dict:
         "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
         "currency": "EGP",
         "currency_symbol_ar": "ج.م",
-        "tax_rate": "0",
+        "tax_rate": "14",
         "near_expiry_days": "60",
         "default_min_stock": "15",
         "auto_logout_minutes": "60",

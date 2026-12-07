@@ -192,6 +192,9 @@ class ADriverRemittanceOnTheClosingSlipTests(unittest.TestCase):
         r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         assert r.status_code == 200, r.text
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        # Deliberate: this file ties the printed slip to the drawer, not to VAT. The rate is pinned to zero here
+        # instead of inherited from the seed, so the printed components and the expected cash agree.
+        assert cls.c.put("/api/settings", headers=cls.h, json={"settings": {"tax_rate": "0"}}).status_code == 200
         r = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 500})
         assert r.status_code == 200, r.text
         cls.shift_id = (r.json().get("shift") or r.json())["id"]

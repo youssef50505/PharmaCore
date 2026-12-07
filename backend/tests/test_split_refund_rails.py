@@ -49,6 +49,9 @@ class SplitRefundRailTests(unittest.TestCase):
         cls.c = TestClient(app)
         r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        # This file prices at a zero rate on purpose: it measures how a split refund goes back per rail, not the
+        # shop's VAT setting, so it pins the rate instead of inheriting it from the seed.
+        assert cls.c.put("/api/settings", headers=cls.h, json={"settings": {"tax_rate": "0"}}).status_code == 200
         assert cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 100}).status_code == 200
 
     @classmethod

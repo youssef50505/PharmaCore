@@ -70,6 +70,10 @@ class ShiftDayTieOutTests(unittest.TestCase):
             cls.h[role] = {"Authorization": f"Bearer {r.json()['access_token']}"}
         assert cls.c.put("/api/settings", headers=cls.h["admin"],
                          json={"settings": {"cash_out_approval_threshold": "10000"}}).status_code == 200
+        # Deliberate: the drawer tie-out is not about VAT, so the rate is pinned to zero here instead of
+        # inherited from the seed.
+        assert cls.c.put("/api/settings", headers=cls.h["admin"],
+                         json={"settings": {"tax_rate": "0"}}).status_code == 200
 
     @classmethod
     def tearDownClass(cls):
