@@ -86,6 +86,9 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         amounts = {a["code"]: a["amount"] for a in b["assets"]}
         self.assertEqual(amounts["1000"], 1000 + 114 - 30)      # cash: opening + the sale - the rent
         self.assertEqual(amounts["1200"], 2000 - 60)            # stock: opening - cost of what was sold
+        # the figure is booked, and the review says how the stock records compare with it (#1516)
+        review = self.c.get("/api/ledger/opening-balances", headers=self.h).json()["inventory_review"]
+        self.assertEqual(review["entered"], 2000.0)
         self.assertEqual(b["equity"]["opening_equity"], 1000 + 500 + 2000 - 800)
         self.assertEqual(b["equity"]["profit_since_opening"], 100 - 60 - 30)
         self.assertEqual({a["code"]: a["amount"] for a in b["liabilities"]}["2100"], 14.0)

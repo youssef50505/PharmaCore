@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from app.core.permissions import effective_roles
-from app.shared.services import D, get_settings_dict, money_float, stock_qty_label
+from app.shared.services import D, get_settings_dict, money_float, money_round, stock_qty_label
 from app.core import clock
 
 RULE_KEYS = {
@@ -22,6 +22,7 @@ RULE_KEYS = {
     "expiry": "alert_expiry",
     "payables": "alert_payables",
     "shift_difference": "alert_shift_difference",
+    "opening_stock": "alert_opening_stock",
 }
 SCAN_EVERY_SECONDS = 600
 _last_scan = 0.0
@@ -278,6 +279,26 @@ def _shift_differences(db: Session, settings: dict) -> int:
     return created
 
 
+def _opening_stock(db: Session) -> int:
+    """The owner's opening stock figure against the stock the records already carried before it, as a report warning.
+
+    The figure is the opening balance of the stock records (#1516), so a shop that starts from nothing has nothing to
+    warn about. The warning is for the real case - stock recorded before the opening date - and it belongs in the
+    reports, not only on the opening screen where the figure was typed."""
+    from app.modules.finance.ledger import inventory_opening_warning
+
+    warning = inventory_opening_warning(db)
+    if not warning:
+        return 0
+    return 1 if _upsert(
+        db, category="opening_stock", branch_id=None, once=False, severity="warning",
+        title_en=f"Opening stock figure differs from the stock records by {warning['difference']:,.2f} EGP",
+        title_ar=f"رقم المخزون الافتتاحي مختلف عن سجلات المخزون بـ{abs(warning['difference']):,.2f} ج.م",
+        message_en=warning["message_en"],
+        message_ar=warning["message_ar"],
+    ) else 0
+
+
 def scan_alerts(db: Session) -> int:
     """Run every enabled rule. Returns the number of new notifications."""
     settings = get_settings_dict(db)
@@ -287,6 +308,8 @@ def scan_alerts(db: Session) -> int:
         created += _payables(db)
     if rule_enabled(settings, "shift_difference"):
         created += _shift_differences(db, settings)
+    if rule_enabled(settings, "opening_stock"):
+        created += _opening_stock(db)
     db.commit()
     return created
 
