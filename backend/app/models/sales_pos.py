@@ -136,6 +136,22 @@ class SalePayment(Base):
     sale = relationship("Sale", back_populates="payments")
 
 
+class CustomerPaymentAllocation(Base):
+    """Which invoice a customer's payment settled, and how much of it (#2006).
+
+    A payment used to lower `debt_balance` and name only the branch that took the money, so the ledger credited that
+    branch's receivable while the invoice belonged to another: the shop's totals were right and every branch's detail
+    was wrong, for years. The allocation is the missing link - one row per invoice the payment paid, oldest first,
+    in the same order the customer statement shows them."""
+    __tablename__ = "customer_payment_allocations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    payment_id = Column(Integer, ForeignKey("customer_payments.id", ondelete="CASCADE"), nullable=False, index=True)
+    sale_id = Column(Integer, ForeignKey("sales.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount = Column(Money, nullable=False)
+    created_at = Column(DateTime, default=local_now, index=True)
+
+
 class CustomerPayment(Base):
     """Money a customer paid toward their credit debt. It lowers debt_balance and, when cash, goes into the drawer."""
     __tablename__ = "customer_payments"

@@ -10,7 +10,8 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Branch, Customer, CustomerPayment, CustomerWriteOff, Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User
+from app.models import (AuditLog, Branch, Customer, CustomerPayment, CustomerPaymentAllocation, CustomerWriteOff,
+                        Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User)
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, build_pdf_report, money_float, money_round
@@ -35,6 +36,54 @@ def _customer(db: Session, customer_id: int) -> Customer:
 def payment_out(p: CustomerPayment) -> dict:
     return {"id": p.id, "customer_id": p.customer_id, "branch_id": p.branch_id, "amount": money_float(D(p.amount)), "method": p.method,
             "note": p.note or "", "created_at": p.created_at.isoformat() if p.created_at else None}
+
+
+def _open_invoices(db: Session, customer_id: int) -> list:
+    """The customer's unpaid invoices, oldest first, each with what is still open on it (#2006).
+
+    Replayed from the same rows the statement replays and in the same order, so a payment is applied to the invoices
+    the customer reads on their statement - one rule, one place. A return takes its debt part off its own invoice; a
+    payment that already carries allocations takes its rows off those invoices; a payment or write-off recorded before
+    allocations existed (and a write-off, which names no invoice) comes off the oldest open invoice first, which is
+    what the statement's running balance has always shown.
+    """
+    sales = (db.query(Sale).filter(Sale.customer_id == customer_id, Sale.payment_method == "credit")
+             .order_by(Sale.created_at, Sale.id).all())
+    if not sales:
+        return []
+    open_by_sale = {}
+    for s in sales:
+        unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
+        if unpaid > 0:
+            open_by_sale[s.id] = unpaid
+    if not open_by_sale:
+        return []
+    ids = list(open_by_sale)
+    for i in range(0, len(ids), _CHUNK):
+        for r in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(ids[i:i + _CHUNK])).all():
+            if r.sale_id in open_by_sale:
+                part = D(r.debt_part) if r.debt_part is not None else Decimal("0")
+                open_by_sale[r.sale_id] = max(Decimal("0"), open_by_sale[r.sale_id] - part)
+    allocated_payment_ids = set()
+    for i in range(0, len(ids), _CHUNK):
+        for a in db.query(CustomerPaymentAllocation).filter(CustomerPaymentAllocation.sale_id.in_(ids[i:i + _CHUNK])).all():
+            allocated_payment_ids.add(a.payment_id)
+            open_by_sale[a.sale_id] = max(Decimal("0"), open_by_sale[a.sale_id] - D(a.amount))
+    ordered = [(s, open_by_sale[s.id]) for s in sales if open_by_sale.get(s.id, Decimal("0")) > 0]
+    unnamed = Decimal("0")
+    for pay in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).all():
+        if pay.id not in allocated_payment_ids:
+            unnamed += D(pay.amount)
+    for w in db.query(CustomerWriteOff).filter(CustomerWriteOff.customer_id == customer_id).all():
+        unnamed += D(w.amount)
+    out = []
+    for s, remaining in ordered:
+        if unnamed >= remaining:
+            unnamed -= remaining
+            continue
+        out.append((s, remaining - unnamed))
+        unnamed = Decimal("0")
+    return out
 
 
 def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
@@ -92,6 +141,14 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
                             note=payload.note.strip(), idempotency_key=key)
         db.add(p)
         db.flush()
+        # which invoices this money settled, oldest first, so the ledger can book each branch its own share (#2006)
+        left = amount
+        for sale, open_amount in _open_invoices(db, c.id):
+            if left <= 0:
+                break
+            take = min(left, open_amount)
+            db.add(CustomerPaymentAllocation(payment_id=p.id, sale_id=sale.id, amount=money_float(take)))
+            left -= take
         log_audit(db, "CUSTOMER_DEBT_PAYMENT", "customer", str(c.id),
                   f"{money_float(amount):.2f} EGP by {payload.method}" + (f" (+{points_earned} loyalty points)" if points_earned else ""),
                   user=user)
