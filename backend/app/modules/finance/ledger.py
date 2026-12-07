@@ -40,7 +40,6 @@ ACCOUNTS = {
     "4900": ("Sales returns", "مرتجعات المبيعات", "income"),
     "5000": ("Cost of goods sold", "تكلفة البضاعة المباعة", "expense"),
     "6100": ("Salaries", "المرتبات", "expense"),
-    "6110": ("Bad debt written off", "ديون معدومة", "expense"),
     # A receivable the owner gave up collecting is a loss, not a payment: it belongs beside the operating expenses,
     # with a name that says what it is (issue #1484, owner's choice of code and name).
     "6110": ("Bad debt written off", "ديون معدومة", "expense"),
