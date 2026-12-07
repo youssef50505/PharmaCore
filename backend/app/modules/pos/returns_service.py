@@ -916,8 +916,9 @@ def _fifo_open_lines(db: Session, branch_id: int, med: Medicine) -> list:
         return []
     # What the line took from the customer, spread the one way the bill is spread everywhere (#1939). Since #2074 the
     # allowance caps a no-invoice refund at the line's gross, and a mixed bill gives each line its own share of the
-    # tax: measured on 200.00 taxable + 100.00 exempt at 14%, the taxable line's gross is 114.00 while its share of
-    # the invoice total is 102.60, and capping at the gross refused a full return of that line.
+    # tax: measured on 100.00 taxable + 100.00 exempt at 14% with a 20.00 invoice discount, the taxable line's gross
+    # is 114.00 while its share of the invoice total is 102.60, and capping at the gross refused a full return of that
+    # line.
     paid_by_sale: dict = {}
     lines = []
     for item, sale in rows:

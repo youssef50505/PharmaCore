@@ -28,6 +28,7 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Sale, SystemSetting  # noqa: E402
+from app.modules.finance.ledger import _sale_entries  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.shared.values import line_net_after_discount, paid_by_line  # noqa: E402
 
@@ -158,6 +159,56 @@ class MixedBillReturnSplitTests(unittest.TestCase):
         split = self.split(sale["id"])
         self.assertEqual(q2(split[self.taxable][1]), Decimal("114.00"), split)
         self.assertEqual(q2(split[self.exempt][1]), Decimal("100.00"), split)
+
+
+    def test_the_day_book_books_the_money_the_customer_actually_got_back(self):
+        """The other half of Case A: the refund reaches the ledger as 90.00 of turnover, 12.60 of VAT, 102.60 cash.
+
+        The return split and the day book are two readings of one refund, so a split that is right on the screen and
+        wrong in the book would still misstate the month. The turnover leg is the refund net of the VAT it carried,
+        not the refund itself: 102.60 - 12.60 = 90.00, the net the taxable line paid after the discount.
+
+        The day book aggregates every refund of the day into one entry per payment method, so this measures the
+        difference the return made rather than the whole entry, which keeps it independent of the other cases here.
+        """
+        sale = self.sell([{"medicine_id": self.taxable, "quantity": 1},
+                          {"medicine_id": self.exempt, "quantity": 1}], discount=20)
+        line = next(it for it in sale["items"] if it["medicine_id"] == self.taxable)
+
+        def refund_legs():
+            """{account: (debit, credit)} summed over today's refunds entries."""
+            lo = clock.now().replace(hour=0, minute=0, second=0, microsecond=0)
+            out = {}
+            db = SessionLocal()
+            try:
+                entries = [e for e in _sale_entries(db, lo, lo + timedelta(days=1), 1)
+                           if e is not None and e["source"] == "refunds"]
+            finally:
+                db.close()
+            for entry in entries:
+                for account, debit, credit in entry["lines"]:
+                    d, c = out.get(account, (Decimal("0.00"), Decimal("0.00")))
+                    out[account] = (d + q2(debit), c + q2(credit))
+            return out
+
+        before = refund_legs()
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers={**self.h, "Idempotency-Key": "mix-ledger-1"},
+                        json={"items": [{"sale_item_id": line["id"], "quantity": 1}], "reason": "return"})
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual(q2(r.json()["refund_amount"]), Decimal("102.60"), r.text)
+        after = refund_legs()
+
+        def moved(account):
+            d0, c0 = before.get(account, (Decimal("0.00"), Decimal("0.00")))
+            d1, c1 = after.get(account, (Decimal("0.00"), Decimal("0.00")))
+            return d1 - d0, c1 - c0
+
+        self.assertEqual((Decimal("90.00"), Decimal("0.00")), moved("4900"),
+                         f"turnover comes back net of the discount: 102.60 - 12.60; before {before}, after {after}")
+        self.assertEqual((Decimal("12.60"), Decimal("0.00")), moved("2100"),
+                         f"the VAT the taxable line carried; before {before}, after {after}")
+        self.assertEqual((Decimal("0.00"), Decimal("102.60")), moved("1000"),
+                         f"and the customer gets net + VAT; before {before}, after {after}")
 
 
 if __name__ == "__main__":
