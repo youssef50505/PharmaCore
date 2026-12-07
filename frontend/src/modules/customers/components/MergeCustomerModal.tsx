@@ -4,6 +4,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
+import { DialogBox } from '@/shared/ui/DialogBox';
 
 /**
  * Joining two cards of the same person. The admin picks the card that stays, reads both cards and exactly
@@ -73,10 +74,10 @@ export const MergeCustomerModal: React.FC<{ customer: any; onClose: () => void; 
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl w-full max-w-2xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <DialogBox onClose={onClose} labelledBy="merge-cards-title" className="bg-white rounded-2xl w-full max-w-2xl p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="font-bold text-slate-800">{pick('Join two cards of the same person', 'دمج كارتين لنفس العميل')}</h3>
+          <h3 id="merge-cards-title" className="font-bold text-slate-800">{pick('Join two cards of the same person', 'دمج كارتين لنفس العميل')}</h3>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer" aria-label={pick('Close', 'إغلاق')}>
             <X className="w-4 h-4" />
           </button>
@@ -139,7 +140,7 @@ export const MergeCustomerModal: React.FC<{ customer: any; onClose: () => void; 
             {pick('Merge the two cards', 'دمج الكارتين')}
           </button>
         </div>
-      </div>
+      </DialogBox>
     </div>
   );
 };
