@@ -22,6 +22,11 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   credit_needs_customer: { ar: 'البيع الآجل لازم يكون لعميل مسجّل. ضيف العميل الأول.', en: 'A credit sale needs a registered customer. Add the customer first.' },
   customer_not_found: { ar: 'العميل مش موجود.', en: 'That customer does not exist.' },
   delivery_in_progress: { ar: 'التوصيل بدأ خلاص، مينفعش يتغير.', en: 'The delivery has already started and cannot be changed.' },
+  // The price refusals (#1969): the dialog that carries the numbers is MedicinesPage's, and these lines are what
+  // every other screen and the notify path show. The limit's number comes from the server's own sentence, so a
+  // line written here never guesses it.
+  price_change_needs_approval: { ar: 'تغيير سعر البيع ده أكبر من الحد المسموح للمحل، والموافقة عليه للمالك بس.', en: 'This selling-price change is past the shop\'s limit, and only the owner can approve it.' },
+  price_change_needs_owner: { ar: 'الموافقة على تعديل سعر فوق الحد للمالك بس. كلّم المالك.', en: 'Approving a price above the limit is the owner\'s call. Ask the owner.' },
   discount_exceeds_line: { ar: 'الخصم على السطر أكبر من قيمته.', en: 'The line discount is larger than the line itself.' },
   export_in_progress: { ar: 'فيه تصدير شغّال دلوقتي، استنى يخلص.', en: 'An export is already running, wait for it to finish.' },
   export_rate_limited: { ar: 'طلبات التصدير كتير في وقت قصير. استنى شوية.', en: 'Too many exports in a short time. Wait a moment.' },

@@ -60,6 +60,9 @@ export const MedicinesPage: React.FC = () => {
   const [priceApproval, setPriceApproval] = useState<{ message: string; fields: Record<string, any> } | null>(null);
 
   const canManage = user && hasAnyRole(user.role, ['admin', 'pharmacist', 'inventory_manager']);
+  // The owner is the only role the server lets approve a price past the limit, so the button is the owner's too:
+  // a pharmacist pressing it could only collect a 403 (#1969 follow-up).
+  const canApprovePriceChange = user?.role === 'admin';
 
   const [form, setForm] = useState({
     name_en: '',
@@ -259,7 +262,7 @@ export const MedicinesPage: React.FC = () => {
           upd = await apiRequest<any>(`/api/medicines/${editing.id}`, { method: 'PUT', body: JSON.stringify(priceFields) });
         } catch (err: any) {
           if (err?.code === 'price_change_needs_approval') {
-            setPriceApproval({ message: String(err.message || ''), fields: priceFields });
+            setPriceApproval({ message: await priceApprovalSentence(err, priceFields), fields: priceFields });
             return;
           }
           throw err;
@@ -303,6 +306,41 @@ export const MedicinesPage: React.FC = () => {
       notify(err.message, 'error');
     }
     });
+  };
+
+  // The refusal's own sentence is English and this is an Arabic screen, so the dialog says it in Arabic from the
+  // numbers it has: the old price on the row, the new one it just sent. The server's structured fields are used when
+  // it sends them, and the limit is only ever the server's number - never a guess, never parsed out of a sentence.
+  // The limit is the shop's setting, and the server names it in an English sentence; parsing that sentence would be
+  // the wrong way to get a number. The setting itself is readable, so the dialog reads it and says the same figure.
+  const priceChangeLimit = async (): Promise<number | null> => {
+    try {
+      const all = await apiRequest<Record<string, string>>('/api/settings');
+      const raw = Number(all?.max_price_change_pct);
+      return Number.isFinite(raw) && raw > 0 ? raw : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Latin digits on purpose: the cashier reads the figures off the server's own sentence, and every price in this
+  // dialog has to be the same shape as the one the till prints (and as the e2e reads back).
+  const figure = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  const priceApprovalSentence = async (err: any, fields: Record<string, any>) => {
+    const detail = err?.detail || {};
+    const oldPrice = Number(detail.old_price ?? editing?.selling_price ?? 0);
+    const newPrice = Number(detail.new_price ?? fields?.selling_price ?? 0);
+    const pct = detail.pct != null ? Number(detail.pct)
+      : (oldPrice > 0 ? ((newPrice - oldPrice) * 100) / oldPrice : null);
+    const limit = detail.limit != null ? Number(detail.limit) : await priceChangeLimit();
+    if (lang !== 'ar') return String(err?.message || '');
+    const limitText = limit == null ? 'الحد المسموح للمحل' : `والحد ${limit}%`;
+    if (pct == null) {
+      return `سعر البيع كان ${figure(oldPrice)}، والتغيير لـ ${figure(newPrice)} مفيش نسبة تتقاس بيه، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
+    }
+    const sign = pct > 0 ? '+' : '';
+    return `تغيير سعر البيع من ${figure(oldPrice)} لـ ${figure(newPrice)} نسبة ${sign}${pct.toFixed(1)}%، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
   };
 
   // the owner's yes to a price past the limit: the same edit, sent with the approval the server named
@@ -966,10 +1004,17 @@ export const MedicinesPage: React.FC = () => {
                 className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50">
                 {pick('Cancel', 'إلغاء')}
               </button>
-              <button type="button" onClick={approvePriceChange}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
-                {pick('Approve the new price', 'أوافق على السعر الجديد')}
-              </button>
+              {canApprovePriceChange ? (
+                <button type="button" onClick={approvePriceChange}
+                  className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
+                  {pick('Approve the new price', 'أوافق على السعر الجديد')}
+                </button>
+              ) : (
+                <p className="text-sm font-semibold text-amber-700 self-center">
+                  {pick("Approving a price above the limit is the owner's call. Ask the owner.",
+                    'الموافقة على تعديل سعر فوق الحد للمالك بس. كلّم المالك.')}
+                </p>
+              )}
             </div>
           </DialogBox>
         </div>
