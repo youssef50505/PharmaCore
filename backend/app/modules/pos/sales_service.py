@@ -343,6 +343,13 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
     if not payload.items:
         raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
+    # Marking a line VAT-exempt is a tax decision, not a till button: the pharmacist and the owner make it, and the
+    # till hides the control from everyone else. Hiding a control is not protection - the same request can be sent by
+    # hand - so the server refuses it here too (#1683).
+    if any(getattr(item, "tax_exempt", False) for item in payload.items) and \
+            (current_user.role or "").strip().lower() not in ("admin", "pharmacist"):
+        raise ApiError(403, "tax_exempt_forbidden",
+                       "Only the pharmacist or the owner can mark a line VAT-exempt.")
     if payload.payment_method not in SALE_PAYMENT_METHODS:
         raise ApiError(400, "payment_method_invalid", "Payment method must be cash, card, instapay, wallet or credit.")
     split_legs = None

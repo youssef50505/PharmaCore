@@ -78,8 +78,7 @@ class ExemptRoleTests(unittest.TestCase):
     def test_the_cashier_cannot_mark_a_line_exempt(self):
         r = self.sell("assistant", exempt=True)
         self.assertEqual(r.status_code, 403, r.text[:300])
-        self.assertEqual(r.json().get("detail", {}).get("code") if isinstance(r.json().get("detail"), dict) else None,
-                         "tax_exempt_forbidden", r.text[:300])
+        self.assertEqual(r.json().get("code"), "tax_exempt_forbidden", r.text[:300])
 
     def test_the_cashier_sells_the_same_line_taxed(self):
         r = self.sell("assistant", exempt=False)
