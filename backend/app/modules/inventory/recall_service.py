@@ -181,11 +181,17 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
         ret_q = ret_q.filter(SaleReturn.branch_id == (current_user.branch_id if current_user.branch_id is not None else -1))
     returned_by_item: dict = {}
     returned_tablets = 0
+    # a return can name the lot without naming an invoice (a customer who lost the receipt). It still brings units
+    # back on the shelf, so the lot's still-out figure must count it - but no invoice line can show it, so the sheet
+    # names it apart instead of leaving a difference between the header and the lines (#1673)
+    returned_without_invoice = 0
     for q, u, sale_item_id, tpb, tps in ret_q.all():
         tabs = _line_tablets(q, u, (tpb, tps), r.medicine)
         returned_tablets += tabs
         if sale_item_id:
             returned_by_item[sale_item_id] = returned_by_item.get(sale_item_id, 0) + tabs
+        else:
+            returned_without_invoice += tabs
     sold = sold_q.order_by(Sale.created_at.desc(), Sale.id.desc()).limit(SOLD_LIMIT + 1).all()  # one extra row tells the page the list is capped
     sold = [(it, s) for it, s in sold if in_own_branch(current_user, s.branch_id)]
     out["sold_from_lot_truncated"] = len(sold) > SOLD_LIMIT
@@ -209,6 +215,8 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
         "sold": _shape(sold_tablets, per_box),
         "returned": _shape(returned_tablets, per_box),
         "still_out": _shape(max(0, sold_tablets - returned_tablets), per_box),
+        # the part of `returned` that no invoice line below can account for: what reconciles the header with the list
+        "returned_without_invoice": _shape(returned_without_invoice, per_box),
     }
     return out
 
