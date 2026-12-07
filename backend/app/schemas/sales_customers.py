@@ -14,6 +14,9 @@ class SaleItemIn(_Base):
     # line itself; this is only compared against that price so a catalogue change between scan and F9
     # cannot silently bill a price the customer never agreed to (price_changed).
     unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # this line's supply carries no VAT (an exempt medicine) even though the invoice rate applies to the other lines:
+    # VAT is per item and the e-invoice declares it line by line, so a mixed basket has to say which line is which
+    tax_exempt: bool = False
 
 
 class ControlledCaptureIn(_Base):

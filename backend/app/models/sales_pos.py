@@ -201,6 +201,11 @@ class SaleItem(Base):
     unit_cost = Column(Price, default=0.0)
     discount_amount = Column(Money, default=0.0)
     line_total = Column(Money, nullable=False)
+    # VAT on this line: an exempt line carries none. The amount is stored, not re-derived, so the receipt, the
+    # e-invoice and a return all read the same figure the sale charged (an exempt line and an untaxed old row would
+    # otherwise look alike). 0 on rows written before this column existed.
+    tax_exempt = Column(Boolean, nullable=False, default=False, server_default="0")
+    tax_amount = Column(Money, nullable=False, default=0.0, server_default="0")
 
     sale = relationship("Sale", back_populates="items")
     medicine = relationship("Medicine")

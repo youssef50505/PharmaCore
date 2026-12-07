@@ -35,6 +35,7 @@ from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
     D,
     allocate_fefo_batches,
+    allocate_money,
     allocate_fefo_tablets,
     atomic_deduct_batch,
     build_sale_receipt_pdf,
@@ -178,6 +179,8 @@ def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
                 "unit_cost": it.unit_cost,
                 "discount_amount": it.discount_amount,
                 "line_total": it.line_total,
+                "tax_exempt": bool(it.tax_exempt),
+                "tax_amount": it.tax_amount or 0.0,
                 **_line_return_json(it, returns_known),
             }
             for it in sale.items
@@ -522,9 +525,25 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if total_invoice_discount > net_subtotal:
             total_invoice_discount = net_subtotal
 
-        taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
+        # VAT is per line: an exempt line carries none, and each taxed line's share of the invoice discount and of the
+        # tax is allocated in whole piastres, so the lines always add up to the invoice's tax to the piaster. With no
+        # exempt line this is the same arithmetic as before (the shares add up to the discount, the base to the bill).
+        line_nets = [line_gross - item_disc
+                     for _med, _item, _allocs, item_disc, _unit, line_gross in prepared_allocations]
+        discount_shares = allocate_money(total_invoice_discount, line_nets) if line_nets else []
+        line_taxable = [max(Decimal("0"), net - share) if not item.tax_exempt else Decimal("0")
+                        for net, share, (_m, item, _a, _d, _u, _g)
+                        in zip(line_nets, discount_shares, prepared_allocations)]
+        taxable = max(Decimal("0"), sum(line_taxable, Decimal("0")))
+        # the customer pays for every line, exempt or not; only the taxable part carries the tax
+        net_total = max(Decimal("0"), net_subtotal - total_invoice_discount)
         tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
-        total_amount = money_round(taxable + tax_amount)
+        taxed_lines = [i for i, (_m, item, _a, _d, _u, _g) in enumerate(prepared_allocations) if not item.tax_exempt]
+        line_tax: dict[int, Decimal] = {i: Decimal("0") for i in range(len(prepared_allocations))}
+        if taxed_lines:
+            for idx, part in zip(taxed_lines, allocate_money(tax_amount, [line_taxable[i] for i in taxed_lines])):
+                line_tax[idx] = part
+        total_amount = money_round(net_total + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:
             if payload.payment_method == "credit":
@@ -692,7 +711,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if order_type == "delivery" and driver is not None:
             db.add(DeliveryEvent(sale_id=sale.id, event="assigned", actor_id=current_user.id, driver_id=driver.id))
 
-        for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
+        for line_idx, (med, item_in, allocs, item_disc, unit, line_gross) in enumerate(prepared_allocations):
+            line_tax_total = line_tax[line_idx]
             if unit != "box":
                 tpb = tablets_per_box(med)
                 unit_tabs = unit_size(med, unit)  # tablets in one strip, or 1 for a tablet
@@ -702,6 +722,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 per_tab_sell = D(med.selling_price) / D(tpb)
                 done_total = Decimal("0")
                 done_disc = Decimal("0")
+                done_tax = Decimal("0")
                 for i, (batch, take_tabs) in enumerate(allocs):
                     try:
                         deduct_tablets(batch, take_tabs, tpb, db=db)
@@ -714,11 +735,14 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     if i == len(allocs) - 1:
                         portion_disc = item_disc - done_disc
                         portion_total = line_net - done_total
+                        portion_tax = line_tax_total - done_tax
                     else:
                         portion_disc = money_round(item_disc * D(take_tabs) / D(total_tabs))
                         portion_total = money_round(line_net * D(take_tabs) / D(total_tabs))
+                        portion_tax = money_round(line_tax_total * D(take_tabs) / D(total_tabs))
                     done_disc += portion_disc
                     done_total += portion_total
+                    done_tax += portion_tax
                     db.add(
                         SaleItem(
                             sale=sale,
@@ -740,6 +764,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             unit_cost=float(round(unit_cost, 4)),
                             discount_amount=money_float(portion_disc),
                             line_total=money_float(max(Decimal("0"), portion_total)),
+                            tax_exempt=bool(item_in.tax_exempt),
+                            tax_amount=money_float(portion_tax),
                         )
                     )
                     db.add(
@@ -758,6 +784,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         )
                     )
             box_disc_done = Decimal("0")
+            box_tax_done = Decimal("0")
             for box_i, (batch, take_qty) in enumerate(allocs if unit == "box" else []):
                 try:
                     atomic_deduct_batch(db, batch.id, take_qty)
@@ -770,9 +797,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 total_cost += money_round(unit_cost * D(take_qty))
                 if box_i == len(allocs) - 1:
                     portion_discount = item_disc - box_disc_done  # the last batch takes the rounding rest, so lines add up to the invoice
+                    portion_tax = line_tax_total - box_tax_done
                 else:
                     portion_discount = money_round(item_disc * (D(take_qty) / D(item_in.quantity)))
+                    portion_tax = money_round(line_tax_total * (D(take_qty) / D(item_in.quantity)))
                 box_disc_done += portion_discount
+                box_tax_done += portion_tax
                 line_total = max(Decimal("0"), money_round(unit_sell * D(take_qty) - portion_discount))
 
                 db.add(
@@ -795,6 +825,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         unit_cost=money_float(unit_cost),
                         discount_amount=money_float(portion_discount),
                         line_total=money_float(line_total),
+                        tax_exempt=bool(item_in.tax_exempt),
+                        tax_amount=money_float(portion_tax),
                     )
                 )
                 db.add(
