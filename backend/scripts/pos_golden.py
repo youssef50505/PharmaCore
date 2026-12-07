@@ -224,7 +224,7 @@ def _items_for(case: dict, ids: list[int]) -> list[dict]:
 
 
 def _payload(case: dict, ids: list[int], *, customer_id: int | None, policy_id: int | None,
-             total: float | None) -> dict:
+             total: float | None, share: float | None = None) -> dict:
     """The body the till posts for this case. `total` is the server's own total, used only to size the
     tender: the probe call below asks the server what the basket is worth instead of recomputing it here."""
     pay = case["payment"]
@@ -242,7 +242,12 @@ def _payload(case: dict, ids: list[int], *, customer_id: int | None, policy_id: 
         body["customer_id"] = customer_id
     if policy_id is not None:
         body["insurance_policy_id"] = policy_id
-    if total is None:  # the probe: overpay, the amount is not the subject
+    if total is None:
+        # the probe only asks the server what the basket is worth, and it has to overpay to get an answer back.
+        # Only cash may pay above the bill (#1498), so the probe tenders cash: a card or wallet probe would be
+        # refused with payment_overpay_not_cash before the total came back. total_amount does not depend on the
+        # method, so the total the probe returns is the same one the real sale below is sized from.
+        body["payment_method"] = "cash"
         body["amount_paid"] = 100000.0
         return body
     if case.get("split_wallet"):
@@ -253,7 +258,15 @@ def _payload(case: dict, ids: list[int], *, customer_id: int | None, policy_id: 
             {"method": "cash", "amount": _piasters(total - wallet + 1)},
         ]
     elif pay["method"] == "wallet":
-        body["amount_paid"] = _piasters(total + 100)
+        # Only cash may pay above the bill (#1498), so the wallet leg has to be exactly what the server will ask
+        # for: the taxed total plus the fee on the part the wallet settles. The probe carries the same insurance
+        # share the real sale will, so the fee base is known before the sale is posted.
+        fee_pct = Decimal(str(case.get("wallet_fee_pct", 1.0)))
+        fee_base = max(Decimal("0"), Decimal(str(total)) - Decimal(str(share or 0)))
+        fee = fee_base * fee_pct / Decimal("100")
+        # the wallet leg is the customer's own part: the insured share is a claim on the company, not money the
+        # customer hands over, and the server counts every non-cash leg against what the customer owes.
+        body["amount_paid"] = _piasters(Decimal(str(total)) + fee - Decimal(str(share or 0)))
     else:
         body["amount_paid"] = total
     return body
@@ -370,7 +383,8 @@ def build_fixture() -> dict:
         probe_body["branch_id"] = branch_id
         probe = post(probe_body)
         body = _payload(case, ids, customer_id=customer_id if want_customer else None,
-                        policy_id=want_policy, total=probe["total_amount"])
+                        policy_id=want_policy, total=probe["total_amount"],
+                        share=(probe.get("insurance") or {}).get("company_share"))
         body["branch_id"] = branch_id
         sale = post(body)
         share = (sale.get("insurance") or {}).get("company_share")
