@@ -20,7 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
-from app.shared.values import D
+from app.shared.values import D, money_round, refund_tax_share
 
 
 def _resolve_font_dir() -> Path:
@@ -382,7 +382,15 @@ def _return_receipt_rows(ret) -> List[List[str]]:
         ]
         for i in ret.items
     ]
-    rows.append(["", "", "", "", "Refund total", f"{ret.refund_amount:.2f} EGP"])
+    refund = D(ret.refund_amount)
+    sale = getattr(ret, "sale", None)
+    # the VAT inside the refund, on its own line: the same pro-rated share the ledger reverses (values.refund_tax_share)
+    refund_tax = (money_round(refund_tax_share(refund, getattr(sale, "tax_amount", 0), getattr(sale, "total_amount", 0)))
+                  if sale is not None else D(0))
+    if refund_tax > 0:
+        rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
+        rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])
+    rows.append(["", "", "", "", "Refund total", f"{refund:.2f} EGP"])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
         rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:
