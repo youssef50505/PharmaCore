@@ -25,7 +25,7 @@ const BS = { as_of: '2026-11-30', opening_balances_recorded: false, opening_as_o
   equity: { opening_equity: 0, profit_since_opening: 400, total: 400 }, balanced: true };
 let PERIODS: any[] = [{ month: '2026-10', closed_at: '2026-11-02T10:00:00', note: 'ok', summary: { revenue: 9000, net_income: 1200 } }];
 
-function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = null) {
+function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = null, bs: any = BS) {
   const calls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     calls.push(url);
@@ -33,7 +33,7 @@ function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = nu
     if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(tb ? 200 : 403, tb ?? { detail: 'no' }));
     if (url.includes('/api/ledger/cash-flow')) return Promise.resolve(json(200, { opening_known: false, opening: 0, lines: [{ source: 'sales', inflow: 1150, outflow: 0, net: 1150 }, { source: 'purchases', inflow: 0, outflow: 300, net: -300 }, { source: 'delivery_remittances', inflow: 40, outflow: 0, net: 40 }, { source: 'opening', inflow: 500, outflow: 0, net: 500 }], net_change: 1390, closing: 1390 }));
     if (url.includes('/api/ledger/journal')) return Promise.resolve(json(200, journal));
-    if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, BS));
+    if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, bs));
     if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false }, insurance: { ledger: 240, claims: 240, difference: 0, matches: true } }));
     if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
     if (url.includes('/api/ledger/periods')) return Promise.resolve(json(200, PERIODS));
@@ -71,6 +71,27 @@ describe('LedgerPage', () => {
     expect(await screen.findByText('Cash')).toBeInTheDocument();
     expect(screen.queryByText(/movement only/)).toBeNull();
     expect(screen.queryByText(/Opening balances are not recorded/)).toBeNull();
+  });
+
+  it('says the sheet is short when there is stock and no opening inventory, and names the amount', async () => {
+    setup(TB, JOURNAL, null, { ...BS, warnings: [{ code: 'opening_inventory_missing', severity: 'warning',
+      message_en: 'There are no opening balances on the books and the shelves hold 138054.00 EGP of stock: this sheet counts only what was bought since, so it is short by that much.',
+      message_ar: 'مفيش رصيد افتتاحي مسجّل، والرفوف فيها مخزون بتكلفة 138054.00 جنيه.',
+      inventory_value: 138054, opening_balances_recorded: false }] });
+    expect(await screen.findByText('Cash')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Balance sheet'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('This sheet is not the whole picture');
+    expect(alert).toHaveTextContent('138,054');
+    expect(alert).toHaveTextContent('short by that much');
+  });
+
+  it('shows no stock warning when the opening inventory is recorded', async () => {
+    setup();
+    expect(await screen.findByText('Cash')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Balance sheet'));
+    expect(await screen.findByText('Balanced')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('shows an empty state when the period has no entries', async () => {

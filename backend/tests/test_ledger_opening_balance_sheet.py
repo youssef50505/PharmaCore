@@ -37,9 +37,11 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
-            # the seed records the demo customers' opening debt as party rows; this scenario sets the aggregate
-            # openings itself, so those rows come out first (they would make receivables itemised)
+            # the seed records the demo shop's opening balances and its customers' opening debt as party rows; this
+            # scenario is the shop that has none yet, so both come out first (the party rows would also make
+            # receivables itemised, and the aggregate rows would make the first save version 2 instead of 1)
             db.query(PartyOpeningBalance).delete()
+            db.query(OpeningBalance).delete()
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             db.add(Sale(invoice_number="BS-1", branch_id=br.id, cashier_id=admin.id, subtotal=100, tax_amount=14, total_amount=114,

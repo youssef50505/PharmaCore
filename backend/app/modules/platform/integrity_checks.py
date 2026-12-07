@@ -1,9 +1,13 @@
-"""The individual integrity checks: orphan rows, advance sums, settled-but-still-due accounts, two open shifts, open shifts with no register, sales money and sales stock, and customer balance gaps."""
+"""The individual integrity checks: orphan rows, advance sums, settled-but-still-due accounts, two open shifts, open shifts with no register, sales money and sales stock, customer balance gaps, and the inventory account against the shelves."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
+
+from app.core import clock
+from app.modules.finance import ledger
+from app.shared.services import D, inventory_cost_on_hand
 
 from app.models import (
     AdvanceInstallment,
@@ -152,3 +156,35 @@ def _customer_balance_gaps(db: Session) -> tuple[list[int], list[int]]:
             continue
         (hand_edited if str(cid) in edited else unexplained).append(cid)
     return unexplained, hand_edited
+
+
+def _inventory_on_the_books(db: Session):
+    """What account 1200 says the stock is worth: the opening balance plus every purchase in, minus every cost of
+    goods sold, return and write-off out. Read through the same journal the balance sheet reads."""
+    opening = ledger.current_opening(db)
+    start = opening["as_of"] if opening else date(2000, 1, 1)
+    trial = ledger.trial_balance(ledger.journal(db, start, clock.today()))
+    for row in trial["accounts"]:
+        if row["code"] == ledger.INVENTORY_ACCOUNT:
+            return D(str(row["balance"]))
+    return D("0")
+
+
+def _inventory_against_stock(db: Session) -> tuple[list[int], str, str]:
+    """Account 1200 against the cost of the batches still on the shelves.
+
+    This is the check that was missing when the shop's opening stock never reached the books: every other check
+    compared invoices to invoices and balances to balances, so nothing noticed 1200 drifting to minus ten thousand
+    while the shelves held a hundred and thirty-eight thousand of stock. A negative inventory account is not a
+    rounding difference - it is stock the books never bought."""
+    books, shelves = _inventory_on_the_books(db), inventory_cost_on_hand(db)
+    gap = books - shelves
+    if not gap:
+        return [], "", ""
+    return (
+        [int(ledger.INVENTORY_ACCOUNT)],
+        f"Inventory on the books (1200) is {books:.2f} EGP, the batches on the shelves cost {shelves:.2f} "
+        f"(difference {gap:.2f})",
+        f"المخزون في الدفاتر (1200) {books:.2f} جنيه، والدفعات اللي على الرفوف تكلفتها {shelves:.2f} "
+        f"(الفرق {gap:.2f})",
+    )

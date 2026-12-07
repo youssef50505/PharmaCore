@@ -8,8 +8,9 @@
 | `PHARMACORE_DATA_DIR` | `backend/data` | مسار حفظ قاعدة البيانات وملف `.secret_key` (يستخدمه تطبيق الديسكتوب للحفظ داخل `userData`). |
 | `PHARMACORE_BACKUP_DIR` | `backend/backups` | مسار حفظ النسخ الاحتياطية (يستخدمه تطبيق الديسكتوب للحفظ خارج مجلد التثبيت). |
 | `PHARMACORE_SQLITE_SYNCHRONOUS` | `FULL` | مستوى الـ fsync في SQLite (وضع WAL). `FULL` يعني أي بيعة اتأكدت ما بتضيعش لو الكهرباء قطعت. `NORMAL` أسرع بس ممكن يضيع آخر كام عملية عند قطع الكهرباء. استخدمه بس لو القرص بطيء جدا. |
-| `PHARMACORE_DEMO_DATA` | `0` | الافتراضي `0`: فرع واحد وحساب مالك بس بدون بيانات تجريبية. حطها `1` للتجربة بس. |
+| `PHARMACORE_DEMO_DATA` | `0` | الافتراضي `0`: مفيش بيانات تجريبية، والقاعدة بتفضل فاضية لحد ما يتعمل حساب (`PHARMACORE_DEV_ADMIN` أو `PHARMACORE_ADMIN_PASSWORD`) أو تكمّل معالج الإعداد الأول. حطها `1` للتجربة بس: بتزرع حسابات بكلمات سر معروفة. |
 | `PHARMACORE_ADMIN_PASSWORD` | فاضي | كلمة سر حساب المالك `admin` عند أول تشغيل (تهيئة headless). لو سبتها فاضية: مفيش حساب بيتعمل خالص، والقاعدة تفضل فاضية لحد ما تفتح التطبيق وتكمّل معالج الإعداد الأول (`GET /api/setup/state` ثم `POST /api/setup/bootstrap`). مفيش كلمة سر عشوائية بتتطبع في اللوج. |
+| `PHARMACORE_DEV_ADMIN` | `0` | `1` = على قاعدة فاضية بيتعمل حساب `admin` بكلمة سر التطوير المعروفة `admin123` مع الفرع الرئيسي، عشان اللوب المحلي يشتغل من غير معالج إعداد. مرفوض لما `PHARMACORE_STRICT_CONFIG=1` (إنتاج) أو لما الديمو شغال. متفعّلهاش على قاعدة فيها بيانات حقيقية. |
 | `PHARMACORE_SECRET_KEY` | مفتاح تطوير ثابت | مفتاح توقيع الجلسات (JWT). **لازم** قيمة عشوائية طويلة في الإنتاج: `python -c "import secrets;print(secrets.token_urlsafe(48))"`. تغييره بيلغي كل الجلسات المفتوحة. |
 | `PHARMACORE_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | origins المتصفح المسموح لها تنادي الـ API، مفصولة بفواصل. مع HTTPS: `https://pharmacy.example.com`. |
 | `PHARMACORE_LOG_FORMAT` | `text` | `json` = سطر JSON واحد لكل رسالة في اللوج (ts, level, logger, message, request_id, exception) عشان Loki أو Datadog أو CloudWatch. `PHARMACORE_LOG_LEVEL` بيتحكم في المستوى زي الأول. |
