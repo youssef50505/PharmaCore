@@ -195,6 +195,10 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "brand_name": med.brand_name,
         "active_ingredient": med.active_ingredient,
         "barcode": med.barcode,
+        # The ETA item code the medicine was registered with (#1846). The receipt builder reads it from the row, and the
+        # screen has to see what it saved: a code the API accepted but never returned vanishes from the form it was
+        # typed into, and the next save looks like it lost it again.
+        "egs_tax_code": med.egs_tax_code or "",
         "category": med.category,
         "manufacturer": med.manufacturer,
         "dosage_form": med.dosage_form,

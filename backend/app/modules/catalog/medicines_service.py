@@ -626,6 +626,25 @@ def _with_price_warning(med: Medicine, out: dict) -> dict:
     return out
 
 
+def normalize_egs_code(value) -> str:
+    """The ETA item code as stored: trimmed, and empty when the caller sent nothing.
+
+    A registered code starts with `EG-`: ETA's own Create EGS Code API documents the format as
+    "EG-TaxpayerID-InternalCode" (example EG-674859545-123456784)
+    - https://sdk.invoicing.eta.gov.eg/api/09-create-egs-code-usage/ - so a value without the prefix is not a code
+    the authority would accept, and it is refused here while the person can still fix it (#1846). Only the prefix is
+    enforced: the internal part is the taxpayer's own, and a stricter pattern would refuse a code ETA accepted.
+    """
+    code = str(value or "").strip()
+    if not code:
+        return ""
+    if not code.upper().startswith("EG-"):
+        raise ApiError(400, "medicine_egs_code_invalid",
+                       "The EGS code must start with EG- (the ETA format is EG-TaxpayerID-InternalCode, "
+                       "for example EG-674859545-123456784).")
+    return code
+
+
 def create_medicine(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     with advisory_write_lock(db, MEDICINES_WRITE_LOCK_KEY):
         return _create_medicine_locked(db, current_user, payload)
@@ -658,6 +677,7 @@ def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) ->
     # generated here: a made-up number is not the lot a recall looks up (#1462).
     if payload.initial_quantity > 0 and not (payload.batch_number or "").strip():
         raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
+    normalize_egs_code(payload.egs_tax_code)  # refuses a code ETA would refuse later, while the screen is open
 
 
 def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
@@ -682,6 +702,7 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         controlled_class=payload.controlled_class,
         strips_per_box=payload.strips_per_box,
         tablets_per_strip=payload.tablets_per_strip,
+        egs_tax_code=normalize_egs_code(payload.egs_tax_code),
     )
 
 
@@ -746,6 +767,8 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         for key in ("name_ar", "brand_name"):
             if isinstance(update_data.get(key), str):
                 update_data[key] = strip_invisible(update_data[key]).strip()
+        if "egs_tax_code" in update_data:
+            update_data["egs_tax_code"] = normalize_egs_code(update_data["egs_tax_code"])
         price_changes = [
             f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
             for field in ("selling_price", "purchase_price")

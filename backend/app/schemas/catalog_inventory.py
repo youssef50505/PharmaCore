@@ -52,6 +52,10 @@ class MedicineCreate(_Base):
     controlled_class: Literal['', 'narcotic', 'psychotropic'] = ''
     strips_per_box: int = Field(default=1, ge=1, le=100)
     tablets_per_strip: int = Field(default=1, ge=1, le=1000)
+    # The ETA item code the owner registers with the tax authority. The screen was sending it and this schema was
+    # dropping it, so the column stayed empty and every receipt built from the row fell back to the barcode or was
+    # refused outright (#1846).
+    egs_tax_code: str = Field(default="", max_length=60)
     initial_quantity: int = Field(default=0, ge=0, le=MAX_UNITS)
     batch_number: Optional[str] = Field(default=None, max_length=80)
     manufacture_date: Optional[date] = None
@@ -83,6 +87,7 @@ class MedicineUpdate(_Base):
     controlled_class: Optional[Literal['', 'narcotic', 'psychotropic']] = None
     strips_per_box: Optional[int] = Field(default=None, ge=1, le=100)
     tablets_per_strip: Optional[int] = Field(default=None, ge=1, le=1000)
+    egs_tax_code: Optional[str] = Field(default=None, max_length=60)
     is_active: Optional[bool] = None
 
     @field_validator("name_en", "name_ar", mode="after")
