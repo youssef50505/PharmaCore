@@ -45,7 +45,8 @@ class VatReportExemptTests(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             plain = Medicine(name_en="TAXABLE-ITEM", name_ar="صنف خاضع", barcode="VEX-TAX-01",
-                             purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                             purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                             tax_treatment="shop", tax_reason_code="shop_default")
             exempt = Medicine(name_en="EXEMPT-MED", name_ar="دواء معفى", barcode="VEX-TAX-02",
                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                               tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")

@@ -29,7 +29,14 @@ def _set_defaults(treatment: str, reason: str) -> None:
 
 def upgrade() -> None:
     _set_defaults("exempt", "vat_exempt_medicine")
+    # a default nobody chose is flagged rather than trusted: an item created by an import or by a caller that sent
+    # no treatment carries this until someone classifies it, and the settings screen counts them
+    with op.batch_alter_table("medicines") as batch:
+        batch.add_column(sa.Column("tax_review_needed", sa.Boolean(), nullable=False,
+                                   server_default=sa.text("0")))
 
 
 def downgrade() -> None:
+    with op.batch_alter_table("medicines") as batch:
+        batch.drop_column("tax_review_needed")
     _set_defaults("shop", "shop_default")

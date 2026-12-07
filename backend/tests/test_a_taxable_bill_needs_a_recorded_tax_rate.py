@@ -113,7 +113,7 @@ class TaxRateMustBeRecorded(unittest.TestCase):
         set_tax_rate(None)
         r = self.sell(self.taxable_id)
         self.assertEqual(r.status_code, 409, r.text)
-        self.assertEqual(r.json()["code"], "tax_rate_not_recorded", r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_missing", r.text)
         self.assertIn("الضريبة", r.text)
 
     def test_no_rate_recorded_still_sells_an_exempt_line(self):
@@ -148,13 +148,17 @@ class TaxRateMustBeRecorded(unittest.TestCase):
                 self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
                 self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
 
-    def test_a_rate_written_as_zero_is_not_a_recorded_rate(self):
+    def test_a_rate_recorded_as_zero_sells_untaxed(self):
+        """A saved 0 is the owner saying the shop is not registered, and it sells at 0% VAT without a word of
+        complaint. This test used to expect a 409 tax_rate_zero here; the refusal now belongs to the missing rate
+        alone, because a shop under the threshold would otherwise be unable to sell anything at all until someone
+        typed a rate it does not have (main agent decision, 7 Dec 2026). The blank case is the test above."""
         set_tax_rate("0")
         r = self.sell(self.taxable_id)
-        self.assertEqual(r.status_code, 409, r.text)
-        self.assertEqual(r.json()["code"], "tax_rate_zero", r.text)
-        # the message has to say which of the two it is: a shop that saved 0 has a different job to do
-        self.assertIn("صفر", r.text)
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json().get("sale", r.json())
+        self.assertAlmostEqual(float(sale["tax_amount"]), 0.00, places=2)
+        self.assertAlmostEqual(float(sale["total_amount"]), 100.00, places=2)
 
 
 if __name__ == "__main__":

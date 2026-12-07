@@ -45,13 +45,16 @@ class PerLineTaxTreatment(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             plain = Medicine(name_en="TAXABLE-ITEM", name_ar="صنف خاضع", barcode="PHC-TAX-01",
-                             purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                             purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                             tax_treatment="shop", tax_reason_code="shop_default")
             exempt = Medicine(name_en="EXEMPT-MED", name_ar="دواء معفى", barcode="PHC-TAX-02",
                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                               tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
             classify = Medicine(name_en="CLASSIFY-ME", name_ar="صنف للمراجعة", barcode="PHC-TAX-03",
                                 purchase_price=40, selling_price=100, min_stock=0, category="Analgesics",
-                                egs_tax_code="EG-100001-01")
+                                egs_tax_code="EG-100001-01",
+                                # the item this test reclassifies starts out taxed, so it says so itself
+                                tax_treatment="shop", tax_reason_code="shop_default")
             db.add_all([plain, exempt, classify])
             db.flush()
             for med, lot in ((plain, "TAX-B1"), (exempt, "TAX-B2"), (classify, "TAX-B3")):

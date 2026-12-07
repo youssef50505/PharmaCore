@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.core.permissions import ALL_PAGES, CAPABILITIES, ROLES, permissions_for
 from app.core.security import log_audit
-from app.models import Branch, SystemSetting, User
+from app.models import Branch, Medicine, SystemSetting, User
 from app.modules.finance.einvoice_config import BRANCH_KEYS
 from app.modules.platform.settings_rules import VALIDATORS, audit_summary, validate_settings
 from app.schemas import SettingsUpdate
@@ -20,6 +20,21 @@ from app.shared.services import get_settings_dict
 def get_settings_view(db: Session) -> dict:
     rows = db.query(SystemSetting).all()
     return {r.key: r.value for r in rows if not r.key.startswith("alert_mute_user_")}
+
+
+def tax_review_view(db: Session) -> dict:
+    """The items nobody has given a VAT treatment: the count the settings screen shows, and the rows behind it so
+    the owner can classify them one at a time. An item created without a choice is exempt by default, and this is
+    where that default stops being invisible."""
+    rows = (db.query(Medicine).filter(Medicine.tax_review_needed.is_(True)).order_by(Medicine.name_en).all())
+    return {
+        "count": len(rows),
+        "items": [
+            {"id": m.id, "name_en": m.name_en, "name_ar": m.name_ar,
+             "tax_treatment": m.tax_treatment, "tax_reason_code": m.tax_reason_code}
+            for m in rows
+        ],
+    }
 
 
 def save_settings(payload: SettingsUpdate, db: Session, current_user: User) -> dict:

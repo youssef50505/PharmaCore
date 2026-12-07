@@ -61,6 +61,10 @@ class Medicine(Base):
     tax_treatment = Column(String(8), nullable=False, default="exempt", server_default="exempt")
     tax_reason_code = Column(String(32), nullable=False, default="vat_exempt_medicine", server_default="vat_exempt_medicine")
     tax_note = Column(String(200), nullable=False, default="", server_default="")
+    # An item created without anyone choosing its treatment gets the exempt default, and is flagged here so the
+    # choice is visible instead of silently assumed: the settings screen counts these and the owner clears each one
+    # by classifying it. A default that nothing ever surfaces is a guess with a receipt attached.
+    tax_review_needed = Column(Boolean, nullable=False, default=False, server_default="0")
     gtin = Column(String(14), nullable=True)   # GS1 GTIN-14 (zero padded) when the box has one; NULL otherwise
     official_price = Column(Price, nullable=True)           # official public price (سعر الجمهور) from the price list; NULL = never loaded
     official_price_updated_at = Column(DateTime, nullable=True)
