@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer } from 'lucide-react';
 import { clampCopies, printFailureNotice, printPage } from '@/shared/lib/print';
+import { apiDownload } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { digitsToAscii } from '@/shared/lib/countInput';
@@ -68,6 +69,17 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
 
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const methodLabel = REFUND_LABELS[ret.refund_method] ? L(REFUND_LABELS[ret.refund_method].ar, REFUND_LABELS[ret.refund_method].en) : ret.refund_method;
+
+  /** The A4 page of this return: the whole e-receipt on a sheet, for a customer who wants it stamped or an insurer
+   *  that files it. The thermal voucher is what the till hands over (#1827). */
+  const downloadA4 = async () => {
+    if (!ret?.id) return;
+    try {
+      await apiDownload(`/api/returns/${ret.id}/receipt/pdf`, `${ret.return_number}.pdf`);
+    } catch (e: any) {
+      notify(e?.message || L('تعذر تنزيل الإيصال', 'Could not download the receipt'), 'error');
+    }
+  };
 
   const triggerPrint = async () => {
     const bridge = getDesktopBridge();
@@ -225,6 +237,15 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
           >
             <Printer className="w-4 h-4" />
             {L('طباعة', 'Print')}
+          </button>
+          <button
+            type="button"
+            onClick={downloadA4}
+            disabled={!ret.id}
+            title={L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
+            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-60"
+          >
+            {L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
           </button>
           <button
             type="button"

@@ -8,6 +8,7 @@ import { na } from '@/shared/i18n/na';
 import { formatTime } from '@/shared/i18n/dateFormat';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
+import { apiDownload } from '@/shared/api/api';
 import ReceiptEtaBlock from '@/modules/pos/components/ReceiptEtaBlock';
 import { digitsToAscii } from '@/shared/lib/countInput';
 
@@ -103,6 +104,16 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     ? sale.payments!.map((p) => `${legLabel(p.method)} ${money(p.amount)}`).join(' + ')
     : payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
   const desktop = isDesktopApp();
+
+  /** The A4 page: the whole e-receipt on a sheet a customer can have stamped, or that goes to an insurer or a tax file.
+   *  The thermal slip is what the till hands over; this is the copy someone asks for later. */
+  const downloadA4 = async () => {
+    try {
+      await apiDownload(`/api/sales/${sale.id}/receipt/pdf?lang=${lang}`, `${sale.invoice_number}.pdf`);
+    } catch (e: any) {
+      notify(e?.message || L('تعذر تنزيل الإيصال', 'Could not download the receipt'), 'error');
+    }
+  };
 
   const triggerPrint = async () => {
     if (onPrint) {
@@ -384,16 +395,16 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             <Printer className="w-4 h-4" />
             {t('print')}
           </button>
+          {/* The A4 document, not the thermal slip saved as a PDF: this is the only page that carries the whole
+              e-receipt (identity, UUID, QR, notice) on a sheet a customer can have stamped or an insurer can file. */}
           <button
             type="button"
-            onClick={() => {
-              notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
-              triggerPrint();
-            }}
+            onClick={downloadA4}
+            title={L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
             className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
-            {t('exportPdf')}
+            {L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
           </button>
           {desktop && (
             <button

@@ -5,8 +5,12 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { DesktopBridge } from '@/shared/lib/desktop';
+import { apiDownload } from '@/shared/api/api';
+
+vi.mock('@/shared/api/api', async (orig) => ({ ...(await orig<Record<string, unknown>>()), apiDownload: vi.fn() }));
 
 const RET: ReturnVoucherData = {
+  id: 12,
   return_number: 'RET-00012',
   invoice_number: 'INV-2026-0042',
   created_at: '2026-12-02T10:00:00Z',
@@ -167,5 +171,13 @@ describe('ReturnVoucherModal', () => {
   it('renders nothing when there is no return to show', () => {
     const { container } = render(<AppProvider><ReturnVoucherModal ret={null} shop={{}} onClose={() => {}} /></AppProvider>);
     expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('downloads the A4 document of the return, the page that carries the whole e-receipt (#1827)', async () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole('button', { name: /A4 receipt/ }));
+    expect(apiDownload).toHaveBeenCalledWith('/api/returns/12/receipt/pdf', 'RET-00012.pdf');
   });
 });
