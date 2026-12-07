@@ -205,7 +205,11 @@ def refund_treatment(ri, it) -> str:
     A line that names no sale line - a return entered at the pack's price, with no invoice to read - still has a
     medicine, and the catalogue knows its treatment. Reading it from there is what stops such a refund landing in the
     taxable base by default, which is a base that carries 14% tax the shop never charged (#2005)."""
-    treatment = getattr(it, "tax_treatment", None) if it is not None else None
+    # a return line may name a sale line of another invoice (the till links the newest open line for the medicine),
+    # so the line only speaks for this return when it is the same medicine: a sale line of something else must never
+    # hand the return its treatment (#2122)
+    same_medicine = it is not None and getattr(it, "medicine_id", None) == getattr(ri, "medicine_id", None)
+    treatment = getattr(it, "tax_treatment", None) if same_medicine else None
     if not treatment:
         med = getattr(ri, "medicine", None)
         treatment = getattr(med, "tax_treatment", None) if med is not None else None
