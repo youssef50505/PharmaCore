@@ -112,12 +112,25 @@ class VatReportGuards(unittest.TestCase):
         self.assertEqual(0, body["lines_without_rate"])
 
     def test_a_month_with_two_rates_says_so_and_picks_neither(self):
+        # The two rates in one month are the shop's rate changing between the two sales, which is the way it happens:
+        # a sale may not state a rate the shop does not charge, so it cannot be produced by overriding one sale.
         self._sell((2025, 2), rate=14)
+        self._set_shop_rate(5)
         self._sell((2025, 2), medicine="G-TAX2", rate=5)
+        self._set_shop_rate(14)
         body = self._report((2025, 2))
         self.assertIsNone(body["tax_rate"], body)
         self.assertEqual("multiple_rates", body["tax_rate_reason"])
         self.assertEqual([5.0, 14.0], body["tax_rates_seen"])
+
+    def _set_shop_rate(self, rate):
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").one()
+            row.value = str(rate)
+            db.commit()
+        finally:
+            db.close()
 
     def test_a_taxable_line_with_no_rate_is_not_read_as_one_rate(self):
         self._sell((2025, 3), rate=14)

@@ -1,6 +1,8 @@
 """Canonical catalog fields and the header names a file may use for them."""
 from dataclasses import dataclass
 
+from app.modules.catalog.price_change_guard import DEFAULT_LIMIT_PCT
+
 # Fields that identify a product. A row needs a name; identifiers decide which medicine it is.
 IDENTIFIER_FIELDS = ("gtin", "barcode", "egs_code")
 
@@ -82,6 +84,6 @@ class ImportOptions:
     overwrite: bool = False                 # update master/local fields that already have a value
     generate_missing_barcodes: bool = False  # give rows without any barcode an in-store EAN-13
     allow_large_price_changes: bool = False  # apply price moves above max_price_change_pct
-    max_price_change_pct: int = 50
+    max_price_change_pct: int = int(DEFAULT_LIMIT_PCT)  # the same 25% the medicine form enforces
     add_stock_to_existing: bool = False      # opening-stock columns also add a new batch to medicines that already exist
     max_rows: int = 50_000

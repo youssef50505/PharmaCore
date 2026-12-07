@@ -19,6 +19,7 @@ import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { availabilityQty, availabilityTone } from '@/shared/lib/availability';
 import { MedicineItem } from '@/shared/types';
+import { DialogBox } from '@/shared/ui/DialogBox';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { localIsoDate } from '@/shared/i18n/localDate';
@@ -53,6 +54,10 @@ export const MedicinesPage: React.FC = () => {
   const [historyRows, setHistoryRows] = useState<any[]>([]);
   const photoRef = useRef<HTMLInputElement>(null);
   const [photoData, setPhotoData] = useState<string | null>(null); // new photo chosen (data URL)
+  // A selling price that moves past the shop's limit comes back as 422 with a code: the owner confirms it here and
+  // the same edit is sent again with the approval the server asks for. The limit itself is never copied into the
+  // screen: the server owns the number and says it in the refusal.
+  const [priceApproval, setPriceApproval] = useState<{ message: string; fields: Record<string, any> } | null>(null);
 
   const canManage = user && hasAnyRole(user.role, ['admin', 'pharmacist', 'inventory_manager']);
 
@@ -229,9 +234,7 @@ export const MedicinesPage: React.FC = () => {
       let savedId: number | null = null;
       if (editing) {
         savedId = editing.id;
-        const upd = await apiRequest<any>(`/api/medicines/${editing.id}`, {
-          method: 'PUT',
-          body: JSON.stringify({
+        const priceFields = {
             name_en: form.name_en,
             name_ar: form.name_ar,
             brand_name: form.brand_name,
@@ -250,8 +253,17 @@ export const MedicinesPage: React.FC = () => {
             storage_requirements: form.storage_requirements,
             requires_prescription: form.requires_prescription,
             controlled_class: form.controlled_class,
-          }),
-        });
+        };
+        let upd: any;
+        try {
+          upd = await apiRequest<any>(`/api/medicines/${editing.id}`, { method: 'PUT', body: JSON.stringify(priceFields) });
+        } catch (err: any) {
+          if (err?.code === 'price_change_needs_approval') {
+            setPriceApproval({ message: String(err.message || ''), fields: priceFields });
+            return;
+          }
+          throw err;
+        }
         notify(lang === 'ar' ? 'تم تحديث بيانات الدواء' : 'Medicine updated successfully');
         if (upd?.warning === 'selling_below_cost') {
           notify(pick('Warning: the selling price is below the purchase cost.', 'تنبيه: سعر البيع أقل من تكلفة الشراء.'), 'info');
@@ -292,6 +304,24 @@ export const MedicinesPage: React.FC = () => {
     }
     });
   };
+
+  // the owner's yes to a price past the limit: the same edit, sent with the approval the server named
+  const approvePriceChange = () => guard(async () => {
+    const pending = priceApproval;
+    if (!pending || !editing) return;
+    try {
+      await apiRequest(`/api/medicines/${editing.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...pending.fields, allow_large_price_change: true }),
+      });
+      setPriceApproval(null);
+      setModalOpen(false);
+      notify(lang === 'ar' ? 'تم حفظ السعر الجديد بعد الموافقة، واتسجل في سجل الأسعار' : 'New price saved with the approval, and recorded in the price history');
+      load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  });
 
   const handleAddBatch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -918,6 +948,30 @@ export const MedicinesPage: React.FC = () => {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {priceApproval && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <DialogBox onClose={() => setPriceApproval(null)} labelledBy="price-approval-title"
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h3 id="price-approval-title" className="text-lg font-bold text-slate-800 mb-2">{pick('Confirm a selling price above the limit', 'تأكيد سعر بيع فوق الحد')}</h3>
+            <p className="text-sm text-slate-700 mb-3">{priceApproval.message}</p>
+            <p className="text-xs text-slate-500 mb-4">
+              {pick('This is an exception: an ordinary price edit saves without approval. Only the owner can approve this one, and it is recorded in the price history under your name.',
+                'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة. الموافقة دي للمالك بس، وبتتسجل في سجل الأسعار باسمك.')}
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setPriceApproval(null)}
+                className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50">
+                {pick('Cancel', 'إلغاء')}
+              </button>
+              <button type="button" onClick={approvePriceChange}
+                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
+                {pick('Approve the new price', 'أوافق على السعر الجديد')}
+              </button>
+            </div>
+          </DialogBox>
         </div>
       )}
     </div>

@@ -577,7 +577,8 @@
 | `discount_exceeds_line` | Item discount is more than the line subtotal (400). |
 | `discount_exceeds_total` | Total discount is more than the invoice value (400). |
 | `discount_cap_cashier` | Cashier discount cap (10%) exceeded; a pharmacist or the owner must ring the sale (403). |
-| `tax_rate_forbidden` | Only the owner can charge a tax rate different from the shop setting (403). |
+| `tax_rate_forbidden` | A shop with no tax rate and a till that states one: only the owner may give the shop its rate (403). |
+| `tax_rate_missing` | A sale on a shop that has a tax rate states a different one, a zero included; the refusal names both rates (422). The rate is the shop's setting, and a different one is a named document type that sets the treatment, not a number on the line. |
 | `discount_needs_admin` | Discounts above the pharmacist cap (20%) need the owner, who has to ring the sale (403). |
 | `delivery_driver_required` | A delivery sale needs a driver (400). |
 | `delivery_driver_invalid` | Driver is unknown or inactive (400). |
@@ -604,6 +605,8 @@
 | `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
 | `branch_required` | The request needs a branch and none was given (400). |
 | `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
+| `price_change_needs_approval` | A selling price moving past the shop's limit needs the owner's yes (422). |
+| `price_change_needs_owner` | Only the owner may approve a selling price past the shop's limit (403). |
 | `return_batch_required` | The medicine has no batch in the branch, give a batch number and expiry date (400). |
 | `held_invoice_not_found` | No such held invoice (404). |
 | `held_invoice_decided` | The held invoice was already resumed, discarded or expired (409). |

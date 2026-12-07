@@ -38,7 +38,9 @@ class SaleCreate(_Base):
     customer_id: Optional[int] = None
     items: List[SaleItemIn]
     discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    tax_rate: float = Field(default=0.0, ge=0, le=100)
+    # left out is not the same as zero: a shop with a rate set refuses a sale that does not state its rate, and a
+    # shop without one records the line with no rate at all (#2281)
+    tax_rate: Optional[float] = Field(default=None, ge=0, le=100)
     payment_method: str = "cash"
     amount_paid: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     payments: Optional[List[PaymentIn]] = None  # split tender; when set it replaces payment_method/amount_paid
