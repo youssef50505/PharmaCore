@@ -72,6 +72,22 @@ class CustomerOpenInvoiceTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def setUp(self):
+        """Every test gets its own customer and its own 200.00 credit sale.
+
+        The class shares one database and one seed, so state created by one test used to leak into the next: the first
+        test made the invoices and the other three read them, which meant they failed when run alone or in any order
+        other than the file's. A test that only passes in one order is a false certificate, not a passing test."""
+        type(self)._n = getattr(type(self), "_n", 0) + 1
+        cu = self.c.post("/api/customers", headers=self.h, json={
+            "name_en": f"Open Invoice Customer {type(self)._n}",
+            "phone": f"012000088{type(self)._n:02d}", "address": "1 Nile Street"})
+        self.assertEqual(cu.status_code, 200, cu.text)
+        self.customer = cu.json()["id"]
+        self.sale = self._credit_sale(2)
+        self.assertEqual(Decimal(str(self.sale["total_amount"])), Decimal("200.00"),
+                         f"the fixture sale should be 200.00, got {self.sale['total_amount']}")
+
     def _credit_sale(self, qty):
         r = self.c.post("/api/sales", headers=self.h, json={
             "branch_id": self.b1, "customer_id": self.customer, "payment_method": "credit",
@@ -91,7 +107,7 @@ class CustomerOpenInvoiceTests(unittest.TestCase):
         return r.json()
 
     def test_a_credit_sale_shows_as_an_open_invoice_with_its_own_total(self):
-        sale = self._credit_sale(3)
+        sale = self.sale
         total = Decimal(str(sale["total_amount"]))
         body = self._open()
         row = next((i for i in body["invoices"] if i["invoice_number"] == sale["invoice_number"]), None)
