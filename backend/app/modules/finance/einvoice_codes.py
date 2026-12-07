@@ -36,6 +36,27 @@ _UNIT_MAP = {"box": UNIT_TYPE_BOX, "tablet": UNIT_TYPE_EACH, "strip": UNIT_TYPE_
 
 TAX_TYPE_VAT = "T1"
 TAX_SUBTYPE_GENERAL = "V009"  # General item sales (VAT at the general rate).
+TAX_SUBTYPE_EXEMPT = "V003"  # Exempted good or service.
+TAX_SUBTYPE_EXPORT = "V001"  # Export.
+# `zero` is a rate, not a reason: ETA names the export case, not "zero", so a zero-rated line has to say why it was
+# zero before it can be declared. Any other zero reason has no code in the table.
+ZERO_REASON_WITH_A_CODE = "zero_rated_export"
+
+
+def vat_subtype(treatment: str | None, reason: str | None = None) -> str | None:
+    """The ETA VAT subtype for one line, or None when the authority has no code for it.
+
+    Source: https://sdk.invoicing.eta.gov.eg/codes/tax-types/ - T1 subtypes V003 (exempted good), V009 (general
+    item sales), V001 (export). None means the document must not be built: a line declared as general sales when it
+    is exempt is a false declaration (#2188).
+    """
+    if treatment in (None, "shop"):
+        return TAX_SUBTYPE_GENERAL
+    if treatment == "exempt":
+        return TAX_SUBTYPE_EXEMPT
+    if treatment == "zero":
+        return TAX_SUBTYPE_EXPORT if reason == ZERO_REASON_WITH_A_CODE else None
+    return None
 
 BUYER_TYPE_PERSON = "P"
 BUYER_TYPE_BUSINESS = "B"

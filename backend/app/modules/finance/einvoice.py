@@ -50,6 +50,7 @@ class LineBase:
     # per-line VAT: the document then falls back to the invoice's effective rate, as it always did.
     rate: Optional[Decimal] = None
     treatment: Optional[str] = None
+    reason: Optional[str] = None  # why the line had that treatment; a zero rate needs it to be declarable
 
 
 def utc_iso(local_naive: datetime) -> str:
@@ -131,9 +132,19 @@ def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
     # An exempt or zero-rated line declares itself too: ETA wants the tax block with its own rate, and a line that is
     # silently absent from it is a line the authority cannot see was exempt on purpose (#1683).
     if line.tax > ZERO or line.treatment in ("exempt", "zero"):
+        subtype = codes.vat_subtype(line.treatment, line.reason)
+        if subtype is None:
+            # ETA's table has no code for this line's treatment and reason. Sending it as general item sales would
+            # declare the opposite of what the shop did; a refused receipt is the honest answer (#2188).
+            raise ReceiptBuildError([
+                f"line '{line.description}' has a VAT treatment ETA has no code for: "
+                f"treatment={line.treatment!r}, reason={line.reason!r}. Set the item's VAT treatment on the catalogue "
+                f"item (exempt for an exempt good, or a reason ETA names - zero_rated_export for an export), then "
+                f"print the receipt again."
+            ])
         use_rate = line.rate if line.rate is not None else rate
         item["taxableItems"] = [
-            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL, "rate": use_rate}
+            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": subtype, "rate": use_rate}
         ]
     return item
 
@@ -282,6 +293,7 @@ def build_sale_receipt(
                 # the treatment this line was sold under; None on a line sold before per-line VAT
                 "rate": D(it.tax_rate_pct) if getattr(it, "tax_rate_pct", None) is not None else None,
                 "treatment": getattr(it, "tax_treatment", None),
+                "reason": getattr(it, "tax_reason_code", None),
                 "stored_tax": D(it.tax_amount) if getattr(it, "tax_amount", None) is not None else None,
             }
         )
@@ -305,8 +317,8 @@ def build_sale_receipt(
 
     lines = []
     for p, n, t in zip(partial, nets, tax_parts):
-        extra = {k: p[k] for k in ("rate", "treatment")}
-        body = {k: v for k, v in p.items() if k not in ("rate", "treatment", "stored_tax")}
+        extra = {k: p[k] for k in ("rate", "treatment", "reason")}
+        body = {k: v for k, v in p.items() if k not in ("rate", "treatment", "reason", "stored_tax")}
         lines.append(LineBase(net=n, tax=t, **body, **extra))
     total_dec = money_round(D(sale.total_amount))
     computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
