@@ -16,6 +16,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.modules.analytics.report_export import pct_of
+from app.modules.finance import frozen_month
 from app.modules.purchasing.purchases_service import po_tax_share
 from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
@@ -125,6 +126,18 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
 
 
 def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
+    """A closed month answers from its frozen snapshot; an open month is computed live. Two paths, chosen here."""
+    frozen = frozen_month.frozen_or_none(db, month, "profit_loss", branch_id)
+    if frozen is not None:
+        return frozen
+    notice = frozen_month.legacy_notice(db, month)
+    out = _profit_loss_live(db, month, branch_id, current_user)
+    if notice:
+        out.update(notice)
+    return out
+
+
+def _profit_loss_live(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
     _owner(current_user)
     check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
@@ -171,6 +184,18 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
 
 
 def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
+    """A closed month answers from its frozen snapshot; an open month is computed live."""
+    frozen = frozen_month.frozen_or_none(db, month, "vat", branch_id)
+    if frozen is not None:
+        return frozen
+    notice = frozen_month.legacy_notice(db, month)
+    out = _vat_report_live(db, month, branch_id, current_user)
+    if notice:
+        out.update(notice)
+    return out
+
+
+def _vat_report_live(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
     """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
     purchase orders received in the month (issue 242): `input_vat_recorded` says whether any was entered, `input_vat`

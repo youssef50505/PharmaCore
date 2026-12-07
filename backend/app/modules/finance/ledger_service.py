@@ -137,11 +137,24 @@ def journal_view(date_from: date, date_to: date, branch_id: Optional[int], db: S
 
 def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int], db: Session, current_user: User) -> dict:
     _check(db, current_user, date_from, date_to, branch_id)
+    # A range that is exactly one month, when that month is closed, answers from the frozen snapshot. Any other
+    # range stays live. See frozen_month.py - and a closed month with no frozen payload raises instead of
+    # quietly computing live numbers.
+    from app.modules.finance import frozen_month
+
+    month = frozen_month.month_for_exact_range(date_from, date_to)
+    frozen = frozen_month.frozen_or_none(db, month, "trial_balance", branch_id)
+    if frozen is not None:
+        return frozen
+    notice = frozen_month.legacy_notice(db, month)
     tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id))
     op = ledger.current_opening(db)
-    return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
-            "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
-            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
+    out = {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
+           "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+           "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
+    if notice:
+        out.update(notice)
+    return out
 
 
 def get_opening_balances_view(db: Session, current_user: User) -> dict:

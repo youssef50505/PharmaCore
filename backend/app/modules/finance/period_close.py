@@ -13,7 +13,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import AccountingPeriodClose, Shift, User
-from app.modules.finance import ledger
+from app.modules.finance import frozen_month, ledger
 from app.modules.finance.accounting import sale_effects, totals
 from app.shared.services import D, money_float
 
@@ -108,11 +108,19 @@ def close_month(db: Session, user: User, month: str, note: str) -> dict:
                 f"وردية رقم {open_shift.id} لسه مفتوحة من {open_shift.opened_at.date().isoformat()}؛ اقفلها الأول قبل قفل الشهر. "
                 f"(Shift #{open_shift.id} is still open since {open_shift.opened_at.date().isoformat()}; close it before closing the month.)",
             )
-        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
+        # The whole month is frozen here, not a six-number summary: every account balance, the stock valuation per
+        # branch, and the full payload of each report a closed month is read through. See frozen_month.py.
+        blob = frozen_month.dumps(frozen_month.build_snapshot(db, month, first, next_first, user))
+        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=blob)
         db.add(row)
-        log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
+        warning = frozen_month.size_warning(blob)
+        log_audit(db, "PERIOD_CLOSED", "accounting_period", month,
+                  f"closed {month}" + (f" ({warning})" if warning else ""), user=user)
         db.commit()
-        return _out(db, row)
+        out = _out(db, row)
+        if warning:
+            out["size_warning"] = warning
+        return out
 
 
 def reopen_month(db: Session, user: User, month: str, reason: str) -> dict:
@@ -125,4 +133,7 @@ def reopen_month(db: Session, user: User, month: str, reason: str) -> dict:
     db.delete(row)
     log_audit(db, "PERIOD_REOPENED", "accounting_period", month, f"reopened {month}: {reason.strip()[:200]}", user=user, severity="warning")
     db.commit()
-    return {"month": month, "reopened": True}
+    # say it plainly: the frozen figures are gone with the row, and the month reads live again
+    return {"month": month, "reopened": True, "frozen_removed": True,
+            "message": "الشهر رجع مفتوح: التجميد اتشال والتقارير بقت بتقرا لايف من تاني. "
+                       "(Month reopened: the frozen figures are gone and the reports read live again.)"}
