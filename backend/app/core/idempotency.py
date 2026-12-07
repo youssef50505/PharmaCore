@@ -1,11 +1,11 @@
 """Idempotency-Key for every POST that moves money, stock or the document behind it.
 
 Stripe-style semantics, header optional so older clients keep working:
-  * no header                      -> the request runs as before, under a derived key that only guards against two
-                                      simultaneous submits of the same body: a second request while the first is still
-                                      running gets 409, and nothing is ever replayed or called "unknown" for it. A
-                                      legitimate repeat a minute later (same cart, another customer) must still go
-                                      through, so a derived key has no memory beyond the request it guards.
+  * no header                      -> the request runs exactly as it did before this middleware existed. Nothing is
+                                      derived from the body: the server cannot tell a resend from two real customers
+                                      with the same cart, and a key invented from the bytes answers the wrong
+                                      question. Two identical sales a second apart are two sales. The client sends
+                                      the key; a client that does not is protected by the business rules instead.
   * new key                        -> runs once; a 2xx answer is stored for 24 hours
   * same key, same body, same path -> the stored answer is replayed (header `Idempotent-Replayed: true`),
                                       nothing runs a second time
@@ -104,15 +104,7 @@ MONEY_PATHS = (
 PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS) + r")$")
 
 
-def _auto_key(user_id: int, path: str, body: bytes) -> str:
-    """A key derived from the request itself, for a client that sent no header.
-
-    It guards one thing only: two copies of the same submit arriving together. It is not a stored answer and not an
-    unknown outcome - a shop that sells the same cart twice, a minute apart, is a real sale, not a duplicate."""
-    return "auto:" + hashlib.sha256(f"{user_id}|{path}|".encode("utf-8") + body).hexdigest()[:32]
-
-
-def _begin(user_id: int, key: str, path: str, body_hash: str, auto: bool = False):
+def _begin(user_id: int, key: str, path: str, body_hash: str):
     """Returns ('new', id) | ('replay', row) | ('mismatch', None) | ('busy', None)."""
     from app.core.database import SessionLocal, WRITE_LOCK
     from app.models import IdempotencyKey
@@ -124,24 +116,6 @@ def _begin(user_id: int, key: str, path: str, body_hash: str, auto: bool = False
             # freed on the same clock instead of living forever
             db.query(IdempotencyKey).filter(IdempotencyKey.expires_at < now).delete(synchronize_session=False)
             row = db.query(IdempotencyKey).filter(IdempotencyKey.user_id == user_id, IdempotencyKey.key == key).first()
-            if auto:
-                # derived key: the only state it reads is "a copy of this request is running right now". A stored
-                # answer is cleared and the request runs, because the same cart sold twice is two sales.
-                if row and row.status_code is None and row.created_at and now - row.created_at <= STALE_RUNNING:
-                    db.commit()
-                    return "busy", None
-                if row:
-                    db.delete(row)
-                    db.flush()
-                fresh = IdempotencyKey(user_id=user_id, key=key, path=path, body_hash=body_hash,
-                                       expires_at=now + STALE_RUNNING)
-                db.add(fresh)
-                try:
-                    db.commit()
-                except IntegrityError:
-                    db.rollback()
-                    return "busy", None
-                return "new", fresh.id
             if row and row.status_code is None and row.created_at and now - row.created_at > STALE_RUNNING \
                     and (row.path != path or row.body_hash != body_hash):
                 db.commit()
@@ -195,17 +169,13 @@ def _token_still_valid(headers) -> bool:
         db.close()
 
 
-def _finish(row_id: int, status: int, body: str, content_type: str, store: bool = True) -> None:
+def _finish(row_id: int, status: int, body: str, content_type: str) -> None:
     from app.core.database import SessionLocal, WRITE_LOCK
     from app.models import IdempotencyKey
     with WRITE_LOCK:
         db = SessionLocal()
         try:
             row = db.get(IdempotencyKey, row_id)
-            if row is not None and not store:
-                db.delete(row)  # a derived key leaves no memory behind: the next identical request runs
-                db.commit()
-                return
             if row is not None:
                 if 200 <= status < 300:
                     row.status_code, row.response_body, row.content_type = status, body, content_type[:80]
@@ -228,15 +198,16 @@ class IdempotencyMiddleware:
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
         raw_key = headers.get(b"idempotency-key")
+        if raw_key is None:
+            # No key: this request is not a retry the server can recognise, and inventing one from the body would
+            # refuse the second of two real sales. It runs untouched, exactly as before this middleware.
+            return await self.app(scope, receive, send)
         user_id = _int(_claims(headers).get("sub"))
         if user_id is None:
             return await self.app(scope, receive, send)  # no valid token: the endpoint answers 401
-        auto = raw_key is None
-        key = ""
-        if not auto:
-            key = raw_key.decode("latin-1").strip()
-            if not 1 <= len(key) <= 120:
-                return await JSONResponse(error_body(422, "idempotency_key_invalid"), status_code=422)(scope, receive, send)
+        key = raw_key.decode("latin-1").strip()
+        if not 1 <= len(key) <= 120:
+            return await JSONResponse(error_body(422, "idempotency_key_invalid"), status_code=422)(scope, receive, send)
 
         chunks, more = [], True
         while more:
@@ -249,9 +220,7 @@ class IdempotencyMiddleware:
         if not await run_in_threadpool(_token_still_valid, headers):
             return await self.app(scope, _replay_receive(body), send)  # no stored answer for a dead session
         path = scope["path"]
-        if auto:
-            key = _auto_key(user_id, path, body)
-        state, info = await run_in_threadpool(_begin, user_id, key, path, hashlib.sha256(body).hexdigest(), auto)
+        state, info = await run_in_threadpool(_begin, user_id, key, path, hashlib.sha256(body).hexdigest())
 
         if state == "mismatch":
             return await JSONResponse(
@@ -291,10 +260,10 @@ class IdempotencyMiddleware:
         try:
             await self.app(scope, _replay_receive(body), capture)
         except BaseException:
-            await run_in_threadpool(_finish, info, 500, "", "", not auto)
+            await run_in_threadpool(_finish, info, 500, "", "")
             raise
         text = b"".join(out).decode("utf-8", "replace")
-        await run_in_threadpool(_finish, info, status_holder[0], text, ctype_holder[0], not auto)
+        await run_in_threadpool(_finish, info, status_holder[0], text, ctype_holder[0])
 
 
 def _replay_receive(body: bytes):

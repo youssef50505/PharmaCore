@@ -176,21 +176,21 @@ class MoneyPathIdempotencyTests(unittest.TestCase):
         return out
 
     # --- the four questions ------------------------------------------------------------------------------------
-    def test_a_two_keyless_submits_at_once_leave_one_document(self):
-        """A submit retried after a dropped connection arrives without a key, at the same moment as the first.
+    def test_a_two_keyless_submits_at_once_are_never_refused_by_the_middleware(self):
+        """Two submits with no key are two requests the server cannot tell apart from one resend.
 
-        Without a header there is nothing to replay and nothing to call unknown, so the guard is only "the same
-        request is already running": one document, and the second answer is 409."""
+        So it must not invent a key from the body. The second of two real customers has to get through and the
+        business rules - the last box on the shelf, the debt already settled - decide the outcome. A 409 from the
+        middleware here refuses a real sale: six buyers on three boxes came back as five refusals and one sale."""
         for name, call, count in self.routes():
             with self.subTest(route=name):
                 before = count()
                 out = self.pair(call)
-                statuses = sorted(status for status, _ in out)
-                self.assertEqual(statuses, [200, 409], out)
-                refused = [body for status, body in out if status == 409][0]
-                self.assertEqual(refused.get("code"), IN_PROGRESS, refused)
-                self.assertEqual(count() - before, 1,
-                                 f"{name}: two identical submits without a key left {count() - before} documents")
+                codes = [status for status, _ in out]
+                self.assertNotIn(409, codes, f"{name}: the middleware refused a submit that carried no key: {out}")
+                self.assertNotIn(499, codes, f"{name}: nothing can be an unknown outcome without a key: {out}")
+                self.assertEqual(count() - before, codes.count(200),
+                                 f"{name}: every accepted submit is one document and nothing else writes: {out}")
 
     def test_a2_two_keyless_submits_in_a_row_are_both_allowed(self):
         """The same order typed twice, seconds apart, is a real second order. The guard must not stop it."""
