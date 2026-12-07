@@ -402,11 +402,17 @@ class CiWorkflow(unittest.TestCase):
 
 
 class CodeQlWorkflow(unittest.TestCase):
-    """Code scanning is narrowed to the paths that changed, and the merge no longer rescans the tree."""
+    """Code scanning follows the merge, scoped to the paths it changed; a pull request no longer pays for it."""
 
-    def test_codeql_does_not_run_on_a_merge(self):
+    def test_codeql_runs_on_a_merge(self):
+        """Not a required context, so on a pull request it only reported after the merge was decided."""
         on_block = CODEQL.split("\njobs:", 1)[0]
-        self.assertNotRegex(on_block, r"(?m)^  push:")
+        self.assertRegex(on_block, r"(?m)^  push:\n\s+branches: \[main\]$")
+
+    def test_codeql_does_not_run_on_a_pull_request(self):
+        """334 pull-request runs a day for a check that never held a merge; the merge scan replaces them."""
+        on_block = CODEQL.split("\njobs:", 1)[0]
+        self.assertNotRegex(on_block, r"(?m)^  pull_request:")
 
     def test_codeql_scans_the_whole_tree_on_a_schedule(self):
         on_block = CODEQL.split("\njobs:", 1)[0]
