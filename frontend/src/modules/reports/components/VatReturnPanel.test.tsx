@@ -257,6 +257,37 @@ describe('VatReturnPanel', () => {
     expect(screen.getByTestId('vat-taxable-sales').textContent).toContain(formatEGP(15300.95, 'ar'));
   });
 
+  it('says the purchases were recorded without tax, and does not blame credit notes (#2281)', async () => {
+    // a purchase order received with tax_amount 0 and no credit note at all: the old sheet called this "taken back in
+    // full by supplier credit notes", a reason that never happened, on a paper that goes to the tax authority
+    setup({ vatBody: vat({ input_vat: 0, input_vat_recorded: true, input_vat_zero_reason: 'no_tax_entered',
+      supplier_credit_notes: 0, net_vat_payable: 19 }) });
+    const line = await screen.findByTestId('vat-input-no-tax');
+    expect(line.textContent).toContain('بلا ضريبة مدخلات');
+    expect(screen.queryByTestId('vat-input-wiped')).toBeNull();
+    expect(screen.getByTestId('vat-input-vat').textContent).toContain(formatEGP(0, 'ar'));
+  });
+
+  it('names the credit notes only when they exist, and counts them (#2281)', async () => {
+    setup({ vatBody: vat({ input_vat: 0, input_vat_recorded: true, input_vat_zero_reason: 'wiped_by_credit_notes',
+      supplier_credit_notes: 2, net_vat_payable: 19 }) });
+    const line = await screen.findByTestId('vat-input-wiped');
+    expect(line.textContent).toContain('إشعار خصم');
+    expect(line.textContent).toContain('٢');
+    expect(screen.queryByTestId('vat-input-no-tax')).toBeNull();
+  });
+
+  it('prints a dash, not a zero, when no purchase was recorded at all (#2281)', async () => {
+    setup({ vatBody: vat({ input_vat: null, input_vat_recorded: false, input_vat_zero_reason: 'not_recorded',
+      supplier_credit_notes: 0, net_vat_payable: 19 }), purchased: 500 });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.getByTestId('vat-input-vat').textContent).toContain('—');
+    expect(screen.getByTestId('vat-input-vat').textContent).not.toContain(formatEGP(0, 'ar'));
+    // and it stays a gap worth warning about, because stock was bought
+    expect(screen.getByTestId('vat-warning-input')).toBeInTheDocument();
+    expect(screen.queryByTestId('vat-input-wiped')).toBeNull();
+  });
+
   it('never calls the VAT endpoint for a non-owner', async () => {
     const urls = setup({ role: 'pharmacist' });
     await new Promise((r) => setTimeout(r, 50));

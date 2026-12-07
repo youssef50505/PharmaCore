@@ -4,6 +4,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatMonth } from '@/shared/i18n/dateFormat';
 import { localIsoMonth } from '@/shared/i18n/localDate';
+import { formatNum } from '@/shared/i18n/i18n';
 import { printPage } from '@/shared/lib/print';
 import { isOwnerRole } from '@/shared/lib/roles';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -53,10 +54,12 @@ type Vat = {
   tax_refunded: number;
   net_tax_due: number;
   input_vat_recorded: boolean;
-  // null when the month's purchases were never entered: a figure nobody entered is not zero, and printing 0.00 on a
-  // return that goes to the tax authority reads as "nothing to deduct" (#2181)
+  // `null` when no purchase was recorded for the month at all: an unentered figure, not a zero (#2281)
   input_vat: number | null;
-  net_vat_payable: number | null;
+  // why the input VAT is zero, named by the server: not_recorded / no_tax_entered / wiped_by_credit_notes (#2281)
+  input_vat_zero_reason?: string | null;
+  supplier_credit_notes?: number;
+  net_vat_payable: number;
   // the shop rate the tax was charged at, and the refunds no treatment bucket holds. Absent on a server build that
   // predates them, and then the sheet says the check did not run rather than guessing a rate (#2210).
   tax_rate?: number | null;
@@ -151,10 +154,16 @@ export const VatReturnPanel: React.FC = () => {
   const reference = `VAT-${shown?.month || month}-${branch ? branch.code || `B${branch.id}` : 'ALL'}`;
 
   const taxRateBroken = !!shown && shown.taxable_sales > 0 && shown.tax_collected === 0;
-  // input VAT of exactly zero has two very different causes: nobody entered it (a gap) or the supplier's credit
-  // notes took it all back (a fact). Only the first one is a warning.
-  const inputVatMissing = !!shown && shown.input_vat === null;
-  const inputVatWiped = !!shown && shown.input_vat === 0 && shown.input_vat_recorded;
+  // Zero input VAT has three causes and the sheet may not pick one of them (#2281): no purchase recorded at all (a
+  // gap), the month's orders recorded with no tax on them, or the supplier's credit notes taking the tax back. The
+  // server names the cause; the sheet prints the cause it was given and never a guess from the value. A server that
+  // sends no reason leaves the sheet saying only what it can see: the figure is zero and nothing explains it.
+  const inputReason = shown?.input_vat_zero_reason ?? null;
+  const noteCount = shown?.supplier_credit_notes ?? 0;
+  const inputVatMissing = !!shown && (inputReason === 'not_recorded'
+    || (inputReason === null && (shown.input_vat === null || (shown.input_vat === 0 && !shown.input_vat_recorded))));
+  const inputVatNoTax = inputReason === 'no_tax_entered';
+  const inputVatWiped = inputReason === 'wiped_by_credit_notes' && noteCount > 0;
   const boughtSomething = purchased !== null && purchased > 0;
   const showInputWarning = inputVatMissing && (purchased === null || boughtSomething);
 
@@ -187,18 +196,11 @@ export const VatReturnPanel: React.FC = () => {
     ? (refundable ? Math.abs(shown.net_vat_payable) : shown.net_vat_payable)
     : null;
 
-  const notRecorded = (
-    <span className="text-xs font-bold text-amber-700" data-testid="vat-not-recorded">
-      {pick('Not recorded', 'غير مسجل')}
-    </span>
-  );
-
   const line = (label: string, value: number | null, opts: { strong?: boolean; tone?: string; testId?: string } = {}) => (
     <tr data-testid={opts.testId} className={opts.strong ? 'bg-slate-50 font-bold' : ''}>
       <td className={`px-3 py-2 text-start ${opts.strong ? '' : 'text-slate-700'}`}>{label}</td>
-      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}>
-        {value === null ? notRecorded : <span className="amount tabular-nums">{money(value)}</span>}
-      </td>
+      {/* a figure nobody entered prints as a dash, never as 0.00: a zero is a fact and this is not one (#2281) */}
+      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}><span className="amount tabular-nums">{value === null ? '—' : money(value)}</span></td>
     </tr>
   );
 
@@ -372,8 +374,17 @@ export const VatReturnPanel: React.FC = () => {
           {inputVatWiped && shown && (
             <div className="text-slate-600" data-testid="vat-input-wiped">
               {pick(
-                'The input VAT of this month was taken back in full by supplier credit notes, so it nets to zero.',
-                'خُصمت ضريبة المدخلات عن الشهر بالكامل بإشعارات خصم الموردين، فصافيها صفر.',
+                `The input VAT of this month was taken back in full by ${formatNum(noteCount, lang)} supplier credit note${noteCount === 1 ? '' : 's'}, so it nets to zero.`,
+                `خُصمت ضريبة المدخلات عن الشهر بالكامل بـ${formatNum(noteCount, lang)} إشعار خصم من الموردين، فصافيها صفر.`,
+              )}
+            </div>
+          )}
+
+          {inputVatNoTax && shown && (
+            <div className="text-slate-600" data-testid="vat-input-no-tax">
+              {pick(
+                'The purchases of this month were recorded with no input VAT on them: their invoices carry no tax, so there is nothing to net off.',
+                'سُجِّلت مشتريات الشهر بلا ضريبة مدخلات: فواتيرها لا تحمل ضريبة، فلا يوجد ما يُخصم.',
               )}
             </div>
           )}
