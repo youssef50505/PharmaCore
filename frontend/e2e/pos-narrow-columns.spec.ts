@@ -1,5 +1,6 @@
 import { test, expect, APIRequestContext, Page } from '@playwright/test';
 import { addItem } from './posSearch';
+import { cashierMedicines } from './helpers';
 
 // At 1024 the invoice table used to be wider than its card: the stock column was cut at the screen edge
 // with nothing to show the table scrolled. The cashier needs box/strip/tablet on the narrow screen, so the
@@ -76,8 +77,8 @@ test('1024: a medicine sold by box, strip and tablet takes all three quantities'
   // closed on all of them. Give this one real counts through the product's own endpoint, then sell it.
   const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
   const auth = { Authorization: `Bearer ${adm.access_token}` };
-  const list = await (await request.get('/api/medicines?limit=500', { headers: auth })).json();
-  const meds: any[] = Array.isArray(list) ? list : list.items || list.medicines || [];
+  // the till's own list for this branch, so the medicine this spec edits is one the cashier can actually see (#2333)
+  const meds = await cashierMedicines<any>(request, adm.user.branch_id, auth);
   const panadol = meds.find((m) => /Panadol Extra|بنادول إكسترا/.test(`${m.name_en} ${m.name_ar}`));
   expect(panadol, 'Panadol Extra is in the demo catalogue').toBeTruthy();
   const put = await request.put(`/api/medicines/${panadol.id}`, {

@@ -1,4 +1,5 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { cashierMedicines } from './helpers';
 
 const SHOT = process.env.SHOT_DIR;
 
@@ -11,8 +12,9 @@ async function seedSales(request: APIRequestContext, count: number) {
     const r = await request.post('/api/shifts/open', { headers: h, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
     expect(r.ok()).toBeTruthy();
   }
-  const meds = await (await request.get('/api/medicines?limit=20', { headers: h })).json();
-  const list = (Array.isArray(meds) ? meds : meds.items || []).filter((m: any) => Number(m.selling_price) > 0 && !m.controlled_class);
+  // the till's own list for this branch: a catalogue medicine the till never shows cannot be sold from it (#2333)
+  const meds = await cashierMedicines<any>(request, adm.user.branch_id, h);
+  const list = meds.filter((m: any) => Number(m.selling_price) > 0 && !m.controlled_class);
   expect(list.length).toBeGreaterThan(0);
   for (let i = 0; i < count; i += 1) {
     const r = await request.post('/api/sales', { headers: h, data: {
