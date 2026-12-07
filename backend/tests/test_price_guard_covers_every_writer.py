@@ -7,6 +7,11 @@ The guard was a call inside the form's update service, so it protected one code 
 
 This file pins the receipt: it is a writer of the selling price like any other, so it answers to the same limit, the
 same refusal and the same trace.
+
+Scope: this is the DEFAULT selling price. The batch price is a second writer (`purchases_service.py:667`) and it does
+reach the customer - `pos/sales_service.py:290` charges `batch.selling_price` when `pricing_policy == "batch_price"` -
+but the default policy is `default_price`, so no shop runs on it today. That writer has no limit and no history row
+either; it is a separate issue, not this fix.
 """
 import os
 import sys
