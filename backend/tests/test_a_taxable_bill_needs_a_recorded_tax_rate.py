@@ -1,0 +1,141 @@
+"""A taxable bill cannot be issued while the shop has no tax rate recorded.
+
+`sales_service` read the rate as `settings.get("tax_rate", "0")`, so a pharmacy that never recorded its rate sold
+everything at 0% VAT without a word: the paper said 0.00, the monthly return went in at zero, and nothing in the
+system ever said so. The screen refuses to save a zero, but the API still opened the door.
+
+The rate is the owner's setting. A shop with no rate recorded refuses a bill that carries a taxable line, and says
+why; an exempt line carries its own treatment and still sells, because exemption is a property of the item, not the
+absence of a rate. A rate written as zero is treated as not recorded, with its own message so the two are told apart.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_tax_rate_"))
+os.environ["PHARMACORE_DEMO_DATA"] = "1"
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'tax.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+def login(c, u, p):
+    r = c.post("/api/auth/login", json={"username": u, "password": p})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def set_tax_rate(value):
+    """`None` removes the setting: the shop has not recorded a rate at all."""
+    with SessionLocal() as db:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+        if value is None:
+            if row:
+                db.delete(row)
+        elif row:
+            row.value = value
+        else:
+            db.add(SystemSetting(key="tax_rate", value=value))
+        db.commit()
+
+
+def setting(key):
+    with SessionLocal() as db:
+        row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+        return row.value if row else None
+
+
+class TaxRateMustBeRecorded(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            taxable = Medicine(name_en="TAXABLE-LINE", name_ar="صنف خاضع", barcode="TAXR-01",
+                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+            exempt = Medicine(name_en="EXEMPT-LINE", name_ar="صنف معفى", barcode="TAXR-02",
+                              purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
+                              tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
+            db.add_all([taxable, exempt])
+            db.flush()
+            for med, lot in ((taxable, "TAXR-B1"), (exempt, "TAXR-B2")):
+                db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=lot, quantity=50,
+                                     loose_units=0, initial_quantity=50, purchase_price=40,
+                                     expiry_date=clock.today() + timedelta(days=300), status="active"))
+            db.commit()
+            cls.taxable_id, cls.exempt_id = taxable.id, exempt.id
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = login(cls.c, "admin", "admin123")
+        r = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 500})
+        assert r.status_code == 200, r.text
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def tearDown(self):
+        set_tax_rate("14")  # leave the shop with a recorded rate for the next test
+
+    def sell(self, medicine_id, quantity=1):
+        return self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 1000,
+            "items": [{"medicine_id": medicine_id, "quantity": quantity}]})
+
+    def test_a_freshly_seeded_shop_charges_the_standard_rate_not_zero(self):
+        # nothing in this test touches the setting: the seed itself has to carry the standard rate, or a new pharmacy
+        # starts life issuing 0% bills and nobody finds out until the return
+        self.assertEqual(setting("tax_rate"), "14")
+        r = self.sell(self.taxable_id)
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json().get("sale", r.json())
+        self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
+        self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
+
+    def test_no_rate_recorded_refuses_a_taxable_line(self):
+        set_tax_rate(None)
+        r = self.sell(self.taxable_id)
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_not_recorded", r.text)
+        self.assertIn("الضريبة", r.text)
+
+    def test_no_rate_recorded_still_sells_an_exempt_line(self):
+        set_tax_rate(None)
+        r = self.sell(self.exempt_id)
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_a_recorded_rate_sells_the_taxable_line_and_charges_its_tax(self):
+        set_tax_rate("14")
+        r = self.sell(self.taxable_id)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        sale = body.get("sale", body)
+        self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
+        self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
+
+    def test_a_rate_written_as_zero_is_not_a_recorded_rate(self):
+        set_tax_rate("0")
+        r = self.sell(self.taxable_id)
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_zero", r.text)
+        # the message has to say which of the two it is: a shop that saved 0 has a different job to do
+        self.assertIn("صفر", r.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
