@@ -7,7 +7,7 @@ import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode, Printer } from 'lucide-react';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
-import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
+import { apiDownload, apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
@@ -205,6 +205,17 @@ export const SuppliersPage: React.FC = () => {
       setPrinting(false);
       setReturnForm({ batch_id: '', quantity: '1', unit: 'box', reason: '' });
     } catch (err: any) { notify(err.message, 'error'); }
+  };
+
+  // The credit note the supplier receives is a document, not only a row: the list named it and the server could print
+  // it, but nothing in the screen ever asked for the file, so the paper never reached the supplier (#1831).
+  const downloadCreditNote = async (note: any) => {
+    try {
+      await apiDownload(`/api/suppliers/${statement.supplier_id}/credit-notes/${note.id}/pdf?lang=${lang}`,
+                        `${note.credit_number}.pdf`);
+    } catch (err: any) {
+      notify(err?.message || pick('The credit note did not download.', 'إشعار دائن مانزلش.'), 'error');
+    }
   };
 
   const handleReturn = (e: React.FormEvent) => {
@@ -1277,6 +1288,11 @@ export const SuppliersPage: React.FC = () => {
                         </span>
                         <span className="text-slate-500">{n.reason}</span>
                         <span className="font-bold">{money(n.amount)}</span>
+                        <button type="button" onClick={() => downloadCreditNote(n)}
+                          aria-label={`${pick('Credit note PDF', 'إشعار دائن PDF')} ${n.credit_number}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 min-h-8 rounded-lg border border-rose-200 text-rose-700 font-bold cursor-pointer hover:bg-rose-100">
+                          <FileText size={13} /> {pick('PDF', 'PDF')}
+                        </button>
                       </div>
                     ))}
                   </div>
