@@ -13,7 +13,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Sale, SaleReturn
+from app.models import Sale, SaleItem, SaleReturn, SaleReturnItem
 from app.shared.services import D
 from app.shared.values import line_net_after_discount, refund_net_by_treatment, refund_tax
 
@@ -66,18 +66,25 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
         sales_vat[day] = sales_vat.get(day, Decimal("0")) + (line_tax if line_tax > 0
                                                             else D(str(getattr(sale, "tax_amount", 0) or 0)))
 
-    rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items))
+    rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
           .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
     if branch_id:
         rq = rq.filter(SaleReturn.branch_id == branch_id)
-    for ret in rq.all():
-        if ret.sale is None:  # a stand-alone return invoice: there are no sale lines to read a treatment from
-            continue
+    returns = rq.all()
+    # the sale line every return line names, in one query: a return invoice has no sale of its own, and this is the
+    # only thing that says which bucket it came out of and what VAT the customer paid on it (#1992, #2074)
+    items_in = {ri.sale_item_id for ret in returns for ri in ret.items if ri.sale_item_id}
+    sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
+    for ret in returns:
+        # a return invoice is neither a sale nor a line of one, and it used to be skipped here: its refund left the
+        # taxable bucket in the monthly report and vanished from the treatment book, two reports parting ways on the
+        # same return (#2005). Its lines name the sale lines they came back off, so it leaves the bucket it was sold
+        # under and carries that line's VAT, exactly as a return made with the invoice does.
         day = _day(ret.created_at)
         bucket = refunds.setdefault(day, {t: Decimal("0") for t in TREATMENTS})
-        for treatment, value in refund_net_by_treatment(ret, ret.sale).items():
+        for treatment, value in refund_net_by_treatment(ret, ret.sale, sale_items).items():
             bucket[treatment] += value
-        refund_vat[day] = refund_vat.get(day, Decimal("0")) + refund_tax(ret, ret.sale)
+        refund_vat[day] = refund_vat.get(day, Decimal("0")) + refund_tax(ret, ret.sale, sale_items)
 
     return {"sales": sales, "refunds": refunds, "sales_vat": sales_vat, "refund_vat": refund_vat,
             "lines": lines, "manual": {"lines": manual_lines, "turnover": manual_turnover}}
