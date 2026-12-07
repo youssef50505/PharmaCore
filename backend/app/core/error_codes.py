@@ -243,6 +243,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "settlement_method_invalid": "The settlement method must be bank, cash or cheque (400).",
     "insurance_company_not_found": "No such insurance company (404).",
     "policy_not_found": "No such policy for this customer (404).",
+    "policy_already_active": "The customer already has an active policy with this company (409).",
     "insurance_company_exists": "An insurance company with this name already exists (409).",
     "insurance_company_changed_elsewhere": "The insurance company was edited by someone else (412, ETag mismatch).",
     "policy_changed_elsewhere": "The policy was edited by someone else (412, ETag mismatch).",

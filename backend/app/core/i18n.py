@@ -416,6 +416,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^The customer owes ([\d.]+); cannot write off more\.$"), "العميل عليه {0}؛ مش ممكن تشطب أكتر من كده."),
     (re.compile(r"^This number is already on file for (.+)\.$"), "الرقم ده مسجل بالفعل للعميل {0}."),
     (re.compile(r"^The company owes ([\d.]+); cannot settle more\.$"), "الشركة عليها {0}؛ مش ممكن تسجل دفعة أكبر من كده."),
+    (re.compile(r"^This customer already has an active policy with this company \(policy #(\d+)\)\. Edit that one, or switch it off first\.$"), "العميل عنده وثيقة نشطة بالفعل مع الشركة دي (وثيقة #{0}). عدّل الوثيقة الموجودة أو وقّفها الأول."),
     (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
     (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),

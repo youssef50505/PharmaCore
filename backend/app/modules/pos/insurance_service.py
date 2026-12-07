@@ -127,6 +127,27 @@ def list_policies(db: Session, customer_id: int, user: User) -> list:
     return [policy_out(p) for p in rows]
 
 
+def _refuse_second_active_policy(db: Session, customer_id: int, company_id: int, keep_id: Optional[int] = None) -> None:
+    """One active policy per customer and company.
+
+    A sale picks the policy by id and splits the invoice by that policy's coverage, so two active policies with the
+    same company mean the same customer can be billed under either one at the till, with no rule saying which is
+    right. A second card for the same company has to be an edit of the first, or the first has to be switched off.
+    `keep_id` is the policy being updated: it is not a duplicate of itself."""
+    q = db.query(CustomerPolicy.id).filter(
+        CustomerPolicy.customer_id == customer_id,
+        CustomerPolicy.company_id == company_id,
+        CustomerPolicy.is_active == True,  # noqa: E712
+    )
+    if keep_id is not None:
+        q = q.filter(CustomerPolicy.id != keep_id)
+    other = q.order_by(CustomerPolicy.id).first()
+    if other:
+        raise ApiError(409, "policy_already_active",
+                       f"This customer already has an active policy with this company (policy #{other[0]}). "
+                       f"Edit that one, or switch it off first.")
+
+
 def _apply_policy(db: Session, p: CustomerPolicy, payload) -> None:
     company = db.get(InsuranceCompany, payload.company_id)
     if not company:
@@ -146,6 +167,8 @@ def create_policy(db: Session, customer_id: int, payload, user: User) -> dict:
     with WRITE_LOCK:
         if not db.get(Customer, customer_id):
             raise ApiError(404, "customer_not_found", "Customer not found.")
+        if payload.is_active:
+            _refuse_second_active_policy(db, customer_id, payload.company_id)
         p = CustomerPolicy(customer_id=customer_id)
         _apply_policy(db, p, payload)
         db.add(p)
@@ -164,6 +187,8 @@ def update_policy(db: Session, policy_id: int, payload, user: User, if_match: Op
             raise ApiError(404, "policy_not_found", "Policy not found.")
         if not if_match_ok(if_match, policy_etag(p)):
             raise ApiError(412, "policy_changed_elsewhere", PRECONDITION_DETAIL)
+        if payload.is_active:  # switching a second card on is the same defect as adding one
+            _refuse_second_active_policy(db, p.customer_id, payload.company_id, keep_id=p.id)
         _apply_policy(db, p, payload)
         log_audit(db, "POLICY_UPDATED", "customer_policy", str(p.id), f"customer {p.customer_id}, company {p.company_id}", user=user)
         db.commit()
