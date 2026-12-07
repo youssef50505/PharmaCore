@@ -58,6 +58,7 @@ EXACT: dict[str, str] = {
     "This medicine is inactive. Reactivate it before adding a batch.": "الدواء ده موقوف. شغّله الأول قبل ما تضيف تشغيلة.",
     "No medicine has this barcode.": "مفيش دواء بالباركود ده.",
     "Batch number cannot be empty.": "رقم التشغيلة مطلوب.",
+    "This batch has already sold, moved or been adjusted, so its expiry cannot be changed. Add a new batch with the correct expiry for the stock that is left, then write this one off.": "التشغيلة دي اتباع منها أو اتحرك مخزونها أو اتعدلت، فتاريخ صلاحيتها مينفعش يتعدل. ضيف تشغيلة جديدة بتاريخ الصلاحية الصح للكمية اللي فاضلة، وبعدين اتلف التشغيلة دي.",
     "Cannot add stock onto an expired, disposed, or returned batch.": "مينفعش تضيف مخزون على تشغيلة منتهية أو متلفة أو مرتجعة.",
     "Batch not found.": "التشغيلة مش موجودة.",
     # lot recalls (recall_service.py: open / close)
