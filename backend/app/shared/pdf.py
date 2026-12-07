@@ -727,6 +727,15 @@ def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
     if state == "disabled":
         return ("E-invoice: switched off in settings. This paper is NOT an e-receipt.",
                 "الإيصال الإلكتروني مقفول من الإعدادات. الورقة دي مش فاتورة إلكترونية.")
+    if state == "queued":
+        return ("E-invoice: in the queue, waiting to be sent to the tax authority. This paper is not a submitted "
+                "e-receipt yet.",
+                "الإيصال الإلكتروني في الطابور مستني الإرسال للمصلحة. الورقة دي لسه مش إيصال إلكتروني مُرسَل.")
+    if state == "blocked":
+        # the reason is a server string, often English: it prints on its own line (receipt_eta_detail) instead of
+        # being spliced into the Arabic sentence, the same way the missing-settings line does (#1780)
+        return ("E-invoice: NOT sent. The reason is printed below - fix it and reprint.",
+                "الإيصال الإلكتروني ما اتبعتش. السبب مطبوع تحت — صلّحه واطبع الورقة تاني.")
     if state == "missing":
         # The setting's own name stays out of the Arabic sentence: a Latin key inside RTL text breaks the line's
         # direction and makes a paper an inspector reads look sloppy. It prints on its own line below
@@ -742,9 +751,12 @@ def receipt_eta_detail(eta: dict[str, str]) -> str:
     It is kept apart from the sentence so it prints as one left-to-right line on an 80mm slip as well as on the
     A4 page, instead of being spliced into the middle of an Arabic sentence (#1780).
     """
-    if str(eta.get("state", "") or "").strip().lower() != "missing":
-        return ""
+    state = str(eta.get("state", "") or "").strip().lower()
     detail = str(eta.get("state_detail", "") or "").strip()
+    if state == "blocked":
+        return f"Reason: {detail}" if detail else "Reason: not recorded"
+    if state != "missing":
+        return ""
     return f"Missing: {detail}" if detail else "Missing: settings"
 
 
