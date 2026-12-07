@@ -27,6 +27,11 @@ export interface POSReceiptModalProps {
   etaNotice?: React.ReactNode;
   /** the receipt's own UUID: the reference the tax authority finds this sale by, printed whenever a row exists */
   etaUuid?: string;
+  /**
+   * The seller identity the invoice was ISSUED with (#2025), from the sale rather than the live settings. A sale
+   * prints its own branch code, tax number and POS serial forever, whatever the settings say today.
+   */
+  etaIdentity?: { rin?: string; branch_code?: string; pos_serial?: string };
   extraActions?: React.ReactNode;
 }
 
@@ -38,9 +43,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   qrSlot,
   etaNotice,
   etaUuid,
+  etaIdentity,
   extraActions,
 }) => {
   const { lang, t, pick, money, notify } = useApp();
+  // The identity frozen on the sale wins; the settings only fill in for a sale issued before the freeze (#2025).
+  const taxNumber = (etaIdentity?.rin || shop.tax_number || '').trim();
   const [copies, setCopies] = useState(1);
   const [openingDrawer, setOpeningDrawer] = useState(false);
   const receiptRef = useRef<HTMLDivElement>(null);
@@ -188,10 +196,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 {/* The pharmacy's tax number and phone, printed only when the settings hold them: a slip without a
                     tax number is a slip, not a slip with an empty "Tax No.:" line. No address here - the stored
                     address is the branch's, not the pharmacy's. */}
-                {(shop.tax_number || shop.phone) && (
+                {(taxNumber || shop.phone) && (
                   <div className="flex flex-wrap items-center justify-center gap-x-3 text-[11px] text-slate-500 mt-0.5">
-                    {shop.tax_number ? (
-                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shop.tax_number}</span></span>
+                    {taxNumber ? (
+                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{taxNumber}</span></span>
                     ) : null}
                     {shop.phone ? (
                       <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shop.phone}</span></span>

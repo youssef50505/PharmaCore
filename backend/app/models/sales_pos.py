@@ -108,6 +108,12 @@ class Sale(Base):
     driver_name = Column(String(140), default="")
     eta_uuid = Column(String(80), default="", index=True)
     eta_status = Column(String(20), default="pending_config")
+    # The identity the invoice was ISSUED with, frozen at that moment (#2025). Settings change; a document already
+    # handed to a customer may not. Empty means the branch had no identity of its own when the sale was made, and
+    # the paper must say so instead of borrowing another branch's.
+    eta_branch_code = Column(String(40), nullable=False, default="", server_default="")
+    eta_tax_number = Column(String(40), nullable=False, default="", server_default="")
+    eta_pos_serial = Column(String(40), nullable=False, default="", server_default="")
     delivery_status = Column(String(20), nullable=False, default="", server_default="")  # "" for pickup; assigned/out_for_delivery/delivered/failed/cancelled for delivery
     delivered_at = Column(DateTime, nullable=True)
     delivery_collected = Column(Money, nullable=False, default=0.0, server_default="0")  # cash the driver says he collected from the customer

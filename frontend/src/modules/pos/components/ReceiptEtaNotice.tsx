@@ -17,13 +17,15 @@ export type ReceiptEta = {
   detail?: string;
   /** the sale's own eta_status: pending_config | queued | submitted | valid | failed */
   etaStatus?: string;
+  /** the seller identity the invoice was issued with, frozen on the sale (#2025) */
+  rin?: string;
+  branch_code?: string;
+  pos_serial?: string;
 };
 
 export type EtaNoticeText = {
   en: string;
   ar: string;
-  /** a Latin key line printed under the Arabic, so an RTL sentence is never split by a setting name */
-  key?: string;
 };
 
 /** The words for a slip that is not a submitted e-receipt; null when it is one (state ok). */
@@ -31,29 +33,36 @@ export function etaNoticeText(eta: ReceiptEta | undefined | null): EtaNoticeText
   const state = (eta?.state || '').trim().toLowerCase();
   if (!state || state === 'ok') return null;
   if (state === 'disabled') {
+    // Same rule as the missing state: "switched off in settings" is the owner's information, not the customer's.
+    // The slip carries only the part the customer needs - that this paper is not an e-receipt.
     return {
-      en: 'E-invoice: switched off in settings. This slip is NOT an e-receipt.',
-      ar: 'الإيصال الإلكتروني مقفول من الإعدادات. الورقة دي مش فاتورة إلكترونية.',
+      en: 'This slip is not an e-receipt.',
+      ar: 'الورقة دي مش فاتورة إلكترونية.',
     };
   }
   if (state === 'missing') {
+    // The paper speaks to the customer, not to the owner: one short sentence, no setting names, no technical
+    // detail. Which keys are missing belongs on the owner's screen (EInvoicePanel reads them from /api/einvoice/status),
+    // never on a slip that leaves the shop.
     return {
-      en: 'E-invoice: not configured. Nothing was submitted.',
-      ar: 'الإيصال الإلكتروني: ناقص إعداد. مفيش حاجة اتبعتت.',
-      key: `Missing: ${(eta?.detail || '').trim() || 'settings'}`,
+      en: 'E-invoice: not sent yet.',
+      ar: 'الإيصال الإلكتروني لم يُرسل بعد.',
     };
   }
   const status = (eta?.etaStatus || '').trim().toLowerCase();
   if (status === 'failed') {
+    // "submission failed" is our problem, not the customer's: the slip only has to say what it is not.
     return {
-      en: 'E-invoice: submission failed. This slip is NOT an e-receipt.',
-      ar: 'الإيصال الإلكتروني: الإرسال فشل. الورقة دي مش فاتورة إلكترونية.',
+      en: 'This slip is not an e-receipt.',
+      ar: 'الورقة دي مش فاتورة إلكترونية.',
     };
   }
   if (status === 'queued' || status === 'submitted') {
+    // A real fact for the customer - the invoice is on its way, nothing is missing - said without system words
+    // ("queue") and without a promise the tax authority has not made.
     return {
-      en: 'E-invoice: in the queue, not accepted by ETA yet.',
-      ar: 'الإيصال الإلكتروني: في طابور الإرسال، لسه ما اتقبلش من الضرايب.',
+      en: 'The e-invoice has not been accepted by the tax authority yet.',
+      ar: 'الفاتورة الإلكترونية لسه ما اتقبلتش من الضرايب.',
     };
   }
   return {
@@ -84,11 +93,6 @@ export default function ReceiptEtaNotice({ eta, lang = 'ar' }: { eta: ReceiptEta
       data-eta-state={(eta?.state || '').trim().toLowerCase()}
     >
       <div style={{ fontSize: 9, fontWeight: 800, lineHeight: 1.35 }}>{ar ? text.ar : text.en}</div>
-      {text.key ? (
-        <div dir="ltr" style={{ fontSize: 7.5, fontWeight: 600, lineHeight: 1.3, marginTop: 2, textAlign: ar ? 'right' : 'left' }}>
-          {text.key}
-        </div>
-      ) : null}
     </div>
   );
 }

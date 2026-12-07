@@ -197,7 +197,8 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
     except ValueError:
         cfg = None
     eta: dict[str, str] = {
-        "rin": (cfg.rin if cfg else "") or "",
+        # the identity frozen on the sale wins over today's settings (#2025): a filed invoice cannot change
+        "rin": (getattr(sale, "eta_tax_number", "") or (cfg.rin if cfg else "") or "").strip(),
         "seller_name": (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "").strip(),
         "seller_address": _seller_address(cfg),
         "branch_code": (getattr(sale, "eta_branch_code", "") or (cfg.branch_code if cfg else "") or "").strip(),
@@ -307,11 +308,16 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
     settings = get_settings_dict(db)
     cfg = load_config(settings, sale.branch)
     eta_status = (sale.eta_status or "").strip() or "pending_config"
+    # The identity the invoice was issued with (#2025): the till prints this, not today's settings. It is read from
+    # the sale directly, because a missing ETA credential must not blank the seller's own identity on the slip.
     base = {
         "sale_id": sale.id,
         "invoice_number": sale.invoice_number,
         "eta_status": eta_status,
         "preview": True,
+        "rin": (getattr(sale, "eta_tax_number", "") or (cfg.rin if cfg else "") or "").strip(),
+        "branch_code": (getattr(sale, "eta_branch_code", "") or (cfg.branch_code if cfg else "") or "").strip(),
+        "pos_serial": (getattr(sale, "eta_pos_serial", "") or (cfg.pos_serial if cfg else "") or "").strip(),
     }
     # What the till prints comes from here, so the screen answers the same question the paper does (#1780): a branch
     # whose sending is off, or whose credentials are incomplete, gets no QR to print - a code that resolves to

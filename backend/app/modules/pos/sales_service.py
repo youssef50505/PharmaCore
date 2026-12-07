@@ -56,6 +56,7 @@ from app.shared.services import (
 )
 from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.platform.alerts import rule_enabled
+from app.modules.finance.einvoice_config import branch_identity
 from app.modules.eptts import service as eptts_service
 from app.modules.pos import insurance_service, returns_service
 
@@ -666,6 +667,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(400, "delivery_driver_invalid", "السائق غير موجود أو غير نشط.")
             if not eff_address:
                 raise ApiError(400, "delivery_address_required", "العنوان مطلوب للتوصيل.")
+        # The invoice freezes the ETA identity it is issued with (#2025). Settings govern new sales only: a document
+        # already handed to a customer may not change its branch code or tax number when the settings are edited.
+        eta_branch_code, eta_tax_number, eta_pos_serial = branch_identity(settings, branch)
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idem_key,
@@ -695,6 +699,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             driver_name=(driver.name if driver else "")[:140],
             delivery_status="assigned" if order_type == "delivery" else "",
             cash_at_door=collect_at_door,
+            eta_branch_code=eta_branch_code,
+            eta_tax_number=eta_tax_number,
+            eta_pos_serial=eta_pos_serial,
         )
         if customer and payload.customer_address.strip() and payload.customer_address.strip() != (customer.address or ""):
             customer.address = payload.customer_address.strip()[:255]

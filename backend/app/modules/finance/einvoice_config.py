@@ -113,35 +113,63 @@ BRANCH_KEYS = (
 )
 
 
-def _setting(settings: Mapping[str, str], key: str, branch_id: int | None = None, default: str = "") -> str:
+# The branch the unsuffixed ETA keys belong to. They were entered before a second branch existed, so they are the
+# first branch's identity; a shop whose first branch is not id 1 names it with `eta_primary_branch_id`.
+DEFAULT_PRIMARY_BRANCH_ID = 1
+
+
+def primary_branch_id(settings: Mapping[str, str]) -> int:
+    raw = (settings.get("eta_primary_branch_id") or "").strip()
+    return int(raw) if raw.isdigit() else DEFAULT_PRIMARY_BRANCH_ID
+
+
+def _setting(
+    settings: Mapping[str, str],
+    key: str,
+    branch_id: int | None = None,
+    default: str = "",
+    primary_branch: int | None = None,
+) -> str:
     if branch_id is not None:
         override = (settings.get(f"{key}_{branch_id}") or "").strip()
         if override:
             return override
+        # Absence of an identity is not another branch's identity (#2025): the unsuffixed keys belong to the
+        # primary branch only, so any other branch without its own keys resolves to nothing and the receipt
+        # refuses instead of borrowing branch 1's code, address and serial.
+        if primary_branch is not None and int(branch_id) != primary_branch:
+            return ""
     return (settings.get(key) or default).strip()
 
 
-def load_config(settings: Mapping[str, str], branch: Any = None, env: Mapping[str, str] | None = None) -> EtaConfig:
+def load_config(
+    settings: Mapping[str, str],
+    branch: Any = None,
+    env: Mapping[str, str] | None = None,
+    primary_branch: int | None = None,
+) -> EtaConfig:
     """Build the config for one branch. `branch` only needs `.id`, `.address`."""
     env = os.environ if env is None else env
     branch_id = getattr(branch, "id", None)
+    if primary_branch is None:
+        primary_branch = primary_branch_id(settings)
     environment = (env.get("PHARMACORE_ETA_ENV") or "preprod").strip().lower()
     if environment not in ENVIRONMENTS:
         raise ValueError("PHARMACORE_ETA_ENV must be 'preprod' or 'prod'.")
     rin = digits_only(settings.get("eta_rin") or settings.get("tax_number"))
-    street = _setting(settings, "eta_branch_street", branch_id) or (getattr(branch, "address", "") or "").strip()
+    street = _setting(settings, "eta_branch_street", branch_id, primary_branch=primary_branch) or (getattr(branch, "address", "") or "").strip()
     return EtaConfig(
         enabled=(settings.get("eta_enabled") or "").strip().lower() in ("1", "true", "yes"),
         environment=environment,
         rin=rin,
         activity_code=_setting(settings, "eta_activity_code", default=DEFAULT_ACTIVITY_CODE),
-        pos_serial=_setting(settings, "eta_pos_serial", branch_id),
-        branch_code=_setting(settings, "eta_branch_code", branch_id),
-        governorate=_setting(settings, "eta_branch_governorate", branch_id),
-        region_city=_setting(settings, "eta_branch_region_city", branch_id),
+        pos_serial=_setting(settings, "eta_pos_serial", branch_id, primary_branch=primary_branch),
+        branch_code=_setting(settings, "eta_branch_code", branch_id, primary_branch=primary_branch),
+        governorate=_setting(settings, "eta_branch_governorate", branch_id, primary_branch=primary_branch),
+        region_city=_setting(settings, "eta_branch_region_city", branch_id, primary_branch=primary_branch),
         street=street,
-        building_number=_setting(settings, "eta_branch_building", branch_id),
-        postal_code=_setting(settings, "eta_branch_postal_code", branch_id),
+        building_number=_setting(settings, "eta_branch_building", branch_id, primary_branch=primary_branch),
+        postal_code=_setting(settings, "eta_branch_postal_code", branch_id, primary_branch=primary_branch),
         sale_receipt_type=_setting(settings, "eta_sale_receipt_type", default=codes.RECEIPT_TYPE_SALE),
         return_receipt_type=_setting(settings, "eta_return_receipt_type", default=codes.RECEIPT_TYPE_RETURN),
         client_id=(env.get("PHARMACORE_ETA_CLIENT_ID") or "").strip(),
@@ -151,3 +179,16 @@ def load_config(settings: Mapping[str, str], branch: Any = None, env: Mapping[st
         model_framework=(env.get("PHARMACORE_ETA_MODEL_FRAMEWORK") or "1").strip(),
         signer_command=(env.get("PHARMACORE_ETA_SIGNER_COMMAND") or "").strip(),
     )
+
+
+def branch_identity(settings: Mapping[str, str], branch: Any) -> tuple[str, str, str]:
+    """The (branch code, tax number, POS serial) an invoice is issued with, resolved for this branch right now.
+
+    The sale stores these (#2025): a settings change tomorrow must not rewrite the identity on a document the
+    customer already holds. A branch with no identity of its own resolves to empty strings and the paper refuses.
+    """
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        return "", "", ""
+    return cfg.branch_code, cfg.rin, cfg.pos_serial

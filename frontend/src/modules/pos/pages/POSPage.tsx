@@ -232,7 +232,7 @@ export const POSPage: React.FC = () => {
   const [receiptQrDataUrl, setReceiptQrDataUrl] = useState('');
   // The slip says what the e-invoice is doing, not just whether a QR could be drawn (#1780): the state comes from
   // the same endpoint that decides the QR, so screen and paper cannot disagree.
-  const [receiptEta, setReceiptEta] = useState<{ state: string; detail: string; etaStatus: string } | undefined>();
+  const [receiptEta, setReceiptEta] = useState<{ state: string; detail: string; etaStatus: string; rin?: string; branch_code?: string; pos_serial?: string } | undefined>();
   // the receipt's UUID, printed on the slip whenever the outbox holds a row (it is how ETA finds the sale)
   const [receiptEtaUuid, setReceiptEtaUuid] = useState('');
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
@@ -433,7 +433,7 @@ export const POSPage: React.FC = () => {
       return;
     }
     const ctl = new AbortController();
-    apiRequest<{ qr_tlv?: string; state?: string; state_detail?: string; eta_status?: string; eta_uuid?: string }>(
+    apiRequest<{ qr_tlv?: string; state?: string; state_detail?: string; eta_status?: string; eta_uuid?: string; rin?: string; branch_code?: string; pos_serial?: string }>(
       `/api/einvoice/sales/${receiptSale.id}/payload`,
       { signal: ctl.signal },
     )
@@ -443,6 +443,10 @@ export const POSPage: React.FC = () => {
           state: res?.state || (res?.qr_tlv ? 'ok' : 'pending'),
           detail: res?.state_detail || '',
           etaStatus: res?.eta_status || '',
+          // the identity frozen on the sale, so a reprint cannot pick up an edited setting (#2025)
+          rin: res?.rin || '',
+          branch_code: res?.branch_code || '',
+          pos_serial: res?.pos_serial || '',
         });
         setReceiptEtaUuid(res?.eta_uuid || '');
         if (!res?.qr_tlv) {
@@ -1650,6 +1654,7 @@ export const POSPage: React.FC = () => {
         onClose={() => setReceiptSale(null)}
         etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} /> : undefined}
         etaUuid={receiptEtaUuid}
+        etaIdentity={receiptEta}
         qrSlot={
           receiptQrDataUrl ? (
             <div className="text-center">
