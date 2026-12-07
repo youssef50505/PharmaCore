@@ -581,6 +581,11 @@ export const POSPage: React.FC = () => {
     );
   };
 
+  // Marking a line VAT-exempt is a tax decision, not a till button: only the pharmacist and the owner get it (#1683).
+  const setLineExempt = (lid: string, exempt: boolean) => {
+    setCart((prev) => prev.map((l) => (l.lid === lid ? { ...l, taxExempt: exempt } : l)));
+  };
+
   const setLineDiscountPct = (lid: string, pct: number) => {
     if (Number.isNaN(pct)) return;
     setCart((prev) =>
@@ -1519,6 +1524,8 @@ export const POSPage: React.FC = () => {
               navCell={navCell}
               removeLine={removeLine}
               onAlternatives={(lid, medicineId) => { setAltReplaceLid(lid); setAltMedicineId(medicineId); }}
+              canExempt={hasAnyRole(user?.role, ['admin', 'pharmacist'])}
+              setLineExempt={setLineExempt}
             />
           </div>
 

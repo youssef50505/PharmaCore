@@ -16,6 +16,8 @@ export interface CartLine {
   strips: number;
   tabs: number;
   discount: number; // EGP on the whole line
+  /** the pharmacist marked this line's supply as carrying no VAT (#1683) */
+  taxExempt?: boolean;
   short?: { available: number; needed: number }; // tablets: the branch stock the server had when this cart was resumed
 }
 
@@ -34,6 +36,9 @@ interface Props {
   navCell: (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => void;
   removeLine: (lid: string) => void;
   onAlternatives: (lid: string, medicineId: number) => void;
+  /** only the pharmacist and the owner see the VAT-exempt control at all: the cashier does not get it greyed out */
+  canExempt?: boolean;
+  setLineExempt?: (lid: string, exempt: boolean) => void;
   nearExpiryDays?: number;
 }
 
@@ -42,6 +47,7 @@ const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMone
 
 interface RowHandlers {
   setSelRow: (i: number) => void;
+  setLineExempt?: (lid: string, exempt: boolean) => void;
   setPart: (lid: string, part: 'boxes' | 'strips' | 'tabs', raw: number) => void;
   setLineDiscount: (lid: string, raw: number) => void;
   setLineDiscountPct: (lid: string, pct: number) => void;
@@ -66,7 +72,7 @@ interface RowProps extends RowHandlers {
  *  (measured 427ms per keystroke at 500 lines before memoization, ~1 line after). */
 const CartRow = React.memo(function CartRow({
   line, idx, isLast, isSel, showInsertAfter, nearExpiryDays, quoted, awaitingPrice,
-  setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives,
+  setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, setLineExempt,
 }: RowProps) {
   const { lang, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -211,6 +217,21 @@ const CartRow = React.memo(function CartRow({
           >
             <ArrowLeftRight className="w-4 h-4" />
           </button>
+          {setLineExempt && (
+            <button
+              type="button"
+              title={L('السطر معفى من الضريبة', 'Line is VAT-exempt')}
+              aria-pressed={Boolean(line.taxExempt)}
+              onClick={(e) => { e.stopPropagation(); setLineExempt(line.lid, !line.taxExempt); }}
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                line.taxExempt
+                  ? 'bg-amber-100 border-amber-400 text-amber-800'
+                  : 'border-slate-200 text-slate-400 hover:text-amber-700'
+              }`}
+            >
+              {L('إعفاء', 'Exempt')}
+            </button>
+          )}
           <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
             <Trash2 className="w-4 h-4" />
           </button>
@@ -224,14 +245,14 @@ const CartRow = React.memo(function CartRow({
 
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
-  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
+  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, canExempt, setLineExempt, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
 }) => {
   const { lang, t } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   // POSPage passes fresh handler closures every render; keep the latest in a ref so the
   // memoized rows can use stable wrappers and skip re-rendering (see CartRow).
-  const handlers = useRef<RowHandlers>({ setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives });
-  handlers.current = { setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives };
+  const handlers = useRef<RowHandlers>({ setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, setLineExempt });
+  handlers.current = { setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, setLineExempt };
   const stable = useMemo<RowHandlers>(() => ({
     setSelRow: (i) => handlers.current.setSelRow(i),
     setPart: (lid, part, raw) => handlers.current.setPart(lid, part, raw),
@@ -240,6 +261,7 @@ export const POSCartTable: React.FC<Props> = ({
     navCell: (e, idx) => handlers.current.navCell(e, idx),
     removeLine: (lid) => handlers.current.removeLine(lid),
     onAlternatives: (lid, mid) => handlers.current.onAlternatives(lid, mid),
+    setLineExempt: canExempt ? (lid, ex) => handlers.current.setLineExempt?.(lid, ex) : undefined,
   }), []);
 
   return (

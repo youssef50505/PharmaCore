@@ -169,7 +169,8 @@ describe('splitLineDiscount', () => {
   });
   it('skips units with no quantity and never discounts more than the row is worth', () => {
     const rows = splitLineDiscount(line({ boxes: 0, strips: 0, tabs: 2, discount: 50 }));
-    expect(rows).toEqual([{ medicine_id: 5, quantity: 2, discount_amount: 2, unit: 'tablet', unit_price: 1 }]);
+    // the row now also says whether the line is VAT-exempt (#1683)
+    expect(rows).toEqual([{ medicine_id: 5, quantity: 2, discount_amount: 2, unit: 'tablet', unit_price: 1, tax_exempt: false }]);
   });
 });
 

@@ -12,6 +12,8 @@ export interface PosLine {
   strips: number;
   tabs: number;
   discount: number;
+  /** this line's supply carries no VAT (an exempt medicine); the invoice rate still applies to the other lines */
+  taxExempt?: boolean;
   /** the line gross the server quoted for exactly these quantities; the till shows it instead of its own maths */
   quotedGross?: number;
 }
@@ -74,6 +76,30 @@ export interface TotalsInput {
 }
 
 /** Everything the payment panel shows and the sale button checks, from the cart and the payment inputs. */
+
+/** Split `total` over `weights` in proportion to their size, in whole piasters, so the shares add up to `total`
+ *  exactly. The server splits the invoice discount and the tax this way (`allocate_money`), and the till has to do
+ *  the same arithmetic or the bill it shows differs from the bill it charges by a piaster (#1683, #1504). */
+export function allocateMoney(total: number, weights: number[]): number[] {
+  const cents = Math.round(total * 100);
+  const wsum = weights.reduce((a, w) => a + w, 0);
+  if (!weights.length) return [];
+  if (cents === 0 || wsum === 0) return weights.map(() => 0);
+  const sign = cents < 0 ? -1 : 1;
+  const amount = Math.abs(cents);
+  const exact = weights.map((w) => (amount * w) / wsum);
+  const shares = exact.map((e) => Math.floor(e));
+  let left = amount - shares.reduce((a, b) => a + b, 0);
+  if (left > 0) {
+    // the lines rounded down the most take the remaining piasters; on an exact tie the later line takes it
+    const order = exact
+      .map((e, i) => ({ i, rem: e - shares[i] }))
+      .sort((a, b) => (b.rem - a.rem) || (b.i - a.i));
+    for (const { i } of order.slice(0, left)) shares[i] += 1;
+  }
+  return shares.map((sh) => (sign * sh) / 100);
+}
+
 export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const grossSubtotal = cart.reduce((a, l) => a + lineGross(l), 0);
   const lineDiscounts = cart.reduce((a, l) => a + l.discount, 0);
@@ -84,9 +110,22 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const overCap = discountPct > i.cap + 0.0001;
   const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
   // Same order as the server: tax on the discounted net, then the wallet fee on the customer's share of the taxed total.
-  const taxable = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
+  // VAT is per line: an exempt line carries none. The invoice discount and the loyalty discount are split over the
+  // lines the way the server splits them, and only the taxed lines' share of the net is taxable, so the till's tax and
+  // the server's tax are the same number to the piaster (#1683).
+  const lineNets = cart.map((l) => Math.max(0, fixed2(lineGross(l) - l.discount)));
+  const invoiceAndLoyalty = fixed2(i.invoiceDiscount + loyaltyDiscount);
+  const shares = allocateMoney(invoiceAndLoyalty, lineNets);
+  const taxable = Math.max(
+    0,
+    fixed2(
+      cart.reduce((sum, l, idx) => (l.taxExempt ? sum : sum + Math.max(0, fixed2(lineNets[idx] - shares[idx]))), 0),
+    ),
+  );
   const taxAmount = pctOfCents(taxable, i.taxRatePct ?? 0);
-  const totalDue = fixed2(taxable + taxAmount);
+  // The customer pays for every line, exempt or not: only the tax is smaller, never the bill (#1683).
+  const netTotal = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
+  const totalDue = fixed2(netTotal + taxAmount);
   const hasCart = cart.length > 0;
   const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
   const feeBase = i.splitWallet !== undefined
@@ -153,6 +192,6 @@ export function splitLineDiscount(l: PosLine, quoted?: { unit: Unit; quantity: n
     left = round2(left - d);
     // unit_price is what the till showed for this unit: the server compares it and refuses a sale whose
     // price moved under the cart (price_changed) instead of billing the customer a price he never saw
-    return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u, unit_price: x.p };
+    return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u, unit_price: x.p, tax_exempt: Boolean(l.taxExempt) };
   });
 }

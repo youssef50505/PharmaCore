@@ -16,7 +16,6 @@ from typing import Any, Iterable, Optional
 
 from app.core import clock
 from app.modules.finance import einvoice_codes as codes
-from app.modules.finance.accounting import paid_by_line
 from app.modules.finance.einvoice_config import EtaConfig
 from app.modules.finance.einvoice_serialization import receipt_uuid
 from app.shared.services import D, allocate_money, money_round
@@ -47,7 +46,6 @@ class LineBase:
     pre_net: Decimal  # value after the line discount, before the invoice-level discount
     net: Decimal  # taxable base: pre_net minus this line's share of the invoice discount
     tax: Decimal  # VAT amount on this line
-    rate: Optional[Decimal] = None  # this line's own rate when the receipt mixes treatments (an exempt line has none)
 
 
 def utc_iso(local_naive: datetime) -> str:
@@ -115,8 +113,7 @@ def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
         item["additionalCommercialDiscount"] = {"amount": addl, "description": "Invoice discount"}
     if line.tax > ZERO:
         item["taxableItems"] = [
-            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL,
-             "rate": line.rate if line.rate is not None else rate}
+            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL, "rate": rate}
         ]
     return item
 
@@ -240,7 +237,6 @@ def build_sale_receipt(
         problems.append(f"more than {codes.MAX_LINES_PER_RECEIPT} lines")
 
     pre_nets: list[Decimal] = []
-    stored_taxes: list[Decimal] = []
     partial: list[dict[str, Any]] = []
     for it in sale_items:
         med = getattr(it, "medicine", None)
@@ -253,7 +249,6 @@ def build_sale_receipt(
             continue
         pre_net = money_round(D(it.line_total))
         pre_nets.append(pre_net)
-        stored_taxes.append(money_round(D(getattr(it, "tax_amount", 0) or 0)))
         partial.append(
             {
                 "internal_code": str(it.medicine_id),
@@ -273,19 +268,11 @@ def build_sale_receipt(
     tax_amount = money_round(D(sale.tax_amount))
     discount_parts = _allocate(invoice_discount, pre_nets)
     nets = [p["pre_net"] - d for p, d in zip(partial, discount_parts)]
-    # each line declares the VAT it actually carried: an exempt line carries none, so the invoice's tax is never
-    # spread over it. A sale from before the per-line column stored nothing, and keeps the old spread.
-    if sum(stored_taxes, ZERO) > ZERO or any(getattr(it, "tax_exempt", False) for it in sale_items):
-        tax_parts = stored_taxes
-    else:
-        tax_parts = _allocate(tax_amount, nets)
-    taxable = sum((n for n, t in zip(nets, tax_parts) if t > ZERO), ZERO)
+    tax_parts = _allocate(tax_amount, nets)
+    taxable = sum(nets, ZERO)
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 
-    lines = [
-        LineBase(net=n, tax=t, rate=(t * Decimal(100) / n).quantize(Decimal("0.01")) if t > ZERO and n > ZERO else ZERO, **p)
-        for p, n, t in zip(partial, nets, tax_parts)
-    ]
+    lines = [LineBase(net=n, tax=t, **p) for p, n, t in zip(partial, nets, tax_parts)]
     total_dec = money_round(D(sale.total_amount))
     computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
     if abs(computed_total - total_dec) > Decimal("0.05"):
@@ -340,7 +327,6 @@ def build_return_receipt(
     tax_amount = money_round(D(sale.tax_amount))
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 
-    paid_shares = paid_by_line(sale)
     lines: list[LineBase] = []
     for r in rows:
         med = getattr(r, "medicine", None)
@@ -352,18 +338,9 @@ def build_return_receipt(
         if qty <= ZERO:
             problems.append(f"invalid quantity on return item {r.id}")
             continue
+        net = money_round(gross * Decimal(100) / (Decimal(100) + rate)) if rate > ZERO else gross
+        tax = gross - net
         sale_item = getattr(r, "sale_item", None)
-        # the line's own VAT, pro-rated to what came back of it: an exempt line hands back none, and a taxed line
-        # gives back exactly the share of the tax it was charged. Rows from before the per-line column stored
-        # nothing, so they keep the rate-based split.
-        stored_line_tax = D(getattr(sale_item, "tax_amount", 0) or 0) if sale_item is not None else ZERO
-        line_paid = paid_shares.get(getattr(sale_item, "id", None), ZERO) if sale_item is not None else ZERO
-        if line_paid > ZERO and (stored_line_tax > ZERO or getattr(sale_item, "tax_exempt", False)):
-            tax = money_round(stored_line_tax * gross / line_paid)
-            net = gross - tax
-        else:
-            net = money_round(gross * Decimal(100) / (Decimal(100) + rate)) if rate > ZERO else gross
-            tax = gross - net
         name = ""
         if sale_item is not None:
             name = (sale_item.medicine_name_ar or sale_item.medicine_name_en or "").strip()
