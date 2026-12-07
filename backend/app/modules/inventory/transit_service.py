@@ -71,9 +71,11 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             # one statement: the full packs fold into boxes and the rest stays loose, off the row's own loose count
             boxes, loose_units = _loose_add(MedicineBatch.loose_units, qty, pack)
             db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                quantity=MedicineBatch.quantity + boxes, loose_units=loose_units))
+                quantity=MedicineBatch.quantity + boxes, initial_quantity=MedicineBatch.initial_quantity + boxes,
+                loose_units=loose_units))
         else:
-            db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
+            db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
+                quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty))
     else:
         boxes, loose_units = _sealed(qty, pack) if tablets else (qty, 0)
         dest = MedicineBatch(
@@ -95,9 +97,12 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             if tablets:
                 boxes, loose_units = _loose_add(MedicineBatch.loose_units, qty, pack)
                 db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                    quantity=MedicineBatch.quantity + boxes, loose_units=loose_units))
+                    quantity=MedicineBatch.quantity + boxes,
+                    initial_quantity=MedicineBatch.initial_quantity + boxes, loose_units=loose_units))
             else:
-                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
+                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
+                    quantity=MedicineBatch.quantity + qty,
+                    initial_quantity=MedicineBatch.initial_quantity + qty))
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == dest.id).first()
         if item:
