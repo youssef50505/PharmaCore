@@ -78,6 +78,15 @@ export const EInvoicePanel: React.FC = () => {
           {tr('Not ready to send. Missing: ', 'مش جاهز للإرسال. الناقص: ')}{(status.missing || []).join(', ')}
         </div>
       )}
+      {status && (status.counts?.pending_config || 0) > 0 && (
+        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900" role="status" data-testid="eta-pending-config">
+          {status.configured
+            ? tr(`${status.counts.pending_config} sale(s) are waiting for their e-receipt and are not in the list below: a receipt is created when sending runs, not at the till.`,
+                 `${status.counts.pending_config} بيعة مستنية إيصالها الإلكتروني ومش في القايمة تحت: الإيصال بيتعمل لما الإرسال يشتغل، مش على الكاشير.`)
+            : tr(`${status.counts.pending_config} sale(s) are waiting for the e-invoice setup and are not in the list below: a receipt is only created once the shop is configured. What is missing is named above.`,
+                 `${status.counts.pending_config} بيعة مستنية إعداد الفاتورة الإلكترونية ومش في القايمة تحت: الإيصال بيتعمل بعد ما الصيدلية تتظبط. الناقص مكتوب فوق.`)}
+        </div>
+      )}
       {status && status.configured && !status.enabled && (
         <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">{tr('Sending is switched off in settings.', 'الإرسال مقفول من الإعدادات.')}</div>
       )}
@@ -108,6 +117,11 @@ export const EInvoicePanel: React.FC = () => {
         {Object.keys(STATUS_LABEL).map((k) => (
           <span key={k} className={`px-3 py-1.5 rounded-full font-bold ${STATUS_CLS[k]}`}>{tr(STATUS_LABEL[k][0], STATUS_LABEL[k][1])}: {counts[k] || 0}</span>
         ))}
+        {(status?.counts?.pending_config || 0) > 0 && (
+          <span className="px-3 py-1.5 rounded-full font-bold bg-amber-50 text-amber-700" data-testid="eta-pending-config-chip">
+            {tr('Waiting for setup', 'مستنية إعداد')}: {status.counts.pending_config}
+          </span>
+        )}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
