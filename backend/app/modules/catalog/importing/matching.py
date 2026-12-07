@@ -31,6 +31,7 @@ class MedSnap:
     official_price: Optional[Decimal] = None
     min_stock: int = 15
     is_active: bool = True
+    holds_stock: bool = False     # a batch still holds tablets, so the pack under it cannot be re-cut (#1477)
 
     @property
     def gtin_effective(self) -> str:

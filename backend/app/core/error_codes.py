@@ -284,6 +284,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "csv_price_too_large": "A CSV medicine price exceeds the supported money limit (400).",
     "medicine_barcode_taken": "Another medicine already uses this barcode (400).",
     "medicine_changed_elsewhere": "The medicine changed after the editor loaded it (412, ETag mismatch).",
+    "medicine_pack_locked": "The medicine still holds stock, so its pack size cannot be changed (400).",
     "quantity_invalid": "Quantity or unit is not valid for the medicine (400).",
     "discount_exceeds_line": "Item discount is more than the line subtotal (400).",
     "discount_exceeds_total": "Total discount is more than the invoice value (400).",

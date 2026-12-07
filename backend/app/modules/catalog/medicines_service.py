@@ -329,8 +329,9 @@ def _canonical_headers(fieldnames) -> dict:
 def _pack_locked_by_stock(db: Session, medicine_id: int) -> bool:
     """True when a batch of this medicine still holds tablets - boxes or loose ones.
 
-    The same rule the medicine form applies: the shelf is counted in the medicine's pack as it is today while every
-    ledger row keeps the pack it was written with, so re-packing under stock invents a difference nobody moved.
+    The rule the edit form, the CSV import and the catalog importer all apply (#1477): the shelf is counted in the
+    medicine's pack as it is today while every ledger row keeps the pack it was written with, so re-cutting the pack
+    under stock invents a difference nobody moved.
     """
     return db.query(MedicineBatch.id).filter(
         MedicineBatch.medicine_id == medicine_id,
@@ -761,6 +762,17 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
 
         update_data = payload.model_dump(exclude_unset=True)
+        pack_change = [f for f in _PACK_FIELDS
+                       if f in update_data and int(update_data[f] or 1) != int(getattr(med, f) or 1)]
+        if pack_change and _pack_locked_by_stock(db, medicine_id):
+            # the shelf is counted in the pack as it is today while every ledger row keeps the pack it was written
+            # with: re-cutting the pack under stock moves the shrinkage line for stock nobody sold (#1477)
+            raise ApiError(
+                400, "medicine_pack_locked",
+                "The medicine still holds stock, so its pack size cannot be changed: the shelf and the ledger are "
+                "counted in the current pack. Count the shelf first (sell it, or adjust it down), then change the pack."
+                " / الصنف لسه فيه رصيد، فمقاس العلبة مايتغيّرش: الرف والدفتر بيتحسبوا بالمقاس الحالي. عدّ الرف الأول "
+                "(صرّف الرصيد أو اعمل تسوية) وبعدين غيّر المقاس.")
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):
