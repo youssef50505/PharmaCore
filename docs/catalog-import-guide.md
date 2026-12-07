@@ -18,6 +18,8 @@ The system finds the columns by their names. These are the names to use (others 
 | `Barcode` | the number under the barcode | yes, unless you choose "generate in-store barcodes" | see below |
 
 A ready file with the exact headers and three placeholder rows is `backend/scripts/sample_data/catalog_FORMAT_EXAMPLE.csv`.
+The example also carries opening stock (`Quantity`, `Expiry date`, `Batch number`), so it previews as a valid stocked row instead of
+showing a shape the importer would refuse.
 **Every name, price and barcode in it is a placeholder (it says EXAMPLE) and is not medicine data. Do not import it into a real pharmacy.**
 An empty template with the right headers can also be downloaded from the import screen.
 
