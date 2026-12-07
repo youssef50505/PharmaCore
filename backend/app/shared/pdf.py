@@ -745,7 +745,10 @@ def _identity_paragraph(text: str, style, use_font: bool):
 def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
                     notice_eta: Optional[dict[str, str]] = None, lang: str = "en") -> List:
     """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
-    style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
+    # 10pt, not 8.4: at the size a slip is read (and printed) the two dots of ق and the single dot of ف beside it
+    # merged into one blob and the word read as another word. The warning has to be legible more than it has to be
+    # small.
+    style = ParagraphStyle("etan", fontName=bold_font, fontSize=10, leading=12.6, alignment=align)
     ar_style = ParagraphStyle("etana", parent=style)
     english, arabic = notice[0], notice[1]
     if lang == "ar" and arabic:
