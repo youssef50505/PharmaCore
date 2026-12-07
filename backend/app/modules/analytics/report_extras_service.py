@@ -263,7 +263,10 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
     rows += [
         [t("Net profit", "صافي الربح"), m(d["net_profit"])],
         [t("Net margin %", "هامش صافي الربح %"), pct(d["net_margin_pct"])],
-        [t("Tax collected (owed to the tax authority, not revenue)", "الضريبة المحصلة (مستحقة للدولة وليست إيرادا)"), m(d["info"]["tax_collected"])],
+        # collected less refunded: the VAT report's "tax collected" is the gross figure, this one is net, and the two
+        # must not read as the same number (a reader comparing reports would take the difference for an error)
+        [t("Net tax (collected less refunded, owed to the tax authority, not revenue)",
+           "صافي الضريبة (المحصلة بعد المرتجعات، مستحقة للدولة وليست إيرادا)"), m(d["info"]["tax_collected"])],
         [t("Info: refunds made this month (already taken out of revenue)", "معلومة: مرتجعات هذا الشهر (محسومة من الإيرادات)"), m(d["info"]["refunds_total"])],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)")]
