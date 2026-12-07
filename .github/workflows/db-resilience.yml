@@ -13,6 +13,7 @@ on:
       - "backend/app/core/concurrency.py"
       - "backend/scripts/pg_resilience_drill.py"
       - "backend/scripts/pg_restore_drill.py"
+      - "backend/scripts/pg_restore_inplace_drill.py"
       - "backend/scripts/perf_seed.sql"
   workflow_dispatch:
     inputs:
@@ -73,6 +74,68 @@ jobs:
       - name: Container log tail (on failure)
         if: failure()
         run: docker logs --tail 80 pgres
+
+  postgres-restore-inplace:
+    # The restore a pharmacy actually uses: the owner presses Restore, and pg_restore --clean replaces the live
+    # database while uvicorn is serving it. The books are recorded before the snapshot, the live database is moved
+    # after it, and every number has to come back through the app's own route. The --tamper run proves the
+    # comparison can fail, so a green run here means something.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - name: PostgreSQL 16 in its own container
+        run: |
+          docker run -d --name pgrestore -e POSTGRES_PASSWORD=pharmacore -e POSTGRES_DB=pharmacore -p 5435:5432 postgres:16
+          for i in $(seq 1 60); do docker exec pgrestore pg_isready -U postgres && break; sleep 1; done
+          pg_dump --version
+      - name: Schema from an empty database to head
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5435/pharmacore
+        run: python -m alembic upgrade head
+      - name: Engine serving that database
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5435/pharmacore
+          PHARMACORE_SECRET_KEY: ci-only-secret-key-not-for-production
+          PHARMACORE_DEMO_DATA: "0"
+          PHARMACORE_BACKUP_DIR: /tmp/drill-backups
+        run: |
+          mkdir -p /tmp/drill-backups
+          python -m uvicorn app.main:app --port 8013 > /tmp/engine_restore.log 2>&1 &
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8013/api/health >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8013/api/health
+      - name: Restore in place through POST /api/security/restore, every number must come back
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5435/pharmacore
+          PHARMACORE_SECRET_KEY: ci-only-secret-key-not-for-production
+          PHARMACORE_DEMO_DATA: "0"
+          PHARMACORE_BACKUP_DIR: /tmp/drill-backups
+        run: python scripts/pg_restore_inplace_drill.py --base-url http://127.0.0.1:8013
+      - name: The comparison can fail, a changed sale is caught
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:pharmacore@127.0.0.1:5435/pharmacore
+          PHARMACORE_SECRET_KEY: ci-only-secret-key-not-for-production
+          PHARMACORE_DEMO_DATA: "0"
+          PHARMACORE_BACKUP_DIR: /tmp/drill-backups
+        run: python scripts/pg_restore_inplace_drill.py --base-url http://127.0.0.1:8013 --tamper
+      - name: The engine still answers after the restores
+        run: curl -fsS http://127.0.0.1:8013/api/health
+      - name: Engine log tail (on failure)
+        if: failure()
+        run: tail -80 /tmp/engine_restore.log
+      - name: Container log tail (on failure)
+        if: failure()
+        run: docker logs --tail 60 pgrestore
 
   large-database-backup-restore:
     runs-on: ubuntu-latest
