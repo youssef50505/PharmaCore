@@ -36,6 +36,7 @@ export type EngineFailureKind =
   | 'database_unreachable'
   | 'config_refused'
   | 'engine_missing'
+  | 'install_incomplete'
   | 'crashed'
   | 'unknown';
 
