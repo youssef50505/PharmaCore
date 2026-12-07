@@ -55,7 +55,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   sale_not_completed: { ar: 'الفاتورة مش مكتملة.', en: 'That sale is not completed.' },
   sale_not_found: { ar: 'الفاتورة مش موجودة.', en: 'That sale does not exist.' },
   stock_insufficient: { ar: 'المخزون مش كفاية للكمية دي.', en: 'There is not enough stock for that quantity.' },
-  tax_rate_forbidden: { ar: 'نسبة الضريبة إعداد المالك، مينفعش تتغير من الكاشير.', en: 'The tax rate is the owner setting and cannot be changed from the till.' },
+  tax_rate_forbidden: { ar: 'المحل مالوش نسبة ضريبة، والنسبة إعداد المالك: مينفعش الكاشير يحددها.', en: 'This shop has no tax rate, and the rate is the owner setting: the till cannot set one.' },
   amount_too_small: { ar: 'المبلغ أصغر من الحد المسموح.', en: "That amount is below the minimum." },
   close_reason_required: { ar: 'اكتب سبب قفل الشيفت.', en: "Write the reason for closing the shift." },
   correction_reason_required: { ar: 'اكتب سبب التصحيح.', en: "Write the reason for the correction." },

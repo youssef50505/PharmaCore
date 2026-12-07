@@ -123,7 +123,7 @@ class ReturnAccountingTests(unittest.TestCase):
             db.close()
 
     def test_daily_closing_counts_returns_and_other_branch_staff_get_404(self):
-        s = self.sale(discount=0, tax=0, qty=3)
+        s = self.sale(discount=0, tax=14, qty=3)
         a = s["items"][0]
         before = self.call("admin", "GET", f"/api/finance/daily-closing?day={clock_today().isoformat()}&branch_id={self.branch}").json()
         r = self.call("assistant", "POST", f"/api/sales/{s['id']}/returns", {"items": [{"sale_item_id": a["id"], "quantity": 1}]})

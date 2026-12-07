@@ -871,7 +871,11 @@ export const POSPage: React.FC = () => {
   const paidInput = splitOn ? String(legsTotal(legs)) : creditOn && amountPaid.trim() === '' ? '0' : amountPaid;
   const cap = discountCapFor(user?.role);  // the server's own caps, by role
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
-  const taxRatePct = Number(shop.tax_rate) || 0;
+  // The shop's rate is only known once its settings have loaded. An unknown rate goes to the server as no field at
+  // all, and the server then charges the shop's rate; a zero here would be a stated rate of zero, which on a rated
+  // shop is a refusal the cashier cannot get past.
+  const shopRateKnown = shop.tax_rate !== undefined && shop.tax_rate !== null && shop.tax_rate !== '';
+  const taxRatePct = shopRateKnown ? Number(shop.tax_rate) : 0;
   const walletFeePct = Number(shop.wallet_fee_pct) || 1;
   // the wallet fee is on the bill part the wallet legs settle (server rule), not on the whole invoice
   const splitWallet = splitOn ? legsTotal(legs.filter((l) => l.method === 'wallet')) : undefined;
@@ -954,7 +958,9 @@ export const POSPage: React.FC = () => {
           ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
           items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
           discount_amount: invoiceDiscount,
-          tax_rate: 0,
+          // the shop's own rate, stated: a sale that leaves the rate out is charged the shop's rate, and a zero
+          // now means a line priced at zero (#2281). An unknown rate is left out rather than sent as a zero.
+          ...(shopRateKnown ? { tax_rate: taxRatePct } : {}),
           payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
           amount_paid: atDoor ? 0 : paidNum,
           ...(atDoor ? { collect_at_door: true } : splitOn ? { payments: legsPayload(legs) } : {}),
@@ -1027,7 +1033,9 @@ export const POSPage: React.FC = () => {
     ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
     items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
     discount_amount: invoiceDiscount,
-    tax_rate: 0,
+    // the same rate the sale will state: a held cart priced at one rate and sold at another is a cart that changes
+    // its mind on the way to the drawer (#2281). Unknown rate: left out, so the server charges the shop's.
+    ...(shopRateKnown ? { tax_rate: taxRatePct } : {}),
     // the money the cashier chose goes with the cart. Parked as cash no matter what, a credit sale came back as a
     // cash one and the customer who was told to pay later was asked for the money at the counter.
     payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,

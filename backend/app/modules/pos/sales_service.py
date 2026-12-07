@@ -64,6 +64,12 @@ from app.modules.pos import insurance_service, returns_service
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
 
 
+def _rate_text(value: Decimal) -> str:
+    """A tax rate as a person reads it: 14, not 14.000, and 0, not 0E-1."""
+    text = format(Decimal(value).normalize(), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def hide_cost(data: dict) -> dict:
     """Take the pharmacy's purchase cost and profit out of an invoice before a role that must not see them gets it."""
     data.pop("total_cost", None)
@@ -404,16 +410,31 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")
-        # The shop's tax rate is the owner's setting. A till (or a forged request) cannot pick its own rate:
-        # 0 or nothing means the shop rate, any other rate is the owner's call only.
+        # The shop's tax rate is the owner's setting. A till (or a forged request) cannot pick its own rate: a rate
+        # it states must be the shop's rate, and leaving the field out means the shop's rate.
         try:
             shop_tax = D(settings.get("tax_rate", "0") or "0")
         except Exception:
             shop_tax = Decimal("0")
-        sent_tax = D(payload.tax_rate)
-        if sent_tax == 0:
-            tax_rate_pct = shop_tax
+        # A rate the till states has to be the shop's rate; a rate it leaves out means "charge the shop's rate".
+        # What may not happen is a sale charged at a rate the shop does not have (#2210). "Left out" and "zero" stay
+        # two different facts: a shop with no rate records the line with no rate at all, and a stated zero records a
+        # line priced at zero (#2281).
+        sent_tax = None if payload.tax_rate is None else D(payload.tax_rate)
+        if sent_tax is None:
+            tax_rate_pct = shop_tax if shop_tax > 0 else None
+        elif shop_tax > 0 and sent_tax != shop_tax:
+            # A rated shop is charged its own rate by everyone: the rate is the shop's setting, and a sale that needs a
+            # different one is a named document type that sets the treatment, not a number on the line.
+            raise ApiError(
+                422, "tax_rate_missing",
+                f"The shop charges {_rate_text(shop_tax)}% and this sale states {_rate_text(sent_tax)}%. "
+                f"Leave the rate out to charge the shop's {_rate_text(shop_tax)}%.",
+                detail_ar=f"المحل بيحسب ضريبة {_rate_text(shop_tax)}% والفاتورة جاية بنسبة {_rate_text(sent_tax)}%. "
+                          "سيب النسبة فاضية عشان تتحسب نسبة المحل.",
+            )
         elif sent_tax != shop_tax and not is_owner(current_user):
+            # A shop with no rate has to be given one by someone, and that is the owner's call, not the till's.
             raise ApiError(403, "tax_rate_forbidden", "Only the owner can charge a tax rate different from the shop setting.")
         else:
             tax_rate_pct = sent_tax

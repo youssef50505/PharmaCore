@@ -577,8 +577,8 @@
 | `discount_exceeds_line` | Item discount is more than the line subtotal (400). |
 | `discount_exceeds_total` | Total discount is more than the invoice value (400). |
 | `discount_cap_cashier` | Cashier discount cap (10%) exceeded; a pharmacist or the owner must ring the sale (403). |
-| `tax_rate_missing` | A taxable line was rung on a shop that has no VAT rate recorded (409). Record the rate, or record 0 if the shop is not registered - a saved 0 sells untaxed and is not refused. |
-| `tax_rate_forbidden` | Only the owner can charge a tax rate different from the shop setting (403). |
+| `tax_rate_missing` | One code, two causes: a sale states a rate other than the shop's (422) - the rate is the shop's setting, and a different one is a named document type that sets the treatment, not a number on the line; or a taxable line was rung on a shop that has no VAT rate recorded at all (409) - record the rate, or record 0 if the shop is not registered, since a saved 0 sells untaxed and is not refused. |
+| `tax_rate_forbidden` | A shop with no tax rate and a till that states one: only the owner may give the shop its rate (403). |
 | `discount_needs_admin` | Discounts above the pharmacist cap (20%) need the owner, who has to ring the sale (403). |
 | `delivery_driver_required` | A delivery sale needs a driver (400). |
 | `delivery_driver_invalid` | Driver is unknown or inactive (400). |

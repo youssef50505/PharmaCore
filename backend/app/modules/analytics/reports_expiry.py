@@ -38,8 +38,8 @@ def expiry_by_branch(db: Session, current_user: User):
     )
     for b in batches:
         t = per.setdefault(b.branch_id, zero())
-        tpb = D(tablets_per_box(b))
-        v = (D(b.quantity) + D(b.loose_units) / tpb) * D(b.purchase_price)
+        tpb = tablets_per_box(b)
+        v = (D(b.quantity) + _loose_box_share(b.loose_units, tpb)) * D(b.purchase_price)
         if b.expiry_date <= today:
             t["expired_value"] += v
             t["expired_batches"] += 1
@@ -76,6 +76,11 @@ def _near_expiry_days(db: Session) -> int:
     except (TypeError, ValueError):
         return 60
 
+def _loose_box_share(loose_units: int, tablets_per_box: int) -> Decimal:
+    """An opened box's leftover tablets as their share of a box: 7 loose of a 20-tablet box are 0.35. Both expiry
+    reports price loose stock by this fraction (one at cost, one at shelf price), so it lives here once."""
+    return D(loose_units or 0) / D(tablets_per_box)
+
 def _expiry_action_row(batch: MedicineBatch, medicine: Medicine, branch: Branch, today: date) -> dict:
     """One batch as the pharmacist sees it: sellable units, what it would still bring in, and its bucket.
     Cost and margin never appear here (they stay in expiry_by_branch, which keeps its own permissions)."""
@@ -84,7 +89,7 @@ def _expiry_action_row(batch: MedicineBatch, medicine: Medicine, branch: Branch,
     boxes = int(batch.quantity or 0)
     # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
     sell_price = D(medicine.selling_price or 0)
-    sale_value = D(boxes) * sell_price + (D(loose) / D(tpb)) * sell_price
+    sale_value = D(boxes) * sell_price + _loose_box_share(loose, tpb) * sell_price
     days_left = (batch.expiry_date - today).days
     bucket = "expired" if days_left <= 0 else ("within_30" if days_left <= 30 else "within_window")
     return {

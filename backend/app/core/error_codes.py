@@ -288,7 +288,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "discount_exceeds_line": "Item discount is more than the line subtotal (400).",
     "discount_exceeds_total": "Total discount is more than the invoice value (400).",
     "discount_cap_cashier": "Cashier discount cap (10%) exceeded; a pharmacist or the owner must ring the sale (403).",
-    "tax_rate_missing": "A taxable line was rung on a shop that has no VAT rate recorded (409).",
+    "tax_rate_missing": "Two causes: the sale states a tax rate the shop does not charge, both rates named (422); or a taxable line was rung on a shop with no VAT rate recorded (409).",
     "tax_rate_forbidden": "Only the owner can charge a tax rate different from the shop setting (403).",
     "discount_needs_admin": "Discounts above the pharmacist cap (20%) need the owner (403).",
     "delivery_driver_required": "A delivery sale needs a driver (400).",

@@ -206,6 +206,12 @@ export async function apiRequest<T = any>(
     if (code === 'shift_required') {
       msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
     }
+    // The tax rate refusal carries the shop's rate and the rate the sale stated inside the server's own sentence:
+    // keep that sentence, because a line written here could not carry the two numbers.
+    if (code === 'tax_rate_missing' && !msg) {
+      msg = say('الفاتورة جاية بنسبة ضريبة غير اللي المحل بيحسبها. سيب خانة النسبة فاضية عشان تتحسب نسبة المحل.',
+        'This sale states a tax rate the shop does not charge. Leave the rate out to use the shop rate.');
+    }
     // Cash drawers: the refusal names the drawer problem, so it is said in the reader's language here
     // instead of showing the server's English sentence.
     if (code === 'shift_ambiguous') {

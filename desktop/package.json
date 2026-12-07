@@ -1,6 +1,6 @@
 {
   "name": "pharmacore-desktop",
-  "version": "2.0.8",
+  "version": "2.0.10",
   "description": "PharmaCore ERP Commercial Desktop Application (Electron + FastAPI + PostgreSQL 16 / SQLite WAL)",
   "author": "PharmaCore ERP",
   "main": "dist/main.js",
