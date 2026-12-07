@@ -207,6 +207,38 @@ def _line_in_tablets(unit: str, quantity: int, tpb: int, tps: int) -> int:
     return int(quantity)
 
 
+def _refuse_expired_only_stock(db: Session, med: Medicine, branch_id: int, need_tablets: int, have_tablets: int) -> None:
+    """Refuse an expired lot for being expired, not for being missing.
+
+    When the only stock of the medicine that could have covered the line is on the shelf but has expired, "not enough
+    stock" is the one thing about the shelf that is not true: it sends the cashier looking for a delivery that never
+    arrived instead of pulling the lot. The refusal itself is the same - this only names the reason, and it says
+    nothing when the shelf really is short, because there the generic sentence is the honest one.
+
+    Recalled, disposed and returned stock is left alone: those are refused as not sellable today, and the issue this
+    closes is the expired lot."""
+    tpb = max(1, tablets_per_box(med))
+    today = clock.today()
+    expired = [
+        b for b in db.query(MedicineBatch)
+        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id)
+        .all()
+        if b.status in ("active", "expired") and b.expiry_date <= today
+        and ((b.quantity or 0) > 0 or (b.loose_units or 0) > 0)
+    ]
+    if not expired:
+        return
+    expired_tablets = sum((b.quantity or 0) * tpb + (b.loose_units or 0) for b in expired)
+    if have_tablets + expired_tablets < need_tablets:
+        return  # even counting it the line is short: there the generic sentence is the true one
+    # the earliest one: the lot that would have gone out first, and the one to pull off the shelf
+    b = min(expired, key=lambda x: (x.expiry_date, x.id))
+    what = (f"the {b.quantity} boxes of lot {b.batch_number}" if (b.quantity or 0) > 0
+            else f"the loose tablets of lot {b.batch_number}")
+    rest = "there is no other stock." if have_tablets <= 0 else "there is sellable stock on another lot."
+    raise ApiError(400, "batch_expired", f"{med.name_en}: {what} expired on {b.expiry_date.strftime('%d/%m/%Y')}; {rest}")
+
+
 def _cart_of_request(db: Session, payload: SaleCreate) -> tuple:
     ids = {i.medicine_id for i in payload.items}
     meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ids)).all()} if ids else {}
@@ -397,6 +429,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             med_chk = active_meds[mid_chk]
             have_chk = serialize_medicine(med_chk, payload.branch_id)["available_tablets"]
             if need_chk > have_chk:
+                # stock that is on the shelf but cannot be sold is a different refusal from stock that is not there
+                _refuse_expired_only_stock(db, med_chk, payload.branch_id, need_chk, have_chk)
                 raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
 
         # controlled medicines (narcotic/psychotropic) may not leave the till without the prescription they came with
