@@ -44,7 +44,12 @@ def upgrade() -> None:
     # The default itself. PostgreSQL can move it in place; SQLite cannot alter a column default without rebuilding a
     # table whose own foreign keys make the rebuild circular (the reason the column add above stays outside batch
     # mode). A SQLite database built from the current models already carries the new default, and every ORM insert
-    # sends its own value, so only an upgraded SQLite file keeps the old DDL default - documented, not silently lost.
+    # sends its own value, so only an upgraded SQLite file keeps the old DDL default.
+    #
+    # Remaining risk, stated rather than closed: that upgraded file still holds the old default in `sqlite_master`.
+    # Nothing in the code reaches it today - every writer of a medicine row is the ORM (the catalogue import
+    # included), and this revision has already moved every row that existed. A new raw insert must name the
+    # treatment itself, or it inherits a default this revision could not change.
     if bind.dialect.name == "postgresql":
         op.execute("ALTER TABLE medicines ALTER COLUMN tax_treatment SET DEFAULT 'exempt'")
         op.execute(f"ALTER TABLE medicines ALTER COLUMN tax_reason_code SET DEFAULT '{EXEMPT}'")
