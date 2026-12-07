@@ -55,7 +55,7 @@ interface Props {
 }
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
-export const POSTotalsPanel: React.FC<Props> = ({
+export const POSTotalsCards: React.FC<Props> = ({
   cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
@@ -110,18 +110,12 @@ export const POSTotalsPanel: React.FC<Props> = ({
           </p>
         )}
         <div className={collectAtDoor ? 'hidden' : 'space-y-2.5'}>
-        {legs.length < 2 && <div className="grid grid-cols-2 gap-1.5">
-          {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
-            <button
-              key={pm}
-              type="button"
-              onClick={() => setPaymentMethod(pm)}
-              className={`py-2 px-2 leading-tight rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap truncate ${pm === 'credit' ? 'col-span-2' : ''} ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-            >
-              {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
-            </button>
-          ))}
-        </div>}
+        {legs.length < 2 && (
+          <p className="text-[11px] text-slate-600" data-testid="pos-method-summary">
+            {L('طريقة الدفع', 'Payment method')}: <b className="text-slate-800">{L(PAY_LABELS[paymentMethod].ar, PAY_LABELS[paymentMethod].en)}</b>
+            <span className="text-slate-400"> — {L('تتغير من شريط الدفع تحت', 'change it in the tender bar below')}</span>
+          </p>
+        )}
         {paymentMethod === 'credit' && hasCart && !selectedCustomer && (
           <p data-testid="credit-needs-customer" className="rounded-xl bg-rose-50 border border-rose-200 p-2 text-[11px] font-bold text-rose-700">
             {L('البيع الآجل محتاج عميل مسجل: اختار العميل الأول.', 'A credit sale needs a registered customer: pick the customer first.')}
@@ -138,18 +132,6 @@ export const POSTotalsPanel: React.FC<Props> = ({
             className="text-[11px] font-bold text-teal-700 cursor-pointer">{L('تقسيم الدفع على أكتر من وسيلة', 'Split payment')}</button>
         )}
         {legs.length < 2 && <div>
-          <label htmlFor="pos-amount-paid" className="text-[11px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
-          <input
-            id="pos-amount-paid"
-            ref={paidRef}
-            type="text"
-            inputMode="decimal"
-                        value={amountPaid}
-            placeholder={hasCart ? (paymentMethod === 'credit' ? '0' : String(amountDue)) : ''}
-            onChange={(e) => setAmountPaid(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
-            className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-lg font-extrabold text-emerald-700"
-          />
           {paymentMethod === 'cash' && hasCart && (
             <div className="flex flex-wrap gap-1 mt-1.5">
               <button
@@ -172,16 +154,7 @@ export const POSTotalsPanel: React.FC<Props> = ({
             </div>
           )}
         </div>}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-end min-w-0">
-            <div className="text-[11px] text-slate-500">{t('changeDue')}</div>
-            <div className="text-base xl:text-lg font-extrabold text-emerald-700 tabular-nums truncate">{hasCart ? money(changeDue) : '—'}</div>
-          </div>
-          <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-end min-w-0">
-            <div className="text-[11px] text-slate-500">{paymentMethod === 'credit' ? L('هيترحّل على حساب العميل', 'On the customer account') : L('المتبقي', 'Remaining')}</div>
-            <div className="text-base xl:text-lg font-extrabold text-rose-700 tabular-nums truncate">{hasCart ? money(underpaid ? -diff : 0) : '—'}</div>
-          </div>
-        </div>
+        {/* change and remaining are in the tender bar, beside the amount the cashier types: one number, one place */}
         </div>
       </div>
     </div>
@@ -202,15 +175,83 @@ export const POSTotalsPanel: React.FC<Props> = ({
           <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
         </div>
       </div>
+    </div>
+  </div>
+  );
+};
+
+/**
+ * The tender bar: what is due, the field the cashier types into, the change and the pay action, in one row.
+ * It sits outside the scrolling part of the register, so the money controls are on screen at every window size
+ * while the discount, the methods and the breakdown scroll above it.
+ */
+export const POSTenderBar: React.FC<Props> = ({
+  paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, walletFee, blocked, submitting, onComplete, legs = [], collectAtDoor = false,
+}) => {
+  const { lang, t, money } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  return (
+<div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="min-w-[86px]">
+        <div className="text-[10px] font-semibold text-slate-500">{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</div>
+        <div className="text-lg font-black text-teal-700 tabular-nums leading-tight">{money(amountDue)}</div>
+      </div>
+      {!collectAtDoor && legs.length < 2 && (
+        <div className="flex flex-wrap items-center gap-1" data-testid="pos-pay-methods">
+          {(Object.keys(PAY_LABELS) as Pay[]).map((pm) => (
+            <button
+              key={pm}
+              type="button"
+              onClick={() => setPaymentMethod(pm)}
+              className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+            >
+              {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
+            </button>
+          ))}
+        </div>
+      )}
+      {legs.length < 2 && (
+        <div className="flex-1 min-w-[110px]">
+          <label htmlFor="pos-amount-paid" className="text-[10px] font-semibold text-slate-500">{t('amountPaid')} (F4)</label>
+          <input
+            id="pos-amount-paid"
+            ref={paidRef}
+            type="text"
+            inputMode="decimal"
+            value={amountPaid}
+            placeholder={hasCart ? (paymentMethod === 'credit' ? '0' : String(amountDue)) : ''}
+            onChange={(e) => setAmountPaid(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') onComplete(); }}
+            className="w-full px-2.5 py-1 rounded-xl border border-slate-300 bg-white text-base font-extrabold text-emerald-700"
+          />
+        </div>
+      )}
+      <div className="min-w-[64px] text-end">
+        <div className="text-[10px] font-semibold text-slate-500">{t('changeDue')}</div>
+        <div className="text-sm font-extrabold text-emerald-700 tabular-nums">{hasCart ? money(changeDue) : '—'}</div>
+      </div>
+      {hasCart && underpaid && (
+        <div className="min-w-[64px] text-end">
+          <div className="text-[10px] font-semibold text-slate-500">{paymentMethod === 'credit' ? L('هيترحّل على حساب العميل', 'On the customer account') : L('المتبقي', 'Remaining')}</div>
+          <div className="text-sm font-extrabold text-rose-700 tabular-nums">{money(-diff)}</div>
+        </div>
+      )}
       <button
         disabled={blocked}
         onClick={onComplete}
-        className="m-3 mt-0 py-3.5 rounded-2xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
+        className="py-2.5 px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer"
       >
         {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
         {submitting ? L('جاري الحفظ...', 'Saving...') : `${t('completeSale')} (F9)`}
       </button>
     </div>
-  </div>
   );
 };
+
+/** Both halves, for a caller that wants the panel whole. The register renders them apart so the bar can stay put. */
+export const POSTotalsPanel: React.FC<Props> = (props) => (
+  <>
+    <POSTotalsCards {...props} />
+    <POSTenderBar {...props} />
+  </>
+);
