@@ -37,10 +37,10 @@ def upgrade() -> None:
     if columns is None:
         return
     if "tax_review_needed" not in columns:
-        # sa.false(), not text("0"): PostgreSQL refuses an integer default on a boolean column
+        # sa.true(), not text("1"): PostgreSQL refuses an integer default on a boolean column
         # (DatatypeMismatch on "BOOLEAN DEFAULT 0"), and SQLite has no boolean type to disagree with.
         op.add_column("medicines", sa.Column("tax_review_needed", sa.Boolean(), nullable=False,
-                                             server_default=sa.false()))
+                                             server_default=sa.true()))
     # The default itself. PostgreSQL can move it in place; SQLite cannot alter a column default without rebuilding a
     # table whose own foreign keys make the rebuild circular (the reason the column add above stays outside batch
     # mode). A SQLite database built from the current models already carries the new default, and every ORM insert

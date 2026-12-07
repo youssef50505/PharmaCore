@@ -122,6 +122,38 @@ class TheDefaultItselfTests(unittest.TestCase):
                              "a catalogue row nobody classified is exempt, so the shop's rate never reaches it")
             self.assertEqual(med.tax_reason_code, "vat_exempt_medicine")
 
+    def test_the_desktop_path_writes_exempt_with_no_treatment_named(self):
+        """The desktop runs SQLite built by `create_all` from the model: an item created there, naming nothing,
+        has to come out exempt, with the medicine reason, and flagged. This is the path a pharmacy actually uses."""
+        from app.core.database import Base as _Base, engine as _engine
+
+        _Base.metadata.create_all(bind=_engine)
+        with _engine.begin() as conn:
+            conn.execute(sa.text(
+                "INSERT INTO medicines (name_en, name_ar, barcode, purchase_price, selling_price, min_stock, "
+                "strips_per_box, tablets_per_strip) "
+                "VALUES ('DESK-01', 'صنف', 'DESK-01', 10, 20, 0, 1, 1)"))
+        with _engine.connect() as conn:
+            row = conn.execute(sa.text(
+                "SELECT tax_treatment, tax_reason_code, tax_review_needed FROM medicines "
+                "WHERE barcode = 'DESK-01'")).fetchone()
+        self.assertEqual(row[0], "exempt", "a raw insert below the ORM lands on the model's server default")
+        self.assertEqual(row[1], "vat_exempt_medicine")
+        self.assertTrue(bool(row[2]), "and nobody chose it, so it is flagged")
+
+    def test_an_orm_create_that_names_no_treatment_is_flagged(self):
+        with SessionLocal() as db:
+            med = Medicine(name_en="FLAG-01", name_ar="صنف", barcode="FLAG-01",
+                           purchase_price=10, selling_price=20, min_stock=0)
+            db.add(med)
+            db.commit()
+            mid = med.id
+        with SessionLocal() as db:
+            med = db.get(Medicine, mid)
+            self.assertEqual(med.tax_treatment, "exempt")
+            self.assertEqual(med.tax_reason_code, "vat_exempt_medicine")
+            self.assertTrue(med.tax_review_needed, "a default nobody chose is exactly what the flag is for")
+
     def test_the_migration_moves_every_row_from_before_the_change(self):
         import importlib.util
 

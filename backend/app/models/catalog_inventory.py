@@ -9,6 +9,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Text,
+    true,
     ForeignKey,
     UniqueConstraint,
     Index,
@@ -69,13 +70,26 @@ class Medicine(Base):
     # An item created without anyone choosing its treatment gets the exempt default, and is flagged here so the
     # choice is visible instead of silently assumed: the settings screen counts these and the owner clears each one
     # by classifying it. A default that nothing ever surfaces is a guess with a receipt attached.
-    tax_review_needed = Column(Boolean, nullable=False, default=False, server_default="0")
+    # True by default: a row written without anyone naming a treatment is exactly what this flag is for. The
+    # constructor below turns it off when the caller named one, so the flag never asks about a decision already made.
+    tax_review_needed = Column(Boolean, nullable=False, default=False, server_default=true())
     gtin = Column(String(14), nullable=True)   # GS1 GTIN-14 (zero padded) when the box has one; NULL otherwise
     official_price = Column(Price, nullable=True)           # official public price (سعر الجمهور) from the price list; NULL = never loaded
     official_price_updated_at = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)
     updated_at = Column(DateTime, default=local_now, onupdate=local_now)
+
+    def __init__(self, **kwargs):
+        """A medicine created without a treatment is exempt, and flagged so the choice is visible.
+
+        The column default answers for the treatment; this answers for the flag, and only the constructor knows
+        whether the caller said anything. A caller that names a treatment chose it and is not asked again.
+        """
+        super().__init__(**kwargs)
+        if "tax_review_needed" in kwargs:
+            return
+        self.tax_review_needed = "tax_treatment" not in kwargs
 
     batches = relationship("MedicineBatch", back_populates="medicine", cascade="all, delete-orphan")
 
