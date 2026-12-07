@@ -438,11 +438,22 @@ export const VatReturnPanel: React.FC = () => {
             </tbody>
           </table>
 
-          <div className="text-slate-500">
-            {pick(
-              'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
-              'المبالغ بالجنيه المصري بمنزلتين عشريتين، محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
-            )}
+          <div className="text-slate-500 space-y-1">
+            <div>
+              {pick(
+                'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
+                'المبالغ بالجنيه المصري بمنزلتين عشريتين، محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
+              )}
+            </div>
+            {/* The base on this paper is already net of the returns, and the tax refunded is shown beside it for
+                information only. Without saying so, an accountant subtracts the refund a second time and files a
+                base that is smaller than the month's. */}
+            <div className="font-bold text-slate-700" data-testid="vat-net-of-refunds">
+              {pick(
+                'Taxable sales on this return are net of the refunds, and the tax refunded is shown for information and is not deducted a second time.',
+                'مبيعات خاضعة للضريبة في هذا الإقرار صافي بعد خصم المرتجعات، وضريبة المرتجعة معلومة ولا تُخصم مرة أخرى.',
+              )}
+            </div>
           </div>
 
           {shown.days.length > 0 && (

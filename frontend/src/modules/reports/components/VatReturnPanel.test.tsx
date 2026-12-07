@@ -62,6 +62,9 @@ describe('VatReturnPanel', () => {
     expect(screen.getByTestId('vat-sheet-month').textContent).toContain(formatMonth(M, 'ar'));
     expect(screen.getByTestId('vat-sheet-reference').textContent).toMatch(/VAT-/);
     expect(screen.getByTestId('vat-sheet-printed').textContent).toContain(formatDate(new Date().toISOString(), 'ar'));
+    // the base is already net of the returns: the paper says so, so the refund is not subtracted a second time
+    expect(screen.getByTestId('vat-net-of-refunds').textContent).toContain('صافي بعد خصم المرتجعات');
+    expect(screen.getByTestId('vat-net-of-refunds').textContent).toContain('ولا تُخصم مرة أخرى');
   });
 
   it('warns loudly when a month has taxable sales and no tax collected (#2076)', async () => {
