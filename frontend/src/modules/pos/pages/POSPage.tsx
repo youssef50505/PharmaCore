@@ -47,6 +47,7 @@ import {
   saleBlocked,
   splitLineDiscount,
   stripsOk,
+  tabsPerBox,
   unitSize,
 } from '@/modules/pos/lib/posMath';
 
@@ -726,13 +727,14 @@ export const POSPage: React.FC = () => {
           const name = (lang === 'ar' ? it.name_ar || it.name_en : it.name_en || it.name_ar) || `#${it.medicine_id}`;
           const med = medicines.find((m) => m.id === it.medicine_id);
           if (!med || (med.available_quantity <= 0 && (med.available_tablets || 0) <= 0)) { skipped.push(name); continue; }
-          const tps = Math.max(1, med.tablets_per_strip || 1);
-          const spb = Math.max(1, med.strips_per_box || 1);
+          // the pack rule is posMath's, so a repeated invoice splits into boxes and strips the same way the till counts them
+          const perBox = tabsPerBox(med);
+          const tps = unitSize(med, 'strip');
           let boxes = 0; let strips = 0; let tabs = 0;
           if (it.unit === 'tablet') {
             if (!stripsOk(med)) { skipped.push(name); continue; }
-            boxes = Math.floor(qty / (tps * spb));
-            strips = Math.floor((qty % (tps * spb)) / tps);
+            boxes = Math.floor(qty / perBox);
+            strips = Math.floor((qty % perBox) / tps);
             tabs = qty % tps;
             if (boxes + strips + tabs === 0) tabs = qty;
           } else {
