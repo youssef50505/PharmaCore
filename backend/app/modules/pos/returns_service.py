@@ -51,7 +51,11 @@ def require_open_shift(db: Session, branch_id: int, current_user: User):
         return open_shift_for(db, branch_id, current_user, lock=True)  # same close race as a sale: the row lock serializes against shift close
     except ApiError as exc:
         if exc.code == "shift_required":
-            raise ApiError(409, "shift_required", "Open a shift for this branch before recording a refund or return.")
+            raise ApiError(
+                409, "shift_required",
+                "افتح وردية على الفرع قبل ما تسجل مرتجع أو ترجيع كاش. "
+                "(Open a shift for this branch before recording a refund or return.)",
+            )
         raise
 
 

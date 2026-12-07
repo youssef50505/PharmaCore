@@ -94,6 +94,46 @@ class ReturnMethodNotIgnoredTests(unittest.TestCase):
         sale = self.sell("cash", 1000)
         self.assertEqual(self.ret(sale).status_code, 200)
 
+    def cash(self):
+        """What the drawer holds according to the ledger for today."""
+        from app.core.clock import today
+        day = today().isoformat()
+        tb = self.c.get(f"/api/ledger/trial-balance?date_from={day}&date_to={day}", headers=self.admin).json()
+        return float({a["code"]: a for a in tb["accounts"]}.get("1000", {}).get("balance", 0))
+
+    def test_a_cash_refund_pays_the_customer_out_of_the_drawer(self):
+        """#1489: the cash the cashier asked for has to leave the drawer, and the customer has to get it."""
+        sale = self.sell("cash", 1000)
+        total = float(sale["total_amount"])
+        before = self.cash()
+        r = self.ret(sale, refund_method="cash")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["refund_method"], "cash")
+        # the drawer is lighter by exactly what the customer was handed back
+        self.assertAlmostEqual(self.cash(), before - total, places=2)
+        self.assertEqual(self.debt(), 0.0)  # a cash sale leaves no debt behind, refunded or not
+
+    def test_zz_a_cash_refund_with_no_drawer_is_refused_with_the_reason(self):
+        """With no drawer open the cash cannot leave, so the return is refused and nothing moves - the cashier decides."""
+        sale = self.sell("cash", 1000)
+        with SessionLocal() as db:
+            open_shifts = db.query(Shift).filter(Shift.status == "open").all()
+            for sh in open_shifts:
+                self.c.post(f"/api/shifts/{sh.id}/close", headers=self.pharm,
+                            json={"counted_cash": 500, "difference_reason": "closing for the test"})
+        before, owed = self.cash(), self.debt()  # measured after the close: closing itself books its difference
+        r = self.ret(sale, refund_method="cash")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "shift_required")
+        self.assertRegex(r.json()["detail"], "[\u0600-\u06FF]")  # the reason is in Arabic
+        self.assertEqual(self.returns_of(sale), 0)  # nothing was written
+        self.assertEqual(self.cash(), before)
+        self.assertEqual(self.debt(), owed)
+        # leave a drawer open again for whatever runs after this file
+        regs = self.c.get("/api/registers", headers=self.admin, params={"branch_id": 1}).json()
+        self.c.post("/api/shifts/open", headers=self.pharm,
+                    json={"branch_id": 1, "register_id": regs[0]["id"], "opening_cash": 500})
+
 
 if __name__ == "__main__":
     unittest.main()
