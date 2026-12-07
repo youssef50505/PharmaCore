@@ -13,8 +13,8 @@ Rollback: the defaults go back to "shop"/"shop_default"; rows are untouched eith
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0086_medicine_default_exempt"
-down_revision = "0085_line_tax_treatment"
+revision = "0088_medicine_default_exempt"
+down_revision = "0087_sale_return_tax_amount"
 branch_labels = None
 depends_on = None
 
