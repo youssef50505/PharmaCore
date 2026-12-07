@@ -954,7 +954,9 @@ export const POSPage: React.FC = () => {
           ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
           items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
           discount_amount: invoiceDiscount,
-          tax_rate: 0,
+          // the shop's own rate, stated: a sale that leaves the rate out is refused when the shop has one, and a zero
+          // now means a line priced at zero (#2281)
+          tax_rate: taxRatePct,
           payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
           amount_paid: atDoor ? 0 : paidNum,
           ...(atDoor ? { collect_at_door: true } : splitOn ? { payments: legsPayload(legs) } : {}),
@@ -1027,7 +1029,9 @@ export const POSPage: React.FC = () => {
     ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
     items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
     discount_amount: invoiceDiscount,
-    tax_rate: 0,
+    // the same rate the sale will state: a held cart priced at one rate and sold at another is a cart that changes
+    // its mind on the way to the drawer (#2281)
+    tax_rate: taxRatePct,
     // the money the cashier chose goes with the cart. Parked as cash no matter what, a credit sale came back as a
     // cash one and the customer who was told to pay later was asked for the money at the counter.
     payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,

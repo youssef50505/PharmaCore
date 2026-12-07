@@ -177,6 +177,54 @@ class VatLinesWithoutRate(unittest.TestCase):
             finally:
                 db.close()
 
+    def test_the_till_body_at_the_shop_rate_stores_the_rate_it_showed(self):
+        # the exact body the POS screen sends: a shop at 14% must store 14 on the line, 14 of tax on a 100.00 sale,
+        # and 114.00 in total - the stored figure has to equal what the customer was shown and paid (#2281)
+        db = SessionLocal()
+        try:
+            db.merge(SystemSetting(key="tax_rate", value="14"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 114.0, "tax_rate": 14,
+                    "items": [{"medicine_id": self.med_id, "quantity": 1, "unit": "box"}]}
+            r = self.c.post("/api/sales", headers=self.h, json=body)
+            self.assertEqual(200, r.status_code, r.text)
+            sale = r.json()
+            self.assertEqual(14.0, float(sale["tax_amount"]), sale)
+            self.assertEqual(114.0, float(sale["total_amount"]), sale)
+            db = SessionLocal()
+            try:
+                row = db.query(SaleItem).filter(SaleItem.sale_id == sale["id"]).one()
+                self.assertEqual(14.0, float(row.tax_rate_pct), "the line stores the rate the till showed")
+                self.assertEqual(14.0, float(row.tax_amount), "and the tax that goes with it")
+            finally:
+                db.close()
+        finally:
+            db = SessionLocal()
+            try:
+                db.merge(SystemSetting(key="tax_rate", value="0"))
+                db.commit()
+            finally:
+                db.close()
+
+    def test_a_shop_with_no_rate_sells_at_zero_without_a_refusal(self):
+        # a pharmacy that is not registered: the till states a zero, the sale goes through, and nothing is charged
+        body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100.0, "tax_rate": 0,
+                "items": [{"medicine_id": self.med_id, "quantity": 1, "unit": "box"}]}
+        r = self.c.post("/api/sales", headers=self.h, json=body)
+        self.assertEqual(200, r.status_code, r.text)
+        sale = r.json()
+        self.assertEqual(0.0, float(sale["tax_amount"]), sale)
+        self.assertEqual(100.0, float(sale["total_amount"]), sale)
+        db = SessionLocal()
+        try:
+            row = db.query(SaleItem).filter(SaleItem.sale_id == sale["id"]).one()
+            self.assertEqual(0.0, float(row.tax_rate_pct), "a stated zero is a real rate, stored as zero")
+        finally:
+            db.close()
+
     def test_a_month_whose_lines_all_carry_a_rate_sends_nothing_to_explain(self):
         self._sell((2024, 10), 2, 14)
         self._sell((2024, 10), 1, 14)
