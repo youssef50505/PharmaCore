@@ -245,9 +245,11 @@ def _is_figure(cell) -> bool:
 
 
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
-                     extra: Optional[List] = None) -> bytes:
+                     extra: Optional[List] = None, arabic_face: bool = False) -> bytes:
     latin_font = _register_fonts()
-    ar_font = lang == "ar" and _register_arabic_fonts()
+    # Only a paper that asks for it is set in the Arabic face. The reports keep the face they always used, so this
+    # change cannot move a byte of a report PDF (test_report_exports pins DejaVuSans there).
+    ar_font = arabic_face and lang == "ar" and _register_arabic_fonts()
     use_font = latin_font or ar_font
     rtl = lang == "ar" and use_font
     if ar_font:
@@ -784,4 +786,4 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
-    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra)
+    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar)
