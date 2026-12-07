@@ -234,7 +234,8 @@ html:not(.dark) main .bg-white.rounded-2xl {
   .print-slip {
     width: 100% !important;
     max-width: none !important;
-    padding: 0 !important;
+    /* a thermal head has a 2-4mm unprintable edge: without this the UUID line touched both edges of the paper (#1826) */
+    padding: 0 2mm !important;
     border: 0 !important;
     border-radius: 0 !important;
   }

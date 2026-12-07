@@ -1661,7 +1661,7 @@ export const POSPage: React.FC = () => {
               <img src={receiptQrDataUrl} alt={pick('ETA E-Receipt QR', 'QR الإيصال الإلكتروني')} className="w-24 h-24 mx-auto rounded" />
               {/* The code is the ETA portal link for this receipt, not a TLV block: a slip that mislabels it
                   misleads whoever reads it. */}
-              <div className="text-[9px] text-slate-400 mt-0.5">{pick('E-invoice — ETA', 'إيصال إلكتروني — ETA')}</div>
+              <div className="text-[9px] text-slate-400 mt-0.5 whitespace-nowrap">{pick('E-invoice — ETA', 'إيصال إلكتروني — ETA')}</div>
             </div>
           ) : undefined
         }
