@@ -13,7 +13,7 @@ import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
-import { printPage } from '@/shared/lib/print';
+import { printHtmlDocument, statementDocumentOrRefusal } from '@/shared/lib/print';
 
 const PAY_METHOD_LABEL: Record<string, [string, string]> = {
   bank_transfer: ['Bank Transfer', 'تحويل بنكي'],
@@ -64,6 +64,8 @@ export const SuppliersPage: React.FC = () => {
   const [receivePO, setReceivePO] = useState<any>(null);
   const [editSupplierId, setEditSupplierId] = useState<number | null>(null);
   const [statement, setStatement] = useState<any>(null);
+  /** the supplier's sheet as it is drawn on screen: the document printed from it is built out of exactly these figures */
+  const statementRef = useRef<HTMLDivElement>(null);
   const [printing, setPrinting] = useState(false);
   const [aging, setAging] = useState<any>(null);
   const [returnForm, setReturnForm] = useState({ batch_id: '', quantity: '1', unit: 'box' as 'box' | 'tablet', reason: '' });
@@ -447,6 +449,21 @@ export const SuppliersPage: React.FC = () => {
   const suppliersWithBalance = payables ? payables.suppliers_with_balance : null;
   const pendingOrdersCount = openOrders.length;
   const pendingOrdersValue = openOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+
+  /**
+   * Prints the supplier statement as its own A4 document. `printPage()` printed the page and leaned on the print CSS to
+   * hide everything but `.print-area`; this sheet lives inside a `fixed` dialog capped at 88vh with `overflow-y: auto`,
+   * so the page printed as the app shell with the sheet clipped into it - the same defect the customer statement had.
+   * Nothing is printed unless a document was built, and the refusal is a named sentence.
+   */
+  const printStatement = () => {
+    const title = `${lang === 'ar' ? 'كشف حساب مورد' : 'Supplier statement'} - ${pick(statement?.name_en, statement?.name_ar)}`;
+    const built = statementDocumentOrRefusal(statementRef.current?.innerHTML || '', lang, title);
+    if (!built.ok) { notify(built.message, 'error'); return; }
+    if (!printHtmlDocument(built.html)) {
+      notify(lang === 'ar' ? 'نافذة الطباعة مفتحتش، فمفيش حاجة اتطبع.' : 'The print window did not open, so nothing was printed.', 'error');
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -1136,11 +1153,11 @@ export const SuppliersPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-sm text-emerald-700">{lang === 'ar' ? 'كشف الحساب جاهز للطباعة' : 'Statement ready to print'}</div>
                   <div className="flex gap-2">
-                    <button type="button" onClick={() => printPage(lang)} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer"><Printer className="w-3.5 h-3.5" />{lang === 'ar' ? 'طباعة' : 'Print'}</button>
+                    <button type="button" data-testid="print-document" onClick={printStatement} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-bold cursor-pointer"><Printer className="w-3.5 h-3.5" />{lang === 'ar' ? 'طباعة' : 'Print'}</button>
                     <button type="button" onClick={() => setPrinting(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">{lang === 'ar' ? 'رجوع' : 'Back'}</button>
                   </div>
                 </div>
-                <div className="print-area print-sheet a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
+                <div ref={statementRef} className="print-area print-sheet a4-slip mx-auto w-full max-w-3xl bg-white border border-dashed border-slate-300 rounded-lg p-5 text-xs space-y-3 text-slate-800" dir={lang === 'ar' ? 'rtl' : 'ltr'} data-testid="statement-print">
                   <div className="text-center font-extrabold text-sm">{lang === 'ar' ? 'كشف حساب مورد' : 'Supplier statement'}</div>
                   <div className="text-center font-bold text-slate-600">{pick(statement.name_en, statement.name_ar)}</div>
                   <div className="text-center text-slate-500">{statement.payment_terms || ''}</div>
