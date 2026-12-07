@@ -61,6 +61,16 @@ def allocate_money(total, weights) -> list[Decimal]:
     return [part if part != 0 else Decimal("0") for part in parts]  # no -0.00 in a report cell
 
 
+_ARABIC_INDIC_MONEY = str.maketrans("0123456789.,", "٠١٢٣٤٥٦٧٨٩٫٬")
+
+
+def money_ar(val) -> str:
+    """Money as the Arabic screen writes it: ٦٨٫٠٠ - Arabic-Indic digits, the Arabic decimal and thousands marks, two
+    decimals, grouped the way the front end groups it. A sentence the server writes in Arabic must not be the one place
+    in the product where money reads 68.00 (#1489, #1720)."""
+    return f"{D(val):,.2f}".translate(_ARABIC_INDIC_MONEY)
+
+
 def money_float(val: Decimal) -> float:
     f = float(money_round(val))
     return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)

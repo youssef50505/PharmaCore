@@ -12,16 +12,16 @@ from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
-                        OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
-                        SupplierCreditNote, SupplierPayment, StockMovement, User)
+from app.models import (Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense,
+                        MedicineBatch, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover,
+                        StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, allocate_money, money_ar, money_float, money_round
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
@@ -87,6 +87,9 @@ def _dec(v) -> Decimal:
 
 
 OPENING_ASSETS = ("1000", "1010", "1100", "1110", "1200")
+# The accounts the owner states a figure for and the ledger posts from that figure. 1200 is stated by the owner but
+# never posted from it: inventory is the stock records, and a lump sum with no items behind it is not an asset (#1720).
+OPENING_POSTED_ASSETS = ("1000", "1010", "1100", "1110")
 OPENING_ACCOUNTS = OPENING_ASSETS + ("2000",)
 
 
@@ -100,14 +103,93 @@ def current_opening(db: Session) -> Optional[dict]:
             "amounts": {r.account: _dec(r.amount) for r in rows}}
 
 
-def _opening_entry(op: dict) -> Optional[dict]:
-    a = op["amounts"]
-    assets = sum((a.get(k, ZERO) for k in OPENING_ASSETS), ZERO)
-    debt = a.get("2000", ZERO)
+def _opening_entry(op: dict, amounts: dict, stock_before: Decimal) -> Optional[dict]:
+    """The opening entry: the cash, bank, receivables and payables the owner states, plus the stock the records already
+    carry, all against opening equity.
+
+    The stated inventory figure is deliberately not posted. A value with no items behind it is not an asset: debiting
+    1200 for it tells the books there is stock that cannot be sold, counted or recalled, and every inventory report
+    then disagrees with the shelf (#1720). What debits 1200 here is the itemised opening - the value the stock records
+    carry before the opening day - and from that day on every movement adds its own value, so 1200 equals the shelf by
+    construction. When the owner's figure differs from that, the difference is his to settle and the screen says so."""
+    assets = sum((amounts.get(k, ZERO) for k in OPENING_POSTED_ASSETS), ZERO) + stock_before
+    debt = amounts.get("2000", ZERO)
     equity = assets - debt  # what the owner has in the business; negative means the shop starts in deficit
-    lines = [(k, a.get(k, ZERO), ZERO) for k in OPENING_ASSETS]
+    lines = [(k, amounts.get(k, ZERO), ZERO) for k in OPENING_POSTED_ASSETS]
+    if stock_before != ZERO:
+        lines.append((INVENTORY_ACCOUNT, stock_before, ZERO))
     lines += [("2000", ZERO, debt), ("3000", ZERO if equity >= 0 else -equity, equity if equity >= 0 else ZERO)]
     return _entry(op["as_of"], "opening", "Opening balances", lines)
+
+
+def opening_share(db: Session, amounts: dict, branch_id: int) -> dict:
+    """One branch's share of the opening amounts the owner stated for the shop.
+
+    The owner states one set of figures for the whole shop, and a branch view used to show none of them: a branch read
+    0 while the shop read 2,000, and nothing said why (#1720). Each account is split across the branches with the same
+    rule the rest of the books use, so the branches add back up to the shop exactly, until the owner states figures per
+    branch. Inventory is not split here: it is the branch's own stock records."""
+    ids = [r[0] for r in db.query(Branch.id).order_by(Branch.id).all()]
+    if branch_id not in ids:
+        return {}
+    idx = ids.index(branch_id)
+    return {k: allocate_money(v, [1] * len(ids))[idx] for k, v in amounts.items()
+            if k in OPENING_POSTED_ASSETS or k == "2000"}
+
+
+def _stock_value_until(db: Session, hi: datetime, branch_id: Optional[int]) -> Decimal:
+    """The stock records' value from the beginning of time up to (not including) `hi`."""
+    q = db.query(StockMovement).filter(StockMovement.created_at < hi)
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    return money_round(sum((_movement_value(m) for m in q.all()), ZERO))
+
+
+def stock_value_before(db: Session, day: date, branch_id: Optional[int] = None) -> Decimal:
+    """What the stock records say the shelf was worth at the start of `day`."""
+    return _stock_value_until(db, datetime.combine(day, datetime.min.time()), branch_id)
+
+
+def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) -> Decimal:
+    """What the stock records say the shelf was worth at the end of `as_of`: quantities and cost, never a stated
+    figure. This is the number 1200 carries (#1720)."""
+    return _stock_value_until(db, datetime.combine(as_of + timedelta(days=1), datetime.min.time()), branch_id)
+
+
+def inventory_opening_warning(db: Session) -> Optional[dict]:
+    """The owner's opening stock figure against the stock the records carried on the opening date.
+
+    The figure is what the owner says the shelf was worth; the records are what can be sold, counted and recalled.
+    Inventory is read from the records, so when the two differ the books carry the records and the owner settles the
+    difference: count the shelf by item, or correct the figure. Nothing is adjusted silently either way (#1720)."""
+    op = current_opening(db)
+    if not op:
+        return None
+    stated = money_round(D(op["amounts"].get(INVENTORY_ACCOUNT, 0)))
+    records = stock_value_at(db, op["as_of"])
+    diff = money_round(stated - records)
+    if stated == ZERO and records == ZERO:
+        return None
+    if diff == ZERO:
+        return None
+    day = op["as_of"].isoformat()
+    return {
+        "as_of": day,
+        "stated": money_float(stated),
+        "records": money_float(records),
+        "difference": money_float(diff),
+        "message_en": (f"The opening stock figure for {day} is {money_float(stated):,.2f} EGP and the stock records "
+                       f"carry {money_float(records):,.2f} EGP on that date: a difference of "
+                       f"{money_float(abs(diff)):,.2f} EGP. Inventory is read from the records, so the books carry "
+                       f"{money_float(records):,.2f}."),
+        "message_ar": (f"رقم المخزون الافتتاحي المسجل في {day} هو {money_ar(stated)} ج.م، وسجلات المخزون فيها "
+                       f"{money_ar(records)} ج.م في نفس التاريخ: الفرق {money_ar(abs(diff))} ج.م. "
+                       f"المخزون بيتقرا من السجلات، فالدفاتر شايلة {money_ar(records)} ج.م."),
+        "next_step_en": ("Count the shelf by item so every box has its own cost behind it, or correct the stated "
+                         "figure. The difference closes when the two agree."),
+        "next_step_ar": ("اعمل جرد بالأصناف عشان كل علبة يبقى لها تكلفة، أو صحح الرقم المسجل. الفرق بيقفل لما "
+                         "الاتنين يتساووا."),
+    }
 
 
 def _rail_move(day: date, source: str, memo: str, to_cash: Decimal) -> Optional[dict]:
@@ -161,14 +243,15 @@ def _split_rail_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
 
 
 def _opening_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
-    """The opening-balance entry, when the opening was taken inside the window."""
-    out: list[dict] = []
-    out: list[Optional[dict]] = []
-    op = current_opening(db) if not branch_id else None  # the opening balances belong to the whole shop
-    if op and first <= op["as_of"] <= last:
-        out.append(_opening_entry(op))
-
-    return out
+    """The opening-balance entry, when the opening was taken inside the window: the shop's, and every branch's share
+    of it, so a branch report carries its own opening instead of reading 0 against the shop's figure (#1720)."""
+    op = current_opening(db)
+    if not op or not (first <= op["as_of"] <= last):
+        return []
+    amounts = op["amounts"] if branch_id is None else opening_share(db, op["amounts"], branch_id)
+    stock_before = stock_value_before(db, op["as_of"], branch_id)
+    entry = _opening_entry(op, amounts, stock_before)
+    return [entry] if entry else []
 
 
 def _sale_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
@@ -387,6 +470,11 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
     """
     out: list[dict] = []
+    # the itemised opening already carries what the shelf was worth before the opening day, so a movement dated before
+    # it must not be booked twice - in any view, the shop's or a branch's (#1720)
+    opening = current_opening(db)
+    if opening:
+        lo = max(lo, datetime.combine(opening["as_of"], datetime.min.time()))
     q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS),
                                        StockMovement.created_at >= lo, StockMovement.created_at < hi)
     if branch_id:
@@ -414,6 +502,33 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
                           [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
                           [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
     return out
+
+
+def _stock_opening_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Stock that arrives without a supplier invoice: a catalog or CSV import, a medicine's initial quantity.
+
+    It is real stock the shelf can sell, so it has to reach 1200 - on main it reached the shelf and nothing else, and
+    the books drifted from the shelf (#1694). It is not profit: nobody bought it and nobody sold it, so crediting 6900
+    would record a gain the shop never made (#1720). It books against the same opening equity the itemised opening
+    uses, so the books say "this stock came in without a purchase"."""
+    opening = current_opening(db)
+    if opening:  # what arrived before the opening day is inside the itemised opening
+        lo = max(lo, datetime.combine(opening["as_of"], datetime.min.time()))
+    q = db.query(StockMovement).filter(
+        StockMovement.movement_type == "adjustment_in",
+        or_(StockMovement.reference_type.is_(None), StockMovement.reference_type != STOCK_ADJUSTMENT_REFERENCE),
+        StockMovement.created_at >= lo, StockMovement.created_at < hi)
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    by_day: dict[date, Decimal] = {}
+    for m in q.order_by(StockMovement.id).all():
+        value = _movement_value(m)
+        if value == ZERO:
+            continue
+        by_day[m.created_at.date()] = by_day.get(m.created_at.date(), ZERO) + value
+    return [_entry(day, "opening_stock", "Stock received without a purchase (import or opening quantity)",
+                   [(INVENTORY_ACCOUNT, value, ZERO), ("3000", ZERO, value)])
+            for day, value in sorted(by_day.items())]
 
 
 def _employer_insurance_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
@@ -601,6 +716,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
     out.extend(_stock_loss_entries(db, lo, hi, branch_id))
+    out.extend(_stock_opening_entries(db, lo, hi, branch_id))
     out.extend(_advance_entries(db, first, last, branch_id))
     out.extend(_employer_insurance_entries(db, first, last, branch_id))
     out.extend(_statutory_settlement_entries(db, lo, hi, branch_id))
@@ -650,7 +766,13 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     def rows(d, sign=1):
         return [{"code": k, "name_en": ACCOUNTS[k][0], "name_ar": ACCOUNTS[k][1], "amount": money_float(v)} for k, v in d.items()]
 
+    # the two numbers the owner has to reconcile, side by side: what he stated, and what the records say the shelf is
+    # worth. 1200 above carries the records; the stated figure never becomes an asset on its own (#1720)
+    stated_inventory = money_round(D(op["amounts"].get(INVENTORY_ACCOUNT, 0))) if op else ZERO
     return {"as_of": as_of.isoformat(), "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+            "inventory_stated": money_float(stated_inventory),
+            "inventory_records": money_float(stock_value_at(db, as_of)),
+            "inventory_warning": inventory_opening_warning(db),
             "assets": rows(assets), "total_assets": money_float(total_assets),
             "liabilities": rows(liabilities), "total_liabilities": money_float(total_liab),
             "equity": {"opening_equity": money_float(equity_opening), "profit_since_opening": money_float(profit),

@@ -85,8 +85,15 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertTrue(b["balanced"])
         amounts = {a["code"]: a["amount"] for a in b["assets"]}
         self.assertEqual(amounts["1000"], 1000 + 114 - 30)      # cash: opening + the sale - the rent
-        self.assertEqual(amounts["1200"], 2000 - 60)            # stock: opening - cost of what was sold
-        self.assertEqual(b["equity"]["opening_equity"], 1000 + 500 + 2000 - 800)
+        # stock is the stock records, never the stated figure: nothing was itemised, so 1200 carries only the cost of
+        # what was sold. The stated 2,000.00 is shown beside it with a warning and never becomes an asset (#1720)
+        self.assertEqual(amounts["1200"], -60)
+        self.assertEqual(b["inventory_stated"], 2000.0)
+        self.assertEqual(b["inventory_records"], 0.0)
+        self.assertEqual(b["inventory_warning"]["difference"], 2000.0)
+        self.assertIn("2,000.00", b["inventory_warning"]["message_en"])
+        self.assertIn("0.00", b["inventory_warning"]["message_en"])
+        self.assertEqual(b["equity"]["opening_equity"], 1000 + 500 - 800)
         self.assertEqual(b["equity"]["profit_since_opening"], 100 - 60 - 30)
         self.assertEqual({a["code"]: a["amount"] for a in b["liabilities"]}["2100"], 14.0)
 

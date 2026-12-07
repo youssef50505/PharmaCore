@@ -16,7 +16,7 @@ from app.core.permissions import can_see_profit, is_owner
 from app.core.security import log_audit
 from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
 from app.modules.finance import ledger, opening_parties, period_close, statutory_dues
-from app.shared.services import money_float
+from app.shared.services import D, money_float, money_round
 
 
 def _check(db: Session, current_user: User, date_from: date, date_to: date, branch_id: Optional[int]) -> None:
@@ -55,14 +55,31 @@ def _owner_write(user: User) -> None:
         raise ApiError(403, "owner_only", "Only the owner can change the books.")
 
 
-def _opening_out(op: Optional[dict]) -> dict:
+def _opening_out(op: Optional[dict], db: Session) -> dict:
     if not op:
         return {"recorded": False}
     a = op["amounts"]
+    stated = money_round(D(a.get("1200", 0)))
+    records = ledger.stock_value_at(db, op["as_of"])  # the itemised opening: the stock records at that date
+    warning = ledger.inventory_opening_warning(db) or {}
     return {"recorded": True, "version": op["version"], "as_of": op["as_of"].isoformat(), "note": op["note"],
             "cash": money_float(a.get("1000", 0)), "bank": money_float(a.get("1010", 0)),
-            "inventory": money_float(a.get("1200", 0)), "receivables": money_float(a.get("1100", 0)),
-            "insurance_receivables": money_float(a.get("1110", 0)), "payables": money_float(a.get("2000", 0))}
+            "inventory": money_float(stated), "receivables": money_float(a.get("1100", 0)),
+            "insurance_receivables": money_float(a.get("1110", 0)), "payables": money_float(a.get("2000", 0)),
+            # the figure is not an entry: inventory is the stock records, and the screen says how the two compare and
+            # what to do about it (#1720)
+            "inventory_review": {
+                "counts_as_entry": False,
+                "stated": money_float(stated),
+                "records": money_float(records),
+                "difference": money_float(money_round(stated - records)),
+                "matches": money_round(stated - records) == 0,
+                "message_en": warning.get("message_en", ""),
+                "message_ar": warning.get("message_ar", ""),
+                "next_step_en": warning.get("next_step_en", ""),
+                "next_step_ar": warning.get("next_step_ar", ""),
+                "fix_in": "stocktake",
+            }}
 
 
 
@@ -137,7 +154,7 @@ def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int],
 
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
     _owner(current_user)
-    return _opening_out(ledger.current_opening(db))
+    return _opening_out(ledger.current_opening(db), db)
 
 
 def set_opening_balances_flow(body: OpeningBalancesIn, db: Session, current_user: User) -> dict:
@@ -166,7 +183,7 @@ def set_opening_balances_flow(body: OpeningBalancesIn, db: Session, current_user
     log_audit(db, "OPENING_BALANCES_SET", "opening_balances", str(version),
               f"as of {body.as_of}: cash {body.cash}, bank {body.bank}, stock {body.inventory}, receivables {body.receivables}, insurers {body.insurance_receivables}, payables {body.payables}", user=current_user)
     db.commit()
-    return _opening_out(ledger.current_opening(db))
+    return _opening_out(ledger.current_opening(db), db)
 
 
 def get_party_openings_view(db: Session, current_user: User) -> dict:
