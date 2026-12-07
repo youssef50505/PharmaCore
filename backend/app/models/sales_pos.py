@@ -84,6 +84,10 @@ class Sale(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     shift_id = Column(Integer, nullable=True, index=True)  # the drawer that took the money (NULL on rows written before registers)
     refund_shift_id = Column(Integer, nullable=True, index=True)  # drawer that paid a whole-invoice refund (NULL on older rows)
+    # the day the whole invoice went back. Written in the same transaction that flips `status`, so a refunded sale always
+    # carries the day the money left. NULL means either "not refunded" or "refunded before this column existed and no
+    # REFUND movement records it" - and a report must say the date is unknown, never fall back to the sale day (#2154).
+    refunded_at = Column(DateTime, nullable=True, index=True)
     refund_debt_cancelled = Column(Money, nullable=True)  # debt a whole-invoice refund cancelled (credit unpaid / door shortfall; NULL on older rows)
     customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
     cashier_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
