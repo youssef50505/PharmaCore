@@ -331,6 +331,13 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
 # books as a stock loss, and booking them twice would double the loss.
 STOCK_LOSS_MOVEMENTS = ("adjustment_out", "stocktake")
 
+# Stock found on the shelf is the mirror of that loss: an adjustment in from the stock adjustment screen, which is
+# the one place a person corrects the shelf. Opening stock is NOT here - a new medicine's initial quantity and a CSV
+# import both arrive with the medicine itself, and their value is stated once in the owner's opening balance; booking
+# them here as well would count the same goods twice (#1516).
+STOCK_GAIN_MOVEMENTS = ("adjustment_in",)
+STOCK_ADJUSTMENT_REFERENCE = "ADJUSTMENT"
+
 
 def _movement_value(m) -> Decimal:
     """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
@@ -344,20 +351,24 @@ def _movement_value(m) -> Decimal:
 
 
 def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Stock lost without a sale and without an expense row: a manual adjustment out, or a stocktake count.
+    """Stock that moved without a sale and without an expense row: a manual adjustment out, a stocktake count, or
+    stock found on the shelf through the adjustment screen.
 
-    Both used to reach the shelf and nothing else, so the loss never appeared in any report (#1485). A stocktake is
-    netted per session: a count that is short in one batch and over in another posts one line for the net, not two
-    that cancel, because the session is the event the owner approved.
+    All of them used to reach the shelf and nothing else, so the figure never appeared in any report (#1485, #1516).
+    A stocktake is netted per session: a count that is short in one batch and over in another posts one line for the
+    net, not two that cancel, because the session is the event the owner approved. A gain debits 1200 and credits
+    6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
     """
     out: list[dict] = []
-    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS),
+    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS),
                                        StockMovement.created_at >= lo, StockMovement.created_at < hi)
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     per_session: dict = {}
     session_day: dict = {}
     for m in q.order_by(StockMovement.id).all():
+        if m.movement_type in STOCK_GAIN_MOVEMENTS and m.reference_type != STOCK_ADJUSTMENT_REFERENCE:
+            continue  # opening stock: the medicine's own starting value, not a correction of the shelf
         value = _movement_value(m)
         if m.movement_type == "stocktake":
             per_session[m.reference_id] = per_session.get(m.reference_id, ZERO) + value
@@ -365,7 +376,8 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
             continue
         if value == ZERO:
             continue
-        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment out #{m.id} ({m.reason or 'no reason'})",
+        direction = "in" if m.movement_type in STOCK_GAIN_MOVEMENTS else "out"
+        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment {direction} #{m.id} ({m.reason or 'no reason'})",
                           [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
                           [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
     for session_id, value in sorted(per_session.items(), key=lambda kv: (kv[0] is None, kv[0])):

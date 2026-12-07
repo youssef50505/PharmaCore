@@ -422,6 +422,9 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                 batch_id=batch.id,
                 branch_id=batch.branch_id,
                 movement_type=payload.movement_type,
+                # this screen is a person correcting the shelf, and the ledger books a gain found here against 6900;
+                # opening stock carries its own reference type and is not a correction (#1516)
+                reference_type="ADJUSTMENT",
                 **ledger_row(batch.medicine, delta),
                 **movement_cost(batch.purchase_price, batch.medicine),
                 reason=payload.reason or payload.movement_type,
