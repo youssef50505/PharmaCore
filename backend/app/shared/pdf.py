@@ -245,7 +245,8 @@ def _is_figure(cell) -> bool:
 
 
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
-                     extra: Optional[List] = None, arabic_face: bool = False) -> bytes:
+                     extra: Optional[List] = None, arabic_face: bool = False,
+                     after: Optional[List] = None) -> bytes:
     latin_font = _register_fonts()
     # Only a paper that asks for it is set in the Arabic face. The reports keep the face they always used, so this
     # change cannot move a byte of a report PDF (test_report_exports pins DejaVuSans there).
@@ -314,6 +315,10 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         )
     )
     elements.append(table)
+    # a note about the table as a whole, printed under it at full width: inside a cell it would wrap to three lines
+    # beside a figure it does not belong to
+    if after:
+        elements.extend(after)
     doc.build(elements)
     return buf.getvalue()
 
@@ -432,10 +437,7 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
 
     rows = [
         [
-            # an exempt line says so on its own row: on a mixed bill the customer has to be able to see which item
-            # carried the VAT and which did not (the totals below only show the invoice's tax)
-            (f"{name(it)} (معفى)" if ar else f"{name(it)} (exempt)")
-            if getattr(it, "tax_treatment", None) == "exempt" else name(it),
+            name(it),
             it.batch_number or "-",
             sold_unit_qty(it) if not ar else _qty_ar(sold_unit_qty(it)),
             sold_unit_price_text(it),
@@ -789,6 +791,21 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
     return [_identity_paragraph(" | ".join(parts), style, use_font)]
 
 
+def _mixed_bill_note(sale, ar: bool, base: str, align, use_font: bool) -> List:
+    """One line under a mixed bill saying the exempt lines carry no VAT, and nothing on a bill that is all one kind.
+
+    The item name is what the customer matches against the box, so no marker is appended to it. The exemption is
+    said once for the bill: on a mixed bill it is the only thing that explains why the tax line is smaller than the
+    bill suggests, and on a bill that is entirely exempt (or entirely taxed) there is nothing to separate.
+    """
+    treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
+    if not ("exempt" in treatments and len(treatments) > 1):
+        return []
+    text = "الأصناف المعفاة غير خاضعة للضريبة" if ar else "Exempt items carry no VAT"
+    style = ParagraphStyle("mixednote", fontName=base, fontSize=7.8, leading=10.4, alignment=align)
+    return [Spacer(1, 6), _identity_paragraph(text, style, use_font)]
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
                            lang: str = "en") -> bytes:
     """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
@@ -818,4 +835,5 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
-    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar)
+    note = _mixed_bill_note(sale, ar, base, TA_RIGHT if ar else TA_LEFT, fonts or ar_fonts)
+    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar, after=note)
