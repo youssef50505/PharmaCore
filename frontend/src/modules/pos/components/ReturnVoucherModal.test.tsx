@@ -80,6 +80,19 @@ describe('ReturnVoucherModal', () => {
     expect(screen.getByText(/Pharmacist/)).toBeInTheDocument();
   });
 
+  it('prints the pharmacy tax number and phone when the settings hold them', () => {
+    render(<AppProvider><ReturnVoucherModal ret={RET} shop={{ pharmacy_name_en: 'PharmaCore', tax_number: 'EG-774-552-901', phone: '19011' }} onClose={vi.fn()} /></AppProvider>);
+    expect(screen.getByTestId('voucher-shop-tax')).toBeInTheDocument();
+    expect(screen.getByText(/EG-774-552-901/)).toBeInTheDocument();
+    expect(screen.getByText(/19011/)).toBeInTheDocument();
+  });
+
+  it('prints no empty tax line when the settings hold no number', () => {
+    setup();
+    expect(screen.queryByTestId('voucher-shop-tax')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tax No\./)).not.toBeInTheDocument();
+  });
+
   it('shows the debt-cancelled share when part of the refund cancels debt', () => {
     setup({ ...RET, refund_method: 'credit', debt_part: 50 });
     expect(screen.getByText(/Of it debt cancelled/)).toBeInTheDocument();
