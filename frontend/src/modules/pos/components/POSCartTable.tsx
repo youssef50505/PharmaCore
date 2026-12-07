@@ -35,6 +35,9 @@ interface Props {
   removeLine: (lid: string) => void;
   onAlternatives: (lid: string, medicineId: number) => void;
   nearExpiryDays?: number;
+  /** the pool the till clamps against (it subtracts what the other open invoices reserved); the column reads the
+   *  same one, or it shows stock the till will refuse (#2024) */
+  poolFor?: (m: MedicineItem) => number;
 }
 
 // Typed digits may be Arabic-Indic; '' means zero (same as the old number inputs).
@@ -48,6 +51,9 @@ interface RowHandlers {
   navCell: (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => void;
   removeLine: (lid: string) => void;
   onAlternatives: (lid: string, medicineId: number) => void;
+  /** the stock this line may still take: the pool the till clamps against, which subtracts what the OTHER open
+   *  invoices have already reserved. Without it (a bare table in a test) the column reads the branch pool. */
+  poolFor?: (m: MedicineItem) => number;
 }
 
 interface RowProps extends RowHandlers {
@@ -66,8 +72,11 @@ interface RowProps extends RowHandlers {
  *  (measured 427ms per keystroke at 500 lines before memoization, ~1 line after). */
 const CartRow = React.memo(function CartRow({
   line, idx, isLast, isSel, showInsertAfter, nearExpiryDays, quoted, awaitingPrice,
-  setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives,
+  setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, poolFor,
 }: RowProps) {
+  // one pool for the column and for the clamp: a column that reads a different one shows stock the till will
+  // refuse, which is how a cashier reads 40 boxes and gets 0 (#2024)
+  const pool = poolFor ?? poolTablets;
   const { lang, pick, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
@@ -196,8 +205,8 @@ const CartRow = React.memo(function CartRow({
           </span>
         ) : (
           <>
-            {formatNum(Math.floor((poolTablets(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine)), lang)} {L('علبة', 'Box')}
-            {tabsPerBox(line.medicine) > 1 && (poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${formatNum((poolTablets(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine), lang)} ${L('قرص', 'tab')}` : ''}
+            {formatNum(Math.floor((pool(line.medicine) - lineTabs(line)) / tabsPerBox(line.medicine)), lang)} {L('علبة', 'Box')}
+            {tabsPerBox(line.medicine) > 1 && (pool(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine) > 0 ? ` +${formatNum((pool(line.medicine) - lineTabs(line)) % tabsPerBox(line.medicine), lang)} ${L('قرص', 'tab')}` : ''}
           </>
         )}
       </td>
@@ -224,14 +233,14 @@ const CartRow = React.memo(function CartRow({
 
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
-  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS,
+  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS, poolFor,
 }) => {
   const { lang, t } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   // POSPage passes fresh handler closures every render; keep the latest in a ref so the
   // memoized rows can use stable wrappers and skip re-rendering (see CartRow).
-  const handlers = useRef<RowHandlers>({ setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives });
-  handlers.current = { setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives };
+  const handlers = useRef<RowHandlers>({ setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, poolFor });
+  handlers.current = { setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, poolFor };
   const stable = useMemo<RowHandlers>(() => ({
     setSelRow: (i) => handlers.current.setSelRow(i),
     setPart: (lid, part, raw) => handlers.current.setPart(lid, part, raw),
@@ -240,6 +249,9 @@ export const POSCartTable: React.FC<Props> = ({
     navCell: (e, idx) => handlers.current.navCell(e, idx),
     removeLine: (lid) => handlers.current.removeLine(lid),
     onAlternatives: (lid, mid) => handlers.current.onAlternatives(lid, mid),
+    // a table rendered without a pool (a bare test) must still read the branch pool, not undefined: `poolFor ??
+    // poolTablets` would keep the wrapper and lose the default, and NaN prints as 0 Box
+    poolFor: (m) => (handlers.current.poolFor ? handlers.current.poolFor(m) : poolTablets(m)),
   }), []);
 
   return (

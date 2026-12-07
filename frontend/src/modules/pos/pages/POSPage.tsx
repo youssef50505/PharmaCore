@@ -1533,6 +1533,7 @@ export const POSPage: React.FC = () => {
             )}
             <POSCartTable
               nearExpiryDays={Number(shop.near_expiry_days) || 60}
+              poolFor={poolFor}
               cart={cartPriced}
               quotes={quotes}
               searchOpen={searchOpen}
