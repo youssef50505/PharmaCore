@@ -177,10 +177,10 @@ class PosCheckoutMatrix(unittest.TestCase):
 
     # TC-POS-07 wallet fee on top, paid in full required
     def test_tc_pos_07_wallet_fee(self):
-        self.assertEqual(self.sale(payment_method="wallet", amount_paid=100).status_code, 400)
-        r = self.sale(payment_method="wallet", amount_paid=101)
+        self.assertEqual(self.sale(payment_method="wallet", amount_paid=114).status_code, 400)
+        r = self.sale(payment_method="wallet", amount_paid=115.14)
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["wallet_fee"], 1.0)
+        self.assertEqual(r.json()["wallet_fee"], 1.14)
         self.assertEqual(r.json()["change_amount"], 0.0)
 
     # TC-POS-08 split tender must cover the bill; unknown legs refused
@@ -188,7 +188,7 @@ class PosCheckoutMatrix(unittest.TestCase):
         self.assertEqual(self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 39}]).status_code, 400)
         self.assertEqual(self.sale(payments=[{"method": "bitcoin", "amount": 100}]).status_code, 400)
         self.assertEqual(self.sale(payments=[{"method": "credit", "amount": 100}]).status_code, 400)
-        r = self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 40}])
+        r = self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 54}])
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["change_amount"], 0.0)
 
@@ -205,8 +205,8 @@ class PosCheckoutMatrix(unittest.TestCase):
         r = self.sale(customer_id=self.cust, redeem_loyalty_points=10)
         self.assertEqual(r.status_code, 200, r.text)
         j = r.json()
-        self.assertEqual(j["total_amount"], 95.0)
-        self.assertEqual(pts(), start - 10 + 4)  # 95 // 20 = 4 earned
+        self.assertEqual(j["total_amount"], 108.30)
+        self.assertEqual(pts(), start - 10 + 5)  # 108.30 // 20 = 5 earned
         self.assertEqual(self.c.post(f"/api/sales/{j['id']}/refund", headers=self.h).status_code, 200)
         self.assertEqual(pts(), start)
 
@@ -219,9 +219,9 @@ class PosCheckoutMatrix(unittest.TestCase):
         self.assertEqual(r1.json()["id"], r2.json()["id"])
         self.assertEqual(self.stock(self.a), before - 1)
         r3 = self.c.post("/api/sales", headers={**self.h, "Idempotency-Key": "pm-key-2"},
-                         json={"branch_id": 1, "items": [{"medicine_id": self.a, "quantity": 1}], "payment_method": "cash", "amount_paid": 100})
+                         json={"branch_id": 1, "items": [{"medicine_id": self.a, "quantity": 1}], "payment_method": "cash", "amount_paid": 114})
         r4 = self.c.post("/api/sales", headers={**self.h, "Idempotency-Key": "pm-key-2"},
-                         json={"branch_id": 1, "items": [{"medicine_id": self.a, "quantity": 1}], "payment_method": "cash", "amount_paid": 100})
+                         json={"branch_id": 1, "items": [{"medicine_id": self.a, "quantity": 1}], "payment_method": "cash", "amount_paid": 114})
         self.assertEqual(r3.json()["id"], r4.json()["id"])
 
     # TC-POS-11 refund: stock back once, second refund refused, status list filters
