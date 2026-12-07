@@ -35,6 +35,10 @@ def _reset_treatments(url: str) -> None:
         if "medicines" in _inspect(eng).get_table_names():
             with eng.begin() as conn:
                 conn.execute(_text("UPDATE medicines SET tax_treatment = 'shop', tax_reason_code = 'shop_default'"))
+                # A sale line's treatment is history: stepping below the revision that records it leaves the line with
+                # no treatment, which is what the guard skips. Writing 'shop' there would invent a classification.
+                if "sale_items" in _inspect(eng).get_table_names():
+                    conn.execute(_text("UPDATE sale_items SET tax_treatment = NULL, tax_reason_code = NULL"))
     finally:
         eng.dispose()
 
