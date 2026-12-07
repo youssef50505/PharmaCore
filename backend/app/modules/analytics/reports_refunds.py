@@ -7,11 +7,12 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement
 from app.modules.analytics.reports_schemas import _Scope
 from app.shared.services import D, allocate_money, unit_cost_share
+from app.shared.values import refund_net_by_line
 
 
 def _refund_window(scope: _Scope) -> tuple[datetime, datetime]:
@@ -78,42 +79,39 @@ def _returned_items(db: Session, scope: _Scope, lo: datetime, hi: datetime) -> l
     revenue took the tax of every returned line off revenue a second time, so a taxed return made the medicine
     report, and its xlsx, short by the VAT on the returned units."""
     rq = (
-        db.query(SaleReturn.id, SaleReturn.refund_amount, Sale.tax_amount, Sale.total_amount,
-                 SaleItem.id, SaleReturnItem.medicine_id, SaleReturnItem.unit, SaleReturnItem.quantity,
-                 SaleReturnItem.amount, SaleItem.unit_cost, SaleItem.medicine_name_en, SaleItem.medicine_name_ar,
-                 SaleItem.unit)
+        db.query(SaleReturnItem.id, SaleReturnItem.return_id, SaleItem.id, SaleReturnItem.medicine_id,
+                 SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount, SaleItem.unit_cost,
+                 SaleItem.medicine_name_en, SaleItem.medicine_name_ar, SaleItem.unit)
         .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
         .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
-        .outerjoin(Sale, Sale.id == SaleReturn.sale_id)
         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
     )
     if scope.branch_id:
         rq = rq.filter(SaleReturn.branch_id == scope.branch_id)
     ret_rows = rq.all()
-    ret_ids = sorted({r[5] for r in ret_rows if r[5] is not None})
+    ret_ids = sorted({r[1] for r in ret_rows if r[1] is not None})
+    med_ids = sorted({r[3] for r in ret_rows if r[3] is not None})
     meds: dict = {}
-    for i in range(0, len(ret_ids), 500):  # only the refunded medicines, not the whole catalog
-        meds.update({m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(ret_ids[i:i + 500])).all()})
-    line_ids = sorted({r[4] for r in ret_rows if r[4] is not None})
+    for i in range(0, len(med_ids), 500):  # only the refunded medicines, not the whole catalog
+        meds.update({m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(med_ids[i:i + 500])).all()})
+    line_ids = sorted({r[2] for r in ret_rows if r[2] is not None})
     lines: dict = {}
     for i in range(0, len(line_ids), 500):  # the sale lines that were returned against, for their own pack
         lines.update({l.id: l for l in db.query(SaleItem).filter(SaleItem.id.in_(line_ids[i:i + 500])).all()})
+    # each returned line's own net: the VAT that line carried comes off, not a share of the invoice's, so this
+    # report and the ledger book one return the same way (#1950)
+    nets: dict = {}
+    for i in range(0, len(ret_ids), 500):
+        for ret in (db.query(SaleReturn)
+                    .options(joinedload(SaleReturn.sale).joinedload(Sale.items))
+                    .filter(SaleReturn.id.in_(ret_ids[i:i + 500])).all()):
+            nets.update(refund_net_by_line(ret, ret.sale))
     out: list[dict] = []
-    by_return: dict = {}
     for row in ret_rows:
-        by_return.setdefault(row[0], []).append(row)
-    priced: list = []
-    for rows in by_return.values():
-        refund = D(rows[0][1] or 0)
-        tax = D(rows[0][2] or 0)
-        total = D(rows[0][3] or 0)
-        # the tax inside this refund at the invoice's own rate, split over the returned lines by what each one gave
-        # back: the same net accounting books, and the last line takes the rounding rest so the parts add up exactly
-        net_total = refund - (tax * refund / total if total > 0 else Decimal("0"))
-        priced.extend(zip(rows, allocate_money(net_total, [D(r[8] or 0) for r in rows])))
-    for row, net in priced:
-        line_id, mid, unit, qty, amount, unit_cost = row[4], row[5], row[6], row[7], row[8], row[9]
-        en, ar, line_unit = row[10], row[11], row[12]
+        ri_id, mid, unit, qty, amount, unit_cost = row[0], row[3], row[4], row[5], row[6], row[7]
+        en, ar, line_unit = row[8], row[9], row[10]
+        line_id = row[2]
+        net = nets.get(ri_id, D(amount or 0))
         med = meds.get(mid)
         if unit_cost is None:  # not tied to an invoice line: the medicine's purchase price per box
             per = unit_cost_share(med.purchase_price or 0, "box", med, unit) if med else Decimal("0")
