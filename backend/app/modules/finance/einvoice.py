@@ -131,6 +131,8 @@ def _assemble(
     delivery_mode: str,
     buyer_name: str,
     buyer_phone: str,
+    buyer_national_id: str = "",
+    buyer_registration_number: str = "",
     reference_uuid: str = "",
     reference_old_uuid: str = "",
     currency: str = "EGP",
@@ -156,11 +158,18 @@ def _assemble(
     header["currency"] = currency
     header["orderdeliveryMode"] = delivery_mode
 
-    buyer: dict[str, Any] = {"type": codes.BUYER_TYPE_PERSON}
+    # A business buyer is identified by its commercial register, a person by the national ID (#1727). Without either,
+    # the receipt is still a valid person receipt: the sale never depends on the buyer having registered.
+    is_business = bool((buyer_registration_number or "").strip())
+    buyer: dict[str, Any] = {"type": codes.BUYER_TYPE_BUSINESS if is_business else codes.BUYER_TYPE_PERSON}
     if buyer_name:
         buyer["name"] = buyer_name[:100]
     if buyer_phone:
         buyer["mobileNumber"] = buyer_phone[:30]
+    if is_business:
+        buyer["registrationNumber"] = buyer_registration_number.strip()[:30]
+    elif (buyer_national_id or "").strip():
+        buyer["nationalId"] = buyer_national_id.strip()[:20]
 
     address: dict[str, Any] = {
         "country": "EG",
@@ -212,6 +221,16 @@ def _buyer_from_sale(sale: Any) -> tuple[str, str]:
     name = (sale.customer_name or "").strip() or (((cust.name_ar or cust.name_en) if cust else "") or "").strip()
     phone = (sale.customer_phone or "").strip() or (((cust.phone if cust else "") or "")).strip()
     return name, phone
+
+
+def _buyer_identity(sale: Any) -> tuple[str, str]:
+    """The buyer identity written on the invoice at issue time (#1727); the customer row only fills it for old sales."""
+    cust = getattr(sale, "customer", None)
+    national = (getattr(sale, "buyer_national_id", "") or "").strip() or \
+        ((getattr(cust, "national_id", "") or "").strip() if cust else "")
+    register = (getattr(sale, "buyer_registration_number", "") or "").strip() or \
+        ((getattr(cust, "commercial_register", "") or "").strip() if cust else "")
+    return national, register
 
 
 def _check_common(cfg: EtaConfig, settings: dict[str, str], problems: list[str]) -> None:
@@ -277,8 +296,11 @@ def build_sale_receipt(
     computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
     if abs(computed_total - total_dec) > Decimal("0.05"):
         raise ReceiptBuildError([f"lines add up to {computed_total} but the sale total is {total_dec}"])
-    if total_dec >= codes.BUYER_ID_REQUIRED_FROM_EGP:
-        raise ReceiptBuildError(["buyer national ID is required from EGP 150000 and the sale has no buyer ID field"])
+    buyer_national_id, buyer_registration_number = _buyer_identity(sale)
+    if total_dec >= codes.BUYER_ID_REQUIRED_FROM_EGP and not (buyer_national_id or buyer_registration_number):
+        # ETA wants the buyer identified from this amount up. The sale stands; the receipt waits for the identity (#1727).
+        raise ReceiptBuildError([f"buyer national ID or commercial register number is required from EGP "
+                                 f"{codes.BUYER_ID_REQUIRED_FROM_EGP} and this invoice has neither"])
 
     issued_at = sale.created_at or clock.now()
     name, phone = _buyer_from_sale(sale)
@@ -294,6 +316,8 @@ def build_sale_receipt(
         delivery_mode=codes.DELIVERY_MODE_OWN_DRIVER if (sale.order_type or "") == "delivery" else codes.DELIVERY_MODE_COUNTER,
         buyer_name=name,
         buyer_phone=phone,
+        buyer_national_id=buyer_national_id,
+        buyer_registration_number=buyer_registration_number,
         reference_old_uuid=reference_old_uuid,
     )
     return _finish(doc, _seller_name(settings))
@@ -364,6 +388,7 @@ def build_return_receipt(
         raise ReceiptBuildError(problems)
 
     name, phone = _buyer_from_sale(sale)
+    buyer_national_id, buyer_registration_number = _buyer_identity(sale)
     doc = _assemble(
         cfg=cfg,
         lines=lines,
@@ -376,6 +401,8 @@ def build_return_receipt(
         delivery_mode=codes.DELIVERY_MODE_COUNTER,
         buyer_name=name,
         buyer_phone=phone,
+        buyer_national_id=buyer_national_id,
+        buyer_registration_number=buyer_registration_number,
         reference_uuid=reference_uuid,
         reference_old_uuid=reference_old_uuid,
     )

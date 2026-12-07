@@ -66,6 +66,8 @@ export interface MedicineItem {
   brand_name: string;
   active_ingredient: string;
   barcode: string;
+  barcode_kind?: 'printed' | 'in_store';
+  egs_tax_code?: string;
   category: string;
   manufacturer: string;
   dosage_form: string;

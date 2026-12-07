@@ -50,6 +50,17 @@ def upgrade():
     if "eta_identity_backfilled" not in sale_cols:
         op.add_column("sales", sa.Column("eta_identity_backfilled", sa.Boolean(), nullable=False, server_default=sa.false()))
 
+    # The buyer identity an ETA invoice needs (#1727): on the customer, and copied onto the invoice at issue time.
+    cust_cols = _cols(bind, "customers")
+    if "national_id" not in cust_cols:
+        op.add_column("customers", sa.Column("national_id", sa.String(20), nullable=False, server_default=""))
+    if "commercial_register" not in cust_cols:
+        op.add_column("customers", sa.Column("commercial_register", sa.String(30), nullable=False, server_default=""))
+    if "buyer_national_id" not in _cols(bind, "sales"):
+        op.add_column("sales", sa.Column("buyer_national_id", sa.String(20), nullable=False, server_default=""))
+    if "buyer_registration_number" not in _cols(bind, "sales"):
+        op.add_column("sales", sa.Column("buyer_registration_number", sa.String(30), nullable=False, server_default=""))
+
     # One-time backfill from the settings that applied to each sale's branch, marked as reconstructed.
     if {"eta_pos_serial", "eta_branch_code"} <= _cols(bind, "sales"):
         bind.execute(sa.text("""
@@ -71,7 +82,8 @@ def upgrade():
 def downgrade():
     bind = op.get_bind()
     sale_cols = _cols(bind, "sales")
-    for name in ("eta_identity_backfilled", "eta_pos_serial", "eta_branch_code"):
+    for name in ("buyer_registration_number", "buyer_national_id", "eta_identity_backfilled",
+                 "eta_pos_serial", "eta_branch_code"):
         if name in sale_cols:
             op.drop_column("sales", name)
     branch_cols = _cols(bind, "branches")
@@ -80,3 +92,7 @@ def downgrade():
         op.drop_column("branches", "eta_pos_serial")
     if "eta_branch_code" in branch_cols:
         op.drop_column("branches", "eta_branch_code")
+    cust_cols = _cols(bind, "customers")
+    for name in ("commercial_register", "national_id"):
+        if name in cust_cols:
+            op.drop_column("customers", name)

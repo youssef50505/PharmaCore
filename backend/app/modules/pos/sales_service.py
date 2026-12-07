@@ -654,6 +654,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             customer_name=((customer.name_en or customer.name_ar) if customer else payload.customer_name.strip())[:140],
             customer_phone=((customer.phone or "") if customer else payload.customer_phone.strip())[:40],
             customer_address=(payload.customer_address.strip() or (customer.address if customer else "") or "")[:255],
+            # the buyer's identity at issue time (#1727), copied so an old invoice is rebuilt exactly as issued
+            buyer_national_id=(getattr(customer, "national_id", "") or "").strip()[:20] if customer else "",
+            buyer_registration_number=(getattr(customer, "commercial_register", "") or "").strip()[:30] if customer else "",
             order_type=order_type,
             driver_id=driver.id if driver else None,
             driver_name=(driver.name if driver else "")[:140],

@@ -83,6 +83,9 @@ class CustomerCreate(_Base):
     chronic_conditions: str = Field(default="", max_length=255)
     notes: str = ""
     next_refill_date: Optional[date] = None
+    # the buyer identity an ETA invoice needs (#1727): a national ID for a person, a commercial register for a business
+    national_id: str = Field(default="", max_length=20)
+    commercial_register: str = Field(default="", max_length=30)
 
 
 class CustomerUpdate(_Base):
@@ -98,6 +101,8 @@ class CustomerUpdate(_Base):
     debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     credit_limit: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # null clears the limit (owner only)
     next_refill_date: Optional[date] = None
+    national_id: Optional[str] = Field(default=None, max_length=20)
+    commercial_register: Optional[str] = Field(default=None, max_length=30)
 
 
 class ShiftOpen(_Base):
