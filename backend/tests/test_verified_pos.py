@@ -445,7 +445,6 @@ class VerifiedPosRules(unittest.TestCase):
                          f"the close sheet's returns cash: expected 68.00, got {money(sheet['returns']['cash']):.2f}")
 
     # ================= red today: rules written down, still broken =================
-    @unittest.expectedFailure
     def test_close_sheet_after_a_handover_adds_up(self):
         """#2020 — the printed drawer block must reconstruct the expected cash: opening + sales - refunds - expenses."""
         sale = self.sell(self.dear)

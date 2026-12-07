@@ -518,6 +518,10 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
             shift.last_closed_expected_cash = shift.expected_cash
             shift.last_closed_counted_cash = shift.counted_cash
             shift.last_closed_difference = shift.difference
+            # The money did not come back into the drawer when the shift reopened: the count that closed it is
+            # still what is in there. The new segment opens on that count, so the next expected figure is not
+            # built on an opening that was spent hours ago (#2028).
+            shift.opening_cash = shift.counted_cash
         shift.expected_cash = shift.counted_cash = shift.difference = None
         shift.reopened_by = current_user.id
         shift.reopened_at = clock.now()

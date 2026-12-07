@@ -179,7 +179,9 @@ def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         closed = sh.status == "closed"
         # a drawer that was counted and then opened again: the figures it was counted at stay on the row, but the
         # day has no settled variance for it until it is closed again
-        reopened = not closed and sh.reopened_at is not None
+        # the day says a drawer was reopened even after it is closed again: the count it was closed on the first
+        # time is not the count that settles it, and the reader has to see that happened (#2028)
+        reopened = sh.reopened_at is not None
         expected = D(sh.expected_cash) if closed and sh.expected_cash is not None else D(_figures(db, sh)["expected_cash"])
         row = {
             "id": sh.id, "branch_id": sh.branch_id, "branch_name_en": sh.branch.name_en if sh.branch else "",
@@ -192,7 +194,7 @@ def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
             "reopened": reopened,
             "reopened_at": sh.reopened_at.isoformat() if sh.reopened_at else None,
         }
-        if reopened:
+        if reopened and not closed:  # settled again: the fresh count is the day's, not the one it reopened from
             reopened_open += 1
             if sh.last_closed_counted_cash is not None:
                 # it was counted before it was opened again: show that count and variance on the row, but keep them

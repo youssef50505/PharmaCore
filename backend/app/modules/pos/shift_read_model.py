@@ -48,11 +48,18 @@ def shift_handovers(db: Session, shift: Shift) -> list:
 
 
 def drawer_segment(db: Session, shift: Shift):
-    """The drawer is counted again at every handover, so expected cash restarts from the last counted amount."""
-    last = db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id.desc()).first()
-    if last:
-        return last.created_at, D(last.counted_cash)
-    return shift.opened_at, D(shift.opening_cash)
+    """The drawer is counted again at every handover, so expected cash restarts from the last counted amount.
+
+    A reopen is the same kind of restart: the money did not come back into the drawer, so the segment that begins
+    there opens on the count the shift was closed at, and the sales before it belong to the earlier segment (#2028).
+    """
+    starts = [(shift.opened_at, D(shift.opening_cash))]
+    if getattr(shift, "reopened_at", None):
+        starts.append((shift.reopened_at, D(shift.opening_cash)))
+    for h in shift_handovers(db, shift):
+        starts.append((h.created_at, D(h.counted_cash)))
+    at, amount = max((x for x in starts if x[0] is not None), key=lambda x: x[0])
+    return at, amount
 
 
 def shift_window(shift: Shift, start=None):
@@ -552,6 +559,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "cash_expenses": money_float(expenses_cash),
         "cash_supplier_payments": money_float(supplier_cash),
         "cash_statutory_settlements": money_float(statutory_cash),
+        # the drawer's opening is the start of THIS segment, which after a handover is the counted amount the
+        # previous person left, not the amount the shift was opened with (#2020)
+        "opening_cash": money_float(opening),
         "expected_cash": money_float(expected),
     }
 
@@ -772,6 +782,19 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
                     by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift),
                     # every line the drawer is made of, so the printed sheet adds up to Expected in front of the
                     # reader instead of asking them to take the total on trust (#1613)
+                    # a reopened shift prints the count it reopened from, the reason and who: the sheet restarts
+                    # its opening there, and the reader has to see why (#2028)
+                    reopen=({"at": shift.reopened_at.isoformat() if shift.reopened_at else None,
+                             "counted_cash": money_float(D(shift.opening_cash)),
+                             "reason": shift.reopen_reason or "",
+                             "by": person_name(db.get(User, shift.reopened_by))}
+                            if getattr(shift, "reopened_at", None) else None),
+                    # every handover in this shift, so a sheet that restarts its opening can show why (#2020)
+                    handovers=[{"at": h.created_at.isoformat() if h.created_at else None,
+                                "counted_cash": money_float(D(h.counted_cash)),
+                                "from": person_name(db.get(User, h.from_user_id)),
+                                "to": person_name(db.get(User, h.to_user_id)),
+                                "reason": h.reason or ""} for h in shift_handovers(db, shift)],
                     drawer={"opening": fig.get("opening_cash", shift.opening_cash),
                             "cash_sales": fig["cash_sales"],
                             "other_cash_in": money_float(D(str(fig["cash_debt_collections"]))
