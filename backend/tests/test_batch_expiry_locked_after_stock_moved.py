@@ -134,6 +134,43 @@ class BatchExpiryLockedAfterStockMovedTests(_Base):
         self.assertTrue(r.json()["changed"], r.text)
         self.assertNotEqual(self.expiry(bid), before)
 
+    def test_a_lot_that_arrived_in_two_transfers_does_not_lock_the_date(self):
+        """#1790: the same lot shipped to one branch twice.
+
+        Both rows into the destination are incoming, so its date is still only a label and correcting a typo must
+        stay possible. The transfer path added `quantity` without `initial_quantity`, so the second shipment made the
+        lot look like stock had left it: the correction was refused as batch_not_editable, and the remedy that
+        refusal names - create the lot again with the right date - was refused as batch_duplicate. The receiving
+        branch was stuck with a wrong expiry on stock it had legitimately received.
+        """
+        type(self).n += 1
+        med, bid = self.mk(qty=2)
+        db = SessionLocal()
+        try:
+            other = [b.id for b in db.query(Branch).order_by(Branch.id).all() if b.id != self.branch_id][0]
+        finally:
+            db.close()
+        for _ in range(2):
+            ship = self.call("admin", "POST", "/api/transfers/ship", {"from_branch_id": self.branch_id,
+                             "to_branch_id": other, "medicine_id": med, "quantity": 1})
+            self.assertEqual(ship.status_code, 200, ship.text)
+            rec = self.call("admin", "POST", f"/api/transfers/{ship.json()['id']}/receive", {})
+            self.assertEqual(rec.status_code, 200, rec.text)
+        db = SessionLocal()
+        try:
+            dest = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med,
+                                                  MedicineBatch.branch_id == other).one()
+            dest_id = dest.id
+            self.assertEqual((dest.quantity, dest.initial_quantity), (2, 2),
+                             "a second shipment of the same lot is another receipt, not stock that left it")
+        finally:
+            db.close()
+        before = self.expiry(dest_id)
+        r = self.correct(dest_id, 500)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["changed"], r.text)
+        self.assertNotEqual(self.expiry(dest_id), before)
+
     def test_a_lot_that_arrived_twice_and_then_sold_is_still_locked(self):
         """The other direction: two receipts plus one sale must refuse the correction."""
         type(self).n += 1

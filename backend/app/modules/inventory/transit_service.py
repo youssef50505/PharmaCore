@@ -50,7 +50,16 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             BatchRecall.status == "open", BatchRecall.medicine_id == medicine_id,
             func.lower(BatchRecall.batch_number) == (line.batch_number or "").strip().lower(),
         ).first()
-    status = "recalled" if recall else "active"
+    # the lot's own state travels with it, the way its expiry does: a lot that expired while it was in transit must
+    # not land as sellable stock at the destination (#1790)
+    source_status = "active"
+    if line.from_batch_id:
+        source = db.query(MedicineBatch).filter(MedicineBatch.id == line.from_batch_id).first()
+        if source is not None:
+            source_status = source.status or "active"
+    status = "recalled" if recall else source_status
+    if status == "active" and line.expiry_date and line.expiry_date <= clock.today():
+        status = "expired"
     same_lot = (
         MedicineBatch.medicine_id == medicine_id,
         MedicineBatch.branch_id == branch_id,
@@ -66,14 +75,18 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
     dest = db.query(MedicineBatch).filter(*same_lot).first()
     if dest:
         # add in SQL, not on the object: a stale read here (another worker's sale or receipt committed between
-        # this transaction's read and its write) would otherwise overwrite that stock with an absolute number
+        # this transaction's read and its write) would otherwise overwrite that stock with an absolute number.
+        # initial_quantity rises with it: a second shipment of the same lot is another receipt, not stock that left,
+        # and the expiry correction rule reads that comparison (#1790).
         if tablets:
             # one statement: the full packs fold into boxes and the rest stays loose, off the row's own loose count
             boxes, loose_units = _loose_add(MedicineBatch.loose_units, qty, pack)
             db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                quantity=MedicineBatch.quantity + boxes, loose_units=loose_units))
+                quantity=MedicineBatch.quantity + boxes, loose_units=loose_units,
+                initial_quantity=MedicineBatch.initial_quantity + boxes))
         else:
-            db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
+            db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
+                quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty))
     else:
         boxes, loose_units = _sealed(qty, pack) if tablets else (qty, 0)
         dest = MedicineBatch(
@@ -95,9 +108,11 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
             if tablets:
                 boxes, loose_units = _loose_add(MedicineBatch.loose_units, qty, pack)
                 db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
-                    quantity=MedicineBatch.quantity + boxes, loose_units=loose_units))
+                    quantity=MedicineBatch.quantity + boxes, loose_units=loose_units,
+                    initial_quantity=MedicineBatch.initial_quantity + boxes))
             else:
-                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(quantity=MedicineBatch.quantity + qty))
+                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest.id).values(
+                    quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty))
     if recall:
         item = db.query(BatchRecallItem).filter(BatchRecallItem.recall_id == recall.id, BatchRecallItem.batch_id == dest.id).first()
         if item:
