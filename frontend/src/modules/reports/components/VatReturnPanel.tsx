@@ -1,0 +1,360 @@
+import React, { useEffect, useState } from 'react';
+import { Printer } from 'lucide-react';
+import { apiRequest } from '@/shared/api/api';
+import { useApp } from '@/shared/state/AppContext';
+import { formatDate, formatMonth } from '@/shared/i18n/dateFormat';
+import { localIsoMonth } from '@/shared/i18n/localDate';
+import { printPage } from '@/shared/lib/print';
+import { isOwnerRole } from '@/shared/lib/roles';
+import { LoadError } from '@/shared/ui/LoadError';
+
+/**
+ * The monthly VAT return (#2077): the paper a pharmacy hands the tax authority.
+ *
+ * The figures are read from `/api/reports/vat`, the one endpoint that is already reconciled to the ledger to the
+ * piastre (a closed month nets 0.00 against account 2100). This screen adds no arithmetic of its own - it prints
+ * what the server computed, line by line, so the paper and the books cannot drift apart. The return is filed
+ * every month in Egypt, so a month that cannot be read or printed is a legal problem, not a missing feature.
+ *
+ * Two things the return must never do quietly (#2076):
+ *  - print taxable sales with no tax collected on them. That is a wrong tax rate in the settings, and a zero
+ *    there is not "no tax due", it is an incomplete return;
+ *  - print a zero input VAT on a month where the pharmacy bought stock. The net due would then be overstated by
+ *    the suppliers' tax, and the owner would pay it.
+ *
+ * The sheet is one `.print-area`, so the browser prints the document and nothing of the app around it (see
+ * index.css). The screen shows that same sheet, which is what makes the print button honest.
+ */
+
+type VatDay = {
+  date: string;
+  taxable_sales: number;
+  exempt_sales: number;
+  zero_rated_sales: number;
+  tax_collected: number;
+  tax_refunded: number;
+  net_tax: number;
+};
+
+type Vat = {
+  month: string;
+  date_from: string;
+  date_to: string;
+  taxable_sales: number;
+  exempt_sales: number;
+  zero_rated_sales: number;
+  refunded_sales: number;
+  net_taxable_sales: number;
+  tax_collected: number;
+  tax_refunded: number;
+  net_tax_due: number;
+  input_vat_recorded: boolean;
+  input_vat: number;
+  net_vat_payable: number;
+  days: VatDay[];
+};
+
+type PeriodClose = { month: string; closed_at: string | null };
+
+const th = 'px-3 py-2 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
+const td = 'px-3 py-1.5 text-xs tabular-nums whitespace-nowrap';
+
+/** Monthly VAT return for the owner: pick a month, read the return, print it on A4. */
+export const VatReturnPanel: React.FC = () => {
+  const { user, lang, money, pick, branches, selectedBranchId } = useApp();
+  const ar = lang === 'ar';
+  const owner = isOwnerRole(user?.role);
+  const [month, setMonth] = useState(() => localIsoMonth());
+  const [vat, setVat] = useState<Vat | null>(null);
+  const [err, setErr] = useState('');
+  const [tick, setTick] = useState(0);
+  // the months the owner closed; null while unknown or when the read failed, so an unread list never claims "open"
+  const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
+  // what was bought this month, on the supplier statement's basis; null = not known (the read failed)
+  const [purchased, setPurchased] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!owner || !month) return;
+    const qs = new URLSearchParams({ month });
+    if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
+    const ctl = new AbortController();
+    setErr('');
+    apiRequest<Vat>(`/api/reports/vat?${qs.toString()}`, { signal: ctl.signal })
+      .then((d) => setVat(d))
+      .catch((e: any) => {
+        if (e?.name === 'AbortError') return;
+        setVat(null);
+        setErr(e?.message || pick('Could not load the VAT return.', 'تعذر تحميل الإقرار.'));
+      });
+    return () => ctl.abort();
+  }, [owner, month, selectedBranchId, tick]);
+
+  useEffect(() => {
+    if (!owner) return;
+    const ctl = new AbortController();
+    apiRequest<PeriodClose[]>('/api/ledger/periods', { signal: ctl.signal })
+      .then((rows) => setPeriods(Array.isArray(rows) ? rows : []))
+      .catch((e: any) => { if (e?.name !== 'AbortError') setPeriods(null); });
+    return () => ctl.abort();
+  }, [owner, tick]);
+
+  // Purchases of the same month, from the report that already exists for it: the return itself says only whether
+  // any input VAT was entered, and "zero because nobody entered it" is a different message from "zero because
+  // nothing was bought".
+  useEffect(() => {
+    if (!owner || !vat) return;
+    const ctl = new AbortController();
+    const qs = new URLSearchParams({ date_from: vat.date_from, date_to: vat.date_to });
+    setPurchased(null);
+    apiRequest<any>(`/api/reports/purchases-by-supplier?${qs.toString()}`, { signal: ctl.signal })
+      .then((d) => setPurchased(Number(d?.totals?.purchased ?? 0)))
+      .catch((e: any) => { if (e?.name !== 'AbortError') setPurchased(null); });
+    return () => ctl.abort();
+  }, [owner, vat?.date_from, vat?.date_to]);
+
+  if (!owner) return null;
+
+  const branch = selectedBranchId ? branches.find((b) => b.id === selectedBranchId) : null;
+  const branchLabel = branch ? pick(branch.name_en, branch.name_ar) : pick('All branches', 'كل الفروع');
+  const closed = periods?.find((r) => r.month === month) || null;
+  const periodsKnown = periods !== null;
+  const shown = vat && vat.month === month ? vat : null;
+
+  // A reference an accountant can quote on the phone: it names the month and the branch and never changes for the
+  // same return, so a reprint and the filed copy carry the same number. Printed in Latin digits on purpose - it is an
+  // identifier to be copied, not an amount, the way a supplier's document number prints.
+  const reference = `VAT-${shown?.month || month}-${branch ? branch.code || `B${branch.id}` : 'ALL'}`;
+
+  const taxRateBroken = !!shown && shown.taxable_sales > 0 && shown.tax_collected === 0;
+  // input VAT of exactly zero has two very different causes: nobody entered it (a gap) or the supplier's credit
+  // notes took it all back (a fact). Only the first one is a warning.
+  const inputVatMissing = !!shown && shown.input_vat === 0 && !shown.input_vat_recorded;
+  const inputVatWiped = !!shown && shown.input_vat === 0 && shown.input_vat_recorded;
+  const boughtSomething = purchased !== null && purchased > 0;
+  const showInputWarning = inputVatMissing && (purchased === null || boughtSomething);
+
+  const split = !!shown && (shown.exempt_sales !== 0 || shown.zero_rated_sales !== 0);
+  const refundable = !!shown && shown.net_vat_payable < 0;
+  const netFigure = shown ? (refundable ? Math.abs(shown.net_vat_payable) : shown.net_vat_payable) : 0;
+
+  const line = (label: string, value: number, opts: { strong?: boolean; tone?: string; testId?: string } = {}) => (
+    <tr data-testid={opts.testId} className={opts.strong ? 'bg-slate-50 font-bold' : ''}>
+      <td className={`px-3 py-2 text-start ${opts.strong ? '' : 'text-slate-700'}`}>{label}</td>
+      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}><span className="amount tabular-nums">{money(value)}</span></td>
+    </tr>
+  );
+
+  return (
+    <section
+      className="bg-white rounded-2xl border border-slate-200 overflow-hidden"
+      aria-label={pick('Monthly VAT return', 'إقرار ضريبة القيمة المضافة الشهري')}
+      data-testid="vat-return-panel"
+    >
+      <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 print:hidden">
+        <div>
+          <h3 className="font-bold text-slate-900">{pick('Monthly VAT return', 'إقرار ضريبة القيمة المضافة')}</h3>
+          <p className="text-xs text-slate-500">
+            {pick(
+              'What the pharmacy files for the month: tax collected on sales, tax on purchases, and the net due or refundable.',
+              'اللي الصيدلية بتقدمه للمصلحة عن الشهر: الضريبة المحصلة على المبيعات، وضريبة المشتريات، والصافي المستحق أو المسترد.',
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {closed && (
+            <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold" data-testid="vat-month-closed">
+              {pick('Month closed', 'شهر مقفول')}
+            </span>
+          )}
+          {periodsKnown && !closed && (
+            <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-bold" data-testid="vat-month-open">
+              {pick('Month open', 'شهر مفتوح')}
+            </span>
+          )}
+          <input
+            type="month"
+            aria-label={pick('Month', 'الشهر')}
+            value={month}
+            onChange={(e) => e.target.value && setMonth(e.target.value)}
+            className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            data-testid="vat-month"
+          />
+          <button
+            type="button"
+            onClick={() => printPage(lang)}
+            disabled={!shown}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+            data-testid="vat-print"
+          >
+            <Printer className="w-4 h-4" />
+            {pick('Print A4', 'طباعة A4')}
+          </button>
+        </div>
+      </div>
+
+      {err && <div className="p-5"><LoadError onRetry={() => setTick((t) => t + 1)} label={err} /></div>}
+
+      {shown && (
+        <div
+          className="print-area print-sheet a4-slip mx-auto w-full bg-white p-5 text-xs space-y-3 text-slate-800"
+          dir={ar ? 'rtl' : 'ltr'}
+          data-testid="vat-print-sheet"
+        >
+          <div className="text-center font-extrabold text-base">{pick('Value Added Tax return', 'إقرار ضريبة القيمة المضافة')}</div>
+          <div className="text-center text-slate-700 font-bold">{branchLabel}</div>
+          <div className="text-center text-slate-600" data-testid="vat-sheet-month">
+            {pick('For the month of', 'عن شهر')} {formatMonth(shown.month, lang)}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-dashed border-slate-300 py-2 text-slate-600">
+            <span data-testid="vat-sheet-reference">
+              {pick('Reference', 'الرقم المرجعي')}: <b dir="ltr" className="font-mono">{reference}</b>
+            </span>
+            <span data-testid="vat-sheet-printed">
+              {pick('Printed on', 'تاريخ الطباعة')}: {formatDate(new Date().toISOString(), lang, true)}
+            </span>
+          </div>
+
+          {closed && (
+            <div className="text-slate-600" data-testid="vat-sheet-closed">
+              {pick('This accounting month is closed in the books', 'الشهر ده مقفول في الدفاتر')}
+              {closed.closed_at ? ` — ${formatDate(closed.closed_at, lang)}` : ''}
+            </div>
+          )}
+
+          {taxRateBroken && shown && (
+            <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-tax-rate">
+              <div className="font-bold">
+                {pick('The tax rate is not set: this return is incomplete', 'نسبة الضريبة مش مضبوطة: الإقرار ده ناقص')}
+              </div>
+              <div>
+                {pick(
+                  `Taxable sales of ${money(shown.taxable_sales)} and no tax collected on them. A taxable sale that collected nothing means the tax rate in Settings is not set, so the return must not be filed as it is.`,
+                  `مبيعات خاضعة للضريبة بمبلغ ${money(shown.taxable_sales)} ومفيش ضريبة محصلة عليها. ده معناه إن نسبة الضريبة في الإعدادات مش متظبطة، والإقرار ده مينفعش يتقدم كده.`,
+                )}
+              </div>
+              <div className="text-rose-800">
+                {pick('Set the tax rate in Settings, then sell the month again before filing.', 'ظبّط نسبة الضريبة في الإعدادات، وبعدها راجع الشهر قبل التقديم.')}
+              </div>
+            </div>
+          )}
+
+          {showInputWarning && shown && (
+            <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-input">
+              <div className="font-bold">
+                {pick('No input VAT on this month’s purchases', 'مفيش ضريبة مدخلة مسجلة على مشتريات الشهر')}
+              </div>
+              <div>
+                {boughtSomething
+                  ? pick(
+                    `You received ${money(purchased)} of stock from suppliers this month and none of it carries input VAT, so the net due below is higher than it should be by the suppliers' tax.`,
+                    `اتستلم مشتريات بقيمة ${money(purchased)} في الشهر ومفيش ضريبة مدخلة مسجلة عليها، فالصافي المستحق تحت أعلى من الحقيقي بمقدار ضريبة الموردين.`,
+                  )
+                  : pick(
+                    'No input VAT was entered for this month. If supplier invoices arrived, record their tax on the purchase orders, otherwise the net due below is higher than it should be.',
+                    'مفيش ضريبة مدخلة اتسجلت عن الشهر. لو وصلت فواتير موردين، سجّل ضريبتها على أوامر الشراء، وإلا الصافي المستحق تحت أعلى من الحقيقي.',
+                  )}
+              </div>
+            </div>
+          )}
+
+          {inputVatWiped && shown && (
+            <div className="text-slate-600" data-testid="vat-input-wiped">
+              {pick(
+                'The input VAT of this month was taken back in full by supplier credit notes, so it nets to zero.',
+                'الضريبة المدخلة عن الشهر اتخصمت بالكامل بإشعارات خصم الموردين، فصافيها صفر.',
+              )}
+            </div>
+          )}
+
+          <table className="w-full max-w-2xl border-t border-dashed border-slate-300">
+            <tbody className="divide-y divide-slate-100">
+              <tr>
+                <td colSpan={2} className="px-3 pt-2 pb-1 text-xs font-bold text-slate-500">
+                  {pick('Sales (net of VAT)', 'المبيعات (بدون الضريبة)')}
+                </td>
+              </tr>
+              {line(pick('Taxable sales', 'مبيعات خاضعة للضريبة'), shown.taxable_sales, { testId: 'vat-taxable-sales' })}
+              {split && line(pick('VAT-exempt sales', 'مبيعات معفاة من الضريبة'), shown.exempt_sales, { testId: 'vat-exempt-sales' })}
+              {split && line(pick('Zero-rated sales', 'مبيعات صفرية الضريبة'), shown.zero_rated_sales, { testId: 'vat-zero-sales' })}
+              {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مرتجعات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+
+              <tr>
+                <td colSpan={2} className="px-3 pt-3 pb-1 text-xs font-bold text-slate-500">
+                  {pick('Output tax', 'ضريبة المخرجات')}
+                </td>
+              </tr>
+              {line(pick('Tax collected on sales', 'ضريبة محصلة على المبيعات'), shown.tax_collected, { testId: 'vat-tax-collected' })}
+              {shown.tax_refunded > 0 && line(pick('Tax given back on returns', 'ضريبة مرتجعة على المرتجعات'), shown.tax_refunded, { testId: 'vat-tax-refunded' })}
+              {line(pick('Net output tax', 'صافي ضريبة المخرجات'), shown.net_tax_due, { strong: true, testId: 'vat-net-tax-due' })}
+
+              <tr>
+                <td colSpan={2} className="px-3 pt-3 pb-1 text-xs font-bold text-slate-500">
+                  {pick('Input tax', 'ضريبة المدخلات')}
+                </td>
+              </tr>
+              {line(pick('Input VAT on purchases', 'ضريبة مدخلة على المشتريات'), shown.input_vat, { testId: 'vat-input-vat' })}
+
+              <tr className="bg-slate-50 font-bold" data-testid="vat-net-payable">
+                <td className="px-3 py-2.5 text-start">
+                  {refundable
+                    ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح المحل)')
+                    : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
+                </td>
+                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
+                  <span className="amount tabular-nums">{money(netFigure)}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div className="text-slate-500">
+            {pick(
+              'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
+              'المبالغ بالجنيه المصري بمنزلتين عشريتين. محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
+            )}
+          </div>
+
+          {shown.days.length > 0 && (
+            <div className="pt-1">
+              {/* The day table carries the output side only: input VAT comes from purchase orders, which have no daily
+                  sales row, so its net column adds up to net output tax and never to the net payable. Saying so in the
+                  heading is what stops an accountant adding the column and expecting the month's last line. */}
+              <div className="font-bold text-slate-700 pb-1">{pick('Day by day (output tax)', 'تفصيل يوم بيوم (ضريبة المخرجات)')}</div>
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-slate-200">
+                    <th scope="col" className={th}>{pick('Date', 'التاريخ')}</th>
+                    <th scope="col" className={`${th} text-end`}>{pick('Taxable sales', 'مبيعات خاضعة')}</th>
+                    {split && <th scope="col" className={`${th} text-end`}>{pick('Exempt', 'معفاة')}</th>}
+                    {split && <th scope="col" className={`${th} text-end`}>{pick('Zero-rated', 'صفرية')}</th>}
+                    <th scope="col" className={`${th} text-end`}>{pick('Tax collected', 'ضريبة محصلة')}</th>
+                    <th scope="col" className={`${th} text-end`}>{pick('Tax refunded', 'ضريبة مرتجعة')}</th>
+                    <th scope="col" className={`${th} text-end`}>{pick('Net tax', 'صافي الضريبة')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {shown.days.map((d) => (
+                    <tr key={d.date} data-testid={`vat-day-${d.date}`}>
+                      <td className={`${td} whitespace-nowrap`}>{formatDate(d.date, lang)}</td>
+                      <td className={`${td} text-end`}><span className="amount">{money(d.taxable_sales)}</span></td>
+                      {split && <td className={`${td} text-end`}><span className="amount">{money(d.exempt_sales)}</span></td>}
+                      {split && <td className={`${td} text-end`}><span className="amount">{money(d.zero_rated_sales)}</span></td>}
+                      <td className={`${td} text-end`}><span className="amount">{money(d.tax_collected)}</span></td>
+                      <td className={`${td} text-end`}><span className="amount">{money(d.tax_refunded)}</span></td>
+                      <td className={`${td} text-end font-bold`}><span className="amount">{money(d.net_tax)}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="border-t border-dashed border-slate-300 pt-6 flex flex-wrap justify-between gap-4 text-slate-500">
+            <span>{pick('Accountant', 'المحاسب')}: ................</span>
+            <span>{pick('Pharmacy stamp', 'ختم الصيدلية')}: ................</span>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};

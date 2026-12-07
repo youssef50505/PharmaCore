@@ -218,6 +218,21 @@ html:not(.dark) main .bg-white.rounded-2xl {
     color: #B91C1C !important;
     border-color: #B91C1C !important;
   }
+  /* A VAT return that must not be filed has to say so on paper too (#2076). The same generic rule above would print
+the warning as a plain grey box, and the owner signs this sheet at the tax office: a return he must not hand over
+keeps its colour and its border, exactly like the e-invoice notice on a slip. */
+  .print-area .vat-warning,
+  .print-area .vat-warning * {
+    background: #FEF2F2 !important;
+    color: #B91C1C !important;
+    border-color: #B91C1C !important;
+  }
+  .print-area .vat-warning-caution,
+  .print-area .vat-warning-caution * {
+    background: #FFFBEB !important;
+    color: #92400E !important;
+    border-color: #D97706 !important;
+  }
   /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
      flatten their ancestors so print paginates instead of clipping. */
   body *:has(.print-area) {
