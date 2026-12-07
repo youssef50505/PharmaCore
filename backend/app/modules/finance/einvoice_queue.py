@@ -27,7 +27,6 @@ from app.models import Branch, EtaOutbox, EtaPosChain, Sale, SaleItem, SaleRetur
 from app.modules.finance import einvoice_codes as codes
 from app.modules.finance.einvoice import (
     ReceiptBuildError,
-    _allocate,
     build_return_receipt,
     build_sale_receipt,
 )
@@ -41,7 +40,7 @@ from app.modules.finance.einvoice_config import EtaConfig, load_config
 from app.modules.finance.einvoice_serialization import batch_hash, from_wire_json, to_wire_json
 from app.modules.finance.einvoice_signing import Signer, SigningError
 from app.modules.finance.einvoice_validation import validate_receipt
-from app.shared.services import D, money_round
+from app.shared.services import D, allocate_money, money_round
 
 log = logging.getLogger("pharmacore.eta")
 
@@ -149,7 +148,7 @@ def _store(
 def _full_refund_rows(sale: Sale) -> list[Any]:
     """A whole-invoice refund has no SaleReturn rows: return every line for what the customer paid for it."""
     items = list(sale.items)
-    amounts = _allocate(money_round(D(sale.total_amount)), [money_round(D(i.line_total)) for i in items])
+    amounts = allocate_money(money_round(D(sale.total_amount)), [money_round(D(i.line_total)) for i in items])
     return [
         SimpleNamespace(
             id=i.id, medicine_id=i.medicine_id, medicine=i.medicine, unit=i.unit, unit_price=i.unit_price,

@@ -40,7 +40,16 @@ def allocate_money(total, weights) -> list[Decimal]:
     twelfth -0.05, so the per-medicine report read that medicine at 1.05 on a line charged 1.00 (#1504).
 
     An amount carried on a whole invoice rather than on its lines is split this way everywhere it is read: the
-    ETA receipt, the refund a return pays back, and the per-medicine reports."""
+    ETA receipt, the refund a return pays back, and the per-medicine reports. Every one of those splits weights by
+    value - a line's net after the document's own discount, plus the VAT that line carried - so the parts add up to
+    the document's own figure exactly. Two splits are not this one, on purpose, and they are the only two: a pack
+    fraction inside a single line is split by quantity (`unit_cost_share`), and a refund is split over the payment
+    rails the money came in on (`split_return_rails`).
+
+    القاعدة: أي مبلغ على مستوى المستند بيتوزّع على سطوره بالنسبة لقيمتها - صافي السطر بعد خصم المستند نفسه، زائد
+    الضريبة اللي اتحمّلتها السطور دي - فالأجزاء بتجمع على رقم المستند بالقرش. الاستثناءان الوحيدان، ومقصودان: كسر
+    الوحدة جوّه السطر الواحد بيتوزّع بالكمية (`unit_cost_share`)، والمرتجع بيتوزّع على وسائل الدفع اللي الفلوس
+    رجعت عليها (`split_return_rails`)."""
     weights = [D(w) for w in weights]
     weight_sum = sum(weights, Decimal("0"))
     total = money_round(D(total))
@@ -59,19 +68,6 @@ def allocate_money(total, weights) -> list[Decimal]:
             shares[i] += 1
     parts = [sign * (share * TWOPLACES) for share in shares]
     return [part if part != 0 else Decimal("0") for part in parts]  # no -0.00 in a report cell
-
-
-def refund_tax_share(refund_amount, sale_tax, sale_total) -> Decimal:
-    """The tax inside one refund, for a sale that stored no per-line tax: its tax pro-rated to the share returned.
-
-    This is the rule for sales sold before the per-line columns existed (#1683). It is no longer the primary one:
-    pro-rating an invoice figure over a mixed basket puts VAT on an exempt line (14.00 x 100.00 / 214.00 = 6.54 on a
-    line that carried none, #1802). `refund_tax` below is what the ledger, the return JSON and the printed voucher
-    read, and it falls back to this only when the sale has no line tax to read."""
-    total = D(sale_total)
-    if total <= 0:
-        return Decimal("0")
-    return D(sale_tax) * D(refund_amount) / total
 
 
 def paid_by_line(sale) -> dict:
@@ -117,7 +113,12 @@ def refund_tax(ret, sale, sale_items=None) -> Decimal:
 
 
 def refund_tax_share_amount(refund_amount, sale_tax, sale_total) -> Decimal:
-    """The sale's tax pro-rated to the amount refunded: the rule for sales that predate per-line VAT."""
+    """The tax inside one refund for a sale that stored no per-line tax: its tax pro-rated to the share returned.
+
+    This is the rule for sales sold before the per-line columns existed (#1683), and it is the only name for it:
+    `refund_tax` is what the ledger, the return JSON and the printed voucher read, and it falls back to this only
+    when the sale has no line tax to read. Pro-rating an invoice figure over a mixed basket instead puts VAT on an
+    exempt line - 14.00 x 100.00 / 214.00 = 6.54 on a line that carried none (#1802)."""
     total = D(sale_total)
     if total <= 0:
         return Decimal("0")

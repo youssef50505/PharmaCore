@@ -41,7 +41,7 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     money_float,
     money_round,
     payment_terms_days,
-    refund_tax_share,
+    refund_tax_share_amount,
     sanitize_csv_cell,
 )
 
