@@ -268,6 +268,8 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             raise ApiError(404, "supplier_not_found", "Supplier not found.")
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == payload.batch_id).with_for_update().first()
         pack = _check_returnable(sup, batch, payload)
+        if batch.supplier_id is None:
+            batch.supplier_id = sup.id  # the lot now records the supplier its credit note is booked against (#1922)
         returned_tablets, amount = _take_from_batch(batch, payload, pack)
         bal = D(sup.balance_due)
         # what the return takes off the payable is the goods AND their tax: the receipt added both
@@ -310,7 +312,10 @@ def _check_returnable(sup: Supplier, batch, payload: SupplierReturnIn) -> int:
     """The lot's pack size, after every refusal that stops the return before a row changes."""
     if not batch:
         raise ApiError(404, "batch_not_found", "Batch not found.")
-    if batch.supplier_id != sup.id:
+    # A lot can reach the shelf without a supplier: seeded and imported stock, and anything received before the
+    # supplier was recorded. The named supplier is then the answer, not a conflict - what stays refused is a lot
+    # that belongs to a DIFFERENT supplier, which is the mistake this guard exists for (#1922).
+    if batch.supplier_id is not None and batch.supplier_id != sup.id:
         raise ApiError(400, "batch_wrong_supplier", "This batch was not supplied by this supplier.")
     if batch.status not in ("active", "recalled"):  # a recalled lot is exactly what goes back to the supplier
         raise ApiError(400, "batch_not_returnable", f"Batch is {batch.status}; only active or recalled batches can be returned.")

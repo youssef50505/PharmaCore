@@ -9,7 +9,7 @@ const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: '
 const BATCH = {
   id: 3, medicine_id: 5, batch_number: 'B1', quantity: 4, expiry_date: '2026-01-01', days_left: -30,
   medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', branch_name_en: 'Main', branch_name_ar: 'الرئيسي',
-  cost_value: 40, status: 'expired',
+  cost_value: 40, status: 'expired', supplier_name: 'Alpha Pharma',  // the return path without a picker (#1922)
 };
 const DATA = { counts: { expired: 1, critical_30: 0, warning_90: 0, safe: 0, expired_value: 40, near_expiry_value: 0 }, buckets: { expired: [BATCH], critical_30: [], warning_90: [], safe: [] } };
 

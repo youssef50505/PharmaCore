@@ -159,6 +159,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "batch_empty": "The batch has no stock (400).",
     "batch_changed": "The batch changed while being handled; retry (409).",
     "batch_wrong_supplier": "The batch was not supplied by this supplier (400).",
+    "supplier_required": "The batch has no supplier on record and the return needs one (400).",
     "batch_not_returnable": "Only active batches can be returned to a supplier (400).",
     "batch_quantity_insufficient": "Fewer units in stock than the return asks for (400).",
     "supplier_not_found": "No such supplier (404).",
