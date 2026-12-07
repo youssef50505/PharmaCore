@@ -16,6 +16,9 @@ from app.modules.finance.einvoice_service import _resolve_branch  # noqa: F401  
 router = APIRouter()
 
 EINVOICE_ROLES = ("admin", "pharmacist")
+# The till prints the slip, so the person at the till has to be able to read what the slip carries (#1773). The queue,
+# the status and the re-issue stay with the owner: this tuple is only for the sale's slip payload.
+TILL_ETA_ROLES = ("admin", "pharmacist", "assistant", "cashier", "shift_manager")
 
 
 @router.get("/api/einvoice/status")
@@ -64,7 +67,7 @@ def get_sale_einvoice_payload(
     sale_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(EINVOICE_ROLES)),
+    current_user: User = Depends(require_roles(TILL_ETA_ROLES)),
 ):
     """Preview of the ETA receipt for a sale. The real chain value (previousUUID) is set when it is queued."""
     return svc.sale_payload(db, sale_id, request, current_user)

@@ -250,6 +250,26 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     return eta
 
 
+def _slip_identity(cfg, settings: dict) -> dict:
+    """The seller block a printed e-receipt carries (Law 206/2020 art. 37, exec regs art. 42): who sold it, where,
+    under which registration and from which till. The address is the same one the document sent to ETA carries, in the
+    same order (#1781) - the slip and the PDF must not describe the shop differently. The UUID and the QR are not here:
+    those belong to the ETA notice block (#1780)."""
+    address = ", ".join(
+        str(part).strip()
+        for part in (cfg.street, cfg.building_number, cfg.region_city, cfg.governorate, cfg.postal_code)
+        if str(part or "").strip()
+    )
+    return {
+        "seller_name": settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "",
+        "seller_name_en": settings.get("pharmacy_name_en") or "",
+        "address": address,
+        "rin": cfg.rin,
+        "branch_code": cfg.branch_code,
+        "pos_serial": cfg.pos_serial,
+    }
+
+
 def sale_payload(db: Session, sale_id: int, request: Request, current_user: User) -> dict:
     """Preview of the ETA receipt for a sale. The real chain value (previousUUID) is set when it is queued."""
     sale = (
@@ -286,18 +306,18 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         absent = cfg.missing_for_submission() if cfg is not None else []
         return {**base, "state": "disabled", "state_detail": "", "ready": False,
                 "problems": [f"missing setting: {m}" for m in absent],
-                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": "", "identity": None}
     missing = cfg.missing_for_submission()
     if missing:
         return {**base, "state": "missing", "state_detail": ", ".join(missing), "ready": False,
                 "problems": [f"missing setting: {m}" for m in missing],
-                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": "", "identity": None}
     try:
         doc = build_sale_receipt(sale, cfg, settings, previous_uuid=previous_uuid_for(db, sale, cfg))
     except ReceiptBuildError as exc:
         return {**base, "state": "missing", "state_detail": ", ".join(exc.problems) or "settings",
                 "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
-                "payload": None, "qr_content": "", "qr_tlv": ""}
+                "payload": None, "qr_content": "", "qr_tlv": "", "identity": None}
     qr = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
     # A receipt that is not in the outbox yet has no UUID ETA will ever know: the paper prints the notice instead of
     # a QR for a document nobody sent (#1772). Only a queued or accepted row may put a code on the paper.
@@ -305,7 +325,7 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
     if stored is None:
         return {**base, "state": "pending", "state_detail": "", "ready": True,
                 "problems": validate_receipt(doc), "eta_uuid": "",
-                "payload": json.loads(to_wire_json(doc)), "qr_content": "", "qr_tlv": ""}
+                "payload": json.loads(to_wire_json(doc)), "qr_content": "", "qr_tlv": "", "identity": None}
     return {
         **base,
         "state": "ok",
@@ -317,4 +337,6 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         "qr_content": stored["qr"],
         # The POS page renders this field as the receipt QR; it carries the UUID the outbox actually holds.
         "qr_tlv": stored["qr"],
+        # the seller block the till prints under the totals (#1773)
+        "identity": _slip_identity(cfg, settings),
     }

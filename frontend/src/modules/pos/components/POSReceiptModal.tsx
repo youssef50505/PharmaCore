@@ -5,6 +5,7 @@ import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
+import { formatTime } from '@/shared/i18n/dateFormat';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
 import { digitsToAscii } from '@/shared/lib/countInput';
@@ -28,6 +29,15 @@ export interface POSReceiptModalProps {
   etaNotice?: React.ReactNode;
   /** the receipt's own UUID: the reference the tax authority finds this sale by, printed whenever a row exists */
   etaUuid?: string;
+  /** the seller block the slip prints under the totals: who sold it, where, under which registration and from which
+   *  till (#1773). The UUID and the QR are the ETA notice's, so they are not part of this block. */
+  etaIdentity?: {
+    seller_name?: string;
+    address?: string;
+    rin?: string;
+    branch_code?: string;
+    pos_serial?: string;
+  } | null;
   extraActions?: React.ReactNode;
 }
 
@@ -39,6 +49,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   qrSlot,
   etaNotice,
   etaUuid,
+  etaIdentity,
   extraActions,
 }) => {
   const { lang, t, pick, money, notify } = useApp();
@@ -72,6 +83,19 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   if (!sale) return null;
 
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  // The date on a tax paper is read by people and by inspectors: "٧ ديسمبر ٢٠٢٦" cannot be read two ways the way
+  // ٢٠٢٦/١٢/٧ can. This is the slip's own format; the app's shared formatDate is not ours to change.
+  const slipDate = (v?: string | null) => {
+    const d = v ? new Date(v) : null;
+    if (!d || Number.isNaN(d.getTime())) return '-';
+    const arDigits = (n: number) => String(n).replace(/\d/g, (x) => '٠١٢٣٤٥٦٧٨٩'[Number(x)]);
+    const day = lang === 'ar' ? arDigits(d.getDate()) : String(d.getDate());
+    const year = lang === 'ar' ? arDigits(d.getFullYear()) : String(d.getFullYear());
+    const month = lang === 'ar'
+      ? ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'][d.getMonth()]
+      : d.toLocaleDateString('en-GB', { month: 'long' });
+    return `${day} ${month} ${year} · ${formatTime(d, lang)}`;
+  };
   const payInfo = RECEIPT_PAY_LABELS[sale.payment_method];
   const legLabel = (m: string) => { const i = RECEIPT_PAY_LABELS[m]; return i ? L(i.ar, i.en) : m; };
   const payLabel = (sale.payments?.length ?? 0) > 1
@@ -159,7 +183,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           {Array.from({ length: copies }).map((_, ci) => (
             <div
               key={ci}
-              className={`p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${
+              className={`print-slip p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${
                 ci === 0 ? '' : 'hidden print:block'
               }`}
               style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
@@ -168,13 +192,23 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 {shop.pharmacy_logo && (
                   <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
                 )}
-                <div className="font-extrabold text-base text-slate-900">
+                {/* Each name prints on its own line: an 80mm roll is too narrow for both, and one line cut the Arabic
+                    name in the middle of the paper the customer takes home (#1773). */}
+                <div className="font-extrabold text-[15px] leading-snug text-slate-900 break-normal" data-testid="slip-shop-name-en">
                   {shop.pharmacy_name_en || 'PharmaCore Pharmacy'}
-                  {shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}
+                </div>
+                <div
+                  className="font-extrabold text-[15px] leading-snug text-slate-900 break-normal"
+                  dir="rtl"
+                  data-testid="slip-shop-name-ar"
+                >
+                  {shop.pharmacy_name_ar || 'صيدلية فارما كور'}
                 </div>
                 <div className="text-slate-500 mt-0.5">{pick(sale.branch_name_en, sale.branch_name_ar)}</div>
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
-                <div className="text-[11px] text-slate-400">{formatDate(sale.created_at, lang, true)}</div>
+                <div className="text-[11px] text-slate-400" data-testid="slip-issued-at">
+                  {slipDate(sale.created_at)}
+                </div>
               </div>
               {/* Above the lines, where the e-invoice block belongs: a paper that is not an e-receipt says so
                   before the customer reads a total, not in a footnote under it. */}
@@ -311,6 +345,30 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{money(sale.change_amount)}</span>
                 </div>
               </div>
+              {etaIdentity && (
+                <div
+                  className="pt-2 border-t border-dashed border-slate-300 text-[10px] text-slate-600 space-y-0.5"
+                  dir={lang === 'ar' ? 'rtl' : 'ltr'}
+                  data-testid="eta-identity"
+                >
+                  {etaIdentity.address && <div>{etaIdentity.address}</div>}
+                  {etaIdentity.rin && (
+                    <div>
+                      {L('رقم التسجيل الضريبي', 'Tax registration')}: <bdi dir="ltr">{etaIdentity.rin}</bdi>
+                    </div>
+                  )}
+                  {etaIdentity.branch_code && (
+                    <div>
+                      {L('كود الفرع', 'Branch code')}: <bdi dir="ltr">{etaIdentity.branch_code}</bdi>
+                    </div>
+                  )}
+                  {etaIdentity.pos_serial && (
+                    <div>
+                      {L('سيريال الكاشير', 'POS serial')}: <bdi dir="ltr">{etaIdentity.pos_serial}</bdi>
+                    </div>
+                  )}
+                </div>
+              )}
               {(qrSlot || etaUuid) && (
                 <div className="pt-2 border-t border-dashed border-slate-200 flex flex-col items-center gap-1">
                   {/* The UUID is the reference an inspector and the pharmacy both use to find this sale at ETA, so

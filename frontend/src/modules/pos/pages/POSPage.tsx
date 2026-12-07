@@ -234,6 +234,14 @@ export const POSPage: React.FC = () => {
   const [receiptEta, setReceiptEta] = useState<{ state: string; detail: string; etaStatus: string } | undefined>();
   // the receipt's UUID, printed on the slip whenever the outbox holds a row (it is how ETA finds the sale)
   const [receiptEtaUuid, setReceiptEtaUuid] = useState('');
+  // the seller block the slip prints under the totals (#1773)
+  const [receiptEtaIdentity, setReceiptEtaIdentity] = useState<{
+    seller_name?: string;
+    address?: string;
+    rin?: string;
+    branch_code?: string;
+    pos_serial?: string;
+  } | null>(null);
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
   // Draft tabs and snapshots restore the medicine object from when the line was added. Prices and
   // stock move on (another till, an owner edit): swap in the latest snapshot so the screen shows
@@ -425,14 +433,16 @@ export const POSPage: React.FC = () => {
 
   // Generate ETA / ZATCA TLV QR on receipt view (lazy-loads qrcode only when viewing receipt)
   useEffect(() => {
-    if (!receiptSale || !user || !hasAnyRole(user.role, ['admin', 'pharmacist'])) {
+    // No role gate: the endpoint decides who may read the slip payload, and the till has to print it (#1773).
+    if (!receiptSale) {
       setReceiptQrDataUrl('');
       setReceiptEtaUuid('');
+      setReceiptEtaIdentity(null);
       setReceiptEta(undefined);
       return;
     }
     const ctl = new AbortController();
-    apiRequest<{ qr_tlv?: string; state?: string; state_detail?: string; eta_status?: string; eta_uuid?: string }>(
+    apiRequest<{ qr_tlv?: string; state?: string; state_detail?: string; eta_status?: string; eta_uuid?: string; identity?: { seller_name?: string; address?: string; rin?: string; branch_code?: string; pos_serial?: string } | null }>(
       `/api/einvoice/sales/${receiptSale.id}/payload`,
       { signal: ctl.signal },
     )
@@ -444,6 +454,7 @@ export const POSPage: React.FC = () => {
           etaStatus: res?.eta_status || '',
         });
         setReceiptEtaUuid(res?.eta_uuid || '');
+        setReceiptEtaIdentity(res?.identity ?? null);
         if (!res?.qr_tlv) {
           setReceiptQrDataUrl('');
           return;
@@ -456,6 +467,7 @@ export const POSPage: React.FC = () => {
         if (!ctl.signal.aborted) {
           setReceiptQrDataUrl('');
           setReceiptEtaUuid('');
+          setReceiptEtaIdentity(null);
           setReceiptEta({ state: 'pending', detail: '', etaStatus: 'unknown' });
         }
       });
@@ -1642,6 +1654,7 @@ export const POSPage: React.FC = () => {
         onClose={() => setReceiptSale(null)}
         etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} /> : undefined}
         etaUuid={receiptEtaUuid}
+        etaIdentity={receiptEtaIdentity}
         qrSlot={
           receiptQrDataUrl ? (
             <div className="text-center">
