@@ -1029,13 +1029,16 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
 
 
 def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):
-    sale = db.query(Sale).options(joinedload(Sale.items)).filter(Sale.id == sale_id).first()
+    # The branch is loaded because the printed seller block needs its address and its ETA identity.
+    sale = (db.query(Sale).options(joinedload(Sale.items), joinedload(Sale.branch))
+            .filter(Sale.id == sale_id).first())
     if not sale:
         raise ApiError(404, "sale_not_found", "Sale not found.")
     if not in_own_branch(current_user, sale.branch_id):
         raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's receipt is not visible to staff
     settings = get_settings_dict(db)
-    pdf_bytes = build_sale_receipt_pdf(sale, settings)
+    from app.modules.finance.einvoice_service import receipt_eta
+    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings))
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

@@ -12,6 +12,8 @@ import arabic_reshaper
 from bidi.algorithm import get_display
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+from reportlab.graphics.barcode.qr import QrCodeWidget
+from reportlab.graphics.shapes import Drawing
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
@@ -104,7 +106,8 @@ def _is_figure(cell) -> bool:
     return bool(_FIGURE.match(str(cell)))
 
 
-def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en") -> bytes:
+def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
+                     extra: Optional[List] = None) -> bytes:
     use_font = _register_fonts()
     rtl = lang == "ar" and use_font
     base_font = "PCSans" if use_font else "Helvetica"
@@ -140,6 +143,10 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         para(subtitle, sub_style),
         Spacer(1, 14),
     ]
+    # A receipt carries identity above its lines; a report passes nothing here and is unchanged.
+    if extra:
+        elements.extend(extra)
+        elements.append(Spacer(1, 8))
     head = [para(h, head_style) for h in headers]
     body = [[para(c, num_style if _is_figure(c) else cell_style) for c in r] for r in rows]
     if rtl:
@@ -349,7 +356,7 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     return rows
 
 
-def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
+def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
     pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
     headers = ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
     rows = _return_receipt_rows(ret)
@@ -358,7 +365,10 @@ def build_return_receipt_pdf(ret, settings: dict[str, str]) -> bytes:
         f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
         f"Refund: {_refund_label(ret)}"
     )
-    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows)
+    fonts = _register_fonts()
+    extra = _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
+                       TA_LEFT, fonts) if eta else []
+    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra)
 
 
 def payment_label(sale) -> str:
@@ -370,7 +380,75 @@ def payment_label(sale) -> str:
     return (sale.payment_method or "cash").upper()
 
 
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
+def receipt_identity_rows(eta: dict[str, str]) -> List[tuple[str, str]]:
+    """The lines a legal e-receipt carries besides its items (Law 206/2020 art. 37, Executive Regulations art. 42).
+
+    An empty value is left out rather than printed as a blank field: a page that says "Registration no. (RIN):" with
+    nothing after it looks complete and is not, so the missing piece stays visibly missing.
+    """
+    rows = [
+        ("Seller", eta.get("seller_name", "")),
+        ("Address", eta.get("seller_address", "")),
+        ("Registration no. (RIN)", eta.get("rin", "")),
+        ("Branch code", eta.get("branch_code", "")),
+        ("POS serial", eta.get("pos_serial", "")),
+        ("Buyer", eta.get("buyer_name", "")),
+        ("Buyer ID", eta.get("buyer_id", "")),
+        ("Payment method", eta.get("payment", "")),
+        ("Reference", eta.get("reference", "")),
+        ("E-receipt UUID", eta.get("uuid", "")),
+    ]
+    out = [(label, str(value).strip()) for label, value in rows if str(value or "").strip()]
+    if not str(eta.get("uuid", "") or "").strip():
+        out.append(("E-invoice", "not submitted"))
+    return out
+
+
+def receipt_qr_drawing(qr: str, size: float = 92.0) -> Optional[Drawing]:
+    """The ETA receipt QR: the portal link the SDK defines, drawn at `size` points square."""
+    if not (qr or "").strip():
+        return None
+    widget = QrCodeWidget(qr)
+    x1, y1, x2, y2 = widget.getBounds()
+    drawing = Drawing(size, size, transform=[size / (x2 - x1), 0, 0, size / (y2 - y1), 0, 0])
+    drawing.add(widget)
+    return drawing
+
+
+def _identity_paragraph(text: str, style, use_font: bool):
+    """An identity line, shaped like every other cell: an Arabic pharmacy name must not print reversed."""
+    value = str(text)
+    if use_font and re.search(r"[\u0600-\u06FF]", value):
+        return RtlParagraph(value, style, _escape)
+    return Paragraph(_escape(value), style)
+
+
+def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+    """Identity table plus the QR, above the item table on a receipt."""
+    rows = receipt_identity_rows(eta)
+    qr = receipt_qr_drawing(eta.get("qr", ""))
+    if not rows and qr is None:
+        return []
+    style = ParagraphStyle("etav", fontName=base_font, fontSize=7.6, leading=9.8, alignment=align)
+    label_style = ParagraphStyle("etal", parent=style, fontName=bold_font)
+    body = [[_identity_paragraph(label, label_style, use_font), _identity_paragraph(value, style, use_font)]
+            for label, value in rows]
+    identity = Table(body, colWidths=[104, 316])
+    identity.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+    ]))
+    cells = [[identity, qr]] if qr is not None else [[identity]]
+    outer = Table(cells, colWidths=[428, 104] if qr is not None else [532])
+    outer.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    return [outer]
+
+
+def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
     pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
     headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
     rows = _sale_receipt_rows(sale)
@@ -378,4 +456,7 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str]) -> bytes:
         f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
         f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
     )
-    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows)
+    fonts = _register_fonts()
+    extra = _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
+                       TA_LEFT, fonts) if eta else []
+    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows, extra=extra)

@@ -109,6 +109,47 @@ def run_now(db: Session, request: Request, current_user: User) -> dict:
     return run_once(db)
 
 
+def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bool = True) -> dict[str, str]:
+    """What a printed receipt carries besides its lines: seller identity, buyer identity, UUID and the QR.
+
+    Built from the same config and the same document builder the screen uses, so the paper and the screen cannot
+    disagree about the UUID, the RIN or the total. Never raises: a branch that has not registered with ETA still
+    prints a receipt, and the page says the e-invoice was not submitted instead of losing the QR silently - the sale
+    always completes, only the e-invoice is refused (the rule the till already follows).
+    """
+    branch = getattr(sale, "branch", None)
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        cfg = None
+    eta: dict[str, str] = {
+        "rin": (cfg.rin if cfg else "") or "",
+        "seller_name": (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "").strip(),
+        "seller_address": ((cfg.street if cfg else "") or "").strip(),
+        "branch_code": (getattr(sale, "eta_branch_code", "") or (cfg.branch_code if cfg else "") or "").strip(),
+        "pos_serial": (getattr(sale, "eta_pos_serial", "") or (cfg.pos_serial if cfg else "") or "").strip(),
+        "buyer_name": (getattr(sale, "customer_name", "") or "").strip(),
+        "buyer_id": (getattr(sale, "buyer_national_id", "") or getattr(sale, "buyer_registration_number", "") or "").strip(),
+        "payment": (getattr(sale, "payment_method", "") or "").upper(),
+        "reference": (reference or "").strip(),
+        "uuid": "",
+        "qr": "",
+    }
+    if not cfg or not with_qr:
+        return eta
+    try:
+        doc = build_sale_receipt(sale, cfg, settings, previous_uuid="")
+    except (ReceiptBuildError, ValueError, KeyError):
+        # the branch cannot issue an e-receipt for this sale; the paper still prints, with no QR and "not submitted"
+        eta["uuid"] = (getattr(sale, "eta_uuid", "") or "").strip()
+        return eta
+    uuid = (getattr(sale, "eta_uuid", "") or doc["header"]["uuid"]).strip()
+    eta["uuid"] = uuid
+    eta["qr"] = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"],
+                           Decimal(str(doc["totalAmount"])))
+    return eta
+
+
 def sale_payload(db: Session, sale_id: int, request: Request, current_user: User) -> dict:
     """Preview of the ETA receipt for a sale. The real chain value (previousUUID) is set when it is queued."""
     sale = (
