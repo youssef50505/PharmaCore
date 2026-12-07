@@ -415,6 +415,28 @@ class CiWorkflow(unittest.TestCase):
         self.assertRegex(STAGING, r"(?m)^  cancel-in-progress: false$",
                          "a running staging deploy is cancelled by the next merge, so the chain never completes")
 
+    def test_a_superseded_staging_run_deploys_nothing(self):
+        """Serialising the deploys let a queued deploy go stale: its head can stop being main while it waits.
+
+        With one running and one pending run, the pending one holds the newest head when it is queued and can then
+        wait twenty minutes for a runner. If main moves in that time, deploying it would put an old head on staging,
+        which is the one thing serialising was meant to prevent. The same tip guard ci.yml uses gates the deploy, and
+        it fails open: a guard that cannot prove the head is stale lets the deploy run.
+        """
+        guard = re.search(r"(?m)^  tip-guard:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", STAGING, re.S)
+        self.assertIsNotNone(guard, "staging has no tip guard, so a queued deploy can land an old head")
+        self.assertIn("backend/scripts/ci_tip_guard.py", guard.group(1), "the staging guard is not the same guard")
+        self.assertIn('--sha "$GITHUB_SHA"', guard.group(1))
+        self.assertIn('--event "$GITHUB_EVENT_NAME"', guard.group(1),
+                      "a manual run would be gated, and deploying a chosen ref on purpose is what a manual run is for")
+        deploy = re.search(r"(?m)^  staging:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", STAGING, re.S).group(1)
+        self.assertIn("needs: [tip-guard]", deploy, "the deploy does not wait for the guard")
+        self.assertIn("needs.tip-guard.outputs.is_tip == 'true'", deploy,
+                      "the deploy runs without checking whether its head is still main")
+        superseded = re.search(r"(?m)^  superseded:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", STAGING, re.S)
+        self.assertIsNotNone(superseded, "a skipped deploy and a deploy that never ran would look the same")
+        self.assertIn("nothing was deployed", superseded.group(1), "the skipped deploy says nothing")
+
     def test_the_workflow_says_which_checks_are_deliberately_not_on_main(self):
         head = CI.split("\njobs:", 1)[0]
         self.assertIn("Deliberately NOT on a push to main", head)
