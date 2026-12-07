@@ -82,7 +82,8 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         return r.json()
 
     def _edit(self, med_id, **fields):
-        r = self.c.put(f"/api/medicines/{med_id}", headers=self.h, json=fields)
+        # the price move is scenery for these tests, so the edit carries the approval the cap asks for
+        r = self.c.put(f"/api/medicines/{med_id}", headers=self.h, json={**fields, "allow_large_price_change": True})
         self.assertEqual(r.status_code, 200, r.text)
 
     def _return(self, sale_id, line_id, qty, unit):

@@ -21,6 +21,7 @@ from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicineP
 from app.models.base import local_now
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
+from app.modules.catalog import price_change_guard
 from app.modules.catalog.importing.normalize import normalize_header, parse_decimal
 from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
@@ -28,6 +29,7 @@ from app.shared.search import escape_like, fold_match, normalize_digits, normali
 from app.core.security import log_audit
 from app.shared.services import (
     D,
+    get_settings_dict,
     ledger_row,
     has_batch_rows_expr,
     low_stock_expr,
@@ -761,6 +763,8 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
 
         update_data = payload.model_dump(exclude_unset=True)
+        # The approval switch is part of the request, not a column: it never reaches the row.
+        approved_price_move = bool(update_data.pop("allow_large_price_change", False))
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):
@@ -768,11 +772,31 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         for key in ("name_ar", "brand_name"):
             if isinstance(update_data.get(key), str):
                 update_data[key] = strip_invisible(update_data[key]).strip()
-        price_changes = [
-            f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
-            for field in ("selling_price", "purchase_price")
-            if field in update_data and D(getattr(med, field, None)) != money_round(D(update_data[field]))
-        ]
+        # One limit on a selling-price move, the same number the catalogue import reads (#1969, #1973): past it the
+        # edit is refused unless the request carries the explicit approval, and the percentage it moved is written
+        # into the review line below either way.
+        price_limit = price_change_guard.limit_pct(get_settings_dict(db))
+        price_move_pct = None
+        if "selling_price" in update_data:
+            price_move_pct = price_change_guard.check(
+                med.selling_price, money_round(D(update_data["selling_price"])),
+                limit=price_limit, approved=approved_price_move)
+        price_changes = []
+        for field in ("selling_price", "purchase_price"):
+            if field not in update_data:
+                continue
+            old_value, new_value = D(getattr(med, field, None)), money_round(D(update_data[field]))
+            if old_value == new_value:
+                continue
+            line = f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
+            if field == "selling_price":
+                if price_move_pct is None:
+                    line += " (no old price to measure a change from)"
+                else:
+                    line += f" ({price_move_pct:+.1f}%)"
+                if approved_price_move and (price_move_pct is None or abs(price_move_pct) > price_limit):
+                    line += f" [approved above the {price_limit.normalize():f}% limit]"
+            price_changes.append(line)
         class_change = None
         class_before = (med.controlled_class or "").strip()
         if "controlled_class" in update_data and class_before != (update_data["controlled_class"] or "").strip():

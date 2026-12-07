@@ -62,7 +62,8 @@ class ReturnAfterPriceChangeTests(unittest.TestCase):
         return body["id"], body["items"][0]["id"], body["total_amount"]
 
     def _reprice(self, selling_price: float) -> None:
-        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h, json={"selling_price": selling_price})
+        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h,
+                       json={"selling_price": selling_price, "allow_large_price_change": True})
         self.assertEqual(200, r.status_code, r.text)
 
     def _figures(self) -> dict:

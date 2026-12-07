@@ -100,7 +100,8 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
         return body
 
     def _set_price(self, price: float) -> None:
-        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h["admin"], json={"selling_price": price})
+        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h["admin"],
+                       json={"selling_price": price, "allow_large_price_change": True})
         self.assertEqual(r.status_code, 200, r.text)
 
     def _audit(self, action: str) -> list:

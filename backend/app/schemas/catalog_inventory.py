@@ -84,6 +84,9 @@ class MedicineUpdate(_Base):
     strips_per_box: Optional[int] = Field(default=None, ge=1, le=100)
     tablets_per_strip: Optional[int] = Field(default=None, ge=1, le=1000)
     is_active: Optional[bool] = None
+    # The explicit approval for a selling-price move past the limit: the same switch the catalogue import takes
+    # as `allow_large_price_changes`. Without it the move is refused 422 (#1969, #1973).
+    allow_large_price_change: bool = False
 
     @field_validator("name_en", "name_ar", mode="after")
     @classmethod
