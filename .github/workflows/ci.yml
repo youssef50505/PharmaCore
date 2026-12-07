@@ -262,6 +262,10 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and a green run then says nothing at all about the Arabic paper.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -312,6 +316,10 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and a green run then says nothing at all about the Arabic paper.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -602,6 +610,10 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and a green run then says nothing at all about the Arabic paper.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
