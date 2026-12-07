@@ -171,6 +171,10 @@ class PerLineTaxTreatment(unittest.TestCase):
     def test_a_return_refunds_off_the_sale_and_never_off_the_catalogue(self):
         """A line sold before this change has no treatment snapshot, and a line sold after one does. Both refund their
         share of what the customer actually paid; neither multiplies anything by the shop's rate as it stands today.
+
+        The share is of the gross bill - net plus the VAT that line carried - not of the net alone: on this mixed
+        214.00 bill the exempt line's share is 100.00, and pro-rating by the net gave it 107.00, which handed the
+        customer part of the VAT the other line carried.
         """
         r = self._sell([{"medicine_id": self.plain_id, "quantity": 1},
                         {"medicine_id": self.exempt_id, "quantity": 1}])
@@ -200,7 +204,7 @@ class PerLineTaxTreatment(unittest.TestCase):
                               json={"items": [{"sale_item_id": line_id, "quantity": 1, "unit": "box"}]})
             self.assertEqual(got.status_code, 200, got.text)
             refund = Decimal(str(got.json()["refund_amount"]))
-            share = (paid * Decimal("100") / Decimal("200")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            share = (paid * Decimal("100") / Decimal("214")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             self.assertEqual(refund, share, "the refund did not come off the sale's own figures")
         finally:
             db = SessionLocal()

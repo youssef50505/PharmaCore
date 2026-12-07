@@ -274,7 +274,9 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
     """The receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
-            it.medicine_name_en,
+            # an exempt line says so on its own row: on a mixed bill the customer has to be able to see which item
+            # carried the VAT and which did not (the totals below only show the invoice's tax)
+            f"{it.medicine_name_en} (exempt)" if getattr(it, "tax_treatment", None) == "exempt" else it.medicine_name_en,
             it.batch_number or "-",
             sold_unit_qty(it),
             sold_unit_price_text(it),

@@ -1,8 +1,7 @@
 """A sale line carries its own VAT treatment (#1683).
 
-The revision id carries no sequence number on purpose: this branch hangs off main's head as it stood when the PR was
-written (0084_supplier_credit_note_tax) and the workflow lane numbers it at merge, so it never chains onto another
-open pull request.
+The revision id is numbered at merge, one above main's head (0084_supplier_credit_note_tax), so it never chains onto
+another open pull request: whichever migration lands next takes the next free number and this one moves with it.
 
 One shop rate applied to the whole discounted subtotal cannot express a pharmacy's basket: an exempt medicine sold
 beside a taxable supplement was charged the shop's VAT, and the e-invoice declared it at that rate.

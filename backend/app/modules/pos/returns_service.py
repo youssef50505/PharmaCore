@@ -244,7 +244,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     back exactly its share. What the customer paid (total_amount) already has the invoice discount and the tax in
     it, so each line is refunded by its share of the invoice total, not by its bare line total."""
     items_by_id = {it.id: it for it in sale.items}
-    lines_sum = sum((D(i.line_total) for i in sale.items), Decimal("0"))
+    lines_sum = sum((D(i.line_total) + D(getattr(i, "tax_amount", 0) or 0) for i in sale.items), Decimal("0"))
     paid_total = D(sale.total_amount)
     meds: dict = {}
 
@@ -272,14 +272,20 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
                 out.append(((unit or "").strip().lower(), int(qty)))
         return out
 
+    def line_gross(it) -> Decimal:
+        """What this line cost the customer: its net plus the VAT it carried. A bill mixing a taxed line and an
+        exempt one gives each back its own share; pro-rating by the net alone spread the taxed line's VAT over both."""
+        return D(it.line_total) + D(getattr(it, "tax_amount", 0) or 0)
+
     def full_refund_of(it) -> Decimal:
         # A share of what the customer actually paid (total_amount, which already carries the invoice discount and the
-        # tax), pro-rated by the line's net. This is deliberately not a recomputation: a line sold before per-line VAT
-        # (#1683) has no treatment snapshot, and multiplying it by today's shop rate would refund a tax the customer
-        # never paid. The sale's own stored figures are the only authority here - do not "fix" this into a rate read.
+        # tax), pro-rated by the line's gross (net plus its own VAT). This is deliberately not a recomputation: a line
+        # sold before per-line VAT (#1683) has no treatment snapshot, and multiplying it by today's shop rate would
+        # refund a tax the customer never paid. The sale's own stored figures are the only authority here - do not
+        # "fix" this into a rate read.
         if lines_sum <= 0:
             return Decimal("0")
-        return money_round(paid_total * D(it.line_total) / lines_sum)
+        return money_round(paid_total * line_gross(it) / lines_sum)
 
     already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
     remaining = max(Decimal("0"), paid_total - already)
