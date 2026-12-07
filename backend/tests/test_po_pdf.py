@@ -120,6 +120,36 @@ class PrintedPurchaseOrderTests(unittest.TestCase):
         self.assertEqual(rows[-1][-1], _ar(stored, "ar"))
 
 
+    def test_an_order_with_vat_prints_the_vat_and_the_total_including_it(self):
+        """The supplier invoices the tax on top: a page that stops at the net total leaves it off the order.
+
+        What the paper calls the total has to be the same number the system owes once the goods arrive
+        (`po_owed_value` = received value + the tax that follows the goods), to the piastre.
+        """
+        from app.modules.purchasing.purchases_service import po_owed_value
+        r = self.c.post("/api/purchases", headers=self.admin,
+                        json={"supplier_id": self.sup["id"], "branch_id": 1, "tax_amount": 140.0,
+                              "items": [{"medicine_id": self.med_id, "quantity_ordered": 20, "unit_cost": 50.0}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            po = db.get(PurchaseOrder, r.json()["id"])
+            rows = po_document_rows(po, "en")
+            labels = [row[2] for row in rows]
+            self.assertIn("Subtotal (before VAT)", labels, rows)
+            self.assertIn("VAT", labels, rows)
+            self.assertIn("Total including VAT", labels, rows)
+            self.assertEqual(rows[-1][-1], _ar(Decimal("1140.00"), "en"), rows)
+            # fully received: what the paper says and what the system owes are the same number
+            for it in po.items:
+                it.quantity_received = it.quantity_ordered
+            po.status = "received"
+            db.commit()
+            db.refresh(po)
+            self.assertEqual(po_owed_value(po, po.items), Decimal("1140.00"))
+        finally:
+            db.close()
+
     def test_the_order_downloads_as_a_pdf(self):
         po = self.order(qty=5)
         r = self.c.get(f"/api/purchases/{po.id}/pdf", headers=self.admin, params={"lang": "ar"})
@@ -127,6 +157,41 @@ class PrintedPurchaseOrderTests(unittest.TestCase):
         self.assertEqual(r.headers["content-type"], "application/pdf")
         self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
         self.assertIn("attachment", r.headers["content-disposition"])
+
+    def test_the_order_names_the_pharmacy_that_issued_it(self):
+        """The order is the only document a supplier receives: an anonymous order is a page with no issuer (#2109).
+
+        The settings hold the pharmacy's name and its tax registration; both have to reach the paper. The seam is
+        `build_pdf_report`'s `extra`, which is what `shop_identity_extra` fills for the other documents.
+        """
+        from app.modules.purchasing import purchases_service
+        from app.shared import pdf as pdf_module
+
+        po = self.order(qty=2)
+        captured = {}
+        real = purchases_service.build_pdf_report
+
+        def spy(title, subtitle, headers, rows, **kw):
+            captured.update(kw)
+            return real(title, subtitle, headers, rows, **kw)
+
+        purchases_service.build_pdf_report = spy
+        try:
+            r = self.c.get(f"/api/purchases/{po.id}/pdf", headers=self.admin, params={"lang": "en"})
+        finally:
+            purchases_service.build_pdf_report = real
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
+        extra = captured.get("extra") or []
+        text = " ".join(getattr(p, "text", "") for p in extra)
+        self.assertIn("PharmaCore Care Pharmacy", text, text)
+        self.assertIn("EG-774-552-901", text, text)
+
+    def test_an_order_prints_no_empty_identity_label(self):
+        """A page that says "Tax registration:" with nothing after it looks complete and is not."""
+        from app.shared.pdf import shop_identity_extra
+        self.assertEqual(shop_identity_extra({}, "en"), [])
+        self.assertEqual(shop_identity_extra({}, "ar"), [])
 
     def test_an_unknown_order_is_not_found(self):
         r = self.c.get("/api/purchases/999999/pdf", headers=self.admin)

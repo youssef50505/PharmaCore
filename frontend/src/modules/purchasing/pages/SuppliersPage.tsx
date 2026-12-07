@@ -4,10 +4,10 @@ import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput'
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
-import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode, Printer } from 'lucide-react';
+import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, FileDown, Ban, RotateCcw, XCircle, Clock, ScanBarcode, Printer } from 'lucide-react';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
-import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
+import { apiDownload, apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
@@ -624,6 +624,16 @@ export const SuppliersPage: React.FC = () => {
                       <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'ضريبة' : 'VAT'}: {money(po.tax_amount)}</div>
                     )}
                   </div>
+                  {/* the order the supplier receives is a document with its own endpoint, and nothing in the app reached
+                      it: the pharmacy could not print or send the order it placed (#2252) */}
+                  <button
+                    type="button"
+                    data-testid={`po-pdf-${po.id}`}
+                    onClick={() => { apiDownload(`/api/purchases/${po.id}/pdf?lang=${lang}`, `${po.po_number}.pdf`).catch((e: any) => notify(e?.message || pick('The download failed. Try again.', 'التحميل فشل. حاول تاني.'), 'error')); }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-700 text-teal-800 text-xs font-bold cursor-pointer"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />{lang === 'ar' ? 'تحميل أمر الشراء' : 'Download PO'}
+                  </button>
                   {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && isOwnerRole(user?.role) && (
                     <button
                       onClick={() => handleApprovePO(po)}

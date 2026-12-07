@@ -33,6 +33,7 @@ from app.shared.services import (
     money_round,
     next_sequence_number,
     payment_terms_days,
+    shop_identity_extra,
     unit_qty,
     movement_cost,
 )
@@ -79,7 +80,18 @@ def po_document_rows(po, lang: str = "en"):
             _po_number(it.unit_cost, lang),
             _po_number(D(it.quantity_ordered) * D(it.unit_cost), lang),
         ])
-    rows.append(["", "", "الإجمالي" if lang == "ar" else "Total", _po_number(D(po.total_amount), lang)])
+    # The order's money in three lines, not one. `total_amount` is the lines net of tax and `tax_amount` is the VAT the
+    # supplier will invoice on top; printing only the net total left the supplier holding an order that does not add up
+    # to what the pharmacy owes on receipt (`po_owed_value` = received value + the tax that follows the goods, #2109).
+    net = D(po.total_amount or 0)
+    tax = D(po.tax_amount or 0)
+    label = (lambda ar, en: ar if lang == "ar" else en)
+    rows.append(["", "", label("الإجمالي قبل الضريبة", "Subtotal (before VAT)"), _po_number(net, lang)])
+    if tax > 0:
+        rows.append(["", "", label("ضريبة القيمة المضافة", "VAT"), _po_number(tax, lang)])
+        rows.append(["", "", label("الإجمالي بالضريبة", "Total including VAT"), _po_number(net + tax, lang)])
+    else:
+        rows.append(["", "", label("الإجمالي", "Total"), _po_number(net, lang)])
     return rows
 
 
@@ -127,6 +139,8 @@ def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user
         po_document_headers(lang),
         po_document_rows(po, lang),
         lang=lang,
+        # the order is the only document a supplier receives: it says who issued it (#2109)
+        extra=shop_identity_extra(get_settings_dict(db), lang),
     )
     return Response(
         content=pdf_bytes,

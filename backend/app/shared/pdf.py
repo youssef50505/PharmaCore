@@ -760,7 +760,9 @@ def shop_identity_extra(settings: dict, lang: str = "en") -> List:
     base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
     bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
     align = TA_RIGHT if ar else TA_LEFT
-    name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if ar
+    # a settings row with no name at all is a shop that has not filled it in yet: the document prints without it
+    # instead of raising on the way to the printer
+    name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "") if ar
             else (settings.get("pharmacy_name_en") or settings.get("pharmacy_name_ar") or "")).strip()
     out = []
     if name:
