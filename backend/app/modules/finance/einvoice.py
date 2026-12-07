@@ -80,13 +80,6 @@ def _item_identity(med: Any, medicine_id: Any, rin: str) -> tuple[str, str, Opti
     return "", "", f"medicine '{name}' has no ETA item code (EGS code or GTIN barcode)"
 
 
-def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
-    """Split `total` (2 decimals) in proportion to weights; the last line takes the rounding remainder.
-    The rule itself lives with the other money helpers (shared.values.allocate_money) because the reports spread
-    an invoice-wide discount over the same lines."""
-    return allocate_money(total, weights)
-
-
 def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
     qty = line.quantity
     unit_price = line.unit_price.quantize(_PLACES5)
@@ -277,7 +270,7 @@ def build_sale_receipt(
 
     invoice_discount = money_round(D(sale.discount_amount))
     tax_amount = money_round(D(sale.tax_amount))
-    discount_parts = _allocate(invoice_discount, pre_nets)
+    discount_parts = allocate_money(invoice_discount, pre_nets)
     nets = [p["pre_net"] - d for p, d in zip(partial, discount_parts)]
     if partial and all(p["stored_tax"] is not None for p in partial):
         # every line carries the tax it was charged: use them, and refuse to issue a document whose lines do not add
@@ -286,7 +279,7 @@ def build_sale_receipt(
         if sum(tax_parts, ZERO) != tax_amount:
             raise ReceiptBuildError([f"line VAT adds up to {sum(tax_parts, ZERO)} but the sale's tax is {tax_amount}"])
     else:
-        tax_parts = _allocate(tax_amount, nets)
+        tax_parts = allocate_money(tax_amount, nets)
     taxable = sum(nets, ZERO)
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 
