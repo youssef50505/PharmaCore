@@ -70,18 +70,32 @@ def allocate_money(total, weights) -> list[Decimal]:
     return [part if part != 0 else Decimal("0") for part in parts]  # no -0.00 in a report cell
 
 
+def gross_by_line(sale) -> dict:
+    """The weight that spreads a bill's total over its lines: the line's net AFTER the invoice discount plus the VAT
+    it carried.
+
+    Adding `line_total` (the net before the discount) to `tax_amount` (charged on the net after it) made the weights
+    sum to more than the bill, so every line took a share of a total smaller than its own weight and the difference
+    moved between the taxed and the exempt pot - 0.59 of turnover on a 200.00 mixed bill discounted 20.00, with the
+    bill still adding up (#1939). `line_net_after_discount` is the base the sale charged that VAT on, so the weights
+    now sum to the bill exactly, and any invoice-level amount that is not a line's (a wallet fee) still pro-rates.
+    """
+    nets = line_net_after_discount(sale)
+    return {it.id: nets.get(it.id, Decimal("0")) + D(str(getattr(it, "tax_amount", 0) or 0))
+            for it in (getattr(sale, "items", None) or [])}
+
+
 def paid_by_line(sale) -> dict:
-    """What the customer paid for each line: the bill's total spread over the lines by their gross (net plus that
-    line's own VAT). The line values alone do not add up to the total when the invoice carries a discount, and a
-    line's share of a refund has to be a share of what was actually paid for it."""
-    lines = list(getattr(sale, "items", None) or [])
-    weights = [(it.id, D(str(getattr(it, "line_total", 0) or 0)) + D(str(getattr(it, "tax_amount", 0) or 0)))
-               for it in lines]
-    weight_sum = sum((w for _i, w in weights), Decimal("0"))
+    """What the customer paid for each line: the bill's total spread over the lines by `gross_by_line`.
+
+    The line values alone do not add up to the total when the invoice carries a discount, and a line's share of a
+    refund has to be a share of what was actually paid for it."""
+    weights = gross_by_line(sale)
+    weight_sum = sum(weights.values(), Decimal("0"))
     paid = D(str(getattr(sale, "total_amount", 0) or 0))
     if weight_sum <= Decimal("0"):
         return {}
-    return {i: paid * w / weight_sum for i, w in weights}
+    return {i: paid * w / weight_sum for i, w in weights.items()}
 
 
 def line_net_after_discount(sale) -> dict:

@@ -33,7 +33,7 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.values import refund_gross_for_net, refund_tax as refund_tax_of
+from app.shared.values import refund_gross_for_net, refund_tax as refund_tax_of, gross_by_line, paid_by_line
 from app.shared.services import (D, money_float, money_round, movement_cost, restore_tablets,
                                  tablets_per_box, unit_size)
 from app.modules.pos import insurance_service
@@ -236,12 +236,10 @@ def _serialize_return(r: SaleReturn) -> dict:
     }
 
 
-def _line_gross(it) -> Decimal:
-    """What one sale line cost the customer: its net plus the VAT it carried.
-
-    A bill mixing a taxed line and an exempt one gives each back its own share; pro-rating by the net alone spread
-    the taxed line's VAT over both."""
-    return D(it.line_total) + D(getattr(it, "tax_amount", 0) or 0)
+def _line_weights(sale: Sale) -> dict:
+    """One rule for spreading a bill over its lines, read from `gross_by_line` so a return and a report can never
+    split the same bill two ways (#1939)."""
+    return gross_by_line(sale)
 
 
 def _paid_share_of_line(sale: Sale, it, lines_sum: Optional[Decimal] = None) -> Decimal:
@@ -252,12 +250,13 @@ def _paid_share_of_line(sale: Sale, it, lines_sum: Optional[Decimal] = None) -> 
     per-line VAT columns (#1683) has no treatment snapshot, and multiplying it by today's shop rate would refund a
     tax the customer never paid. The sale's own stored figures are the only authority here - do not "fix" this into a
     rate read."""
+    weights = _line_weights(sale)
     total = D(sale.total_amount)
     if lines_sum is None:
-        lines_sum = sum((_line_gross(i) for i in (sale.items or [])), Decimal("0"))
+        lines_sum = sum(weights.values(), Decimal("0"))
     if lines_sum <= 0:
         return Decimal("0")
-    return money_round(total * _line_gross(it) / lines_sum)
+    return money_round(total * weights.get(it.id, Decimal("0")) / lines_sum)
 
 
 def _paid_share_for_quantity(sale: Sale, it, tablets: int) -> Decimal:
@@ -295,7 +294,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     back exactly its share. What the customer paid (total_amount) already has the invoice discount and the tax in
     it, so each line is refunded by its share of the invoice total, not by its bare line total."""
     items_by_id = {it.id: it for it in sale.items}
-    lines_sum = sum((_line_gross(i) for i in sale.items), Decimal("0"))
+    lines_sum = sum(_line_weights(sale).values(), Decimal("0"))
     paid_total = D(sale.total_amount)
     meds: dict = {}
 
@@ -842,23 +841,6 @@ def _quantity_in_tablets(quantity: int, unit: str, med: Medicine) -> int:
     return int(quantity)
 
 
-def _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax) -> Decimal:
-    """What one sale line took from the customer, tax included.
-
-    The allowance caps a no-invoice refund, and since #2074 that refund is the line's gross. Measured on a mixed
-    bill of 200.00 taxable + 100.00 exempt (14%): the taxable line's gross is 114.00, but its share of the invoice
-    total by net is 107.00, and a full return of that line was refused as 114.00 > 107.00. A per-line taxed invoice
-    knows each line's own tax, so the share is taken over the gross of the invoice; an older invoice carries the tax
-    on the header alone, and there the net share is the only honest split (its lines carry no tax to add)."""
-    net = D(item.line_total or 0)
-    tax = D(item.tax_amount or 0)
-    gross_total = D(invoice_lines_total or 0) + D(invoice_lines_tax or 0)
-    if gross_total <= 0:
-        return net + tax
-    # full Decimal precision while allocating invoice-level discounts/tax
-    return D(sale_total or 0) * (net + tax) / gross_total
-
-
 def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> tuple[int, Decimal]:
     """The tablets still returnable and the money still refundable, read off the same queue the price comes from.
 
@@ -932,24 +914,20 @@ def _fifo_open_lines(db: Session, branch_id: int, med: Medicine) -> list:
     )
     if not rows:
         return []
-    sale_ids = {sale.id for _item, sale in rows}
-    totals = {
-        sid: (D(total or 0), D(lines_total or 0), D(lines_tax or 0))
-        for sid, total, lines_total, lines_tax in (
-            db.query(Sale.id, Sale.total_amount, func.sum(SaleItem.line_total), func.sum(SaleItem.tax_amount))
-            .join(SaleItem, SaleItem.sale_id == Sale.id)
-            .filter(Sale.id.in_(sale_ids))
-            .group_by(Sale.id)
-            .all()
-        )
-    }
+    # What the line took from the customer, spread the one way the bill is spread everywhere (#1939). Since #2074 the
+    # allowance caps a no-invoice refund at the line's gross, and a mixed bill gives each line its own share of the
+    # tax: measured on 200.00 taxable + 100.00 exempt at 14%, the taxable line's gross is 114.00 while its share of
+    # the invoice total is 102.60, and capping at the gross refused a full return of that line.
+    paid_by_sale: dict = {}
     lines = []
     for item, sale in rows:
+        if sale.id not in paid_by_sale:
+            paid_by_sale[sale.id] = paid_by_line(sale)
         size = _unit_tablets(med, item.unit or "box", item)
         tablets = int(item.quantity) * size
         if tablets <= 0:
             continue
-        gross = _sold_line_gross(item, *totals[sale.id])
+        gross = paid_by_sale[sale.id].get(item.id, Decimal("0"))
         lines.append({"sale_item_id": item.id, "tablets": tablets, "per_tablet": gross / tablets})
     # A return that names a line which has already left the queue (its sale was refunded or voided) is not counted
     # again: that money went back with the line it belonged to, and counting it would strand the line that is still
