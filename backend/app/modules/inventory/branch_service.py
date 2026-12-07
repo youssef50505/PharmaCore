@@ -71,6 +71,9 @@ def list_branches(db: Session, current_user: User) -> list:
                 "address": b.address,
                 "phone": b.phone,
                 "manager_name": b.manager_name,
+                # the branch's own ETA identity, so the settings screen can show and release the device (#1727)
+                "eta_branch_code": getattr(b, "eta_branch_code", "") or "",
+                "eta_pos_serial": getattr(b, "eta_pos_serial", "") or "",
                 "is_main": b.is_main,
                 "is_active": b.is_active,
                 "etag": branch_etag(b),
@@ -87,7 +90,15 @@ def create_branch(db: Session, current_user: User, payload: BranchCreate) -> dic
     code = payload.code.strip()
     if db.query(Branch).filter(func.lower(Branch.code) == code.lower()).first():
         raise ApiError(400, "branch_code_taken", "كود الفرع مستخدم بالفعل.")
-    b = Branch(**payload.model_dump())
+    data = payload.model_dump()
+    data["eta_pos_serial"] = (data.get("eta_pos_serial") or "").strip()
+    data["eta_branch_code"] = (data.get("eta_branch_code") or "").strip()
+    if data["eta_pos_serial"]:
+        holder = db.query(Branch).filter(Branch.eta_pos_serial == data["eta_pos_serial"]).first()
+        if holder:
+            raise ApiError(400, "eta_serial_taken",
+                           f"جهاز ETA ده مسجّل على فرع «{holder.name_ar or holder.name_en}».")
+    b = Branch(**data)
     db.add(b)
     db.flush()
     log_audit(db, "BRANCH_CREATED", "branch", str(b.id), f"Added branch {b.name_en}", user=current_user)
@@ -169,6 +180,25 @@ def update_branch(db: Session, current_user: User, branch_id: int, payload: Bran
         return _update_branch_locked(branch_id, payload, db, current_user, if_match)
 
 
+def release_eta_serial(db: Session, current_user: User, branch_id: int) -> dict:
+    """Hand a branch's ETA device serial back, as an explicit action by the branch that holds it (#1727).
+
+    A device genuinely moves between branches, so the record has to show a release rather than a silent steal: the
+    other branch cannot take the serial while it is held, and this is the only way it becomes free."""
+    with WRITE_LOCK:
+        b = db.query(Branch).filter(Branch.id == branch_id).with_for_update().first()
+        if not b:
+            raise ApiError(404, "branch_not_found", "الفرع غير موجود.")
+        released = (b.eta_pos_serial or "").strip()
+        if not released:
+            raise ApiError(400, "eta_serial_not_held", "الفرع ده مش ماسك جهاز ETA أصلاً.")
+        b.eta_pos_serial = ""
+        log_audit(db, "ETA_SERIAL_RELEASED", "branch", str(b.id), f"released {released}", user=current_user)
+        db.commit()
+        db.refresh(b)
+        return {"id": b.id, "released": released, "eta_pos_serial": b.eta_pos_serial}
+
+
 def _update_branch_locked(branch_id, payload, db, current_user, if_match):
     b = db.query(Branch).filter(Branch.id == branch_id).with_for_update().first()
     if not b:
@@ -180,6 +210,18 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         data["code"] = data["code"].strip()
         if db.query(Branch).filter(func.lower(Branch.code) == data["code"].lower(), Branch.id != b.id).first():
             raise ApiError(400, "branch_code_taken", "كود الفرع مستخدم بالفعل.")
+    if data.get("eta_pos_serial") is not None:
+        data["eta_pos_serial"] = (data["eta_pos_serial"] or "").strip()
+        if data["eta_pos_serial"]:
+            holder = (db.query(Branch)
+                      .filter(Branch.eta_pos_serial == data["eta_pos_serial"], Branch.id != b.id).first())
+            if holder:
+                # one device, one branch: two branches on one serial submit as one POS, which ETA reads as one device
+                raise ApiError(400, "eta_serial_taken",
+                               f"جهاز ETA ده مسجّل على فرع «{holder.name_ar or holder.name_en}». "
+                               f"الفرع اللي ماسكه لازم يسلّمه الأول من إعدادات الفرع.")
+    if data.get("eta_branch_code") is not None:
+        data["eta_branch_code"] = (data["eta_branch_code"] or "").strip()
     if data.get("is_active") is False and b.is_active:
         if b.is_main:
             raise ApiError(400, "branch_main_cannot_deactivate", "لا يمكن إيقاف الفرع الرئيسي.")

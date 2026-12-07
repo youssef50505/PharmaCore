@@ -154,6 +154,9 @@ class BranchCreate(_Base):
     address: str = Field(default="", max_length=255)
     phone: str = Field(default="", max_length=40)
     manager_name: str = Field(default="", max_length=120)
+    # The branch's ETA identity (#1727). The serial is unique across branches: one device, one branch.
+    eta_branch_code: str = Field(default="", max_length=30)
+    eta_pos_serial: str = Field(default="", max_length=100)
 
     _trim = field_validator("name_en", "name_ar", mode="after")(_strip_required)
     _phone = field_validator("phone", mode="after")(_check_phone)
@@ -166,6 +169,8 @@ class BranchUpdate(_Base):
     address: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=40)
     manager_name: Optional[str] = Field(default=None, max_length=120)
+    eta_branch_code: Optional[str] = Field(default=None, max_length=30)
+    eta_pos_serial: Optional[str] = Field(default=None, max_length=100)
     is_active: Optional[bool] = None
 
     _phone = field_validator("phone", mode="after")(_check_phone)

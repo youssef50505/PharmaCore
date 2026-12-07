@@ -98,7 +98,14 @@ class EtaConfig:
         return missing
 
 
-def _setting(settings: Mapping[str, str], key: str, branch_id: int | None = None, default: str = "") -> str:
+def _setting(settings: Mapping[str, str], key: str, branch_id: int | None = None, default: str = "",
+             own: str = "") -> str:
+    """A branch's own value wins, then a per-branch settings override, then the global setting (#1727).
+
+    The branch column is what makes two branches two devices: the settings override existed but nothing required a
+    branch to have its own identity, so every branch without one fell back to the same global serial."""
+    if (own or "").strip():
+        return own.strip()
     if branch_id is not None:
         override = (settings.get(f"{key}_{branch_id}") or "").strip()
         if override:
@@ -120,8 +127,8 @@ def load_config(settings: Mapping[str, str], branch: Any = None, env: Mapping[st
         environment=environment,
         rin=rin,
         activity_code=_setting(settings, "eta_activity_code", default=DEFAULT_ACTIVITY_CODE),
-        pos_serial=_setting(settings, "eta_pos_serial", branch_id),
-        branch_code=_setting(settings, "eta_branch_code", branch_id),
+        pos_serial=_setting(settings, "eta_pos_serial", branch_id, own=getattr(branch, "eta_pos_serial", "") or ""),
+        branch_code=_setting(settings, "eta_branch_code", branch_id, own=getattr(branch, "eta_branch_code", "") or ""),
         governorate=_setting(settings, "eta_branch_governorate", branch_id),
         region_city=_setting(settings, "eta_branch_region_city", branch_id),
         street=street,

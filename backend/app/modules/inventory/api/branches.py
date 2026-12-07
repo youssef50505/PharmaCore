@@ -41,6 +41,13 @@ def branch_overview(
     return branch_service.branch_overview(db, branch_id)
 
 
+@router.post("/api/branches/{branch_id}/eta-identity/release")
+def release_eta_serial(branch_id: int, db: Session = Depends(get_db),
+                       current_user: User = Depends(require_roles(["admin"]))):
+    """Hand this branch's ETA device serial back, as an explicit action by the branch that holds it (#1727)."""
+    return branch_service.release_eta_serial(db, current_user, branch_id)
+
+
 @router.patch("/api/branches/{branch_id}")
 def update_branch(
     branch_id: int,
