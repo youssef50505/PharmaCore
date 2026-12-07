@@ -15,6 +15,7 @@ from app.core.errors import ApiError
 from app.core.permissions import effective_roles
 from app.core.security import in_own_branch
 from app.models import Branch, Medicine, MedicineBatch, SystemSetting, User
+from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, money_float
 
 
@@ -37,7 +38,7 @@ def expiry_by_branch(db: Session, current_user: User):
     )
     for b in batches:
         t = per.setdefault(b.branch_id, zero())
-        tpb = D(max(1, b.strips_per_box or 1) * max(1, b.tablets_per_strip or 1))
+        tpb = D(tablets_per_box(b))
         v = (D(b.quantity) + D(b.loose_units) / tpb) * D(b.purchase_price)
         if b.expiry_date <= today:
             t["expired_value"] += v
@@ -78,7 +79,7 @@ def _near_expiry_days(db: Session) -> int:
 def _expiry_action_row(batch: MedicineBatch, medicine: Medicine, branch: Branch, today: date) -> dict:
     """One batch as the pharmacist sees it: sellable units, what it would still bring in, and its bucket.
     Cost and margin never appear here (they stay in expiry_by_branch, which keeps its own permissions)."""
-    tpb = max(1, medicine.strips_per_box or 1) * max(1, medicine.tablets_per_strip or 1)
+    tpb = tablets_per_box(medicine)
     loose = int(batch.loose_units or 0)
     boxes = int(batch.quantity or 0)
     # what the batch would still bring in: boxes at the shelf price, loose tablets as their share of a box
