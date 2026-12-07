@@ -92,7 +92,8 @@ class CustomerSecurityTests(unittest.TestCase):
         r = self.c.put(f"/api/customers/{self.cid}", headers=self.ast, json={"debt_balance": 0})
         self.assertEqual(r.status_code, 403, r.text)
         r = self.c.put(f"/api/customers/{self.cid}", headers=self.pha, json={"debt_balance": 120})
-        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.status_code, 400, r.text)  # read-only for every role: only a payment or a write-off moves it
+        self.assertEqual(r.json()["code"], "debt_balance_readonly")
 
     def test_06_delivery_cannot_read_money_routes(self):
         for path in ("purchases", "payments", "statement"):

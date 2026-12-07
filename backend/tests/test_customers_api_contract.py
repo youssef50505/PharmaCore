@@ -99,8 +99,12 @@ class CustomersApiContractTests(unittest.TestCase):
         return r.json()
 
     def give_debt(self, cust_id, amount):
-        r = self.call("admin", "PUT", f"/api/customers/{cust_id}", {"debt_balance": amount})
-        self.assertEqual(r.status_code, 200, r.text)
+        """Seed a balance for a payment test. The card is not the way money moves (the update path refuses it,
+        #1484): the row is written directly, the way a legacy database carries a balance."""
+        from app.models import Customer
+        with SessionLocal() as db:
+            db.get(Customer, cust_id).debt_balance = amount
+            db.commit()
 
     def pay(self, cust_id, amount, method="card", role="admin", **extra):
         return self.call(role, "POST", f"/api/customers/{cust_id}/payments",

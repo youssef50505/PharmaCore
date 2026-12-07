@@ -153,23 +153,17 @@ class CustomerAccountIntegrityTests(unittest.TestCase):
         self.assertEqual(self.c.post(f"/api/sales/{sale['id']}/refund", headers=self.h["admin"]).status_code, 200)
         self.assertAlmostEqual(self.row(cu)["total_spent"], 0.0, places=2)
 
-    def test_a_hand_edit_of_the_debt_is_audited_with_both_figures(self):
+    def test_a_hand_edit_of_the_debt_is_refused_and_the_statement_keeps_no_gap(self):
+        """The hand edit that #1484 was about is refused now: the balance cannot move without a document, so the
+        statement always explains the card it belongs to."""
         cu = self.customer()
         self.sale(cu, qty=2)
         before = self.row(cu)["debt_balance"]
         r = self.c.put(f"/api/customers/{cu}", headers=self.h["admin"], json={"debt_balance": 50})
-        self.assertEqual(r.status_code, 200, r.text)
-        db = SessionLocal()
-        try:
-            entry = (db.query(AuditLog).filter(AuditLog.action == "CUSTOMER_UPDATED", AuditLog.entity_id == str(cu))
-                     .order_by(AuditLog.id.desc()).first())
-        finally:
-            db.close()
-        self.assertIsNotNone(entry)
-        self.assertIn(f"{before:.2f}", entry.details)
-        self.assertIn("50.00", entry.details)
-        self.assertEqual(entry.severity, "warning")
-        self.assertAlmostEqual(self.statement(cu)["unreconciled"], float(Decimal("50") - Decimal(str(before))), places=2)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "debt_balance_readonly")
+        self.assertAlmostEqual(self.row(cu)["debt_balance"], before, places=2)
+        self.assertAlmostEqual(self.statement(cu)["unreconciled"], 0.0, places=2)
 
     def test_every_statement_line_carries_the_running_balance_forward(self):
         cu = self.customer()

@@ -174,16 +174,20 @@ class CustomerAccountTests(unittest.TestCase):
         self.assertAlmostEqual(data["closing_balance"], self.debt(cu), places=2)
         self.assertEqual(data["unreconciled"], 0)
 
-    def test_refund_of_a_credit_sale_and_a_manual_edit_show_as_unreconciled_not_hidden(self):
+    def test_a_manual_edit_of_the_balance_is_refused_so_the_statement_keeps_explaining_it(self):
+        """The hand edit is what left the statement unable to explain the card (#1484): it is refused now, so the
+        balance and the movements that built it stay in step."""
         cu = self.customer()
         s = self.credit_sale(cu)
         self.assertEqual(self.c.post(f"/api/sales/{s['id']}/refund", headers=self.admin).status_code, 200)
         data = self.c.get(f"/api/customers/{cu}/statement", headers=self.admin).json()
         self.assertEqual([x["type"] for x in data["lines"]], ["sale", "refund"])
         self.assertEqual(data["closing_balance"], 0)
-        self.c.put(f"/api/customers/{cu}", headers=self.admin, json={"debt_balance": 50})
+        r = self.c.put(f"/api/customers/{cu}", headers=self.admin, json={"debt_balance": 50})
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "debt_balance_readonly")
         data = self.c.get(f"/api/customers/{cu}/statement", headers=self.admin).json()
-        self.assertEqual(data["unreconciled"], 50)
+        self.assertEqual(data["unreconciled"], 0)
 
     def test_period_filter_gives_an_opening_balance(self):
         cu = self.customer()
