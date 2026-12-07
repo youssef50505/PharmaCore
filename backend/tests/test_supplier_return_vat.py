@@ -188,7 +188,11 @@ class SupplierReturnVatTests(unittest.TestCase):
     def test_a_full_return_leaves_no_input_vat_behind(self):
         """All ten boxes back: the tax the order booked is given back in full, so the month nets to zero - not below."""
         month = clock.today().isoformat()[:7]
-        before = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"])
+        # The demo seed's own purchases may already sit in this month, so the month is not assumed empty here: what
+        # this test is about is the movement the order and its return make. The empty-month answer - null and not
+        # 0.00 - is pinned in tests/test_vat_input_not_recorded_2181.py, on a month the seed does not touch (#2181)
+        before_raw = self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"]
+        before = float(before_raw or 0.0)
         _sid, _po, _ret = self._order_receive_return(10)
         v = self.call("GET", f"/api/reports/vat?month={month}").json()
         self.assertAlmostEqual(float(v["input_vat"]) - before, 0.0, places=2,
@@ -200,10 +204,13 @@ class SupplierReturnVatTests(unittest.TestCase):
         """A credit note belongs to the branch its batch came from, not to every branch's tax return."""
         month = clock.today().isoformat()[:7]
         other = 2 if self.branch_id != 2 else 3
-        before = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"])
+        before = self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"]
         self._order_receive_return(5)
-        after = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"])
-        self.assertAlmostEqual(after, before, places=2, msg="another branch's return is not this branch's tax")
+        after = self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"]
+        # the other branch entered no purchases, so its report states null on both sides: a figure nobody entered is
+        # not a zero, and this test is about it not moving either way (#2181)
+        self.assertIsNone(before, "the other branch entered no purchases this month")
+        self.assertIsNone(after, "another branch's return is not this branch's tax")
 
     def test_the_branch_books_add_up_to_the_shops(self):
         """Every branch's ledger summed must be the shop's ledger: one set of books, not two that disagree."""

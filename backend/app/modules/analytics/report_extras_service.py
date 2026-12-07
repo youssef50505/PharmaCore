@@ -230,18 +230,22 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                      "net_tax": money_float(dt["tax"])})
     # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
     input_vat = Decimal("0")
+    received_orders = 0
     pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     for po in pq.all():
         day = po.received_date or po.order_date
-        if day and first <= day <= last and po.tax_amount:
-            # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
-            input_vat += po_tax_share(po)
+        if day and first <= day <= last:
+            # the order is in the month whether or not its tax is above zero: "nobody entered the purchases" and
+            # "the purchases carried no tax" are two different answers to the return (#2181)
+            received_orders += 1
+            if po.tax_amount:
+                # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
+                input_vat += po_tax_share(po)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
-    input_vat_gross = input_vat
     for n in db.query(SupplierCreditNote).all():
         day = n.created_at.date() if n.created_at else None
         if not (day and first <= day <= last and n.tax_amount):
@@ -259,6 +263,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                 continue
         input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)
+    recorded = received_orders > 0
     # the rate the month was actually charged at, read from the lines that were charged - the settings table keeps one
     # value with no history, so reading it would answer "what is the rate today" and print it against an old month
     # (#2210). A month with a missing or mixed rate answers null and says which, because a guard that reassures is
@@ -302,8 +307,13 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
         "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
         # entered, and saying otherwise would read as "nobody filled this in"
-        "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
-        "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
+        # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its
+        # tax entered, so the month answers a number. A month with no order at all answers null, not a zero - the
+        # number and the flag used to disagree, and the paper printed "0.00" beside a warning that said the figure
+        # was missing (#2181).
+        "input_vat_recorded": recorded,
+        "input_vat": money_float(days_total) if recorded else None,
+        "net_vat_payable": money_float(t["tax"] - input_vat) if recorded else None, "days": days,
     }
 
 
