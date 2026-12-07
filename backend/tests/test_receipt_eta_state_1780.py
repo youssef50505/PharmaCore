@@ -2,34 +2,45 @@
 from app.modules.finance.einvoice_service import receipt_eta
 from app.shared.pdf import receipt_eta_notice, receipt_identity_rows
 from tests.test_receipt_eta_identity_1772 import _sale, db  # noqa: F401
-from tests.test_einvoice_queue import NOW, SETTINGS, make_sale  # noqa: F401  (db comes from the module above)
+from tests.test_einvoice_queue import NOW, SETTINGS, db, make_sale  # noqa: F401
 
 OFF = {**SETTINGS, "eta_enabled": "false"}
 NO_RIN = {**SETTINGS, "tax_number": ""}
 COMPLETE = {k: v for k, v in SETTINGS.items()}
 
 
-def test_sending_off_prints_no_eta_identity_at_all(db):  # noqa: F811
-    """A pharmacy that switched sending off still sells; its paper must not read as an e-receipt."""
+def test_sending_off_still_names_the_issuer_and_prints_no_e_receipt(db):  # noqa: F811
+    """A pharmacy that switched sending off still sells, and its paper still says who issued it (#1828).
+
+    #1780 was right that the paper must not read as a *submitted* e-receipt, and the UUID and the QR code are the two
+    things only a submitted one has. The registration number, the branch code and the till serial are not e-receipt
+    artefacts: hiding them left the customer holding an anonymous page, which is the P1 on the paper."""
     sale = _sale(db, 1)
     eta = receipt_eta(sale, OFF, db=db)
     assert eta["state"] == "disabled"
-    for key in ("rin", "branch_code", "pos_serial", "uuid", "qr"):
-        assert eta[key] == "", f"{key} must not print when nothing is being sent"
-    assert receipt_identity_rows(eta) == [], "no identity block at all"
+    assert eta["uuid"] == "" and eta["qr"] == "", "no e-receipt artefacts on a paper that is not one"
+    rows = dict(receipt_identity_rows(eta))
+    assert rows["Registration no. (RIN)"] == eta["rin"] != ""
+    assert rows["POS serial"] == eta["pos_serial"] != ""
+    # the branch code prints only when the branch has one: "0" is the column's default, not a code (#1829, #1828)
+    assert ("Branch code" in rows) == (eta["branch_code"] not in ("", "0"))
     en, ar = receipt_eta_notice(eta)
     assert "switched off" in en and "مقفول" in ar
 
 
 def test_not_configured_is_a_different_paper_from_switched_off(db):  # noqa: F811
+    """Not configured and switched off are two different papers, and both still name the issuer (#1780, #1828)."""
     sale = _sale(db, 2)
     eta = receipt_eta(sale, NO_RIN, db=db)
     assert eta["state"] == "missing"
     assert "tax_number" in eta["state_detail"]
     assert eta["uuid"] == "" and eta["qr"] == ""
     en, ar = receipt_eta_notice(eta)
-    assert "not configured" in en and "ناقص إعداد" in ar
+    assert "stopped" in en and "incomplete" in en, en
+    assert "متوقف" in ar and "ناقصة" in ar, ar
     assert "switched off" not in en
+    rows = dict(receipt_identity_rows(eta))
+    assert rows["POS serial"] == eta["pos_serial"] != "", "the till that printed the paper is named on it"
 
 
 def test_a_receipt_that_is_simply_not_sent_yet_says_so(db):  # noqa: F811
@@ -60,14 +71,14 @@ def test_a_submitted_receipt_carries_the_full_seller_address(db):  # noqa: F811
 # The till prints the HTML slip; /api/einvoice/sales/{id}/payload is what feeds it. It answers the same question as
 # the paper, from the same outbox row, so the two cannot disagree (#1780).
 
-def _payload(session, sale_id):
+def _payload(db, sale_id):
     from types import SimpleNamespace
 
     from app.models import User
     from app.modules.finance.einvoice_service import sale_payload
 
-    user = session.get(User, 1)
-    return sale_payload(session, sale_id, SimpleNamespace(client=None, url=""), user)
+    user = db.get(User, 1)
+    return sale_payload(db, sale_id, SimpleNamespace(client=None, url=""), user)
 
 
 def test_the_slip_is_told_sending_is_off_and_gets_no_qr(db, monkeypatch):  # noqa: F811

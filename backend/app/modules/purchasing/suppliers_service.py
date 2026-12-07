@@ -460,6 +460,19 @@ def credit_note_document_headers(lang: str = "en"):
     return ["Medicine", "Batch", "Quantity", "Credit", "Applied to balance"]
 
 
+def _credit_note_branch(db: Session, note, current_user: User):
+    """The branch a credit note belongs to: its purchase order's, else its batch's, else the printer's."""
+    if getattr(note, "purchase_order_id", None):
+        po = db.get(PurchaseOrder, note.purchase_order_id)
+        if po is not None and getattr(po, "branch_id", None):
+            return db.get(Branch, po.branch_id)
+    if getattr(note, "batch_id", None):
+        batch = db.get(MedicineBatch, note.batch_id)
+        if batch is not None and getattr(batch, "branch_id", None):
+            return db.get(Branch, batch.branch_id)
+    return db.get(Branch, current_user.branch_id) if getattr(current_user, "branch_id", None) else None
+
+
 def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Session, current_user: User):
     """The note the supplier receives for stock sent back: its boxes, and the money owed for them."""
     note = (
@@ -481,12 +494,21 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     created = document_date(note.created_at, lang)
     subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
+    from app.shared.pdf import pharmacy_identity
+    from app.shared.services import get_settings_dict
+    settings = get_settings_dict(db)
     pdf_bytes = build_pdf_report(
         title,
         subtitle,
         credit_note_document_headers(lang),
         credit_note_document_rows(note, lang),
         lang=lang,
+        # The branch comes from the document the note was raised against, not from whoever pressed download: the
+        # credit note is that branch's paperwork. A note written before it was tied to a document has no branch of
+        # its own, and only then does the printer's branch stand in for it.
+        identity=pharmacy_identity(settings, _credit_note_branch(db, note, current_user), lang),
+        # a credit note is one dated document: its date is the period line, so the subtitle carries supplier and reason
+        period=(document_date(note.created_at, lang), None),
     )
     return Response(
         content=pdf_bytes,

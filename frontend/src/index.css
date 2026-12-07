@@ -218,6 +218,27 @@ html:not(.dark) main .bg-white.rounded-2xl {
     color: #B91C1C !important;
     border-color: #B91C1C !important;
   }
+  /* A till slip prints on an 80mm roll, which gives up about 72mm of paper. The modal that shows it carries a card,
+     a padding and a max-width meant for a screen: left in place they took ~12mm off every line and cut the shop name
+     in half on the paper. The slip prints edge to edge instead, with no shell. */
+  body:has(.print-slip) *:has(.print-slip) {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    /* the modal centres its card with flex, which would shrink the slip to its widest line instead of the roll */
+    display: block !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  .print-slip {
+    width: 100% !important;
+    max-width: none !important;
+    /* a thermal head has a 2-4mm unprintable edge: without this the UUID line touched both edges of the paper (#1826) */
+    padding: 0 2mm !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
   /* Receipts/slips can sit inside fixed/scrollable containers (e.g. modals);
      flatten their ancestors so print paginates instead of clipping. */
   body *:has(.print-area) {

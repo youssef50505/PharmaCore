@@ -110,6 +110,59 @@ class StatementPdfEndpoint(unittest.TestCase):
         self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
         self.assertIn("attachment", r.headers["content-disposition"])
 
+    def test_the_statement_carries_the_identity_the_period_and_a_signature(self):
+        """P2: a statement handed to a customer must say which pharmacy issued it, over what period, and be signed.
+
+        The identity is the e-receipt's own block plus the phone, and the period is the span of the movements the
+        paper lists when no dates were asked for - the customer has to be able to tell what he is holding.
+        """
+        import app.modules.customers.account_service as service
+        seen = {}
+        real = service.build_pdf_report
+
+        def spy(title, subtitle, headers, rows, lang="ar", **extra):
+            seen.update(extra)
+            return real(title, subtitle, headers, rows, lang=lang, **extra)
+
+        service.build_pdf_report = spy
+        try:
+            r = self.c.get(f"/api/customers/{self.customer_id}/statement.pdf", headers=self.h)
+        finally:
+            service.build_pdf_report = real
+        self.assertEqual(r.status_code, 200, r.text[:200])
+        identity = dict(seen.get("identity") or [])
+        self.assertTrue(identity, "the statement printed no pharmacy identity")
+        self.assertIn("التليفون", identity)
+        # this customer has no movements and no period was asked for, so the paper says "up to today" rather than
+        # printing no period at all; the shapes themselves are pinned in test_report_document_identity.py
+        from app.core import clock
+        from app.modules.customers.account_service import _st_date
+        period = seen.get("period")
+        self.assertEqual(period, (None, _st_date(clock.today().isoformat(), "ar")),
+                         "an empty statement has to print the period it covers")
+
+    def test_the_statement_opens_with_the_pharmacy_and_names_the_customer_below(self):
+        """The pharmacy issues the statement, so its block prints first and the customer is named under it. Printing
+        the customer above the issuer reads as if the customer had issued the paper."""
+        import app.modules.customers.account_service as service
+        seen = {}
+        real = service.build_pdf_report
+
+        def spy(title, subtitle, headers, rows, lang="ar", **extra):
+            seen.update(extra, subtitle=subtitle)
+            return real(title, subtitle, headers, rows, lang=lang, **extra)
+
+        service.build_pdf_report = spy
+        try:
+            r = self.c.get(f"/api/customers/{self.customer_id}/statement.pdf", headers=self.h)
+        finally:
+            service.build_pdf_report = real
+        self.assertEqual(r.status_code, 200, r.text[:200])
+        self.assertIs(seen.get("party_after_identity"), True,
+                      "the statement has to put the identity above the customer line")
+        self.assertIn("كشف حساب للعميل", seen.get("subtitle") or "",
+                      f"the customer line has to say what the paper is: {seen.get('subtitle')!r}")
+
     def test_the_arabic_document_is_the_default(self):
         r = self.c.get(f"/api/customers/{self.customer_id}/statement.pdf", headers=self.h)
         self.assertGreater(len(r.content), 1000)

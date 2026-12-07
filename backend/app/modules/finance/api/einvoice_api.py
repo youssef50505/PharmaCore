@@ -16,6 +16,9 @@ from app.modules.finance.einvoice_service import _resolve_branch  # noqa: F401  
 router = APIRouter()
 
 EINVOICE_ROLES = ("admin", "pharmacist")
+# The till prints the slip, so the person at the till has to be able to read what the slip carries (#1773). The queue,
+# the status and the re-issue stay with the owner: this tuple is only for the sale's slip payload.
+TILL_ETA_ROLES = ("admin", "pharmacist", "assistant", "cashier", "shift_manager")
 
 
 @router.get("/api/einvoice/status")
@@ -59,12 +62,26 @@ def run_now(
     return svc.run_now(db, request, current_user)
 
 
+@router.get("/api/einvoice/returns/{return_id}/payload")
+def get_return_einvoice_payload(
+    return_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(TILL_ETA_ROLES)),
+):
+    """The return voucher's e-invoice block: the return's own UUID, its QR, the seller identity and the caption.
+
+    A return is a document of its own at ETA (#1774), so the paper the customer takes home has to carry the return's
+    UUID. Same roles as the sale's payload: the cashier who hands over the voucher prints it (#1827).
+    """
+    return svc.return_payload(db, return_id, current_user)
+
+
 @router.get("/api/einvoice/sales/{sale_id}/payload")
 def get_sale_einvoice_payload(
     sale_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(EINVOICE_ROLES)),
+    current_user: User = Depends(require_roles(TILL_ETA_ROLES)),
 ):
     """Preview of the ETA receipt for a sale. The real chain value (previousUUID) is set when it is queued."""
     return svc.sale_payload(db, sale_id, request, current_user)

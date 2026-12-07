@@ -94,11 +94,15 @@ def test_qr_is_the_eta_portal_link_for_this_sale():
 def test_identity_rows_carry_seller_buyer_and_device():
     eta = receipt_eta(sale(customer_name="Mona", buyer_national_id="29001011234567"), SETTINGS)
     rows = dict(receipt_identity_rows(eta))
-    assert rows["Seller"] == "صيدلية الاختبار"
+    # #1828: the settings carry an English name, so the English paper takes it instead of printing the Arabic one
+    assert rows["Seller"] == "PharmaCore Care Pharmacy"
     # #1781: the paper prints the address the document to ETA carries, not the street alone
     assert rows["Address"] == "Main street, 12, Ismailia, Ismailia"
     assert rows["Registration no. (RIN)"] == "774552901"
-    assert rows["Branch code"] == "0"
+    # #1828: "0" is the column's default, not a branch code. #1756 pinned the zero on the customer's paper; the
+    # pharmacy reads "Branch code: 0" on a receipt the way it reads an unfinished form, the same rule #1829 set for
+    # the statement and the purchase order.
+    assert "Branch code" not in rows
     assert rows["POS serial"] == "POS-1"
     assert rows["Buyer"] == "Mona"
     assert rows["Buyer ID"] == "29001011234567"
@@ -138,7 +142,11 @@ def test_the_receipt_page_carries_the_identity_block_and_the_qr():
     assert "POS serial" in printed and "POS-1" in printed
     assert "E-receipt UUID" in printed and eta["uuid"] in printed
     assert "Buyer ID" in printed and "29001011234567" in printed
-    assert qr.width == qr.height == 92.0
+    # the QR cell now carries the code and its caption: the code is still the same 92pt square, and the words under it
+    # are the ones the till's slip prints (#1826/#1827 repointed this assertion; it used to be the bare drawing)
+    qr_cell = qr if isinstance(qr, list) else [qr]
+    assert qr_cell[0].width == qr_cell[0].height == 92.0
+    assert qr_cell[1].getPlainText() == "E-invoice — ETA"
     # and the page builds with the block in it
     assert build_sale_receipt_pdf(s, SETTINGS, eta=eta).startswith(b"%PDF")
 

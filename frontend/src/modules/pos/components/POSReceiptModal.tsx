@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { clampCopies, printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
+import { formatTime } from '@/shared/i18n/dateFormat';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
+import { apiDownload } from '@/shared/api/api';
+import ReceiptEtaBlock from '@/modules/pos/components/ReceiptEtaBlock';
 import { digitsToAscii } from '@/shared/lib/countInput';
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
@@ -28,6 +31,15 @@ export interface POSReceiptModalProps {
   etaNotice?: React.ReactNode;
   /** the receipt's own UUID: the reference the tax authority finds this sale by, printed whenever a row exists */
   etaUuid?: string;
+  /** the seller block the slip prints under the totals: who sold it, where, under which registration and from which
+   *  till (#1773). The UUID and the QR are the ETA notice's, so they are not part of this block. */
+  etaIdentity?: {
+    seller_name?: string;
+    address?: string;
+    rin?: string;
+    branch_code?: string;
+    pos_serial?: string;
+  } | null;
   extraActions?: React.ReactNode;
 }
 
@@ -39,6 +51,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   qrSlot,
   etaNotice,
   etaUuid,
+  etaIdentity,
   extraActions,
 }) => {
   const { lang, t, pick, money, notify } = useApp();
@@ -72,12 +85,35 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   if (!sale) return null;
 
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  // The date on a tax paper is read by people and by inspectors: "٧ ديسمبر ٢٠٢٦" cannot be read two ways the way
+  // ٢٠٢٦/١٢/٧ can. This is the slip's own format; the app's shared formatDate is not ours to change.
+  const slipDate = (v?: string | null) => {
+    const d = v ? new Date(v) : null;
+    if (!d || Number.isNaN(d.getTime())) return '-';
+    const arDigits = (n: number) => String(n).replace(/\d/g, (x) => '٠١٢٣٤٥٦٧٨٩'[Number(x)]);
+    const day = lang === 'ar' ? arDigits(d.getDate()) : String(d.getDate());
+    const year = lang === 'ar' ? arDigits(d.getFullYear()) : String(d.getFullYear());
+    const month = lang === 'ar'
+      ? ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'][d.getMonth()]
+      : d.toLocaleDateString('en-GB', { month: 'long' });
+    return `${day} ${month} ${year} · ${formatTime(d, lang)}`;
+  };
   const payInfo = RECEIPT_PAY_LABELS[sale.payment_method];
   const legLabel = (m: string) => { const i = RECEIPT_PAY_LABELS[m]; return i ? L(i.ar, i.en) : m; };
   const payLabel = (sale.payments?.length ?? 0) > 1
     ? sale.payments!.map((p) => `${legLabel(p.method)} ${money(p.amount)}`).join(' + ')
     : payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
   const desktop = isDesktopApp();
+
+  /** The A4 page: the whole e-receipt on a sheet a customer can have stamped, or that goes to an insurer or a tax file.
+   *  The thermal slip is what the till hands over; this is the copy someone asks for later. */
+  const downloadA4 = async () => {
+    try {
+      await apiDownload(`/api/sales/${sale.id}/receipt/pdf?lang=${lang}`, `${sale.invoice_number}.pdf`);
+    } catch (e: any) {
+      notify(e?.message || L('تعذر تنزيل الإيصال', 'Could not download the receipt'), 'error');
+    }
+  };
 
   const triggerPrint = async () => {
     if (onPrint) {
@@ -159,7 +195,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           {Array.from({ length: copies }).map((_, ci) => (
             <div
               key={ci}
-              className={`p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${
+              className={`print-slip p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs ${
                 ci === 0 ? '' : 'hidden print:block'
               }`}
               style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
@@ -168,13 +204,23 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 {shop.pharmacy_logo && (
                   <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
                 )}
-                <div className="font-extrabold text-base text-slate-900">
+                {/* Each name prints on its own line: an 80mm roll is too narrow for both, and one line cut the Arabic
+                    name in the middle of the paper the customer takes home (#1773). */}
+                <div className="font-extrabold text-[15px] leading-snug text-slate-900 break-normal" data-testid="slip-shop-name-en">
                   {shop.pharmacy_name_en || 'PharmaCore Pharmacy'}
-                  {shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}
+                </div>
+                <div
+                  className="font-extrabold text-[15px] leading-snug text-slate-900 break-normal"
+                  dir="rtl"
+                  data-testid="slip-shop-name-ar"
+                >
+                  {shop.pharmacy_name_ar || 'صيدلية فارما كور'}
                 </div>
                 <div className="text-slate-500 mt-0.5">{pick(sale.branch_name_en, sale.branch_name_ar)}</div>
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
-                <div className="text-[11px] text-slate-400">{formatDate(sale.created_at, lang, true)}</div>
+                <div className="text-[11px] text-slate-400" data-testid="slip-issued-at">
+                  {slipDate(sale.created_at)}
+                </div>
               </div>
               {/* Above the lines, where the e-invoice block belongs: a paper that is not an e-receipt says so
                   before the customer reads a total, not in a footnote under it. */}
@@ -311,25 +357,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{money(sale.change_amount)}</span>
                 </div>
               </div>
-              {(qrSlot || etaUuid) && (
-                <div className="pt-2 border-t border-dashed border-slate-200 flex flex-col items-center gap-1">
-                  {/* The UUID is the reference an inspector and the pharmacy both use to find this sale at ETA, so
-                      it prints as soon as the receipt has one - a QR alone is not something anyone can type in. */}
-                  {etaUuid ? (
-                    <div className="text-center" data-testid="eta-uuid" dir="ltr">
-                      <div className="text-[9px] font-semibold text-slate-500">
-                        {L('رقم الإيصال الإلكتروني', 'E-invoice UUID')}
-                      </div>
-                      {/* split where it is meant to be split (36 + 28), not wherever the 80mm line happens to end:
-                          the same two lines on every printer, and the reader can read the number out in halves */}
-                      <div className="text-[8.5px] font-mono text-slate-600 break-all">
-                        {etaUuid.length > 36 ? `${etaUuid.slice(0, 36)} ${etaUuid.slice(36)}` : etaUuid}
-                      </div>
-                    </div>
-                  ) : null}
-                  {qrSlot}
-                </div>
-              )}
+              <ReceiptEtaBlock etaIdentity={etaIdentity} etaUuid={etaUuid} qrSlot={qrSlot} />
               <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-200">
                 {L(
                   'نتمنى لكم دوام الصحة والعافية!',
@@ -350,9 +378,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               value={copies}
               onFocus={(e) => e.target.select()}
               onChange={(e) => {
-                // text so an Arabic keyboard works (٣); keep it a whole number 1-10
+                // text so an Arabic keyboard works (٣); clampCopies keeps it a whole number 1-10, shared with the voucher
                 const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
-                if (raw !== '') setCopies(Math.min(10, Math.max(1, Math.floor(Number(raw) || 1))));
+                if (raw !== '') setCopies(clampCopies(raw));
               }}
               className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
             />
@@ -367,16 +395,16 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             <Printer className="w-4 h-4" />
             {t('print')}
           </button>
+          {/* The A4 document, not the thermal slip saved as a PDF: this is the only page that carries the whole
+              e-receipt (identity, UUID, QR, notice) on a sheet a customer can have stamped or an insurer can file. */}
           <button
             type="button"
-            onClick={() => {
-              notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
-              triggerPrint();
-            }}
+            onClick={downloadA4}
+            title={L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
             className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <FileDown className="w-4 h-4" />
-            {t('exportPdf')}
+            {L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
           </button>
           {desktop && (
             <button

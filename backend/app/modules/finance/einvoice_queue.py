@@ -369,6 +369,41 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
 
 
 
+def queue_return(db: Session, ret: SaleReturn, settings: dict, now: Optional[datetime] = None) -> Optional[EtaOutbox]:
+    """Store the return's own receipt the moment the return is created, so its UUID exists before anyone prints it.
+
+    A return is a document of its own at ETA (#1774). It used to get its row only when the queue ran, so the voucher
+    printed between the return and the next run carried a UUID nothing had ever stored: a QR that resolves to no
+    document, and a different UUID on every reprint (QC measured 82beccc6… on the paper against e60b07f8… in the
+    outbox). The row is stored here, under the same chain lock as every other document, and printing only ever reads
+    what is stored. Idempotent: one row per return.
+    """
+    existing = stored_receipt(db, return_id=ret.id)
+    if existing is not None:
+        return existing
+    now = now or clock.now()
+    sale = getattr(ret, "sale", None) or db.get(Sale, ret.sale_id)
+    if sale is None:
+        return None
+    try:
+        cfg = load_config(settings, getattr(sale, "branch", None) or db.get(Branch, ret.branch_id))
+    except ValueError:
+        return None
+    ref = _sale_receipt_uuid(db, sale.id)
+    if not ref:
+        # nothing to reference yet: the paper says "not submitted" and carries no UUID, which is honest. The queue
+        # picks it up when the sale's receipt exists.
+        return None
+    row = _store(
+        db, cfg=cfg, branch_id=ret.branch_id, kind="return", sale_id=sale.id, return_id=ret.id,
+        receipt_number=f"RET-{ret.id}",
+        build=lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u),
+        now=now,
+    )
+    db.commit()
+    return row
+
+
 def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str, now: datetime) -> None:
     db.add(EtaOutbox(branch_id=ret.branch_id, doc_kind="return", sale_id=ret.sale_id, return_id=ret.id,
                      pos_serial=cfg.pos_serial, receipt_number=f"RET-{ret.id}", status="blocked",
