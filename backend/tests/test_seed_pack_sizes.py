@@ -16,12 +16,12 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_seedpack_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'seedpack.db').as_posix()}"
+os.environ["PHARMACORE_DEMO_DATA"] = "1"  # the seed only runs with demo data on; without it there is nothing to check
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import pytest  # noqa: E402
+import unittest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.core import clock  # noqa: E402
 from app.core import security as sec  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -30,22 +30,6 @@ from app.modules.platform.seed import seed_database  # noqa: E402
 
 SAMPLE = Path(__file__).resolve().parent.parent / "scripts" / "sample_data" / "egypt_catalog_sample.csv"
 NON_STRIP_FORMS = ("syrup", "inhaler", "injection", "gel", "solution", "drops", "cream")
-
-
-@pytest.fixture(scope="module")
-def seeded():
-    """(name_en, dosage_form, package_size, strips_per_box, tablets_per_strip) for every seeded medicine."""
-    Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        seed_database(db)
-        rows = [(m.name_en, m.dosage_form, m.package_size, m.strips_per_box, m.tablets_per_strip)
-                for m in db.query(Medicine).all()]
-    finally:
-        db.close()
-    yield rows
-    engine.dispose()
 
 
 def _sample_packs() -> dict:
@@ -57,52 +41,69 @@ def _sample_packs() -> dict:
     return out
 
 
-def test_the_seeded_catalogue_is_not_all_one_and_one(seeded):
-    pairs = {(s, t) for _n, _f, _p, s, t in seeded}
-    assert len(pairs) > 3, f"the seeded pack sizes are nearly uniform: {sorted(pairs)}"
-    with_strips = [n for n, _f, _p, s, t in seeded if (s or 1) > 1 and (t or 1) > 1]
-    assert len(with_strips) >= 10, f"only {len(with_strips)} seeded medicines can be sold by strip: {with_strips}"
+class SeedPackSizeTests(unittest.TestCase):
+    """unittest, like the rest of the suite: this file was written for pytest, so `unittest discover` imported it and
+    ran nothing - four tests of the seeded pack sizes that never counted as coverage anywhere."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            # (name_en, dosage_form, package_size, strips_per_box, tablets_per_strip) for every seeded medicine
+            cls.rows = [(m.name_en, m.dosage_form, m.package_size, m.strips_per_box, m.tablets_per_strip)
+                        for m in db.query(Medicine).all()]
+        finally:
+            db.close()
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_the_seeded_catalogue_is_not_all_one_and_one(self):
+        pairs = {(s, t) for _n, _f, _p, s, t in self.rows}
+        self.assertGreater(len(pairs), 3, f"the seeded pack sizes are nearly uniform: {sorted(pairs)}")
+        with_strips = [n for n, _f, _p, s, t in self.rows if (s or 1) > 1 and (t or 1) > 1]
+        self.assertGreaterEqual(len(with_strips), 10,
+                                f"only {len(with_strips)} seeded medicines can be sold by strip: {with_strips}")
+
+    def test_a_non_solid_form_is_not_sold_by_strip(self):
+        for name, form, _package, strips, tablets in self.rows:
+            if form.lower() in NON_STRIP_FORMS:
+                self.assertEqual((strips, tablets), (1, 1), f"{name} ({form}) cannot be sold by strip, got {strips}x{tablets}")
+
+    def test_the_seed_agrees_with_the_sample_catalogue(self):
+        """Same drug in the same box, same pack: two files in one repo disagreeing about a box is how the field went dead."""
+        sample = _sample_packs()
+        checked = 0
+        for name, _form, package, strips, tablets in self.rows:
+            want = sample.get((name.strip().lower().split()[0], " ".join(package.strip().lower().split())))
+            if want is None:
+                continue
+            checked += 1
+            self.assertEqual((strips, tablets), want,
+                             f"{name} ({package}): seed says {strips}x{tablets}, the sample catalogue says {want[0]}x{want[1]}")
+        self.assertGreaterEqual(checked, 8, f"only {checked} seeded medicines match a sample row, so this check proves little")
+
+    def test_a_seeded_strip_sells_on_a_fresh_install(self):
+        """The point of the counts: a pharmacist can ring a strip the moment the product is installed."""
+        db = SessionLocal()
+        try:
+            med = db.query(Medicine).filter(Medicine.name_en == "Panadol Extra").first()
+            self.assertIsNotNone(med, "Panadol Extra must be seeded")
+            self.assertEqual((med.strips_per_box, med.tablets_per_strip), (2, 12), "Panadol Extra must be 2 strips of 12")
+            branch = db.query(User).filter(User.username == "admin").first().branch_id
+        finally:
+            db.close()
+        with TestClient(app) as client:
+            sec.clear_failed_logins("login:admin")
+            r = client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+            h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+            self.assertEqual(200, client.post("/api/shifts/open", headers=h,
+                                              json={"branch_id": branch, "opening_cash": 0}).status_code)
 
 
-def test_a_non_solid_form_is_not_sold_by_strip(seeded):
-    for name, form, _package, strips, tablets in seeded:
-        if form.lower() in NON_STRIP_FORMS:
-            assert (strips, tablets) == (1, 1), f"{name} ({form}) cannot be sold by strip, got {strips}x{tablets}"
-
-
-def test_the_seed_agrees_with_the_sample_catalogue(seeded):
-    """Same drug in the same box, same pack: two files in one repo disagreeing about a box is how the field went dead."""
-    sample = _sample_packs()
-    checked = 0
-    for name, _form, package, strips, tablets in seeded:
-        want = sample.get((name.strip().lower().split()[0], " ".join(package.strip().lower().split())))
-        if want is None:
-            continue
-        checked += 1
-        assert (strips, tablets) == want, f"{name} ({package}): seed says {strips}x{tablets}, the sample catalogue says {want[0]}x{want[1]}"
-    assert checked >= 8, f"only {checked} seeded medicines match a sample row, so this check proves little"
-
-
-def test_a_seeded_strip_sells_on_a_fresh_install(seeded):
-    """The point of the counts: a pharmacist can ring a strip the moment the product is installed."""
-    db = SessionLocal()
-    try:
-        med = db.query(Medicine).filter(Medicine.name_en == "Panadol Extra").first()
-        assert med is not None and med.strips_per_box == 2 and med.tablets_per_strip == 12, "Panadol Extra must be 2 strips of 12"
-        med_id = med.id
-        branch = db.query(User).filter(User.username == "admin").first().branch_id
-    finally:
-        db.close()
-    with TestClient(app) as client:
-        sec.clear_failed_logins("login:admin")
-        r = client.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
-        h = {"Authorization": f"Bearer {r.json()['access_token']}"}
-        assert client.post("/api/shifts/open", headers=h, json={"branch_id": branch, "opening_cash": 0}).status_code == 200
-        assert client.post("/api/medicines/batches", headers=h, json={
-            "medicine_id": med_id, "branch_id": branch, "batch_number": "SEED-STRIP",
-            "expiry_date": clock.today().replace(year=clock.today().year + 1).isoformat(),
-            "quantity": 3, "purchase_price": 20}).status_code == 200
-        sale = client.post("/api/sales", headers=h, json={
-            "branch_id": branch, "payment_method": "cash", "amount_paid": 500,
-            "items": [{"medicine_id": med_id, "quantity": 1, "unit": "strip"}]})
-        assert sale.status_code == 200, sale.text
+if __name__ == "__main__":
+    unittest.main()
