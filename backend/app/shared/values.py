@@ -75,11 +75,16 @@ def refund_tax_share(refund_amount, sale_tax, sale_total) -> Decimal:
 
 
 def paid_by_line(sale) -> dict:
-    """What the customer paid for each line: the bill's total spread over the lines by their gross (net plus that
-    line's own VAT). The line values alone do not add up to the total when the invoice carries a discount, and a
-    line's share of a refund has to be a share of what was actually paid for it."""
+    """What the customer paid for each line: the bill's total spread over the lines on the invoice's own split.
+
+    The invoice spreads its discount over the lines by net value and charges each line's VAT on what is left
+    (#1683), so a line's net after that discount plus its own tax is what the customer paid for it, and the parts
+    add up to the bill's total exactly. Weighting by the line's gross before the discount splits the bill on a base
+    the invoice never used: on 100.00 exempt and 100.00 taxed with a 20.00 discount the exempt line was handed
+    90.59 where the invoice gave it 90.00 (#1939)."""
     lines = list(getattr(sale, "items", None) or [])
-    weights = [(it.id, D(str(getattr(it, "line_total", 0) or 0)) + D(str(getattr(it, "tax_amount", 0) or 0)))
+    nets = line_net_after_discount(sale)
+    weights = [(it.id, nets.get(it.id, Decimal("0")) + D(str(getattr(it, "tax_amount", 0) or 0)))
                for it in lines]
     weight_sum = sum((w for _i, w in weights), Decimal("0"))
     paid = D(str(getattr(sale, "total_amount", 0) or 0))
