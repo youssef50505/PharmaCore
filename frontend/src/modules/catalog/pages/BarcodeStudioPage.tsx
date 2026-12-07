@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printPage } from '@/shared/lib/print';
+import { buildLabelSheetDocument, loadLabelSheetOptions, nameFitsInCell, printDocument, saveLabelSheetOptions, sheetIsReadable, LABEL_PRESETS, LabelSheetOptions } from '@/modules/catalog/lib/labelSheet';
 import JsBarcode from 'jsbarcode/src/JsBarcode.js';
 import { qrToDataURL } from '@/shared/lib/qrCode';
 import { ScanBarcode, Printer, ShoppingCart, Search } from 'lucide-react';
@@ -30,6 +30,48 @@ export const BarcodeStudioPage: React.FC = () => {
   // Typed with any keyboard: parseCount understands Arabic-Indic digits; an empty or invalid field keeps the sheet at one label.
   const copiesParsed = parseCount(copiesRaw);
   const labelCopies = 'value' in copiesParsed ? Math.max(1, Math.min(24, copiesParsed.value)) : 1;
+  // The sticker stock, not the window: the sheet prints at these millimetres (#2234). Kept per device because it
+  // describes the roll or the A4 sheet loaded in this printer.
+  const [sheet, setSheet] = useState<LabelSheetOptions | null>(() => loadLabelSheetOptions(lang));
+  useEffect(() => { setSheet((prev) => (prev ? { ...prev, lang } : prev)); }, [lang]);
+  const updateSheet = (patch: Partial<LabelSheetOptions>) => {
+    setSheet((prev) => {
+      const next = { ...(prev ?? LABEL_PRESETS.a4_3x8), ...patch, lang };
+      saveLabelSheetOptions(next);
+      return next;
+    });
+  };
+  const printLabels = () => {
+    if (!selected) return;
+    if (!sheet) {
+      // No stock chosen: the sheet is not guessed, because a guessed sheet is a sheet of misaligned stickers.
+      notify(lang === 'ar' ? 'اختار نوع ورق الملصقات الأول' : 'Choose the label sheet first', 'error');
+      return;
+    }
+    if (!sheetIsReadable(sheet)) {
+      // A cell this narrow prints bars a scanner cannot resolve: refuse by name instead of printing a broken label.
+      notify(lang === 'ar'
+        ? 'الخلية صغيرة على باركود مقروء — كبّر عرض الملصق أو قلّل عدد الأعمدة'
+        : 'The cell is too small for a readable barcode - widen the label or use fewer columns', 'error');
+      return;
+    }
+    const expiry = selected.nearest_expiry ? formatDate(selected.nearest_expiry, lang) : null;
+    const labels = Array.from({ length: labelCopies }).map(() => ({
+      name: pick(selected.name_en, selected.name_ar),
+      barcodeSvg: barcodeImg,
+      barcodeText: selected.barcode,
+      price: money(selected.selling_price),
+      expiry,
+    }));
+    if (labels.some((l) => !nameFitsInCell(l.name, sheet))) {
+      // A cut name hides the dose or the pack size: refuse the sheet instead of printing a label that lies.
+      notify(lang === 'ar'
+        ? 'الاسم طويل على الملصق ده — غيّر المقاس أو اطبع ملصق تاني'
+        : 'The name is too long for this label - change the size or print another label', 'error');
+      return;
+    }
+    printDocument(buildLabelSheetDocument(labels, sheet));
+  };
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [barcodeError, setBarcodeError] = useState(false);
   // The drawn CODE-128 as an image source, so every printed label carries a scannable bar pattern, not only the digits.
@@ -125,6 +167,7 @@ export const BarcodeStudioPage: React.FC = () => {
             value={scanInput}
             onChange={(e) => setScanInput(e.target.value)}
             placeholder={lang === 'ar' ? 'امسح أو اكتب الباركود (مثال: 6221001000014) واضغط Enter...' : 'Scan or enter barcode (e.g. 6221001000014) and press Enter...'}
+            aria-label={lang === 'ar' ? 'باركود الدواء' : 'Medicine barcode'}
             className="w-full ps-11 pe-4 py-2.5 rounded-xl border border-slate-200 font-mono text-sm outline-none focus:border-teal-600"
           />
         </div>
@@ -245,6 +288,31 @@ export const BarcodeStudioPage: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-bold text-slate-900">{lang === 'ar' ? 'طباعة ملصقات الباركود' : 'Printable Barcode Label Sheet'}</h3>
               <div className="flex items-center gap-2 shrink-0">
+                <select
+                  aria-label={lang === 'ar' ? 'نوع ورق الملصقات' : 'Label sheet'}
+                  value={sheet?.page === 'roll' ? 'roll' : sheet ? 'a4' : ''}
+                  onChange={(e) => updateSheet(e.target.value === 'roll' ? LABEL_PRESETS.roll_50x30 : LABEL_PRESETS.a4_3x8)}
+                  className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
+                >
+                  <option value="">{lang === 'ar' ? 'اختار الورق…' : 'Choose sheet…'}</option>
+                  <option value="a4">{lang === 'ar' ? 'فرخ A4' : 'A4 sheet'}</option>
+                  <option value="roll">{lang === 'ar' ? 'رول ٥٠×٣٠' : 'Roll 50x30'}</option>
+                </select>
+                {(['cellWidthMm', 'cellHeightMm', 'columns', 'marginMm'] as const).map((key) => (
+                  <input
+                    key={key}
+                    aria-label={{ cellWidthMm: 'عرض الملصق (مم)', cellHeightMm: 'ارتفاع الملصق (مم)', columns: 'عدد الأعمدة', marginMm: 'هامش الصفحة (مم)' }[key]}
+                    type="text"
+                    inputMode="numeric"
+                    value={sheet ? String(sheet[key]) : ''}
+                    onChange={(e) => {
+                      const n = Number(e.target.value.replace(/[^0-9.]/g, ''));
+                      if (!Number.isFinite(n) || n < 0) return;
+                      updateSheet({ [key]: key === 'columns' ? Math.max(1, Math.min(8, Math.round(n))) : Math.min(210, n) } as Partial<LabelSheetOptions>);
+                    }}
+                    className="w-14 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
+                  />
+                ))}
                 <input
                   aria-label={lang === 'ar' ? 'عدد الملصقات' : 'Label copies'}
                   type="text"
@@ -253,8 +321,13 @@ export const BarcodeStudioPage: React.FC = () => {
                   onChange={(e) => setCopiesRaw(e.target.value)}
                   className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 text-xs text-center"
                 />
+                <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
+                  {sheet
+                    ? `${sheet.cellWidthMm}×${sheet.cellHeightMm} مم · ${sheet.columns} ${lang === 'ar' ? 'أعمدة' : 'cols'}`
+                    : (lang === 'ar' ? 'مفيش ورق متحدد' : 'No sheet chosen')}
+                </span>
                 <button
-                  onClick={() => printPage(lang)}
+                  onClick={printLabels}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Printer className="w-4 h-4" />
