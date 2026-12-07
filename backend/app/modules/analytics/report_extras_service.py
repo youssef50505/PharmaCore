@@ -258,7 +258,36 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                 continue
         input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)
+    # the rate the month was actually charged at, read from the lines that were charged - the settings table keeps one
+    # value with no history, so reading it would answer "what is the rate today" and print it against an old month
+    # (#2210). A month with a missing or mixed rate answers null and says which, because a guard that reassures is
+    # worse than a guard that asks.
+    line_q = (db.query(SaleItem.tax_treatment, SaleItem.tax_rate_pct)
+              .join(Sale, Sale.id == SaleItem.sale_id)
+              .filter(Sale.created_at >= lo, Sale.created_at < hi, Sale.status.in_(("completed", "refunded"))))
+    if branch_id:
+        line_q = line_q.filter(Sale.branch_id == branch_id)
+    taxable_lines = [(t, r) for t, r in line_q.all() if (t or "shop") == "shop"]
+    rates_seen = sorted({float(r) for _t, r in taxable_lines if r is not None})
+    without_rate = sum(1 for _t, r in taxable_lines if r is None)
+    if not taxable_lines:
+        tax_rate, tax_rate_reason = None, "no_taxable_lines"
+    elif without_rate:
+        tax_rate, tax_rate_reason = None, "rate_not_stored"
+    elif len(rates_seen) > 1:
+        tax_rate, tax_rate_reason = None, "multiple_rates"
+    else:
+        tax_rate, tax_rate_reason = rates_seen[0], "single_rate"
+    # refunds the ledger counted that no return row explains: money that went back with no document behind it, so the
+    # VAT book could not say which treatment it came out of (#2210). The two figures are the same gap in net money and
+    # in VAT, and they are compared against two different lines of the return.
+    book_refund_net = sum((sum(day.values(), Decimal("0")) for day in book["refunds"].values()), Decimal("0"))
+    refund_gap = (D(str(t["refund_total"])) - D(str(t["refund_tax"]))) - book_refund_net
+    refund_gap_vat = D(str(t["refund_tax"])) - sum(book["refund_vat"].values(), Decimal("0"))
     return {
+        "tax_rate": tax_rate, "tax_rate_reason": tax_rate_reason, "tax_rates_seen": rates_seen,
+        "lines_without_rate": without_rate,
+        "refund_gap": money_float(refund_gap), "refund_gap_vat": money_float(refund_gap_vat),
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "taxable_sales": money_float(split["shop"]),
         # the part of the month's sales that carries no VAT at all: it was missing from the answer entirely, so a
