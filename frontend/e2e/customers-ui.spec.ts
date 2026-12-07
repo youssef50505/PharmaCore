@@ -36,21 +36,64 @@ async function openCustomers(page: Page, lang: 'en' | 'ar') {
   ).toBeVisible({ timeout: 15_000 });
 }
 
+// The demo seed carries debtors of its own, but a test must not borrow the demo's data to prove a debt is shown:
+// this creates a customer and puts a real debt on the card through the same API the till uses (a credit sale),
+// the way the controlled-register spec makes its own movement. The name carries a stamp so a second run never
+// reads the first run's card.
+async function seedDebtor(page: Page): Promise<string> {
+  const name = `UI Debtor ${Date.now() % 100000}`;
+  const token = (await (await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json()).access_token;
+  const headers = { Authorization: `Bearer ${token}` };
+  const stamp = String(Date.now() % 100000);
+  const cust = await (await page.request.post('/api/customers', {
+    headers,
+    data: { name_en: name, name_ar: name, phone: `011${stamp.padStart(8, '0')}`.slice(0, 11), address: '5 Tahrir St, Ismailia' },
+  })).json();
+  const meds = await (await page.request.get('/api/medicines?limit=1', { headers })).json();
+  const list = Array.isArray(meds) ? meds : meds.items || [];
+  const med = list[0];
+  const branchId = med?.branch_id ?? 1;
+  await page.request.post('/api/shifts/open', { headers, data: { branch_id: branchId, opening_cash: 0 } });
+  await page.request.post('/api/sales', {
+    headers,
+    data: { branch_id: branchId, payment_method: 'credit', customer_id: cust?.id, amount_paid: 0, items: [{ medicine_id: med?.id, quantity: 1 }] },
+  });
+  return name;
+}
+
+// A customer with nothing on their card: the second half of the statement test needs one that owes nothing, and
+// taking it from the seed - or from another test's leftovers - is what made this file order-dependent.
+async function seedCustomer(page: Page): Promise<string> {
+  const name = `UI Clear ${Date.now() % 100000}`;
+  const token = (await (await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json()).access_token;
+  const headers = { Authorization: `Bearer ${token}` };
+  const stamp = String((Date.now() + 7) % 100000);
+  await page.request.post('/api/customers', {
+    headers,
+    data: { name_en: name, name_ar: name, phone: `012${stamp.padStart(8, '0')}`.slice(0, 11), address: '5 Tahrir St, Ismailia' },
+  });
+  return name;
+}
+
 test.use({ viewport: { width: 1366, height: 768 } });
 
 test('customer list renders with loyalty, debt and clinical profile in English', async ({ page }) => {
   await login(page, 'en');
   await openCustomers(page, 'en');
   await expect(page.getByRole('button', { name: 'Add Customer', exact: true })).toBeVisible();
-  // seeded demo debtor
   const card = page.locator('.grid > div', { hasText: 'Hassan El-Shazly' });
   await expect(card).toBeVisible({ timeout: 15_000 });
   await expect(card.getByText(/pts/)).toBeVisible();
-  await expect(card.getByText(/Debt:/)).toBeVisible();
   await expect(card.getByText('Clinical Profile (Role-Protected)')).toBeVisible();
   await expect(card.getByRole('button', { name: 'History', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Account', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Insurance', exact: true })).toBeVisible();
+  // the debt badge, on a card this test created rather than on the demo's own debtor
+  const debtorName = await seedDebtor(page);
+  await page.reload();
+  await openCustomers(page, 'en');
+  const debtorCard = page.locator('.grid > div', { hasText: debtorName });
+  await expect(debtorCard.getByText(/Debt:/)).toBeVisible({ timeout: 15_000 });
 });
 
 test('search filters customers and shows the no-match empty state', async ({ page }) => {
@@ -97,8 +140,11 @@ test('purchase history modal opens, lists invoices and closes', async ({ page })
 test('account statement: overpay is rejected, payment form hidden when no debt', async ({ page }) => {
   await login(page, 'en');
   await openCustomers(page, 'en');
-  // a card with a visible debt badge owns the debtor
-  const debtor = page.locator('.grid > div', { hasText: 'Debt:' }).first();
+  // the debt this test put on a card of its own, not the demo's
+  const name = await seedDebtor(page);
+  await page.reload();
+  await openCustomers(page, 'en');
+  const debtor = page.locator('.grid > div', { hasText: name });
   await debtor.getByRole('button', { name: 'Account', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Customer account' });
   await expect(dialog).toBeVisible({ timeout: 10_000 });
@@ -107,9 +153,12 @@ test('account statement: overpay is rejected, payment form hidden when no debt',
   await dialog.getByRole('button', { name: 'Take payment', exact: true }).click();
   await expect(page.getByText('That is more than the customer owes.')).toBeVisible({ timeout: 10_000 });
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  // the freshly added customer carries no debt: no payment form
-  await page.getByPlaceholder(/Search by code/).fill('UI Spec Customer');
-  const fresh = page.locator('.grid > div', { hasText: 'UI Spec Customer' }).first();
+  // a customer of this test's own with nothing on their card: no payment form
+  const clearName = await seedCustomer(page);
+  await page.reload();
+  await openCustomers(page, 'en');
+  await page.getByPlaceholder(/Search by code/).fill(clearName);
+  const fresh = page.locator('.grid > div', { hasText: clearName }).first();
   await expect(fresh).toBeVisible({ timeout: 10_000 });
   await fresh.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Customer account' })).toBeVisible({ timeout: 10_000 });
