@@ -454,3 +454,7 @@ Merge in a batch, then stop the queue until `main-validation` concludes on the h
 A green line that hides a skip is a lie by omission: a PostgreSQL-only test that skips locally proves nothing about the database the product runs on. So a run is reported with its skip count and the reason ("47 passed, 2 skipped: PostgreSQL-only"), read with `-rs`; a PR body names the tests that skip locally and run only on CI; and a test that skips locally and runs only in CI is listed in the PR, not buried in conftest.
 
 Live instance: #2212's drill never ran on the area owner's machine - it skips without `PHARMACORE_TEST_PG`, and only CI saw it. "Everything is green locally" was true and incomplete at the same time. Issue #2264 carries the same rule.
+
+## A tax number carries the rate it was measured at (2026-12-07, owner's rule via main)
+Any tax measurement written into an issue, a PR body or the register names the shop tax rate that was in force when it was taken. A figure taken at a 0% rate is not a figure: it cannot enter the register, and it cannot be compared with the 14% numbers the register already holds.
+Why it matters: on `c3b9b564` the demo seeded `tax_rate = 0`, so a `shop`-treated unit sold for 68.00 recorded `tax_amount 0.00` and `change_amount 9.52` on a 77.52 payment. Read without the rate, that zero looks like a lost treatment or a withheld tax; it was neither. The demo rate is now 14 (`#2165`), and `backend/tests/test_seed_writes_the_shop_tax_rate.py` pins it so it cannot drift back.
