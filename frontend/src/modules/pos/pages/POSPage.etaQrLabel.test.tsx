@@ -90,7 +90,9 @@ describe('the QR caption on the printed slip', () => {
     const dialog = await screen.findByRole('dialog', { name: /إيصال البيع/ });
     expect(dialog).toBeTruthy();
     await screen.findByAltText('QR الإيصال الإلكتروني');
-    expect(screen.getByText('إيصال إلكتروني — ETA')).toBeTruthy();
+    // the caption used to say "إيصال إلكتروني — ETA", which put a Latin acronym on an Arabic slip; it now names the
+    // authority in Arabic (shared/pdf.RECEIPT_QR_CAPTION["ar"]), which is what the printed sheet carries
+    expect(screen.getByText('إيصال إلكتروني — مصلحة الضرائب')).toBeTruthy();
     expect(screen.queryByText('E-invoice — ETA')).toBeNull();
   });
 });
