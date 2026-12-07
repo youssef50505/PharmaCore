@@ -4,6 +4,7 @@ re-exports every name here, so existing imports keep working."""
 import io
 import re
 import sys
+import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import List, Optional
@@ -14,7 +15,7 @@ from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase import pdfmetrics, ttfonts
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -41,10 +42,55 @@ def _register_fonts() -> bool:
             pdfmetrics.registerFont(TTFont("PCSans", str(font_dir / "DejaVuSans.ttf")))
             pdfmetrics.registerFont(TTFont("PCSans-Bold", str(font_dir / "DejaVuSans-Bold.ttf")))
             pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
+            _install_logical_tounicode()
             _FONT_READY = True
         except Exception:
             _FONT_READY = False
     return _FONT_READY
+
+
+def _install_logical_tounicode() -> None:
+    """Point the PDF's ToUnicode map at the Arabic letters, not the shaped forms.
+
+    The shaper hands reportlab Arabic Presentation Forms-B (U+FE70..U+FEFF) and the lam-alef ligatures. reportlab
+    writes its ToUnicode CMap straight from those codes, so anything that reads the text back out of the PDF - a
+    copy from the receipt, a screen reader, or a test that extracts the page - gets U+FEFB and friends instead of
+    "لا", and plain Arabic never appears. NFKC takes every presentation form back to the letters it stands for, so
+    the CMap points at the logical characters. The glyphs on the page are untouched: this only changes the map from
+    the drawn code back to text."""
+    if getattr(ttfonts, "_pc_logical_tounicode", False):
+        return
+    def _utf16(text: str) -> str:
+        return text.encode("utf-16-be").hex().upper()
+    def make(fontname: str, subset) -> str:
+        cmap = [
+            "/CIDInit /ProcSet findresource begin",
+            "12 dict begin",
+            "begincmap",
+            "/CIDSystemInfo",
+            "<< /Registry (%s)" % fontname,
+            "/Ordering (%s)" % fontname,
+            "/Supplement 0",
+            ">> def",
+            "/CMapName /%s def" % fontname,
+            "/CMapType 2 def",
+            "1 begincodespacerange",
+            "<00> <%02X>" % (len(subset) - 1),
+            "endcodespacerange",
+            "%d beginbfchar" % len(subset),
+        ] + [
+            "<%02X> <%s>" % (i, _utf16(unicodedata.normalize("NFKC", chr(v))))
+            for i, v in enumerate(subset)
+        ] + [
+            "endbfchar",
+            "endcmap",
+            "CMapName currentdict /CMap defineresource pop",
+            "end",
+            "end",
+        ]
+        return "\n".join(cmap)
+    ttfonts.makeToUnicodeCMap = make
+    ttfonts._pc_logical_tounicode = True
 
 
 def shape_ar(text: str) -> str:
