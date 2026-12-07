@@ -172,6 +172,10 @@ class VerifiedPosRules(unittest.TestCase):
         day = self.current_shift()["opened_at"][:10]
         r = self.c.get("/api/finance/daily-closing", params={"day": day}, headers=self.admin)
         self.assertEqual(r.status_code, 200, f"reading the day report failed: {r.status_code} {r.text}")
+        # the response must be for the day that was asked for: an unknown query name is dropped silently, so a
+        # 200 alone does not prove the endpoint answered this question (#2061)
+        self.assertEqual(r.json().get("day"), day,
+                         f"the day report answered for {r.json().get('day')}, not the {day} asked for")
         rows = (r.json().get("returns") or {}).get("by_method") or []
         return {row["method"]: money(row["amount"]) for row in rows}
 
