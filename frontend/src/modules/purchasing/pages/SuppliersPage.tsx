@@ -24,6 +24,10 @@ const PAY_METHOD_LABEL: Record<string, [string, string]> = {
 
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
 
+// what an order line still owes: the API sends quantity_remaining, and the fallback keeps an older payload readable
+const poRemaining = (it: any): number =>
+  Math.max(0, Number(it.quantity_remaining ?? (Number(it.quantity_ordered) - Number(it.quantity_received || 0))));
+
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
@@ -582,7 +586,9 @@ export const SuppliersPage: React.FC = () => {
               {lang === 'ar' ? 'لا توجد أوامر شراء بعد' : 'No purchase orders yet'}
             </div>
           )}
-          {orders.map((po) => (
+          {orders.map((po) => {
+            const openLines = (po.items || []).filter((it: any) => poRemaining(it) > 0).length;
+            return (
             <div key={po.id} className="bg-white rounded-2xl border border-slate-200 p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div>
@@ -590,11 +596,23 @@ export const SuppliersPage: React.FC = () => {
                     <bdi dir="ltr" className="font-mono font-bold text-teal-700">{po.po_number}</bdi>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-bold uppercase ${
-                        po.status === 'received' ? 'bg-emerald-100 text-emerald-800' : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500' : 'bg-amber-100 text-amber-800'
+                        po.status === 'received' ? 'bg-emerald-100 text-emerald-800'
+                          : po.status === 'cancelled' ? 'bg-slate-200 text-slate-500'
+                            : po.status === 'partial' ? 'bg-sky-100 text-sky-800 ring-1 ring-sky-300'
+                              : 'bg-amber-100 text-amber-800'
                       }`}
                     >
                       {lang === 'ar' ? (PO_STATUS_AR[po.status] || po.status) : po.status}
                     </span>
+                    {po.status === 'partial' && openLines > 0 && (
+                      // an order that arrived short must not read like one nothing arrived on: the count of lines still
+                      // open sits beside the status, so a single open line out of ten is visible from the card (#1786)
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
+                        {lang === 'ar'
+                          ? `${formatNum(openLines, lang)} سطر مفتوح`
+                          : `${formatNum(openLines, lang)} line${openLines === 1 ? '' : 's'} open`}
+                      </span>
+                    )}
                     {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && (
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">{lang === 'ar' ? 'في انتظار الموافقة' : 'Awaiting approval'}</span>
                     )}
@@ -647,13 +665,23 @@ export const SuppliersPage: React.FC = () => {
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} {it.unit === 'strip' ? (lang === 'ar' ? 'شريط' : 'strips') : (lang === 'ar' ? 'علبة' : 'boxes')} × {money(it.unit_cost)}</div>
+                      {poRemaining(it) > 0 && (
+                        // received, ordered and still open as two numbers and their sum: the card said only what was
+                        // ordered, so an order that arrived short looked like one nothing had arrived on (#1786)
+                        <div className="text-[11px] font-bold text-sky-800 mt-0.5">
+                          {lang === 'ar'
+                            ? `مستلم ${formatNum(Number(it.quantity_received) || 0, lang)} من ${formatNum(it.quantity_ordered, lang)}، فاضل ${formatNum(poRemaining(it), lang)}`
+                            : `Received ${formatNum(Number(it.quantity_received) || 0, lang)} of ${formatNum(it.quantity_ordered, lang)}, ${formatNum(poRemaining(it), lang)} open`}
+                        </div>
+                      )}
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
                 ))}
               </div>
             </div>
-          ))}
+            );
+          })}
           {ordersTotal > orders.length && (
             <div className="flex items-center justify-between gap-3 bg-white rounded-2xl border border-slate-200 p-3 text-xs text-slate-600">
               <span>
