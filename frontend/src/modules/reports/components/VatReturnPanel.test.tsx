@@ -169,6 +169,15 @@ describe('VatReturnPanel', () => {
     expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(279.86, 'ar'));
   });
 
+  it('closes the half-refunded month: 6.38 collected less 3.19 given back is the 3.19 net (#2267)', async () => {
+    // 45.60 gross, 22.80 returned, 22.80 taxable; 14% of the 22.80 that stayed is 3.19
+    setup({ vatBody: vat({ taxable_sales: 22.8, refunded_sales: 22.8, tax_collected: 6.38, tax_refunded: 3.19,
+      net_tax_due: 3.19, input_vat: 0, input_vat_recorded: true, net_vat_payable: 3.19, refund_gap: 0 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(3.19, 'ar'));
+  });
+
   it('names every rate on a month that sold at more than one (#2160)', async () => {
     setup({ vatBody: vat({ tax_rate: null, tax_rate_reason: 'multiple_rates', tax_rates_seen: [5, 14], refund_gap: 0 }) });
     const line = await screen.findByTestId('vat-rates-seen');
