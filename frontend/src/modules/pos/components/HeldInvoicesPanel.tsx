@@ -8,6 +8,8 @@ export interface HeldInvoiceRow {
   id: number;
   item_count: number;
   estimated_total: number;
+  /** The parked figure no longer matches the same cart at today's tax rate: the cashier must not quote it (#1722). */
+  estimate_stale?: boolean;
   customer_name?: string;
   note?: string;
   created_at?: string | null;
@@ -137,6 +139,11 @@ export const HeldInvoicesPanel: React.FC<HeldInvoicesPanelProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="min-w-0">
               <b>{formatEGP(row.estimated_total, lang)}</b> • {N(row.item_count)} {L('عبوة', 'items')}
+              {row.estimate_stale ? (
+                <span className="text-amber-700" data-held-stale={row.id} title={L('الإجمالي اتغير بعد الحجز، راجعه قبل ما تقوله للعميل', 'The total changed since it was parked, check it before quoting the customer')}>
+                  {' '}• <AlertTriangle className="w-3 h-3 inline" /> {L('الإجمالي اتغير', 'total moved')}
+                </span>
+              ) : null}
               {row.created_at ? ` • ${formatDate(row.created_at, lang, true)}` : ''}
               {row.customer_name ? ` • ${row.customer_name}` : ''}
               {row.created_by && (row.created_by.en || row.created_by.ar)
