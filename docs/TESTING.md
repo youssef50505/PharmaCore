@@ -159,5 +159,7 @@ Notes:
 `.github/workflows/ci.yml` runs all eleven of its jobs on a `pull_request` and on a `push` to `main`, so main
 cannot be green on a smaller set than a PR. Only `codeql.yml`'s analyze jobs and `image-scan.yml` are deliberately
 PR-only (main runs CodeQL on its own push workflow). Each push run is keyed by its commit in the concurrency group,
-so a queued run is not cancelled by the next merge: a run that shows zero jobs was cancelled, never green. If a
-merge does not show all eleven, treat main as unverified until it does.
+so a queued run is not cancelled by the next merge: a run that shows zero jobs, or a row of `cancelled` checks, was
+cancelled, never green. A pull request keeps one live run per ref, so a rerun of an older attempt cancels the run for
+the current head - the rule is no rerun of an older attempt once a newer push exists. If a merge does not show all
+eleven, treat main as unverified until it does.
