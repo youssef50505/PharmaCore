@@ -743,7 +743,6 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 unit_sell = money_round(D(med.selling_price) * D(unit_tabs) / D(tpb))  # the price of one strip/tablet
                 total_tabs = sum(t for _, t in allocs)
                 line_net = line_gross - item_disc
-                per_tab_sell = D(med.selling_price) / D(tpb)
                 done_total = Decimal("0")
                 done_disc = Decimal("0")
                 line_rows = []
@@ -780,7 +779,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             sold_unit=unit,
                             sold_quantity=D(take_tabs) / D(unit_tabs),
                             sold_unit_price=money_float(unit_sell),
-                            unit_price=float(round(per_tab_sell, 4)),
+                            # the price per stored tablet the till actually charged: `unit_sell` is the rung
+                            # price of the sold unit, and dividing it back by the tablets in that unit keeps
+                            # `unit_price x quantity` equal to the gross to the piaster (#1995). The raw share
+                            # (1.9167 of a 46.00 box) disagreed with the 46.08 the drawer took.
+                            unit_price=float(round(unit_sell / D(unit_tabs), 4)),
                             unit_cost=float(round(unit_cost, 4)),
                             discount_amount=money_float(portion_disc),
                             line_total=money_float(max(Decimal("0"), portion_total)),
