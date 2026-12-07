@@ -860,72 +860,17 @@ def _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax) -
 
 
 def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> tuple[int, Decimal]:
-    """Return the unreturned quantity and unrefunded value sold for this medicine in this branch."""
-    valid_statuses = ("completed", "refunded")
-    invoice_line_totals = (
-        db.query(
-            SaleItem.sale_id.label("sale_id"),
-            func.sum(SaleItem.line_total).label("invoice_lines_total"),
-            func.sum(SaleItem.tax_amount).label("invoice_lines_tax"),
-        )
-        .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.branch_id == branch_id, Sale.status.in_(valid_statuses))
-        .group_by(SaleItem.sale_id)
-        .subquery()
-    )
-    sold_rows = (
-        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total,
-                 invoice_line_totals.c.invoice_lines_tax)
-        .join(Sale, Sale.id == SaleItem.sale_id)
-        .join(invoice_line_totals, invoice_line_totals.c.sale_id == Sale.id)
-        .filter(
-            Sale.branch_id == branch_id,
-            Sale.status.in_(valid_statuses),
-            SaleItem.medicine_id == med.id,
-        )
-        .all()
-    )
+    """The tablets still returnable and the money still refundable, read off the same queue the price comes from.
 
-    sold_quantity = 0
-    sold_value = Decimal("0")
-    for item, sale_total, invoice_lines_total, invoice_lines_tax in sold_rows:
-        sold_quantity += _quantity_in_tablets(item.quantity, item.unit or "box", med)
-        sold_value += _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax)
-
-    prior_returns = (
-        db.query(SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount)
-        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
-        .filter(SaleReturn.branch_id == branch_id, SaleReturnItem.medicine_id == med.id)
-        .all()
-    )
-    returned_quantity = sum(
-        _quantity_in_tablets(row.quantity, row.unit or "box", med) for row in prior_returns
-    )
-    returned_value = sum((D(row.amount) for row in prior_returns), Decimal("0"))
-    # An invoice refunded in full through the refund flow has no SaleReturn rows, so the subtraction above
-    # misses it: those goods already came back and their money went out. Count them as returned too, or the
-    # same items could be returned once more through the no-invoice flow (paid twice, restocked twice).
-    refunded_rows = (
-        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total,
-                 invoice_line_totals.c.invoice_lines_tax)
-        .join(Sale, Sale.id == SaleItem.sale_id)
-        .join(invoice_line_totals, invoice_line_totals.c.sale_id == Sale.id)
-        .filter(
-            Sale.branch_id == branch_id,
-            Sale.status == "refunded",
-            SaleItem.medicine_id == med.id,
-            ~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists(),
-        )
-        .all()
-    )
-    refunded_quantity = sum(_quantity_in_tablets(item.quantity, item.unit or "box", med)
-                            for item, _t, _l, _x in refunded_rows)
-    refunded_value = Decimal("0")
-    for item, sale_total, invoice_lines_total, invoice_lines_tax in refunded_rows:
-        refunded_value += _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax)
-    remaining_quantity = max(0, sold_quantity - returned_quantity - refunded_quantity)
-    remaining_value = max(Decimal("0"), money_round(sold_value - returned_value - refunded_value))
-    return remaining_quantity, remaining_value
+    Price and cap have to be one computation. When they were two, the cap counted a sale the price queue had already
+    dropped and refused a box it could price: two boxes in the branch, the 114.00 one returned on its invoice, and the
+    102.60 box behind it came back as 409 "exceeds the 102.60 still returnable" against a refund of 114.00
+    (#2089 follow-up). One queue, one answer.
+    """
+    lines = _fifo_open_lines(db, branch_id, med)
+    quantity = sum(line["left"] for line in lines)
+    value = sum((line["per_tablet"] * D(line["left"]) for line in lines), Decimal("0"))
+    return quantity, money_round(value)
 
 
 def _allowance_words(med, tablets: int) -> tuple[str, str]:
@@ -967,6 +912,95 @@ def _open_sale_lines(db: Session, branch_id: int, medicine_id: int, sale_id: Opt
         if left > 0:
             out.append((sale, item, left))
     return out
+
+
+def _fifo_open_lines(db: Session, branch_id: int, med: Medicine) -> list:
+    """The medicine's open sale lines, oldest first, each with the gross one tablet of it took from the customer.
+
+    `_open_sale_lines` answers newest first because the insurance split has to come off the invoice the customer is
+    holding. The money is the other way round: a return without an invoice names no sale, so the only order that
+    neither leaks cash nor strands a box is the order the boxes left the shelf (#2089, #2223). What already came back
+    is taken off the oldest lines first for the same reason - a standalone return records no line of its own, so the
+    quantity it took can only be read as the front of the queue.
+    """
+    rows = (
+        db.query(SaleItem, Sale)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.branch_id == branch_id, Sale.status == "completed", SaleItem.medicine_id == med.id)
+        .order_by(Sale.created_at.asc(), SaleItem.id.asc())
+        .all()
+    )
+    if not rows:
+        return []
+    sale_ids = {sale.id for _item, sale in rows}
+    totals = {
+        sid: (D(total or 0), D(lines_total or 0), D(lines_tax or 0))
+        for sid, total, lines_total, lines_tax in (
+            db.query(Sale.id, Sale.total_amount, func.sum(SaleItem.line_total), func.sum(SaleItem.tax_amount))
+            .join(SaleItem, SaleItem.sale_id == Sale.id)
+            .filter(Sale.id.in_(sale_ids))
+            .group_by(Sale.id)
+            .all()
+        )
+    }
+    lines = []
+    for item, sale in rows:
+        size = _unit_tablets(med, item.unit or "box", item)
+        tablets = int(item.quantity) * size
+        if tablets <= 0:
+            continue
+        gross = _sold_line_gross(item, *totals[sale.id])
+        lines.append({"sale_item_id": item.id, "tablets": tablets, "per_tablet": gross / tablets})
+    # A return that names a line which has already left the queue (its sale was refunded or voided) is not counted
+    # again: that money went back with the line it belonged to, and counting it would strand the line that is still
+    # open - a 114.00 box returned on its invoice made the 102.60 box behind it unreturnable (#2089 follow-up).
+    line_ids = {line["sale_item_id"] for line in lines}
+    returned = 0
+    for sale_item_id, quantity, unit in (
+        db.query(SaleReturnItem.sale_item_id, SaleReturnItem.quantity, SaleReturnItem.unit)
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .filter(SaleReturn.branch_id == branch_id, SaleReturnItem.medicine_id == med.id)
+        .all()
+    ):
+        if sale_item_id is not None and sale_item_id not in line_ids:
+            continue
+        returned += _quantity_in_tablets(quantity, unit or "box", med)
+    out = []
+    for line in lines:
+        left = line["tablets"]
+        if returned > 0:
+            take = min(returned, left)
+            left -= take
+            returned -= take
+        if left > 0:
+            out.append({"left": left, "per_tablet": line["per_tablet"]})
+    return out
+
+
+def _no_invoice_amount(db: Session, branch_id: int, med: Medicine, tablets: int, already_taken: int) -> Optional[Decimal]:
+    """What the customer paid for the next `tablets` of this medicine, off the oldest open sale lines.
+
+    `already_taken` is what earlier lines of the same request have claimed, so one return cannot draw the same
+    money twice. None means there is nothing sold to price from, or the request asks for more tablets than the
+    branch has sold - the allowance check says that in its own sentence, with the quantity in the till's words.
+    """
+    lines = _fifo_open_lines(db, branch_id, med)
+    if not lines:
+        return None
+    skip, amount, left_to_price = already_taken, Decimal("0"), tablets
+    for line in lines:
+        if skip >= line["left"]:
+            skip -= line["left"]
+            continue
+        take = min(left_to_price, line["left"] - skip)
+        amount += line["per_tablet"] * take
+        left_to_price -= take
+        skip = 0
+        if left_to_price <= 0:
+            break
+    if left_to_price > 0:
+        return None
+    return money_round(amount)
 
 
 def _newest_line_for(lines: list, tablets: int, batch_id: Optional[int] = None):
@@ -1071,6 +1105,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         plan = []
         quarantine: dict = {}  # id(line) -> recall holding that line's new batch in quarantine
         source_lines: dict[int, list] = {}  # medicine id -> its still-returnable sale lines, newest first
+        fifo_taken: dict[int, int] = {}  # medicine id -> tablets this request has already priced off the oldest lines
         sourced: list = []  # (sale, amount) for every line that came off a real sale
         for line in payload.items:
             med = medicines_by_id.get(line.medicine_id)
@@ -1099,6 +1134,17 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             # unrounded: rounding a tablet's share first loses the fraction of a piaster on a whole box
             # (30 tablets at 0.8333 came to 24.90 for a 25.00 box), so only the amount is rounded
             default_price = shelf_net * (Decimal("1") + rate)
+            # A return with no invoice behind it is priced from the sale lines it consumes, oldest first, not from
+            # the shelf today: the catalogue price is bigger than a discounted sale (the box could not come back at
+            # all) and bigger than a sale made before a price rise (the drawer paid out money that never came in).
+            # The line's own gross is what the customer paid, discount and VAT inside it (#2089, #2223).
+            fifo_amount = None
+            if linked_sale_id is None:
+                requested_tablets = _quantity_in_tablets(line.quantity, unit, med)
+                fifo_amount = _no_invoice_amount(db, branch_id, med, requested_tablets, fifo_taken.get(med.id, 0))
+                fifo_taken[med.id] = fifo_taken.get(med.id, 0) + requested_tablets
+                if fifo_amount is not None and D(line.quantity) > 0:
+                    default_price = fifo_amount / D(line.quantity)
             price = default_price if line.unit_price is None else D(line.unit_price)
             if abs(price - default_price) > Decimal("0.01") and not can_set_price:
                 raise ApiError(403, "refund_price_forbidden", "You cannot change the refund price. Ask the pharmacist or the owner.")
@@ -1196,7 +1242,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     # The shelf price stands, VAT already inside it: it is what the customer is quoted today. What
                     # it must not do is go up by the sale line's VAT a second time - 114.00 x 114/100 paid 129.96 for
                     # a 114.00 box (#2074 follow-up).
-                    amount = money_round(price * D(line.quantity))
+                    amount = (fifo_amount if fifo_amount is not None
+                              else money_round(price * D(line.quantity)))
                     # The sale line is the ceiling only when this return actually names one: nobody gets back more
                     # than the customer paid for that line, which is what a price raised since the sale would do
                     # (#2159). A return with no invoice names no sale - `_open_sale_lines` guessed the newest one of

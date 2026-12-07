@@ -117,21 +117,25 @@ class StandaloneReturnPrice(unittest.TestCase):
         finally:
             self._set_shelf(100)
 
-    def test_a_walk_in_return_is_bounded_by_the_branch_not_by_a_sale(self):
-        # Two ceilings exist and they are not the same one. The sale-line ceiling (`_paid_share_for_quantity`) needs
-        # a sale: "you cannot get back more than you paid" only means something when we know what was paid. A return
-        # with no invoice names no sale - `_open_sale_lines` guesses the newest one in the branch so the insurance
-        # split can be read, and capping a walk-in customer against a stranger's invoice paid 6.46 for a 6.80 tablet.
-        # So a walk-in pays today's shelf price, and the ceiling that protects the money is the branch's: what is
-        # still returnable out of what this branch sold. 150.00 shelf + VAT = 171.00 against 128.00 left is refused.
+    def test_a_walk_in_return_pays_the_sale_line_and_the_branch_still_caps_it(self):
+        # Two ceilings exist and they are not the same one. The sale-line price is where the money comes from: a
+        # return with no invoice names no sale, so it is priced off the oldest open sale line, what that box actually
+        # took from the customer - not today's shelf, which after a price rise would hand back more than came in
+        # (#2089, #2223). The ceiling that protects the money is the branch's: what is still returnable out of what
+        # this branch sold, so the second box that was never sold is refused.
         self._sell()
         self._set_shelf(150)
         try:
             r = self.c.post("/api/returns", headers=self.h, json={
                 "items": [{"medicine_id": self.med_id, "quantity": 1}],
                 "refund_method": "cash", "reason": "brought back"})
-            self.assertEqual(409, r.status_code, r.text)
-            self.assertEqual("return_amount_exceeds_sales", r.json()["code"])
+            self.assertEqual(200, r.status_code, r.text)
+            self.assertAlmostEqual(float(r.json()["refund_amount"]), 114.00, places=2)  # not today's 171.00
+            again = self.c.post("/api/returns", headers=self.h, json={
+                "items": [{"medicine_id": self.med_id, "quantity": 1}],
+                "refund_method": "cash", "reason": "brought back"})
+            self.assertEqual(409, again.status_code, again.text)
+            self.assertEqual("return_quantity_exceeds_sales", again.json()["code"])
         finally:
             self._set_shelf(100)
 
