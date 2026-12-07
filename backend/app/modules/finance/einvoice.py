@@ -68,14 +68,34 @@ def qr_content(cfg: EtaConfig, uuid: str, issued_iso_utc: str, total: Decimal) -
     return f"{cfg.urls['portal']}/receipts/search/{uuid}/share/{stamp}#Total:{money_round(total):.3f},IssuerRIN:{cfg.rin}"
 
 
+# What identifies a line to ETA, in the order the tax authority reads it: the EGS tax code is the item's tax
+# identifier, the GTIN is a commercial barcode. The order is this tuple, not the order two `if`s happen to be written
+# in (#1846): the first identifier the item has wins, and an item that carries both is an EGS item.
+ITEM_IDENTITIES = (
+    ("EGS", "egs_tax_code"),
+    ("GS1", "barcode"),
+)
+
+
+def _looks_like_gtin(value: str) -> bool:
+    """A GTIN is digits, in one of the four published lengths. Anything else in `barcode` is not one."""
+    return value.isdigit() and len(value) in (8, 12, 13, 14)
+
+
 def _item_identity(med: Any, medicine_id: Any, rin: str) -> tuple[str, str, Optional[str]]:
-    """(item_type, item_code, problem). EGS needs the code registered with ETA, GS1 needs the GTIN."""
-    egs = (getattr(med, "egs_tax_code", "") or "").strip()
-    barcode = (getattr(med, "barcode", "") or "").strip()
-    if egs.upper().startswith("EG-"):
-        return "EGS", egs, None
-    if barcode.isdigit() and len(barcode) in (8, 12, 13, 14):
-        return "GS1", barcode, None
+    """(item_type, item_code, problem).
+
+    An EGS code is taken as it is stored. Its shape is ETA's business, not this builder's: an item that carries one is
+    a complete item, and refusing it here refused a legitimate sale's paper because the code did not start with the
+    prefix this function used to require (#1846). A GTIN is used only when the item has no EGS code at all.
+    """
+    for item_type, attr in ITEM_IDENTITIES:
+        value = (getattr(med, attr, "") or "").strip()
+        if not value:
+            continue
+        if item_type == "GS1" and not _looks_like_gtin(value):
+            continue
+        return item_type, value, None
     name = getattr(med, "name_en", "") or str(medicine_id)
     return "", "", f"medicine '{name}' has no ETA item code (EGS code or GTIN barcode)"
 
