@@ -170,7 +170,7 @@ class VerifiedPosRules(unittest.TestCase):
     def day_returns_by_method(self):
         """What the day's books say came back, per rail."""
         day = self.current_shift()["opened_at"][:10]
-        r = self.c.get(f"/api/finance/daily-closing?date={day}", headers=self.admin)
+        r = self.c.get("/api/finance/daily-closing", params={"day": day}, headers=self.admin)
         self.assertEqual(r.status_code, 200, f"reading the day report failed: {r.status_code} {r.text}")
         rows = (r.json().get("returns") or {}).get("by_method") or []
         return {row["method"]: money(row["amount"]) for row in rows}
