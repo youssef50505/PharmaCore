@@ -451,7 +451,7 @@ export const VatReturnPanel: React.FC = () => {
             <div className="font-bold text-slate-700" data-testid="vat-net-of-refunds">
               {pick(
                 'Taxable sales on this return are net of the refunds, and the tax refunded is shown for information and is not deducted a second time.',
-                'مبيعات خاضعة للضريبة في هذا الإقرار صافي بعد خصم المرتجعات، وضريبة المرتجعة معلومة ولا تُخصم مرة أخرى.',
+                'مبيعات خاضعة للضريبة في هذا الإقرار صافي بعد خصم المرتجعات، وضريبة المرتجعات معلومة ولا تُخصم مرة أخرى.',
               )}
             </div>
           </div>
