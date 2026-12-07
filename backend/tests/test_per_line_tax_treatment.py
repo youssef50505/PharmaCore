@@ -207,6 +207,21 @@ class PerLineTaxTreatment(unittest.TestCase):
             finally:
                 db.close()
 
+
+    def test_the_invoice_figure_is_the_sum_of_its_lines(self):
+        """The report and the 2100 credit read `sales.tax_amount`; the lines are what the treatment is defended with.
+        If those two ever disagree, the VAT return and the ledger are describing different documents."""
+        r = self._sell([{"medicine_id": self.plain_id, "quantity": 2},
+                        {"medicine_id": self.exempt_id, "quantity": 1}])
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json(); sale = sale.get("sale", sale)
+        rows = self._rows(sale["id"])
+        self.assertEqual(sum((D(row["tax_amount"]) for row in rows), Decimal("0")),
+                         Decimal(str(sale["tax_amount"])))
+        exempt = next(row for row in rows if row["medicine_id"] == self.exempt_id)
+        self.assertEqual(exempt["tax_treatment"], "exempt")
+        self.assertEqual(D(exempt["tax_amount"]), Decimal("0"))
+
     def _rows(self, sale_id):
         from app.models import SaleItem
         db = SessionLocal()
