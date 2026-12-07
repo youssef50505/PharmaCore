@@ -49,14 +49,17 @@ class ReturnInvoiceVatTests(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             taxed200 = Medicine(name_en="RIV-TAXED-200", name_ar="خاضع ٢٠٠", barcode="RIV-T1",
-                                purchase_price=80, selling_price=200, min_stock=0, egs_tax_code="EG-200002-02")
+                                purchase_price=80, selling_price=200, min_stock=0, egs_tax_code="EG-200002-02",
+                                tax_treatment="shop", tax_reason_code="shop_default")
             taxed100 = Medicine(name_en="RIV-TAXED-100", name_ar="خاضع ١٠٠", barcode="RIV-T2",
-                                purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                                purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                                tax_treatment="shop", tax_reason_code="shop_default")
             exempt = Medicine(name_en="RIV-EXEMPT-100", name_ar="معفى ١٠٠", barcode="RIV-E1",
                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                               tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
             once = Medicine(name_en="RIV-ONCE-100", name_ar="مرة واحدة", barcode="RIV-O1",
-                            purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                            purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                            tax_treatment="shop", tax_reason_code="shop_default")
             db.add_all([taxed200, taxed100, exempt, once])
             db.flush()
             for med, lot in ((taxed200, "RIV-B1"), (taxed100, "RIV-B2"), (exempt, "RIV-B3"), (once, "RIV-B4")):

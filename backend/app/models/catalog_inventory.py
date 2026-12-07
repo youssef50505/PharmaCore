@@ -58,8 +58,13 @@ class Medicine(Base):
     # VAT treatment of this item (#1683): 'shop' follows the shop's rate, 'exempt' is not taxable supply, 'zero' is
     # taxable at 0% - two different returns, never one 0% column. The reason is a closed set so an auditor reads one
     # of four categories; the note is the owner's reference and is never printed on a receipt.
-    tax_treatment = Column(String(8), nullable=False, default="shop", server_default="shop")
-    tax_reason_code = Column(String(32), nullable=False, default="shop_default", server_default="shop_default")
+    # The default is `exempt` because a pharmacy's catalogue is medicines, and medicines are exempt in Egypt (Law
+    # 67/2016, ETA 18 Nov 2019, e-invoice T1/V003). A `shop` default was a money defect, not a caution: the moment a
+    # shop records its rate, every item nobody classified is taxed at it - the whole catalogue flips to taxable and
+    # the monthly return with it. The flag below is what keeps the default from being invisible.
+    tax_treatment = Column(String(8), nullable=False, default="exempt", server_default="exempt")
+    tax_reason_code = Column(String(32), nullable=False, default="vat_exempt_medicine",
+                             server_default="vat_exempt_medicine")
     tax_note = Column(String(200), nullable=False, default="", server_default="")
     # An item created without anyone choosing its treatment gets the exempt default, and is flagged here so the
     # choice is visible instead of silently assumed: the settings screen counts these and the owner clears each one

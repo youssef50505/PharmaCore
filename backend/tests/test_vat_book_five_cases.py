@@ -47,8 +47,11 @@ class VatBookFiveCases(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             for i in range(1, 7):
+                # The taxable side of the book, declared: the catalogue default is exempt, and a drill that
+                # measures taxable turnover writes the treatment instead of leaning on a default.
                 tax = Medicine(name_en=f"V5-{i}-TAX", name_ar=f"خاضع {i}", barcode=f"V5T{i}",
-                               purchase_price=50, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                               purchase_price=50, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                               tax_treatment="shop", tax_reason_code="shop_default")
                 exm = Medicine(name_en=f"V5-{i}-EXM", name_ar=f"معفى {i}", barcode=f"V5E{i}",
                                purchase_price=50, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                                tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")

@@ -63,8 +63,7 @@ class ReturnPackAndCostAgree(unittest.TestCase):
         try:
             med = Medicine(name_en=name, name_ar=name, barcode=name, purchase_price=BOX_COST,
                            selling_price=BOX_PRICE, min_stock=0, strips_per_box=STRIPS,
-                           tablets_per_strip=STRIP_TABS,
-                           tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
+                           tablets_per_strip=STRIP_TABS)
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=f"{name}-B", quantity=20,
