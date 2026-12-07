@@ -422,13 +422,23 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             shop_tax = D(settings.get("tax_rate", "0") or "0")
         except Exception:
             shop_tax = Decimal("0")
-        sent_tax = D(payload.tax_rate)
-        if sent_tax == 0:
-            tax_rate_pct = shop_tax
+        # "no rate sent" and "a rate of zero" are two different facts and may not collapse into one value: the return
+        # reads a line with no rate as a line nobody priced for tax, and a zero as a line priced at zero (#2281). A
+        # shop that has a rate set may not have it left out silently, so a sale that does not state its rate is
+        # refused rather than charged at a rate the till never mentioned.
+        sent_tax = None if payload.tax_rate is None else D(payload.tax_rate)
+        if sent_tax is None:
+            if shop_tax > 0:
+                raise ApiError(422, "tax_rate_missing",
+                               "This shop has a tax rate set, so the sale must state its rate.")
+            tax_rate_pct = None
+        elif sent_tax == 0:
+            tax_rate_pct = Decimal("0")
         elif sent_tax != shop_tax and not is_owner(current_user):
             raise ApiError(403, "tax_rate_forbidden", "Only the owner can charge a tax rate different from the shop setting.")
         else:
             tax_rate_pct = sent_tax
+        charge_rate = tax_rate_pct if tax_rate_pct is not None else Decimal("0")
 
         gross_subtotal = Decimal("0")
         total_item_discounts = Decimal("0")
@@ -563,10 +573,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
         reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
         if all(t == "shop" for t in treatments):
-            tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
+            tax_amount = money_round(taxable * (charge_rate / Decimal("100")))
             line_taxes = _allocate_by_weight(tax_amount, line_taxable)
         else:
-            line_taxes = [money_round(net * (tax_rate_pct if t == "shop" else Decimal("0")) / Decimal("100"))
+            line_taxes = [money_round(net * (charge_rate if t == "shop" else Decimal("0")) / Decimal("100"))
                           for net, t in zip(line_taxable, treatments)]
             tax_amount = money_round(sum(line_taxes, Decimal("0")))
         total_amount = money_round(taxable + tax_amount)

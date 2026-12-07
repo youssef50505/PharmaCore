@@ -23,7 +23,7 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shift,  # noqa: E402
-                        ShiftMember)
+                        ShiftMember, SystemSetting)
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -128,6 +128,54 @@ class VatLinesWithoutRate(unittest.TestCase):
         self.assertEqual(300.0, body["taxable_sales"], body)
         # the rated 200.00 is the rest of the base: the two parts add up to it
         self.assertAlmostEqual(body["taxable_sales"], body["lines_without_rate_net"] + 200.0, places=2, msg=body)
+
+    def test_a_line_sold_without_a_rate_is_stored_with_no_rate(self):
+        # "no rate" and "a rate of zero" are two different facts: a line sold without one is stored with none, and the
+        # return can then say how much of the base nobody priced for tax (#2281)
+        sale_id = self._sell((2024, 12), 1, None)
+        db = SessionLocal()
+        try:
+            row = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one()
+            self.assertIsNone(row.tax_rate_pct, "a sale with no rate sent stores no rate")
+            self.assertEqual(0.0, float(row.tax_amount or 0), "and it carries no tax")
+        finally:
+            db.close()
+        body = self._report((2024, 12))
+        self.assertEqual(1, body["lines_without_rate"], body)
+        self.assertEqual(100.0, body["lines_without_rate_net"], body)
+
+    def test_a_line_sold_at_an_explicit_zero_keeps_its_zero(self):
+        sale_id = self._sell((2025, 1), 1, 0)
+        db = SessionLocal()
+        try:
+            row = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).one()
+            self.assertEqual(0.0, float(row.tax_rate_pct), "an explicit zero is a real rate, not a missing one")
+        finally:
+            db.close()
+        body = self._report((2025, 1))
+        self.assertEqual(0, body["lines_without_rate"], body)
+        self.assertEqual(0.0, body["lines_without_rate_net"], body)
+
+    def test_a_shop_with_a_rate_refuses_a_sale_that_does_not_state_one(self):
+        db = SessionLocal()
+        try:
+            db.merge(SystemSetting(key="tax_rate", value="14"))
+            db.commit()
+        finally:
+            db.close()
+        try:
+            body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000.0,
+                    "items": [{"medicine_id": self.med_id, "quantity": 1}]}
+            r = self.c.post("/api/sales", headers=self.h, json=body)
+            self.assertEqual(422, r.status_code, r.text)
+            self.assertIn("tax_rate_missing", r.text)
+        finally:
+            db = SessionLocal()
+            try:
+                db.merge(SystemSetting(key="tax_rate", value="0"))
+                db.commit()
+            finally:
+                db.close()
 
     def test_a_month_whose_lines_all_carry_a_rate_sends_nothing_to_explain(self):
         self._sell((2024, 10), 2, 14)
