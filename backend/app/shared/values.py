@@ -30,8 +30,14 @@ def money_round(val: Decimal) -> Decimal:
 
 
 def allocate_money(total, weights) -> list[Decimal]:
-    """Split `total` (money, 2 decimals) over `weights` in proportion to their size, the last share taking the
-    rounding rest so the shares always add up to `total` exactly.
+    """Split `total` (money, 2 decimals) over `weights` in proportion to their size, in whole piastres, so the
+    shares always add up to `total` exactly.
+
+    Each line takes the floor of its exact share and the piastres left over go to the lines whose share was rounded
+    furthest down (a tie goes to the later line, which is where the rest has always landed). Rounding every line on
+    its own instead let the earlier shares add up to more than the amount being split, and the last line had to
+    absorb the difference as a negative discount: 0.06 over twelve 1.00 lines gave eleven lines 0.01 and the
+    twelfth -0.05, so the per-medicine report read that medicine at 1.05 on a line charged 1.00 (#1504).
 
     An amount carried on a whole invoice rather than on its lines is split this way everywhere it is read: the
     ETA receipt, the refund a return pays back, and the per-medicine reports."""
@@ -40,13 +46,19 @@ def allocate_money(total, weights) -> list[Decimal]:
     total = money_round(D(total))
     if total == 0 or weight_sum == 0:
         return [Decimal("0") for _ in weights]
-    parts: list[Decimal] = []
-    given = Decimal("0")
-    for i, w in enumerate(weights):
-        share = money_round(total - given) if i == len(weights) - 1 else money_round(total * w / weight_sum)
-        parts.append(share)
-        given += share
-    return parts
+    sign = Decimal("-1") if total < 0 else Decimal("1")
+    amount = abs(total)
+    piastres = int(amount / TWOPLACES)
+    exact = [amount * w / weight_sum for w in weights]
+    shares = [int(share / TWOPLACES) for share in exact]  # the floor: both are non-negative here
+    left = piastres - sum(shares)
+    if left > 0:
+        # The lines rounded down the most take the remaining piastres; on an exact tie the later line takes it.
+        order = sorted(range(len(weights)), key=lambda i: (exact[i] - shares[i] * TWOPLACES, i), reverse=True)
+        for i in order[:left]:
+            shares[i] += 1
+    parts = [sign * (share * TWOPLACES) for share in shares]
+    return [part if part != 0 else Decimal("0") for part in parts]  # no -0.00 in a report cell
 
 
 def money_float(val: Decimal) -> float:

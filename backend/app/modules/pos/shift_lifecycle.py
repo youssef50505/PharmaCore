@@ -70,12 +70,17 @@ def resolve_register(db: Session, branch_id: int, register_id):
 
 
 def last_closed_shift(db: Session, register_id: int):
-    """The last count of this drawer, so the next opener starts from what is really in the till."""
+    """The last count of this drawer, so the next opener starts from what is really in the till.
+
+    `closed_at` is nullable and the two engines disagree about where a NULL sorts: PostgreSQL puts it first on DESC
+    and SQLite puts it last, so the same row would be "the last count" on one and not the other, and that figure is
+    the next shift's starting cash. NULLS LAST makes the pick the same on both, and the id keeps the order total when
+    two closes share a timestamp (#1570)."""
     return (
         db.query(Shift)
         .options(joinedload(Shift.closer))
         .filter(Shift.register_id == register_id, Shift.status == "closed", Shift.counted_cash.isnot(None))
-        .order_by(Shift.closed_at.desc(), Shift.id.desc())
+        .order_by(Shift.closed_at.desc().nulls_last(), Shift.id.desc())
         .first()
     )
 

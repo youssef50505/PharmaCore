@@ -125,7 +125,8 @@ class RecallContractTests(_Lot):
              "loose_at_recall", "loose_now", "batch_status"]))
         self.assertEqual({b["quantity_at_recall"] for b in d["batches"]}, {6, 4})
         self.assertEqual(d["sold_from_lot"], [])
-        self.assertEqual(d["lot_totals"], {k: {"boxes": 0, "loose": 0, "tablets": 0} for k in ("sold", "returned", "still_out")})
+        self.assertEqual(d["lot_totals"], {k: {"boxes": 0, "loose": 0, "tablets": 0}
+                                           for k in ("sold", "returned", "still_out", "returned_without_invoice")})
         self.assertEqual(self.call("admin", "GET", "/api/recalls/abc").status_code, 422)
 
     def test_role_gates_on_every_route(self):

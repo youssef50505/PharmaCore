@@ -22,7 +22,8 @@ from app.modules.finance.payroll_paid import (employer_insurance_parts, employer
 from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
-from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift, ShiftHandover, User
+from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift,
+                            ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
@@ -189,6 +190,26 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         day = po.received_date or po.order_date
         if day and first <= day <= last and po.tax_amount:
             input_vat += D(po.tax_amount)
+    # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
+    # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
+    # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
+    input_vat_gross = input_vat
+    for n in db.query(SupplierCreditNote).all():
+        day = n.created_at.date() if n.created_at else None
+        if not (day and first <= day <= last and n.tax_amount):
+            continue
+        if branch_id:
+            # the batch's branch; an older note with no batch falls back to its order's branch (see ledger._note_branch)
+            branch_of_note = None
+            if n.batch_id:
+                b = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
+                branch_of_note = b.branch_id if b else None
+            if branch_of_note is None and n.purchase_order_id:
+                po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
+                branch_of_note = po.branch_id if po else None
+            if branch_of_note != branch_id:
+                continue
+        input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
@@ -196,7 +217,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "refunded_sales": money_float(t["refund_total"] - t["refund_tax"]),
         "net_taxable_sales": money_float(t["revenue"]),
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
-        "net_tax_due": money_float(t["tax"]), "input_vat_recorded": input_vat > 0, "input_vat": days_total,
+        "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
+        # entered, and saying otherwise would read as "nobody filled this in"
+        "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
         "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
     }
 

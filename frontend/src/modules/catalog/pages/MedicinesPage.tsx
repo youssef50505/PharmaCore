@@ -354,8 +354,8 @@ export const MedicinesPage: React.FC = () => {
     <div className="space-y-5">
       {/* Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0">
-          <div className="relative flex-1 min-w-[200px]">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0 basis-full lg:basis-auto">
+          <div className="relative flex-1 min-w-[160px]">
             <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -418,6 +418,9 @@ export const MedicinesPage: React.FC = () => {
       {/* Medicines Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
+          {/* Seven columns, and the table is wider than its card below 1280 in both languages (802px in Arabic and
+              885px in English against a 718px card at 1024, measured after the Arabic face loads). The card is the
+              scroll container, so the row actions stay reachable and the page itself never scrolls sideways. */}
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
@@ -612,14 +615,17 @@ export const MedicinesPage: React.FC = () => {
       {/* Add / Edit Medicine Modal */}
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
+            <div className="flex items-center justify-between px-6 pt-6 pb-4 shrink-0">
               <h3 className="text-lg font-bold">
                 {editing ? (lang === 'ar' ? 'تعديل بيانات الدواء' : 'Edit Medicine') : (lang === 'ar' ? 'إضافة دواء جديد' : 'Add New Medicine')}
               </h3>
               <button onClick={() => setModalOpen(false)} className="p-1.5 rounded-lg hover:bg-slate-100"><X className="w-5 h-5" /></button>
             </div>
-            <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm">
+            {/* The panel keeps its header and actions on screen and scrolls only the fields, so the save/cancel
+                buttons never sit below the viewport bottom at 1366x768 (#1557). */}
+            <form onSubmit={handleSave} className="flex flex-col min-h-0 flex-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm overflow-y-auto min-h-0 px-6 pb-4">
               {!editing && (
                 <ScanBox
                   lang={lang}
@@ -793,7 +799,8 @@ export const MedicinesPage: React.FC = () => {
                 </>
               )}
 
-              <div className="sm:col-span-2 flex justify-end gap-2 pt-4">
+              </div>
+              <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-white shrink-0">
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold cursor-pointer">{t('cancel')}</button>
                 <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 cursor-pointer">{t('save')}</button>
               </div>

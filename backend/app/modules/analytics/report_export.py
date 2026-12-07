@@ -112,10 +112,12 @@ AR_EXPENSE_CATEGORY = {"salaries": "المرتبات", "rent": "الإيجار",
                        # a manual adjustment or a stocktake: the loss the ledger books to 6900
                        "stock_loss": "تسويات المخزون",
                        # a drawer counted short or over at shift close: the ledger books the difference to 6600
-                       "drawer_variance": "فرق الخزنة"}
+                       "drawer_variance": "فرق الخزنة",
+                       # a debt the owner gave up collecting: the ledger books the loss to 6110 (#1484)
+                       "bad_debt": "ديون معدومة"}
 # English labels for a category whose key is not already a word: every other row of a printed sheet reads as words, so
 # a raw key like "drawer_variance" on the owner's sheet reads as a bug (#1577 owns the one shared table).
-EN_EXPENSE_CATEGORY = {"stock_loss": "Stock loss", "drawer_variance": "Drawer difference"}
+EN_EXPENSE_CATEGORY = {"stock_loss": "Stock loss", "drawer_variance": "Drawer difference", "bad_debt": "Bad debt written off"}
 # The fixed medicine category list of the medicines page (frontend MedicinesPage CATEGORIES); other values pass through.
 AR_MEDICINE_CATEGORY = {"Analgesics": "مسكنات", "Antibiotics": "مضادات حيوية", "Cardiovascular": "القلب والأوعية", "Diabetes": "السكري",
                         "Gastrointestinal": "الجهاز الهضمي", "Respiratory": "الجهاز التنفسي", "Anticoagulants": "مضادات التجلط",

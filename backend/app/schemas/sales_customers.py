@@ -142,6 +142,9 @@ class ReturnLine(_Base):
 class SaleReturnCreate(_Base):
     items: List[ReturnLine] = Field(min_length=1)
     reason: str = ""
+    # optional: the money goes back the way the invoice was paid. A client that names a method the invoice cannot
+    # honour is refused (return_method_not_honoured) rather than answered 200 with the method it asked for dropped.
+    refund_method: Optional[str] = Field(default=None, max_length=40)
     idempotency_key: str = Field(default="", max_length=120)  # same key on a retry returns the first return, it never refunds twice
 
 

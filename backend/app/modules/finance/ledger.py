@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
+from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
+                        OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
+                        SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
@@ -40,7 +42,6 @@ ACCOUNTS = {
     "4900": ("Sales returns", "مرتجعات المبيعات", "income"),
     "5000": ("Cost of goods sold", "تكلفة البضاعة المباعة", "expense"),
     "6100": ("Salaries", "المرتبات", "expense"),
-    "6110": ("Bad debt written off", "ديون معدومة", "expense"),
     # A receivable the owner gave up collecting is a loss, not a payment: it belongs beside the operating expenses,
     # with a name that says what it is (issue #1484, owner's choice of code and name).
     "6110": ("Bad debt written off", "ديون معدومة", "expense"),
@@ -242,15 +243,40 @@ def _supplier_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
     return out
 
 
-def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Supplier credit notes, which carry no branch."""
-    out: list[dict] = []
-    if not branch_id:  # credit notes carry no branch
-        for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
-            a = _dec(n.amount)
-            out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
-                              [("2000", a, ZERO), ("1200", ZERO, a)]))
+def _note_branch(db: Session, n: SupplierCreditNote) -> Optional[int]:
+    """The branch a credit note belongs to: the batch it took stock from, or its order's branch when the row has none.
 
+    A return is one batch per request (`SupplierReturnIn.batch_id` is required), so a note never spans two branches.
+    Older rows can have no batch; falling back to the order's branch keeps a branch's books adding up to the shop's
+    instead of hiding those notes from every branch.
+    """
+    if n.batch_id:
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
+        if batch:
+            return batch.branch_id
+    if n.purchase_order_id:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
+        if po:
+            return po.branch_id
+    return None
+
+
+def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Goods returned to a supplier: the mirror of the receipt, one entry per credit note.
+
+    The receipt debits 1200 with the goods and 2100 with the tax and credits 2000 with both, so a return gives each of
+    them back: 2000 debited with goods + tax, 1200 credited with the goods, 2100 credited with the tax. One entry per
+    credit-note row, so a retried request cannot book it twice. A note has no branch of its own; it belongs to the
+    branch of the batch it took the stock out of, which is what a branch's books need to match the shop's.
+    """
+    out: list[dict] = []
+    for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
+        if branch_id and _note_branch(db, n) != branch_id:
+            continue
+        a = _dec(n.amount)
+        tax = _dec(getattr(n, "tax_amount", 0) or 0)
+        out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
+                          [("2000", a + tax, ZERO), ("1200", ZERO, a), ("2100", ZERO, tax)]))
     return out
 
 
@@ -332,6 +358,13 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
 # books as a stock loss, and booking them twice would double the loss.
 STOCK_LOSS_MOVEMENTS = ("adjustment_out", "stocktake")
 
+# Stock found on the shelf is the mirror of that loss: an adjustment in from the stock adjustment screen, which is
+# the one place a person corrects the shelf. Opening stock is NOT here - a new medicine's initial quantity and a CSV
+# import both arrive with the medicine itself, and their value is stated once in the owner's opening balance; booking
+# them here as well would count the same goods twice (#1516).
+STOCK_GAIN_MOVEMENTS = ("adjustment_in",)
+STOCK_ADJUSTMENT_REFERENCE = "ADJUSTMENT"
+
 
 def _movement_value(m) -> Decimal:
     """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
@@ -345,20 +378,24 @@ def _movement_value(m) -> Decimal:
 
 
 def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Stock lost without a sale and without an expense row: a manual adjustment out, or a stocktake count.
+    """Stock that moved without a sale and without an expense row: a manual adjustment out, a stocktake count, or
+    stock found on the shelf through the adjustment screen.
 
-    Both used to reach the shelf and nothing else, so the loss never appeared in any report (#1485). A stocktake is
-    netted per session: a count that is short in one batch and over in another posts one line for the net, not two
-    that cancel, because the session is the event the owner approved.
+    All of them used to reach the shelf and nothing else, so the figure never appeared in any report (#1485, #1516).
+    A stocktake is netted per session: a count that is short in one batch and over in another posts one line for the
+    net, not two that cancel, because the session is the event the owner approved. A gain debits 1200 and credits
+    6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
     """
     out: list[dict] = []
-    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS),
+    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS),
                                        StockMovement.created_at >= lo, StockMovement.created_at < hi)
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     per_session: dict = {}
     session_day: dict = {}
     for m in q.order_by(StockMovement.id).all():
+        if m.movement_type in STOCK_GAIN_MOVEMENTS and m.reference_type != STOCK_ADJUSTMENT_REFERENCE:
+            continue  # opening stock: the medicine's own starting value, not a correction of the shelf
         value = _movement_value(m)
         if m.movement_type == "stocktake":
             per_session[m.reference_id] = per_session.get(m.reference_id, ZERO) + value
@@ -366,7 +403,8 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
             continue
         if value == ZERO:
             continue
-        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment out #{m.id} ({m.reason or 'no reason'})",
+        direction = "in" if m.movement_type in STOCK_GAIN_MOVEMENTS else "out"
+        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment {direction} #{m.id} ({m.reason or 'no reason'})",
                           [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
                           [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
     for session_id, value in sorted(per_session.items(), key=lambda kv: (kv[0] is None, kv[0])):

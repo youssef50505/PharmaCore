@@ -51,7 +51,11 @@ def require_open_shift(db: Session, branch_id: int, current_user: User):
         return open_shift_for(db, branch_id, current_user, lock=True)  # same close race as a sale: the row lock serializes against shift close
     except ApiError as exc:
         if exc.code == "shift_required":
-            raise ApiError(409, "shift_required", "Open a shift for this branch before recording a refund or return.")
+            raise ApiError(
+                409, "shift_required",
+                "افتح وردية على الفرع قبل ما تسجل مرتجع أو ترجيع كاش. "
+                "(Open a shift for this branch before recording a refund or return.)",
+            )
         raise
 
 
@@ -503,6 +507,25 @@ def _limit_for_owner(db: Session, current_user: User, approved_by: Optional[User
     return None
 
 
+def _refuse_unhonoured_method(asked: Optional[str], used: str, rails: Optional[dict]) -> None:
+    """A client that names a refund method gets that method or a refusal, never a 200 that dropped it. The method
+    follows the invoice: a split invoice goes back on the rails it was paid on, any other on the one it was paid by."""
+    asked = (asked or "").strip().lower()
+    if not asked:
+        return
+    allowed = set(rails) if rails else {used}
+    if asked in allowed:
+        return
+    words_ar = {"cash": "كاش", "card": "كارت", "instapay": "إنستاباي", "wallet": "محفظة", "credit": "آجل"}
+    use = " / ".join(sorted(allowed))
+    use_ar = " / ".join(words_ar.get(m, m) for m in sorted(allowed))
+    raise ApiError(
+        400, "return_method_not_honoured",
+        f"المرتجع ده مينفعش يرجع {words_ar.get(asked, asked)}: الفاتورة بترجع {use_ar}. ابعت الطريقة دي أو متبعتش طريقة. "
+        f"(This return cannot be paid back by {asked}: the invoice goes back by {use}. Send that method or none.)",
+    )
+
+
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None,
                   approved_by: Optional[User] = None, approved_cash: Optional[Decimal] = None) -> dict:
     """Give back items of one sale.
@@ -585,6 +608,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         if rails:
             ret.rails = json.dumps(rails)
             ret.refund_method = max(rails, key=lambda m: rails[m])  # the label of the biggest rail; the split is in rails
+        _refuse_unhonoured_method(payload.refund_method, ret.refund_method, rails)
         db.add(ret)
         try:
             db.flush()
