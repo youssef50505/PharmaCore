@@ -48,6 +48,8 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    # the export builders were split into these; the date-range details moved with them
                    "report_export.py", "report_export_core.py", "report_export_sales.py", "report_export_stock.py",
                    "report_export_ops.py", "report_export_finance.py",
+                   # report_extras_service.py was split into these; the details moved with the code
+                   "report_extras_core.py", "report_extras_pnl.py", "report_extras_vat.py", "report_extras_movement.py",
                    # customers and patients: list, debt account, insurance policies, drivers
                    "customers_service.py", "account_service.py", "customers_api.py",
                    # stock transfers that travel: ship / receive / cancel
