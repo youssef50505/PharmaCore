@@ -13,7 +13,7 @@ from alembic import op
 import sqlalchemy as sa
 
 # chains onto main's head as it stands, never onto another pull request: the workflow lane renumbers at merge time
-revision = "0085_return_customer"
+revision = "0090_return_customer"
 down_revision = "0084_supplier_credit_note_tax"
 branch_labels = None
 depends_on = None
