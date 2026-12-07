@@ -2,6 +2,11 @@
 
 Closes #
 
+- **Item this closes:** <!-- G1..G16 from #2151, "code read", or "none" -->
+- **Files:** <!-- N modified + M new. A new file must be in the diff: `git add -N` before you diff, and check it is
+  in the list above - `git diff` does not include untracked files, so a new test can be missing from the patch -->
+- **Fail-before:** <!-- the assertion text: red before the fix, green after. "Not applicable" if this is not a fix -->
+
 ## Lane and risk
 
 - Lane: 
@@ -14,6 +19,7 @@ Closes #
 - [ ] `npx tsc -b`, `npm run build` and `npm run test` pass (frontend changes)
 - [ ] Checked the Arabic UI in a browser (screenshot attached for UI changes)
 - [ ] New or changed behaviour has a test (bug fixes: the test fails without the fix)
+- [ ] CI is green (17 jobs) before this is merged
 - [ ] No secrets, database files or build output committed
 
 ## Rollback
