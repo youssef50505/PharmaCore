@@ -58,8 +58,8 @@ class Medicine(Base):
     # VAT treatment of this item (#1683): 'shop' follows the shop's rate, 'exempt' is not taxable supply, 'zero' is
     # taxable at 0% - two different returns, never one 0% column. The reason is a closed set so an auditor reads one
     # of four categories; the note is the owner's reference and is never printed on a receipt.
-    tax_treatment = Column(String(8), nullable=False, default="shop", server_default="shop")
-    tax_reason_code = Column(String(32), nullable=False, default="shop_default", server_default="shop_default")
+    tax_treatment = Column(String(8), nullable=False, default="exempt", server_default="exempt")
+    tax_reason_code = Column(String(32), nullable=False, default="vat_exempt_medicine", server_default="vat_exempt_medicine")
     tax_note = Column(String(200), nullable=False, default="", server_default="")
     gtin = Column(String(14), nullable=True)   # GS1 GTIN-14 (zero padded) when the box has one; NULL otherwise
     official_price = Column(Price, nullable=True)           # official public price (سعر الجمهور) from the price list; NULL = never loaded

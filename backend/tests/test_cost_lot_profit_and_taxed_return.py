@@ -53,7 +53,9 @@ class CostLotProfitTests(unittest.TestCase):
 
     @staticmethod
     def _medicine(db, en, ar, barcode, price, lots):
-        med = Medicine(name_en=en, name_ar=ar, barcode=barcode, purchase_price=lots[0][1], selling_price=price, min_stock=0)
+        # this file measures VAT on purpose, so its items are taxable: a medicine is exempt by default now
+        med = Medicine(name_en=en, name_ar=ar, barcode=barcode, purchase_price=lots[0][1], selling_price=price,
+                       min_stock=0, tax_treatment="shop", tax_reason_code="shop_default")
         db.add(med)
         db.flush()
         for i, (qty, cost, days) in enumerate(lots):

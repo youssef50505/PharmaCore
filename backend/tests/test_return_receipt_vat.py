@@ -35,8 +35,9 @@ class ReturnReceiptVatTests(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
+            # the taxable subject of this file: a medicine is exempt by default now, so this one is marked taxable
             med = Medicine(name_en="VAT Med", name_ar="دواء الضريبة", barcode="RVAT-1", purchase_price=60.0,
-                           selling_price=100.0, min_stock=0)
+                           selling_price=100.0, min_stock=0, tax_treatment="shop", tax_reason_code="shop_default")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="RV1", quantity=50, purchase_price=60.0,
