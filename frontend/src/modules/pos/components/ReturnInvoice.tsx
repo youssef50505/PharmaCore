@@ -250,7 +250,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
           <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={L('سبب المرتجع (اختياري)', 'Reason (optional)')} className="block w-72 border border-slate-300 rounded-xl px-3 py-2 text-sm" />
         </div>
         <div className="text-end">
-          <div className="text-xs text-slate-500">{L('إجمالي المرتجع', 'Total refund')}</div>
+          <div className="text-xs text-slate-500">{L('المرتجع قبل الضريبة', 'Refund before VAT')}</div>
           <div className="text-2xl font-extrabold text-slate-900">{money(total)}</div>
           <button onClick={submit} disabled={busy || !lines.length} className="mt-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer">
             {L('تأكيد المرتجع', 'Confirm return')}
