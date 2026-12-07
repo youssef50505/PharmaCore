@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import WRITE_LOCK
+from app.core.permissions import is_owner
 from app.core.security import log_audit
 from app.models import CatalogImportRun, Customer, Supplier
 from app.modules.contacts.importing import FileProblem, plan_rows, read_table
@@ -80,13 +81,13 @@ def _report(kind: str, table, outcomes, run_id: Optional[int] = None, created_id
     }
 
 
-def analyze(db: Session, data: bytes, filename: str, kind: str) -> dict:
+def analyze(db: Session, data: bytes, filename: str, kind: str, may_set_credit_limit: bool = True) -> dict:
     """Preview. Reads the database, writes nothing."""
     if kind not in KINDS:
         raise ValueError("unknown kind")
     table = read_table(data, filename)
     phones, names = _existing(db, kind)
-    outcomes, _ = plan_rows(kind, table, phones, names)
+    outcomes, _ = plan_rows(kind, table, phones, names, may_set_credit_limit=may_set_credit_limit)
     return _report(kind, table, outcomes)
 
 
@@ -99,7 +100,8 @@ def apply(db: Session, data: bytes, filename: str, kind: str, user, expected_sha
         raise ApplyRefused("file_changed", "This is not the file that was previewed. Preview it again, then apply.")
     with WRITE_LOCK:
         phones, names = _existing(db, kind)
-        outcomes, to_create = plan_rows(kind, table, phones, names)
+        outcomes, to_create = plan_rows(kind, table, phones, names,
+                                        may_set_credit_limit=is_owner(user))
         if not to_create:
             raise ApplyRefused("nothing_to_apply", "Nothing to apply: every row already exists or has a problem.")
         run = CatalogImportRun(
