@@ -120,6 +120,18 @@ describe('StockLedgerPage', () => {
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
 
+  it('keeps the mismatch legend off a ledger whose rows all match the shelf', async () => {
+    setup([{ ...row, on_hand_now: 22, difference: 0 }, { ...row, medicine_id: 2, medicine_name_en: 'Brufen', on_hand_now: 5, closing: 5, difference: 0 }]);
+    await screen.findByText('Panadol');
+    expect(screen.queryByText(/does not match what is on the shelf now/)).not.toBeInTheDocument();
+  });
+
+  it('shows the mismatch legend as soon as one row differs', async () => {
+    setup([{ ...row, on_hand_now: 22, difference: 0 }, { ...row, medicine_id: 2, medicine_name_en: 'Brufen', on_hand_now: 5, closing: 4, difference: -1 }]);
+    await screen.findByText('Panadol');
+    expect(screen.getByText(/does not match what is on the shelf now/)).toBeInTheDocument();
+  });
+
   it('renders Arabic labels when the language is Arabic', async () => {
     localStorage.setItem('pharmacore_lang', 'ar');
     setup([row]);

@@ -114,7 +114,11 @@ export const StockLedgerPage: React.FC = () => {
                 </tr></tfoot>
               </table>
             </div>
-            <p className="text-xs text-slate-500"><span className="font-bold text-rose-700">!</span> {pick('The ledger closing does not match what is on the shelf now. Stock that was loaded without a movement record causes this.', 'رصيد الكارت مش مطابق للموجود فعلا دلوقتي. السبب غالبا مخزون اتحمل من غير تسجيل حركة.')}</p>
+            {/* The legend explains the "!" in the table, so it belongs on the page only while that "!" is there: a
+                red warning under a ledger whose rows all match is the first thing a new pharmacy reads. */}
+            {data.rows.some((r) => !!r.difference) && (
+              <p className="text-xs text-slate-500"><span className="font-bold text-rose-700">!</span> {pick('The ledger closing does not match what is on the shelf now. Stock that was loaded without a movement record causes this.', 'رصيد الكارت مش مطابق للموجود فعلا دلوقتي. السبب غالبا مخزون اتحمل من غير تسجيل حركة.')}</p>
+            )}
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>{pick(`${formatNum(data.total, lang)} ${data.total === 1 ? 'medicine' : 'medicines'}`, `${formatNum(data.total, lang)} دواء`)}</span>
               <span className="space-x-2 rtl:space-x-reverse">
