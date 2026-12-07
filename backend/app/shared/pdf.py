@@ -835,5 +835,7 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
-    note = _mixed_bill_note(sale, ar, base, TA_RIGHT if ar else TA_LEFT, fonts or ar_fonts)
+    # the note lines up with the figures column on both papers: an English slip whose totals sit on the right and
+    # whose only sentence sits hard against the left margin reads like two documents stapled together
+    note = _mixed_bill_note(sale, ar, base, TA_RIGHT, fonts or ar_fonts)
     return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar, after=note)
