@@ -193,6 +193,8 @@ EXACT: dict[str, str] = {
     "A session cannot be longer than 24 hours.": "الجلسة ما ينفعش تزيد عن 24 ساعة.",
     "The corrected time overlaps another session of the same person.": "الوقت المصحَّح بيتداخل مع جلسة تانية لنفس الشخص.",
     "Expense date is in the future": "تاريخ المصروف في المستقبل.",
+    "The VAT inside an expense cannot be more than the expense itself.":
+        "الضريبة اللي جوه المصروف مينفعش تكون أكبر من المصروف نفسه.",
     "Expense not found": "المصروف غير موجود.",
     "Expense amount must be at least 0.01": "مبلغ المصروف لازم يكون 0.01 جنيه على الأقل.",
     "Amount must be at least 0.01.": "المبلغ لازم يكون 0.01 جنيه على الأقل.",

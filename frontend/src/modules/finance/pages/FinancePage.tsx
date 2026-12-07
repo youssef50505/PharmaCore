@@ -29,6 +29,7 @@ export const FinancePage: React.FC = () => {
     category: 'utilities',
     description: '',
     amount: '500',
+    tax: '', // the VAT inside the amount, off the bill; empty means the bill carries none (#2075)
     payment_method: 'cash',
   });
 
@@ -140,15 +141,26 @@ export const FinancePage: React.FC = () => {
       notify(tr('Enter an amount of 0.01 or more.', 'اكتب مبلغ صحيح (0.01 أو أكتر).'), 'error');
       return;
     }
+    // the VAT is inside the amount: it can be part of it, never more than it
+    const tax = expForm.tax.trim() === '' ? 0 : parseMoney(expForm.tax);
+    if (tax == null || !Number.isFinite(tax) || tax < 0) {
+      notify(tr('Type the VAT in digits, like 140.00, or leave it empty.', 'اكتب الضريبة بالأرقام، زي 140.00، أو سيبها فاضية.'), 'error');
+      return;
+    }
+    if (Math.round(tax * 100) > Math.round(amount * 100)) {
+      notify(tr('The VAT cannot be more than the amount.', 'الضريبة مينفعش تكون أكبر من المبلغ.'), 'error');
+      return;
+    }
     await guard(async () => {
       setSaving(true);
       try {
-        const body = JSON.stringify({ ...expForm, branch_id: expBranchId, amount });
+        const { tax: _taxField, ...rest } = expForm;
+        const body = JSON.stringify({ ...rest, branch_id: expBranchId, amount, tax_amount: tax });
         // a retry after a dropped connection carries the same key, so the server never records the expense twice
         await apiRequest('/api/finance/expenses', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(expenseKeys.current, body) }, body });
         delete expenseKeys.current[body];
         notify(tr('Expense recorded', 'تم تسجيل المصروف'));
-        setExpForm({ ...expForm, description: '', amount: '500' });
+        setExpForm({ ...expForm, description: '', amount: '500', tax: '' });
         load();
       } catch (err: any) {
         notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
@@ -367,6 +379,21 @@ export const FinancePage: React.FC = () => {
                 <option value="bank">{tr('Bank', 'بنك')}</option>
                 <option value="instapay">InstaPay</option>
               </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2 items-start">
+              <label className="text-xs text-slate-600">
+                {tr('VAT inside the amount (optional)', 'الضريبة جوه المبلغ (اختياري)')}
+                <input maxLength={16} inputMode="decimal" aria-label={tr('VAT inside the amount', 'الضريبة جوه المبلغ')} type="text" value={expForm.tax} onChange={(e) => setExpForm({ ...expForm, tax: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200" />
+              </label>
+              <div className="text-xs text-slate-500 pt-5" data-testid="expense-net">
+                {(() => {
+                  // what the books will charge to the expense: the amount less the tax inside it
+                  const gross = parseMoney(expForm.amount);
+                  const vat = expForm.tax.trim() === '' ? 0 : parseMoney(expForm.tax);
+                  if (gross == null || vat == null || vat <= 0) return tr('No VAT entered: the whole amount is a cost.', 'مفيش ضريبة: المبلغ كله مصروف.');
+                  return `${tr('Net cost', 'الصافي مصروف')}: ${money(Math.round((gross - vat) * 100) / 100)}`;
+                })()}
+              </div>
             </div>
             <button type="submit" disabled={saving} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'حفظ المصروف' : 'Save Expense'}

@@ -349,6 +349,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "report_owner_only": "Owner, or a shift manager holding the expected-cash grant (403).",
     "expense_category_invalid": "Unknown expense category (400).",
     "expense_date_future": "Expense date is in the future (400).",
+    "expense_tax_over_amount": "The VAT inside an expense is more than the expense itself (400).",
     "expense_not_found": "No such expense (404).",
     "expense_changed_elsewhere": "The expense was edited by someone else (412, ETag mismatch).",
     "expense_cash_over_limit": "Cash expense is above the approval limit, send it as a shift cash-out request (403).",

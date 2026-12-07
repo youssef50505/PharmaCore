@@ -72,7 +72,7 @@ def _cash_received(db: Session, effects: list, since: datetime, until: datetime,
 
 
 def _period_expenses(db: Session, branch_id: Optional[int], start: date, end: date, since: datetime, until: datetime):
-    """The period's expenses (three columns, no ORM entity per row: a year of expenses can be tens of thousands),
+    """The period's expenses (a few columns, no ORM entity per row: a year of expenses can be tens of thousands),
     its newest 100 with their branch for the page, and the supplier-payment query branch-scoped the same way."""
     exp_q = db.query(Expense).filter(Expense.expense_date >= start, Expense.expense_date <= end, Expense.category != "supplier_payment")
     pay_q = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= since, SupplierPayment.paid_at < until)
@@ -85,7 +85,8 @@ def _period_expenses(db: Session, branch_id: Optional[int], start: date, end: da
             or_(SupplierPayment.branch_id == branch_id,
                 (SupplierPayment.branch_id.is_(None)) & (PurchaseOrder.branch_id == branch_id))
         )
-    expenses = exp_q.with_entities(Expense.category, Expense.branch_id, Expense.amount).all()
+    # tax_amount rides along: the accrual figures read the net of it, the cash ones the whole amount (#2075)
+    expenses = exp_q.with_entities(Expense.category, Expense.branch_id, Expense.amount, Expense.tax_amount).all()
     newest = exp_q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).limit(100).all()
     return expenses, newest, pay_q
 
@@ -160,7 +161,12 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     tax_collected = t["tax"]
     cogs = t["cogs"]
     gross_profit = revenue - cogs
-    operating_expenses = sum((D(e.amount) for e in expenses), Decimal("0"))
+    # The VAT inside an expense is input VAT the month already paid, not a cost of it: the ledger books the net to the
+    # expense account and the tax against 2100 (#2075), so the accrual figures read the net here too. The cash view
+    # below still leaves the whole amount out of the bank, because the tax left the account with the rest of the bill.
+    expenses_cost = sum((D(e.amount) - D(e.tax_amount or 0) for e in expenses), Decimal("0"))
+    expenses_cash = sum((D(e.amount) for e in expenses), Decimal("0"))
+    operating_expenses = expenses_cost
     salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
     # A payroll run's expense row is the net it paid out; the whole gross is the salary expense, because what the
     # employee never received (his insurance, his income tax, the advance installment deducted from him) was spent on
@@ -174,7 +180,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     supplier_payments_out = sum((D(p[0]) for p in pay_q.with_entities(SupplierPayment.amount).all()), Decimal("0"))
     # Cash view: what actually came in (tax included, refunds paid back) and went out in the period.
     cash_in = _cash_received(db, effects, since, until, branch_id)
-    cash_net = cash_in - operating_expenses - supplier_payments_out
+    cash_net = cash_in - expenses_cash - supplier_payments_out
 
     payroll_monthly, payroll_estimate, payroll_unrecorded = _payroll_figures(db, start, end, branch_id, salaries_recorded)
     # Accrual view: goods cost is already in COGS when sold, so supplier payments are NOT subtracted again.
@@ -242,6 +248,7 @@ def _expense_row(e: Expense) -> dict:
         "category": e.category,
         "description": e.description,
         "amount": e.amount,
+        "tax_amount": e.tax_amount or 0,
         "payment_method": e.payment_method,
         "expense_date": e.expense_date.isoformat(),
         "reference_no": e.reference_no,
@@ -257,6 +264,20 @@ def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: O
         q = q.filter(Expense.branch_id == branch_id)
     rows = q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
     return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
+
+
+def expense_tax(payload: ExpenseCreate) -> Decimal:
+    """The VAT inside `amount`: the amount the receipt states, else the rate applied to a tax-inclusive total.
+
+    `amount` is what was paid, so a 14% rate on 1,140.00 means 140.00 of tax and 1,000.00 of cost, not 159.60 (#2075).
+    An explicit `tax_amount` wins over the rate: the rate is how the person said it, the amount is what the paper says.
+    """
+    amount = money_round(D(payload.amount))
+    if payload.tax_amount is not None:
+        return money_round(D(payload.tax_amount))
+    if payload.tax_rate is not None:
+        return money_round(amount * D(payload.tax_rate) / (D(100) + D(payload.tax_rate)))
+    return Decimal("0.00")
 
 
 def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
@@ -276,6 +297,10 @@ def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional
         raise ApiError(400, "branch_inactive", "This branch is deactivated and takes no new expenses.")
     if payload.expense_date and payload.expense_date > clock.today() + timedelta(days=1):
         raise ApiError(400, "expense_date_future", "Expense date is in the future")
+    tax = expense_tax(payload)
+    if tax > money_round(D(payload.amount)):
+        # the VAT is inside the amount: it can be the whole of it, never more
+        raise ApiError(400, "expense_tax_over_amount", "The VAT inside an expense cannot be more than the expense itself.")
 
 
 def _enforce_cash_threshold(db: Session, payload: ExpenseCreate, user: User, exclude_id: Optional[int] = None,
@@ -338,6 +363,7 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
             category=payload.category,
             description=payload.description.strip(),
             amount=money_float(D(payload.amount)),
+            tax_amount=money_float(expense_tax(payload)),
             payment_method=payload.payment_method,
             expense_date=payload.expense_date or clock.today(),
             reference_no=payload.reference_no,
@@ -355,7 +381,8 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
         return {"id": exp.id, "amount": exp.amount}
 
 
-_EXPENSE_EDITABLE = ("branch_id", "category", "description", "amount", "payment_method", "expense_date", "reference_no")
+_EXPENSE_EDITABLE = ("branch_id", "category", "description", "amount", "tax_amount", "payment_method",
+                    "expense_date", "reference_no")
 
 
 def expense_etag(e: Expense) -> str:
@@ -419,6 +446,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match, requ
     exp.category = payload.category
     exp.description = payload.description.strip()
     exp.amount = money_float(D(payload.amount))
+    exp.tax_amount = money_float(expense_tax(payload))
     exp.payment_method = payload.payment_method
     exp.expense_date = payload.expense_date or exp.expense_date
     exp.reference_no = payload.reference_no
