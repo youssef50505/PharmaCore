@@ -1,5 +1,6 @@
 """Point of sale: creating a sale (FEFO allocation, discounts, loyalty, delivery), refunds, receipt and the sale JSON view."""
 
+from datetime import datetime, time
 from decimal import Decimal
 from typing import Optional
 from fastapi import Response
@@ -950,12 +951,48 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         return out
 
 
-def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session, current_user: User):
+def _like_term(value: str) -> str:
+    """The search text as a LIKE pattern that matches what the cashier typed, not what LIKE means by it.
+
+    A `%` or `_` in the box is a character the person typed, so it is escaped rather than treated as a wildcard, and
+    a backslash is escaped first so the escape itself survives. An empty box matches everything, which is what an
+    empty box means - not nothing.
+    """
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def list_sales(response: Response, branch_id: Optional[int], status: str, limit: int, offset: int, db: Session,
+               current_user: User, q: str = "", date_from=None, date_to=None):
+    """The invoice history, filtered by what the person at the counter has: the invoice number, the customer's name or
+    phone, and a date range (#1949). The filters are applied on the server, so the window the till shows is a page of
+    the matches, not the only invoices it can reach.
+
+    Dates are the pharmacy's own wall clock: `Sale.created_at` is stored naive and means local time (app/core/clock.py),
+    so the bounds are built from the date as given, with no timezone arithmetic that would move a 23:30 invoice into
+    the wrong day.
+    """
+    if date_from and date_to and date_from > date_to:
+        raise ApiError(400, "date_range_invalid", "تاريخ البداية بعد تاريخ النهاية، اعكسهم (date_from must be before date_to)")
     base_q = db.query(Sale)
     if branch_id:
         base_q = base_q.filter(Sale.branch_id == branch_id)
     if status:
         base_q = base_q.filter(Sale.status == status)
+    if date_from:
+        base_q = base_q.filter(Sale.created_at >= datetime.combine(date_from, time.min))
+    if date_to:
+        base_q = base_q.filter(Sale.created_at <= datetime.combine(date_to, time.max))
+    term = (q or "").strip()
+    if term:
+        pattern = _like_term(term)
+        base_q = (base_q.outerjoin(Customer, Customer.id == Sale.customer_id)
+                  .filter(or_(func.coalesce(Sale.invoice_number, "").ilike(pattern, escape="\\"),
+                              func.coalesce(Customer.name_ar, "").ilike(pattern, escape="\\"),
+                              func.coalesce(Customer.name_en, "").ilike(pattern, escape="\\"),
+                              func.coalesce(Customer.phone, "").ilike(pattern, escape="\\"))))
+    # newest first, said out loud: the till's window is the top of the list, not whatever order the rows came back in
+    base_q = base_q.order_by(Sale.created_at.desc(), Sale.id.desc())
     response.headers["X-Total-Count"] = str(base_q.count())
     rows = (
         base_q.options(
@@ -968,7 +1005,6 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
             joinedload(Sale.customer),
             joinedload(Sale.cashier),
         )
-        .order_by(Sale.created_at.desc(), Sale.id.desc())
         .offset(offset)
         .limit(limit)
         .all()
