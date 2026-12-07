@@ -13,7 +13,12 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("medicine_price_history", sa.Column("source", sa.String(length=20), nullable=True))
+    # A database the application has already built from the models has this column, and a database that predates the
+    # column does not: the drill and the test suite run this migration over both. Adding it blindly fails the second
+    # case with "duplicate column name: source" and takes every shard down with it.
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("medicine_price_history")}
+    if "source" not in columns:
+        op.add_column("medicine_price_history", sa.Column("source", sa.String(length=20), nullable=True))
 
 
 def downgrade() -> None:
