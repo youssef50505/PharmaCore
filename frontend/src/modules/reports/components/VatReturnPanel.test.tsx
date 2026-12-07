@@ -235,6 +235,28 @@ describe('VatReturnPanel', () => {
     expect(await screen.findByTestId('vat-warning-input')).toBeInTheDocument();
   });
 
+  it('prints the taxable base in three lines, so the returns are not subtracted twice (#2267)', async () => {
+    // 15,328.95 gross, 28.00 returned, 15,300.95 net: the two figures the server sent add up on the paper
+    setup({ vatBody: vat({ gross_taxable_sales: 15328.95, taxable_sales: 15300.95, refunded_sales: 28, refund_gap: 0 }) });
+    const gross = await screen.findByTestId('vat-gross-taxable-sales');
+    const back = screen.getByTestId('vat-refunded-sales');
+    const net = screen.getByTestId('vat-taxable-sales');
+    expect(gross.textContent).toContain(formatEGP(15328.95, 'ar'));
+    expect(back.textContent).toContain(formatEGP(-28, 'ar'));
+    expect(net.textContent).toContain(formatEGP(15300.95, 'ar'));
+    expect(gross.textContent).toContain('إجمالي');
+    expect(net.textContent).toContain('صافي');
+  });
+
+  it('withholds the gross figure when the server sends one that does not add up (#2267)', async () => {
+    // 15,300.00 is neither the net nor the net plus the returns: printing it would put three lines on the paper that
+    // do not add up, so the sheet drops back to the two it can stand behind
+    setup({ vatBody: vat({ gross_taxable_sales: 15300, taxable_sales: 15300.95, refunded_sales: 28, refund_gap: 0 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-gross-taxable-sales')).toBeNull();
+    expect(screen.getByTestId('vat-taxable-sales').textContent).toContain(formatEGP(15300.95, 'ar'));
+  });
+
   it('never calls the VAT endpoint for a non-owner', async () => {
     const urls = setup({ role: 'pharmacist' });
     await new Promise((r) => setTimeout(r, 50));

@@ -29,6 +29,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 type VatDay = {
   date: string;
   taxable_sales: number;
+  gross_taxable_sales?: number | null;
   exempt_sales: number;
   zero_rated_sales: number;
   tax_collected: number;
@@ -41,6 +42,9 @@ type Vat = {
   date_from: string;
   date_to: string;
   taxable_sales: number;
+  // the same base before the month's returns; `gross_taxable_sales - refunded_sales == taxable_sales` (#2267).
+  // Optional because a backend that predates it does not send it, and the sheet must then say less, not lie.
+  gross_taxable_sales?: number | null;
   exempt_sales: number;
   zero_rated_sales: number;
   refunded_sales: number;
@@ -159,6 +163,12 @@ export const VatReturnPanel: React.FC = () => {
   // line, still has to satisfy this, and a return that does not cannot be filed (#2266). The half piastre is float
   // hygiene on two server figures, not a tolerance on the arithmetic.
   const netTaxExpected = shown ? Math.round((shown.tax_collected - shown.tax_refunded) * 100) / 100 : null;
+  // A gross that does not equal the net plus the returns is a figure to withhold, not to print: the paper would then
+  // show three lines that do not add up, which is worse than showing two (#2267).
+  const grossSent = shown ? sentNumber(shown.gross_taxable_sales) : null;
+  const grossOk = grossSent !== null && shown !== null
+    && Math.abs(grossSent - (shown.taxable_sales + shown.refunded_sales)) <= 0.005;
+  const grossTaxable = grossOk ? grossSent : null;
   const closingBroken = !!shown && netTaxExpected !== null && Math.abs(shown.net_tax_due - netTaxExpected) > 0.005;
   // refunds the server could not place in any treatment: they are in none of the sales figures, so the paper says so
   const refundGap = shown ? sentNumber(shown.refund_gap) : null;
@@ -396,10 +406,23 @@ export const VatReturnPanel: React.FC = () => {
                   {pick('Sales (net of VAT)', 'المبيعات (بدون الضريبة)')}
                 </td>
               </tr>
-              {line(pick('Taxable sales', 'مبيعات خاضعة للضريبة'), shown.taxable_sales, { testId: 'vat-taxable-sales' })}
+              {/* Gross, then the returns, then the net: `taxable_sales` alone is already net of the returns, and a
+                  reader who has it beside a refund total subtracts the refund a second time and files a base smaller
+                  than the month's. The gross figure on the paper is what makes the subtraction impossible (#2267). */}
+              {grossTaxable !== null ? (
+                <>
+                  {line(pick('Taxable sales (gross)', 'مبيعات خاضعة (إجمالي)'), grossTaxable, { testId: 'vat-gross-taxable-sales' })}
+                  {line(pick('Less: sales returned (net of VAT)', 'ناقص: مردودات مبيعات (بدون الضريبة)'), -shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+                  {line(pick('Net taxable sales', 'صافي المبيعات الخاضعة'), shown.taxable_sales, { strong: true, testId: 'vat-taxable-sales' })}
+                </>
+              ) : (
+                <>
+                  {line(pick('Taxable sales', 'مبيعات خاضعة للضريبة'), shown.taxable_sales, { testId: 'vat-taxable-sales' })}
+                  {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مردودات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+                </>
+              )}
               {split && line(pick('VAT-exempt sales', 'مبيعات معفاة من الضريبة'), shown.exempt_sales, { testId: 'vat-exempt-sales' })}
               {split && line(pick('Zero-rated sales', 'مبيعات بمعدل صفر'), shown.zero_rated_sales, { testId: 'vat-zero-sales' })}
-              {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مردودات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
 
               <tr>
                 <td colSpan={2} className="px-3 pt-3 pb-1 text-xs font-bold text-slate-500">

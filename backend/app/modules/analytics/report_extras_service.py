@@ -200,6 +200,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # against 14.00 of tax - 7% on a 14% sale.
     book = vat_book(db, lo, hi, branch_id)
     split = {t: Decimal("0") for t in TREATMENTS}
+    # what came off each treatment, kept beside the net: the paper prints gross, the refunds, then net, and a reader
+    # who only sees the net beside a refund total subtracts the refund a second time (#2267)
+    refund_split = {t: Decimal("0") for t in TREATMENTS}
     days = []
     for d in sorted(by_day):
         dt = totals(by_day[d])
@@ -222,8 +225,12 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             part["shop"] -= unexplained
         for k, v in part.items():
             split[k] += v
+        for k in split:
+            refund_split[k] += back.get(k, Decimal("0"))
+        refund_split["shop"] += unexplained
         days.append({"date": d.isoformat(),
                      "taxable_sales": money_float(part["shop"]),
+                     "gross_taxable_sales": money_float(part["shop"] + back.get("shop", Decimal("0")) + unexplained),
                      "exempt_sales": money_float(part["exempt"]),
                      "zero_rated_sales": money_float(part["zero"]),
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
@@ -296,6 +303,11 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "refund_gap": money_float(refund_gap), "refund_gap_vat": money_float(refund_gap_vat),
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "taxable_sales": money_float(split["shop"]),
+        # the same base before the returns: `gross_taxable_sales - refunded_sales == taxable_sales` on a month whose
+        # returns came out of the taxable bucket, which is the month this paper is printed for. A refund taken off an
+        # exempt line is not a taxable refund, and subtracting the whole refund total from this figure would overstate
+        # the gross; the split above is what keeps that honest (#2267).
+        "gross_taxable_sales": money_float(split["shop"] + refund_split["shop"]),
         # the part of the month's sales that carries no VAT at all: it was missing from the answer entirely, so a
         # mixed month could not state its own exemption even after the taxable figure was read from the lines (#1915)
         "exempt_sales": money_float(split["exempt"]),
