@@ -109,3 +109,24 @@ describe('the VAT rate field', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/0.*100/);
   });
 });
+
+describe('the tax and e-invoice tab', () => {
+  it('shows the ETA fields and names what the e-invoice is still missing', async () => {
+    setup('admin');
+    const tab = await screen.findByRole('tab', { name: /Tax & E-Invoice|الضريبة والفاتورة الإلكترونية/ });
+    fireEvent.click(tab);
+    expect(await screen.findByLabelText(/ETA registration number|رقم التسجيل للـETA/)).toBeInTheDocument();
+    const missing = screen.getByTestId('eta-missing');
+    expect(missing).toHaveTextContent(/Missing|ناقص/);
+    expect(missing).toHaveTextContent(/tax registration number|رقم التسجيل الضريبي/);
+    expect(missing).toHaveTextContent(/POS serial|سيريال الكاشير/);
+  });
+
+  it('refuses an ETA registration number that is not nine digits, before the save', async () => {
+    setup('admin');
+    fireEvent.click(await screen.findByRole('tab', { name: /Tax & E-Invoice|الضريبة والفاتورة الإلكترونية/ }));
+    const rin = await screen.findByLabelText(/ETA registration number|رقم التسجيل للـETA/);
+    fireEvent.change(rin, { target: { value: '12345678' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/9 digits|9 أرقام/);
+  });
+});

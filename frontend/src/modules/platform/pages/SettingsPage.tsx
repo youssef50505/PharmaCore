@@ -158,14 +158,30 @@ export const SettingsPage: React.FC = () => {
     catch (err: any) { notify(err.message, 'error'); }
   });
 
-  const [section, setSection] = useState<'all' | 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop'>('all');
-  const show = (id: 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop') => section === 'all' || section === id;
+  const [section, setSection] = useState<'all' | 'appearance' | 'pharmacy' | 'tax' | 'rules' | 'drivers' | 'desktop'>('all');
+  const show = (id: 'appearance' | 'pharmacy' | 'tax' | 'rules' | 'drivers' | 'desktop') => section === 'all' || section === id;
 
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
   // the VAT rate is the one setting that changes what every new invoice charges: say what it is, refuse a
   // number outside 0..100 here, and say that the invoices already issued keep the rate they were sold at.
   const taxRateText = String(settings.tax_rate ?? '').trim();
   const taxRateBad = taxRateText !== '' && (!/^\d+(\.\d+)?$/.test(taxRateText) || Number(taxRateText) > 100);
+  // The ETA registration number is nine digits. Say so here, before the save, the same way the rate is checked.
+  const etaRinText = String(settings.eta_rin ?? '').trim();
+  const etaRinBad = etaRinText !== '' && !/^\d{9}$/.test(etaRinText);
+  // What the e-invoice needs before it can be sent at all, named inside the tab so the pharmacist sees the gap
+  // before they ever try to send an invoice - not as an error after pressing save.
+  const etaRequired: Array<[string, string, string]> = [
+    ['tax_number', 'رقم التسجيل الضريبي (في بيانات الصيدلية)', 'tax registration number (Pharmacy Profile)'],
+    ['eta_rin', 'رقم التسجيل للـETA', 'ETA registration number'],
+    ['eta_pos_serial', 'سيريال الكاشير', 'POS serial'],
+    ['eta_branch_code', 'كود الفرع', 'branch code'],
+    ['eta_branch_governorate', 'المحافظة', 'governorate'],
+    ['eta_branch_region_city', 'المدينة', 'city'],
+    ['eta_branch_street', 'الشارع', 'street'],
+    ['eta_branch_building', 'رقم المبنى', 'building'],
+  ];
+  const etaMissing = etaRequired.filter(([k]) => !String(settings[k] ?? '').trim()).map(([, ar, en]) => (lang === 'ar' ? ar : en));
 
   return (
     <div className="space-y-6 max-w-5xl w-full">
@@ -175,6 +191,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'all', ar: 'عرض الكل', en: 'All Settings' },
           { id: 'appearance', ar: 'المظهر والألوان', en: 'Appearance' },
           { id: 'pharmacy', ar: 'بيانات الصيدلية', en: 'Pharmacy Profile' },
+          { id: 'tax', ar: 'الضريبة والفاتورة الإلكترونية', en: 'Tax & E-Invoice' },
           { id: 'rules', ar: 'التنبيهات والصلاحيات', en: 'Alerts & Roles' },
           { id: 'drivers', ar: 'مندوبو التوصيل', en: 'Drivers' },
           { id: 'desktop', ar: 'الديسك توب والطابعة', en: 'Desktop & Printer' },
@@ -359,20 +376,6 @@ export const SettingsPage: React.FC = () => {
             <input id="set-field-4" dir="ltr" value={settings.tax_number || ''} onChange={(e) => setField('tax_number', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
           </div>
           <div>
-            <label htmlFor="set-field-tax-rate" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نسبة ضريبة القيمة المضافة %' : 'VAT rate %'}</label>
-            <input id="set-field-tax-rate" type="text" inputMode="decimal" dir="ltr" value={settings.tax_rate ?? '0'} onChange={(e) => setField('tax_rate', cleanDecimal(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
-            <p className="text-[11px] text-slate-500 mt-1">
-              {lang === 'ar'
-                ? 'بتسري على الفواتير الجديدة بس: كل فاتورة اتباعت محفوظة بمعدلها يوم البيع، فتقرير الشهر اللي فات ما بيتغيرش. المسموح من 0 إلى 100.'
-                : 'Applies to new invoices only: an invoice already issued keeps the rate it was sold at, so last month\'s report does not change. Allowed 0 to 100.'}
-            </p>
-            {taxRateBad && (
-              <p role="alert" className="text-[11px] text-rose-700 mt-1">
-                {lang === 'ar' ? 'اكتب نسبة من 0 إلى 100.' : 'Enter a rate between 0 and 100.'}
-              </p>
-            )}
-          </div>
-          <div>
             <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
             <input id="set-field-5" type="text" inputMode="numeric" dir="ltr" value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
@@ -427,6 +430,107 @@ export const SettingsPage: React.FC = () => {
               >
                 <Save className="w-4 h-4" />
                 {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ التغييرات' : 'Save Settings')}
+              </button>
+            </div>
+          )}
+        </form>
+      </div>
+      )}
+      {show('tax') && (
+      <div className="bg-white rounded-2xl border border-slate-200 p-6" data-testid="settings-tax-section">
+        <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'الضريبة والفاتورة الإلكترونية' : 'Tax & E-Invoice (ETA)'}</h3>
+        <p className="text-xs text-slate-500 mb-4">
+          {lang === 'ar'
+            ? 'نسبة الضريبة اللي بتتحصّل على الفواتير الجديدة، وبيانات الشركة اللي الفاتورة الإلكترونية بتتبعت بيها لمصلحة الضرائب.'
+            : 'The rate charged on new invoices, and the company data the e-invoice is sent to the tax authority with.'}
+        </p>
+
+        <div
+          className={`rounded-xl border px-3 py-2 text-xs mb-4 ${etaMissing.length ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50 border-emerald-300 text-emerald-900'}`}
+          role="status"
+          data-testid="eta-missing"
+        >
+          {etaMissing.length
+            ? (lang === 'ar' ? `ناقص: ${etaMissing.join('، ')}` : `Missing: ${etaMissing.join(', ')}`)
+            : (lang === 'ar' ? 'كل الحقول الإلزامية موجودة' : 'All required fields are filled')}
+        </div>
+
+        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="sm:col-span-2">
+            <label htmlFor="set-field-eta-enabled" className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input id="set-field-eta-enabled" type="checkbox" checked={String(settings.eta_enabled) === 'true'} onChange={(e) => setField('eta_enabled', e.target.checked ? 'true' : 'false')} className="w-4 h-4 accent-teal-700" />
+              {lang === 'ar' ? 'إرسال الفواتير إلكترونيًا لمصلحة الضرائب (ETA)' : 'Send invoices electronically to the tax authority (ETA)'}
+            </label>
+          </div>
+          <div>
+            <label htmlFor="set-field-tax-rate" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نسبة ضريبة القيمة المضافة %' : 'VAT rate %'}</label>
+            <input id="set-field-tax-rate" type="text" inputMode="decimal" dir="ltr" value={settings.tax_rate ?? '0'} onChange={(e) => setField('tax_rate', cleanDecimal(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? 'بتسري على الفواتير الجديدة بس: كل فاتورة اتباعت محفوظة بمعدلها يوم البيع، فتقرير الشهر اللي فات ما بيتغيرش. المسموح من 0 إلى 100.'
+                : 'Applies to new invoices only: an invoice already issued keeps the rate it was sold at, so a month already reported does not change. Allowed 0 to 100.'}
+            </p>
+            {taxRateBad && (
+              <p role="alert" className="text-[11px] text-rose-700 mt-1">{lang === 'ar' ? 'اكتب نسبة من 0 إلى 100.' : 'Enter a rate between 0 and 100.'}</p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-rin" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل للـETA (9 أرقام)' : 'ETA registration number (9 digits)'}</label>
+            <input id="set-field-eta-rin" type="text" inputMode="numeric" dir="ltr" value={settings.eta_rin ?? ''} onChange={(e) => setField('eta_rin', digitsToAscii(e.target.value).replace(/[^0-9]/g, '').slice(0, 9))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+            {etaRinBad && (
+              <p role="alert" className="text-[11px] text-rose-700 mt-1">{lang === 'ar' ? 'رقم التسجيل لازم 9 أرقام.' : 'The registration number is 9 digits.'}</p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-start" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تاريخ بدء الإصدار الإلكتروني' : 'E-invoicing start date'}</label>
+            <input id="set-field-eta-start" dir="ltr" placeholder="YYYY-MM-DD" value={settings.eta_start_at ?? ''} onChange={(e) => setField('eta_start_at', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-pos" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سيريال جهاز الكاشير (POS)' : 'POS serial'}</label>
+            <input id="set-field-eta-pos" dir="ltr" value={settings.eta_pos_serial ?? ''} onChange={(e) => setField('eta_pos_serial', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-activity" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'كود النشاط' : 'Activity code'}</label>
+            <input id="set-field-eta-activity" dir="ltr" value={settings.eta_activity_code ?? ''} onChange={(e) => setField('eta_activity_code', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-branch" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'كود الفرع' : 'Branch code'}</label>
+            <input id="set-field-eta-branch" dir="ltr" value={settings.eta_branch_code ?? ''} onChange={(e) => setField('eta_branch_code', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-gov" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المحافظة' : 'Governorate'}</label>
+            <input id="set-field-eta-gov" dir="ltr" value={settings.eta_branch_governorate ?? ''} onChange={(e) => setField('eta_branch_governorate', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-city" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المدينة / المنطقة' : 'City / region'}</label>
+            <input id="set-field-eta-city" dir="ltr" value={settings.eta_branch_region_city ?? ''} onChange={(e) => setField('eta_branch_region_city', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-street" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الشارع' : 'Street'}</label>
+            <input id="set-field-eta-street" dir="ltr" value={settings.eta_branch_street ?? ''} onChange={(e) => setField('eta_branch_street', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-building" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم المبنى' : 'Building number'}</label>
+            <input id="set-field-eta-building" dir="ltr" value={settings.eta_branch_building ?? ''} onChange={(e) => setField('eta_branch_building', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-postal" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الرمز البريدي' : 'Postal code'}</label>
+            <input id="set-field-eta-postal" dir="ltr" value={settings.eta_branch_postal_code ?? ''} onChange={(e) => setField('eta_branch_postal_code', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-sale-type" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نوع إيصال البيع' : 'Sale receipt type'}</label>
+            <input id="set-field-eta-sale-type" dir="ltr" value={settings.eta_sale_receipt_type ?? ''} onChange={(e) => setField('eta_sale_receipt_type', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-return-type" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نوع إيصال المرتجع' : 'Return receipt type'}</label>
+            <input id="set-field-eta-return-type" dir="ltr" value={settings.eta_return_receipt_type ?? ''} onChange={(e) => setField('eta_return_receipt_type', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+
+          {isOwnerRole(user?.role) && (
+            <div className="sm:col-span-2 pt-2">
+              <button type="submit" disabled={saving || !loaded} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+                <Save className="w-4 h-4" />
+                {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ الضريبة والفاتورة' : 'Save Tax & E-Invoice')}
               </button>
             </div>
           )}
