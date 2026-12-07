@@ -155,7 +155,7 @@ class RecallClosedBatchReturnTests(_Base):
         self.assertEqual(self.batches(med), [(lot_batch, branch, "returned", 0), (sibling[0], branch, "active", 2)])
 
     def test_sale_never_offers_an_expired_sibling_created_by_a_return(self):
-        """A return into a disposed lot lands in an active sibling with PAST expiry; FEFO must never sell it."""
+        """A return into a disposed lot that is also past its expiry lands in an expired sibling; FEFO must never sell it."""
         db = SessionLocal()
         try:
             br = [b.id for b in db.query(Branch).order_by(Branch.id).all()][:1]
@@ -188,7 +188,9 @@ class RecallClosedBatchReturnTests(_Base):
         self.assertEqual(back.status_code, 200, back.text)
         rows = self.batches(med)
         sibling = next(r for r in rows if r[0] != lot_batch)
-        self.assertEqual(sibling[2:], ("active", 2))  # no open recall: sellable-looking sibling with past expiry
+        # #1701: the returned units stay on the shelf in a row of their own, and that row is explicit expired stock -
+        # before, it was written `active` with a past date and only FEFO's date filter kept it off the till
+        self.assertEqual(sibling[2:], ("expired", 2))
 
         sale2 = self.call("admin", "POST", "/api/sales", {"branch_id": branch, "items": [{"medicine_id": med, "quantity": 1}], "payment_method": "cash", "amount_paid": 50})
         self.assertEqual(sale2.status_code, 400, sale2.text)  # FEFO sees no non-expired active stock

@@ -369,6 +369,11 @@ STOCK_ADJUSTMENT_REFERENCE = "ADJUSTMENT"
 def _movement_value(m) -> Decimal:
     """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
     stamp: a guessed value in the ledger is worse than a visible zero, and those rows are old."""
+    written = getattr(m, "written_off_value", None)
+    if written:
+        # a value-only write-off: the unit keeps its place on the shelf and its quantity, but its cost left inventory
+        # the day it could no longer be sold, so the row carries the value and no quantity (#1701)
+        return money_round(-D(written))
     per_tablet = m.unit_cost_per_tablet
     if per_tablet is None and m.unit_cost is not None and m.units_per_box:
         per_tablet = D(m.unit_cost) / D(m.units_per_box)

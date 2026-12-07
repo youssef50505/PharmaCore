@@ -194,7 +194,23 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
     return suggestions
 
 
-def overview_batch_row(b: MedicineBatch, today: date, show_cost: bool = True) -> dict:
+def written_off_by_batch(db: Session, batch_ids) -> dict:
+    """How much value each batch row has already had written off as unsellable.
+
+    A unit written off keeps its row and its quantity (it is physically on the shelf until it is disposed of) but its
+    cost has left inventory, so every screen that prices the row subtracts this: stock worth money that the ledger has
+    already expensed is the double count #1701 removed."""
+    ids = [b for b in batch_ids if b is not None]
+    if not ids:
+        return {}
+    rows = (db.query(StockMovement.batch_id, func.coalesce(func.sum(StockMovement.written_off_value), 0))
+            .filter(StockMovement.batch_id.in_(ids), StockMovement.written_off_value.isnot(None),
+                    StockMovement.written_off_value != 0)
+            .group_by(StockMovement.batch_id).all())
+    return {bid: float(v or 0) for bid, v in rows}
+
+
+def overview_batch_row(b: MedicineBatch, today: date, show_cost: bool = True, written_off: float = 0.0) -> dict:
     """One batch as the inventory page lists it.
 
     The row carries the loose tablets of an opened box and the row's own cost value, both from the same helper the
@@ -231,7 +247,9 @@ def overview_batch_row(b: MedicineBatch, today: date, show_cost: bool = True) ->
     }
     if show_cost:
         row["purchase_price"] = b.purchase_price
-        row["cost_value"] = money_float(_expiry_cost(b.quantity, b.loose_units, tpb, b.purchase_price))
+        # a row written off as unsellable is worth zero here: its cost is already an expense, not stock
+        row["cost_value"] = money_float(max(D(0), D(_expiry_cost(b.quantity, b.loose_units, tpb, b.purchase_price))
+                                            - D(written_off or 0)))
     return row
 
 
@@ -339,6 +357,7 @@ def inventory_overview(
         .all()
     )
 
+    written = written_off_by_batch(db, [b.id for b in page])
     suggestions = reorder_suggestions(db, branch_id, today)
     if not can_see_cost(current_user):  # roles that sell without seeing costs do not see supplier quotes either
         for sg in suggestions:
@@ -347,7 +366,8 @@ def inventory_overview(
     return {
         "valuation": valuation,
         "reorder_suggestions": suggestions,
-        "batches": [overview_batch_row(b, today, show_cost=can_see_cost(current_user)) for b in page],
+        "batches": [overview_batch_row(b, today, show_cost=can_see_cost(current_user),
+                                       written_off=written.get(b.id, 0.0)) for b in page],
         "batches_total": total,
         "movements": [movement_row(mv) for mv in recent_movements(db, branch_id)],
     }
@@ -656,12 +676,13 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     # are loaded, and per-row money_float rounding stays byte-identical to the old Python loop.
     expired_value, near_expiry_value = Decimal("0"), Decimal("0")
     value_rows = base_q.with_entities(
-        MedicineBatch.expiry_date, MedicineBatch.status, MedicineBatch.quantity, MedicineBatch.loose_units,
-        MedicineBatch.purchase_price, Medicine.strips_per_box, Medicine.tablets_per_strip,
+        MedicineBatch.id, MedicineBatch.expiry_date, MedicineBatch.status, MedicineBatch.quantity,
+        MedicineBatch.loose_units, MedicineBatch.purchase_price, Medicine.strips_per_box, Medicine.tablets_per_strip,
     ).outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(or_(expired_c, crit_c, warn_c)).all()
-    for exp_date, b_status, qty, loose, price, spb, tps in value_rows:
+    written = written_off_by_batch(db, [r[0] for r in value_rows])
+    for bid, exp_date, b_status, qty, loose, price, spb, tps in value_rows:
         tpb = max(1, spb or 1) * max(1, tps or 1)
-        row_value = D(money_float(_expiry_cost(qty, loose, tpb, price)))
+        row_value = D(money_float(max(D(0), D(_expiry_cost(qty, loose, tpb, price)) - D(written.get(bid, 0)))))
         if _expiry_bucket_key(exp_date, b_status, today) == "expired":
             expired_value += row_value
         else:
@@ -685,6 +706,9 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     if limit is not None:
         q = q.limit(limit)
     rows = q.all()
+    # a unit written off as unsellable keeps its row and its quantity but its cost has left inventory: priced at zero
+    # here, so the page never shows stock worth money the ledger has already expensed (#1701)
+    written = written_off_by_batch(db, [r[0] for r in rows])
 
     buckets = {"expired": [], "critical_30": [], "warning_90": [], "safe": [], "disposed_or_returned": []}
     for (bid, med_id, batch_no, expiry, qty, loose, price, status,
@@ -713,7 +737,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "status": "expired" if (days_left <= 0 and status == "active") else status,
         }
         if show_cost:
-            rec["cost_value"] = money_float(_expiry_cost(qty, loose, tpb, price))
+            rec["cost_value"] = money_float(max(D(0), D(_expiry_cost(qty, loose, tpb, price)) - D(written.get(bid, 0))))
         buckets[_expiry_bucket_key(expiry, status, today)].append(rec)
 
     result_counts = {

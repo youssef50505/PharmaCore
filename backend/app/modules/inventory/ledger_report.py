@@ -5,7 +5,7 @@ instead of hidden. Tablets (the smallest sellable unit) only, no cost figures.""
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -81,20 +81,49 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         .order_by(StockMovement.id.asc()).limit(100).all()]
 
     on_hand: dict = {}
+    expired_units: dict = {}
+    expired_value: dict = {}
     if date_to >= today:
         # the ledger counts tablets, so the shelf is whole boxes x tablets per box + loose tablets, and the pack size
         # comes from the one shared expression: a copy here would drift and show a phantom difference on every
-        # medicine, because this is the shelf the difference column subtracts from
+        # medicine, because this is the shelf the difference column subtracts from.
+        # The shelf is read in two buckets, because the two questions are different: what is physically on it (the
+        # figure the closing column reconciles against, so the difference keeps measuring the data), and what can never
+        # be sold. The expired bucket is reported beside the shelf count, with its own value - a unit written off as
+        # unsellable keeps its row and its quantity but is worth zero here, because its cost has already left
+        # inventory for expenses (#1701).
         per_box = tablets_per_box_expr()
-        bq = (db.query(MedicineBatch.medicine_id,
-                       func.coalesce(func.sum(MedicineBatch.quantity * per_box + func.coalesce(MedicineBatch.loose_units, 0)), 0))
-              .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-              .filter((MedicineBatch.quantity > 0) | (MedicineBatch.loose_units > 0)))
-        if branch_id:
-            bq = bq.filter(MedicineBatch.branch_id == branch_id)
-        if medicine_id:
-            bq = bq.filter(MedicineBatch.medicine_id == medicine_id)
-        on_hand = {mid: int(n) for mid, n in bq.group_by(MedicineBatch.medicine_id).all()}
+        shelf_units = func.coalesce(
+            func.sum(MedicineBatch.quantity * per_box + func.coalesce(MedicineBatch.loose_units, 0)), 0)
+        price = func.coalesce(MedicineBatch.purchase_price, 0)
+        shelf_value = func.coalesce(func.sum(
+            MedicineBatch.quantity * price
+            + func.coalesce(MedicineBatch.loose_units, 0) * price / func.nullif(per_box, 0)), 0)
+        dead = or_(MedicineBatch.status.in_(("disposed", "returned", "expired")), MedicineBatch.expiry_date <= today)
+
+        def _bucket(expr, cond=None):
+            bq = (db.query(MedicineBatch.medicine_id, expr)
+                  .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+                  .filter((MedicineBatch.quantity > 0) | (MedicineBatch.loose_units > 0)))
+            if cond is not None:
+                bq = bq.filter(cond)
+            if branch_id:
+                bq = bq.filter(MedicineBatch.branch_id == branch_id)
+            if medicine_id:
+                bq = bq.filter(MedicineBatch.medicine_id == medicine_id)
+            return {mid: n for mid, n in bq.group_by(MedicineBatch.medicine_id).all()}
+
+        on_hand = {mid: int(n) for mid, n in _bucket(shelf_units).items()}
+        expired_units = {mid: int(n) for mid, n in _bucket(shelf_units, dead).items()}
+        expired_value = {mid: float(n or 0) for mid, n in _bucket(shelf_value, dead).items()}
+        # what has already been written off as unsellable: subtracted from the expired value so a written-off unit is
+        # worth zero here, the same as on the expiry screen, instead of being counted as stock after it was expensed
+        written_off = dict(
+            db.query(StockMovement.medicine_id, func.coalesce(func.sum(StockMovement.written_off_value), 0))
+            .filter(StockMovement.written_off_value.isnot(None), StockMovement.written_off_value != 0)
+            .group_by(StockMovement.medicine_id).all()
+        )
+        expired_value = {mid: max(0.0, v - float(written_off.get(mid, 0) or 0)) for mid, v in expired_value.items()}
 
     ids = set(rows) | set(on_hand) | set(unknown)
     meds = []
@@ -120,8 +149,12 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         if date_to >= today:
             entry["on_hand_now"] = on_hand.get(m.id, 0)
             entry["difference"] = entry["on_hand_now"] - entry["closing"]
+            # still in the shop, never sellable: shown with its value instead of inflating the sellable count
+            entry["expired_now"] = expired_units.get(m.id, 0)
+            entry["expired_value"] = round(expired_value.get(m.id, 0.0), 2)
         entry["unknown_unit_rows"] = unknown.get(m.id, 0)
-        if entry["opening"] or entry["closing"] or any(entry[k] for k in list(KINDS) + ["other"]) or entry.get("on_hand_now") or entry["unknown_unit_rows"]:
+        if (entry["opening"] or entry["closing"] or any(entry[k] for k in list(KINDS) + ["other"])
+                or entry.get("on_hand_now") or entry.get("expired_now") or entry["unknown_unit_rows"]):
             out.append(entry)
     return {
         # every quantity here counts tablets, the smallest sellable unit: the screen labels its columns from this
@@ -132,5 +165,8 @@ def stock_ledger(db: Session, current_user: User, branch_id: Optional[int], medi
         "date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
         "total": len(out), "rows": out[offset:offset + limit],
         "totals": {k: sum(e[k] for e in out) for k in ["opening"] + list(KINDS) + ["other", "closing"]}
-                   | ({"on_hand_now": sum(e.get("on_hand_now", 0) for e in out)} if date_to >= today else {}),
+                   | ({"on_hand_now": sum(e.get("on_hand_now", 0) for e in out),
+                       "expired_now": sum(e.get("expired_now", 0) for e in out),
+                       "expired_value": round(sum(e.get("expired_value", 0.0) for e in out), 2)}
+                      if date_to >= today else {}),
     }
