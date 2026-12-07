@@ -119,6 +119,37 @@ class ExpiryActionReportTests(unittest.TestCase):
         self.assertEqual(expired["bucket"], "expired")
         self.assertFalse(expired["returnable"])
 
+    def test_both_reports_value_loose_tablets_as_the_same_fraction_of_a_box(self):
+        """The cost report and the shelf-price report have to agree on how many boxes a batch holds.
+
+        A batch of 5 boxes and 7 loose tablets of a 20-tablet box is 5.35 boxes. The per-branch report prices
+        that shelf at cost (60) and the action list at shelf price (100). Dividing each value by its own price
+        has to give the same 5.35; otherwise the two reports disagree about the same shelf.
+        """
+        with SessionLocal() as db:
+            owner = db.query(User).filter(User.username == "admin").first()
+            branch = Branch(name_en="Loose only", name_ar="سايب", code="BR-EXP-LOOSE", is_main=False, is_active=True)
+            db.add(branch)
+            db.flush()
+            med = Medicine(name_en="Loosemed", name_ar="سايب", barcode="EXPY-LOOSE", purchase_price=60.0,
+                           selling_price=100.0, strips_per_box=2, tablets_per_strip=10, min_stock=0, is_active=True)
+            db.add(med)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number="LOOSE-1",
+                                 expiry_date=self.today + timedelta(days=10), quantity=5, loose_units=7,
+                                 initial_quantity=5, purchase_price=60.0, selling_price=100.0, status="active"))
+            db.commit()
+            branch_id = branch.id
+            report = expiry_action_report(db, owner, branch_id=branch_id)
+            per_branch = expiry_by_branch(db, owner)
+        self.assertEqual(len(report["rows"]), 1)
+        row = report["rows"][0]
+        counted = next(b for b in per_branch["branches"] if b["branch_id"] == branch_id)
+        boxes_in_action_list = row["sale_value"] / 100.0
+        boxes_in_cost_report = counted["near_value"] / 60.0
+        self.assertAlmostEqual(boxes_in_action_list, 5 + 7 / self.tpb, places=6)
+        self.assertAlmostEqual(boxes_in_cost_report, boxes_in_action_list, places=6)
+
     def test_no_cost_or_margin_reaches_a_pharmacist(self):
         with SessionLocal() as db:
             owner = db.query(User).filter(User.username == "admin").first()
