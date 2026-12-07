@@ -98,6 +98,9 @@ export interface MedicineItem {
 export interface SaleRecord {
   id: number;
   invoice_number: string;
+  /** the customer's account before and after this invoice; the checkout answer carries both (#1473) */
+  customer_debt_before?: number | null;
+  customer_debt_balance?: number | null;
   branch_id: number;
   branch_name_en: string;
   branch_name_ar: string;

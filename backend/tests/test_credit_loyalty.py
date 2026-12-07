@@ -56,6 +56,25 @@ class CreditLoyaltyTests(unittest.TestCase):
         finally:
             db.close()
 
+    def debt(self):
+        db = SessionLocal()
+        try:
+            return float(db.query(Customer).filter(Customer.id == self.cust_id).first().debt_balance or 0)
+        finally:
+            db.close()
+
+    def test_the_sale_answer_carries_the_account_balance_before_and_after(self):
+        # #1473: the slip the customer keeps has to say what he owes now and what he owed before this invoice, so the
+        # checkout answer carries both, read from the row the sale itself just wrote
+        before = self.debt()
+        sale = self.sale("credit", 0, qty=1)
+        self.assertEqual(sale["customer_debt_before"], before)
+        self.assertEqual(sale["customer_debt_balance"], round(before + sale["total_amount"], 2))
+        # a cash sale on the same account leaves the balance where it was and still reports it
+        cash = self.sale("cash", 1000, qty=1)
+        self.assertEqual(cash["customer_debt_before"], sale["customer_debt_balance"])
+        self.assertEqual(cash["customer_debt_balance"], sale["customer_debt_balance"])
+
     def test_paying_the_debt_earns_the_points_the_sale_did_not(self):
         unpaid = self.sale("credit", 0)
         self.assertEqual(unpaid["loyalty_points_earned"], 0)
