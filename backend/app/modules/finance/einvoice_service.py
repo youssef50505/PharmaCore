@@ -183,7 +183,8 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
         return eta
     missing = cfg.missing_for_submission()
     if missing:
-        eta.update(state="missing", state_detail=", ".join(missing))
+        absent = ", ".join(missing)
+        eta.update(state="missing", state_detail=absent)
         _strip_eta_identity(eta)
         return eta
     if not with_qr:

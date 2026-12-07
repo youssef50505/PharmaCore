@@ -32,6 +32,7 @@ _AR_DAY_NAMES = {
 
 # PO and batch status words that appear inside purchasing error details.
 _AR_STATUS_NAMES = {
+    "completed": "مكتمل", "in_transit": "في الطريق", "draft": "مسودة",
     "pending": "معلق", "ordered": "مطلوب", "partial": "استلام جزئي", "received": "مستلم", "cancelled": "ملغي",
     "active": "نشطة", "open": "مفتوح", "awaiting_approval": "مستني الموافقة", "applied": "اتطبق", "recalled": "مسحوبة", "disposed": "متلفة", "returned": "مرتجعة", "expired": "منتهية", "depleted": "منتهية الكمية",
 }
@@ -393,8 +394,12 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^(.+): This medicine is not sold by strip\.$"), "{0}: الدواء ده ما بيتباعش بالشريط."),
     (re.compile(r"^(.+): Unknown unit\.$"), "{0}: وحدة البيع غير معروفة."),
     # stock transfers: status check on receive/cancel, and the FEFO shortage without the POS medicine-name prefix
-    (re.compile(r"^This transfer is '(\w+)', not in transit\.$"), "التحويل ده حالته '{0}'، مش في الطريق."),
+    # {st0}: the status is a word of ours, so it is named in the reader's language too
+    (re.compile(r"^This transfer is '(\w+)', not in transit\.$"), "التحويل ده حالته '{st0}'، مش في الطريق."),
     (re.compile(r"^Insufficient non-expired stock \(requested (\d+), available (\d+)\)\. Expired batches are blocked\.$"), "المخزون الصالح مش كفاية (المطلوب {0}، المتاح {1}). التشغيلات المنتهية مش متاحة."),
+    # the same refusal with the unit spelled out and no medicine name in front: this is the one a transfer raises,
+    # and it was the only refusal on the transfers screen still answered in English (#1791)
+    (re.compile(r"^Insufficient non-expired stock \(requested (\d+) tablets, available (\d+)\)\. Expired batches are blocked\.$"), "المخزون الصالح مش كفاية (المطلوب {0} حبة، المتاح {1}). التشغيلات المنتهية ممنوع بيعها."),
     (re.compile(r"^Duplicate barcode (.+) in CSV rows (\d+) and (\d+)\.$"), "الباركود {0} مكرر في صفوف CSV {1} و {2}."),
     (re.compile(r"^Invalid numeric value in CSV row (\d+)\.$"), "قيمة رقمية غير صالحة في صف CSV رقم {0}."),
     (re.compile(r"^Negative price or stock not allowed in CSV row (\d+)\.$"), "السعر أو المخزون لا يمكن أن يكون سالب في صف CSV رقم {0}."),

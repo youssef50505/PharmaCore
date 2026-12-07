@@ -143,7 +143,12 @@ class ErrorI18nTests(unittest.TestCase):
         self.assertEqual(translate_detail("Permission denied. This belongs to another branch."), "مش مسموح. ده تابع لفرع تاني.")
         out = translate_detail("This transfer is 'completed', not in transit.")
         self.assertTrue(_has_arabic(out), out)
-        self.assertIn("completed", out)
+        # #1791: the status is one of our own words, so it is named in Arabic too - leaving "completed" in an Arabic
+        # sentence was the last English word on the transfers screen
+        self.assertIn("مكتمل", out)
+        self.assertNotIn("completed", out)
+        # a status we have no word for still shows as the code rather than vanishing
+        self.assertIn("weird_status", translate_detail("This transfer is 'weird_status', not in transit."))
         out = translate_detail("Insufficient non-expired stock (requested 10, available 4). Expired batches are blocked.")
         self.assertTrue(_has_arabic(out), out)
         self.assertIn("10", out)
@@ -219,3 +224,26 @@ class ErrorI18nTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TransferAndRecallRefusalsTests(unittest.TestCase):
+    """#1791: the transfers screen answered in English on an Arabic screen, in the refusal a pharmacist reads most."""
+
+    def test_insufficient_stock_on_a_transfer_is_arabic_with_its_numbers(self):
+        out = translate_detail(
+            "Insufficient non-expired stock (requested 9999 tablets, available 1610). Expired batches are blocked.")
+        self.assertIn("9999", out)
+        self.assertIn("1610", out)
+        self.assertTrue(_has_arabic(out), out)
+        self.assertNotIn("Insufficient", out)
+
+    def test_the_same_refusal_without_the_unit_still_translates(self):
+        out = translate_detail(
+            "Insufficient non-expired stock (requested 9999, available 1610). Expired batches are blocked.")
+        self.assertTrue(_has_arabic(out), out)
+
+    def test_every_refusal_the_recall_screen_can_show_is_arabic(self):
+        for en in ("Medicine not found.", "Batch number cannot be empty.", "This lot already has an open recall.",
+                   "Recall not found.", "This recall is already closed.", "No medicine found matching this barcode."):
+            out = translate_detail(en)
+            self.assertTrue(_has_arabic(out), f"{en} -> {out}")
