@@ -439,13 +439,18 @@ class ShortageRefillEinvoiceTests(unittest.TestCase):
     # 4. ETA e-receipt preview
     # ------------------------------------------------------------------
     def test_einvoice_endpoints_rbac_branch_scope_and_payload(self):
-        # Delivery & assistant cannot access einvoice endpoints
-        for role in ("delivery", "assistant"):
-            self.assertEqual(self.call(role, "GET", "/api/einvoice/status").status_code, 403)
-            self.assertEqual(
-                self.call(role, "GET", f"/api/einvoice/sales/{self.sale_b1_id}/payload").status_code,
-                403,
-            )
+        # Delivery cannot access einvoice endpoints at all.
+        self.assertEqual(self.call("delivery", "GET", "/api/einvoice/status").status_code, 403)
+        self.assertEqual(
+            self.call("delivery", "GET", f"/api/einvoice/sales/{self.sale_b1_id}/payload").status_code, 403
+        )
+        # The assistant may read the slip payload, and that is deliberate: a cashier is stored as "assistant"
+        # (permissions.MERGED_ROLES), so refusing this role refused the till the QR and the UUID it has to print
+        # (#1773). The queue and the status above stay with the owner. Widening named here, not slipped in.
+        self.assertEqual(self.call("assistant", "GET", "/api/einvoice/status").status_code, 403)
+        self.assertEqual(
+            self.call("assistant", "GET", f"/api/einvoice/sales/{self.sale_b1_id}/payload").status_code, 200
+        )
 
         # Pharmacist can read status for own branch; blocked from other branch
         st = self.call("pharmacist", "GET", "/api/einvoice/status")
