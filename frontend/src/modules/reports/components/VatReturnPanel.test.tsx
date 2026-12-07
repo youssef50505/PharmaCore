@@ -85,11 +85,21 @@ describe('VatReturnPanel', () => {
   });
 
   it('prints a negative net as a refund, not as a minus sign', async () => {
-    setup({ vatBody: vat({ net_vat_payable: -120.5 }) });
+    // input 220.50 - output 100.00 = -120.50: the pharmacy paid more tax than it collected, so the state owes it
+    setup({ vatBody: vat({ tax_collected: 100, tax_refunded: 0, net_tax_due: 100, input_vat: 220.5, net_vat_payable: -120.5 }) });
     const row = await screen.findByTestId('vat-net-payable');
     expect(row.textContent).toContain('مسترد');
     expect(row.textContent).toContain(formatEGP(120.5, 'ar'));
     expect(row.textContent).not.toContain('-');
+  });
+
+  it('prints a positive net as payable, which is what the API means by a positive net', async () => {
+    // output 2138.21 - input 300.10 = +1838.11: the pharmacy collected more than it paid, so it owes the state
+    setup();
+    const row = await screen.findByTestId('vat-net-payable');
+    expect(row.textContent).toContain('صافي الضريبة المستحقة');
+    expect(row.textContent).not.toContain('مسترد');
+    expect(row.textContent).toContain(formatEGP(1838.11, 'ar'));
   });
 
   it('marks a closed month as closed and an open one as open', async () => {
