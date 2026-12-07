@@ -72,9 +72,10 @@ class VatReportExemptTests(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
-    def _sell(self, items):
+    def _sell(self, items, discount=0.0):
         r = self.c.post("/api/sales", headers=self.h, json={
-            "branch_id": 1, "payment_method": "cash", "amount_paid": 10000, "items": items})
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 10000, "discount_amount": discount,
+            "items": items})
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         return body.get("sale", body)
@@ -168,6 +169,73 @@ class VatReportExemptTests(unittest.TestCase):
                                msg="the VAT on the returned line comes back as VAT, not as sales")
         self.assertAlmostEqual(float(after["net_taxable_sales"]) - float(before["net_taxable_sales"]), 0.00,
                                places=2, msg="the taxable base falls by the line's net, so nothing of it is left")
+
+    def _vat_treat(self):
+        r = self.c.get("/api/reports/vat-by-treatment", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_a_discounted_invoice_reports_the_base_its_tax_was_charged_on(self):
+        """#1942: 100.00 taxable + 100.00 exempt with a 20.00 invoice discount. The discount is spread over the two lines
+        by their net, so the taxable line is charged on 90.00 and carries 12.60 of VAT. Both VAT books have to print
+        90.00 of taxable turnover - not the pre-discount 100.00, which would read 12.60 on 100.00 as 12.6% on a 14%
+        sale."""
+        before_vat, before_treat = self._vat(), self._vat_treat()
+        sale = self._sell([{"medicine_id": self._med_id("TAXABLE-ITEM"), "quantity": 1},
+                           {"medicine_id": self._med_id("EXEMPT-MED"), "quantity": 1}], discount=20.0)
+        self.assertAlmostEqual(float(sale["tax_amount"]), 12.60, places=2, msg="14% of the 90.00 left after the line's share of the discount")
+        after_vat, after_treat = self._vat(), self._vat_treat()
+        self.assertAlmostEqual(float(after_vat["taxable_sales"]) - float(before_vat["taxable_sales"]), 90.00, places=2,
+                               msg="the month's taxable base is the 90.00 the tax was charged on")
+        self.assertAlmostEqual(float(after_vat["exempt_sales"]) - float(before_vat["exempt_sales"]), 90.00, places=2)
+        self.assertAlmostEqual(float(after_vat["tax_collected"]) - float(before_vat["tax_collected"]), 12.60, places=2)
+        self.assertAlmostEqual(float(after_treat["taxable_turnover"]) - float(before_treat["taxable_turnover"]), 90.00,
+                               places=2, msg="the treatment book prints the same base as the monthly one")
+        self.assertAlmostEqual(float(after_treat["exempt_turnover"]) - float(before_treat["exempt_turnover"]), 90.00,
+                               places=2)
+        self.assertAlmostEqual(float(after_treat["output_vat"]) - float(before_treat["output_vat"]), 12.60, places=2)
+
+    def test_a_return_leaves_the_treatment_it_was_sold_under_in_the_treatment_book(self):
+        """#1941: the treatment book never subtracted a return. Giving the exempt line back must leave no exempt
+        turnover, keep the taxable 100.00 and hand back the 14.00 it took."""
+        before = self._vat_treat()
+        sale = self._mixed()
+        line = self._line_id(sale["id"], "EXEMPT-MED")
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": line, "quantity": 1}], "reason": "returned"})
+        self.assertEqual(r.status_code, 200, r.text)
+        after = self._vat_treat()
+        self.assertAlmostEqual(float(after["exempt_turnover"]) - float(before["exempt_turnover"]), 0.00, places=2,
+                               msg="the exempt line came back: no exempt turnover is left from that bill")
+        self.assertAlmostEqual(float(after["taxable_turnover"]) - float(before["taxable_turnover"]), 100.00, places=2,
+                               msg="the taxable line was not returned and keeps its 100.00")
+        self.assertAlmostEqual(float(after["output_vat"]) - float(before["output_vat"]), 14.00, places=2,
+                               msg="the VAT of the bill is still owed: only the exempt line went back")
+
+    def test_the_two_vat_reports_print_the_same_book(self):
+        """The QC read one month twice on the same database and got two books: /api/reports/vat said 6368.50 of
+        taxable sales, /api/reports/vat-by-treatment said 5388.50, and 28.70 of tax against 111.30. One shop has one
+        VAT book. The two reports now read the same function, so on a month that carries a discount and a return their
+        four figures have to agree to the piastre."""
+        sale = self._sell([{"medicine_id": self._med_id("TAXABLE-ITEM"), "quantity": 1},
+                           {"medicine_id": self._med_id("EXEMPT-MED"), "quantity": 1}], discount=20.0)
+        line = self._line_id(sale["id"], "EXEMPT-MED")
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": line, "quantity": 1}], "reason": "returned"})
+        self.assertEqual(r.status_code, 200, r.text)
+        month = clock.today().isoformat()[:7]
+        r = self.c.get(f"/api/reports/vat-by-treatment?date_from={month}-01&date_to={clock.today().isoformat()}",
+                       headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        book, month_book = r.json(), self._vat()
+        self.assertAlmostEqual(float(month_book["taxable_sales"]), float(book["taxable_turnover"]), places=2,
+                               msg=f"the two reports disagree on taxable turnover: {month_book} vs {book}")
+        self.assertAlmostEqual(float(month_book["exempt_sales"]), float(book["exempt_turnover"]), places=2,
+                               msg=f"the two reports disagree on exempt turnover: {month_book} vs {book}")
+        self.assertAlmostEqual(float(month_book["zero_rated_sales"]), float(book["zero_rated_turnover"]), places=2,
+                               msg=f"the two reports disagree on zero-rated turnover: {month_book} vs {book}")
+        self.assertAlmostEqual(float(month_book["net_tax_due"]), float(book["output_vat"]), places=2,
+                               msg=f"the two reports disagree on the VAT itself: {month_book} vs {book}")
 
     def _line_id(self, sale_id, name_en):
         db = SessionLocal()

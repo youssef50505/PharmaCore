@@ -88,6 +88,30 @@ def paid_by_line(sale) -> dict:
     return {i: paid * w / weight_sum for i, w in weights}
 
 
+def line_net_after_discount(sale) -> dict:
+    """Each line's net after its share of the invoice discount: the base that line's VAT was charged on.
+
+    The sale spreads the invoice discount over the lines by their net before tax, and charges each line's VAT on what
+    is left (#1683). Summing `line_total` next to `tax_amount` instead puts turnover and VAT on two different bases -
+    100.00 of turnover against 12.60 of VAT on a 30.00 discount is 12.6% on a 14% sale (#1942). The discount is the
+    difference between the lines' own net and the invoice's net (`total_amount - tax_amount`), allocated the way the
+    sale allocated it, so the parts add up to the invoice's net and nothing is left to guess.
+    """
+    lines = list(getattr(sale, "items", None) or [])
+    if not lines:
+        return {}
+    nets = [max(Decimal("0"), D(str(getattr(it, "line_total", 0) or 0))) for it in lines]
+    net_subtotal = sum(nets, Decimal("0"))
+    invoice_net = D(str(getattr(sale, "total_amount", 0) or 0)) - D(str(getattr(sale, "tax_amount", 0) or 0))
+    discount = net_subtotal - invoice_net
+    shares = [Decimal("0")] * len(lines)
+    positive = [i for i, net in enumerate(nets) if net > 0]
+    if discount > 0 and positive:
+        for i, part in zip(positive, allocate_money(discount, [nets[i] for i in positive])):
+            shares[i] = part
+    return {it.id: money_round(max(Decimal("0"), net - share)) for it, net, share in zip(lines, nets, shares)}
+
+
 def refund_tax(ret, sale, sale_items=None) -> Decimal:
     """The VAT inside one refund: one rule for the ledger and the return JSON.
 

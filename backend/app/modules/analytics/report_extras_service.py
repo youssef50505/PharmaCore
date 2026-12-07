@@ -27,9 +27,9 @@ from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, S
                             Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
-from app.shared.values import refund_net_by_treatment
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
+from app.modules.analytics.vat_book import TREATMENTS, vat_book
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
 from app.shared.print_format import document_datetime, document_digits, document_money, document_month
 
@@ -191,49 +191,18 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     by_day: dict = {}
     for r in rows:
         by_day.setdefault(r["day"], []).append(r)
-    # The taxable base comes from the invoice's own lines, never from its total: a bill that mixes a taxable medicine
-    # with an exempt one carries a single tax figure for the whole invoice, so `total - tax` calls the exempt line
-    # taxable and the month reports 200.00 of sales against 14.00 of tax - 7% on a 14% sale (#1915). Each line
-    # snapshots the treatment it was sold under (#1683), so the split is read there. The three parts add up to the
-    # invoice's own net (`sales_total - sales_tax`): nothing is counted twice and nothing goes missing.
-    treatment = func.coalesce(SaleItem.tax_treatment, "shop")
-    lq = (db.query(treatment.label("treatment"), func.coalesce(func.sum(SaleItem.line_total), 0), func.date(Sale.created_at))
-          .join(Sale, Sale.id == SaleItem.sale_id)
-          # the same population sale_effects counts as sales of the window: made here, whether or not refunded since
-          .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi)
-          .group_by(treatment, func.date(Sale.created_at)))
-    if branch_id:
-        lq = lq.filter(Sale.branch_id == branch_id)
-    split = {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")}
-    split_by_day: dict = {}
-    for name, net, day in lq.all():
-        key = name if name in split else "shop"
-        # collected per day only: the month's three figures are the sum of its days, built once below, so a day and
-        # the month can never disagree
-        per_day = split_by_day.setdefault(str(day)[:10], {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")})
-        per_day[key] += D(net or 0)
-    # Refunds leave the bucket they came out of (#1915): a return gives back the lines it took, and each line carries
-    # the treatment it was sold under, so returning an exempt medicine lowers the exempt base and leaves the taxable
-    # one alone. `refund_net_by_treatment` is the rule the ledger and the return JSON read for the VAT inside a refund,
-    # so the report cannot disagree with the voucher the customer was handed.
-    rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items))
-          .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
-    if branch_id:
-        rq = rq.filter(SaleReturn.branch_id == branch_id)
-    refunds = {k: Decimal("0") for k in split}
-    refund_by_day: dict = {}
-    for ret in rq.all():
-        if ret.sale is None:  # a stand-alone return invoice: there are no sale lines to read a treatment from
-            continue
-        given_back = refund_net_by_treatment(ret, ret.sale)
-        bucket = refund_by_day.setdefault(str(ret.created_at)[:10], {k: Decimal("0") for k in split})
-        for k, v in given_back.items():
-            bucket[k] += v
-            refunds[k] += v
+    # One VAT book for the shop (`vat_book`): the lines' own treatment, each line's net after its share of the invoice
+    # discount, and every return taken off the bucket it came out of. The treatment book
+    # (/api/reports/vat-by-treatment) reads the same function, so the two reports cannot print two different bases for
+    # one month again (#1915, #1941, #1942). A bill that mixes a taxable medicine with an exempt one carries a single
+    # tax figure for the whole invoice, so `total - tax` would call the exempt line taxable and report 200.00 of sales
+    # against 14.00 of tax - 7% on a 14% sale.
+    book = vat_book(db, lo, hi, branch_id)
+    split = {t: Decimal("0") for t in TREATMENTS}
     days = []
     for d in sorted(by_day):
         dt = totals(by_day[d])
-        found = split_by_day.get(d.isoformat(), {})
+        found = book["sales"].get(d.isoformat(), {})
         sold = {k: found.get(k, Decimal("0")) for k in split}
         # A sale with no line rows at all - written before the lines were stored, or imported - carries no treatment
         # to read. Its net is counted as taxable, and that is an assumption in the treasury's favour, not a real
@@ -242,7 +211,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         unaccounted = (dt["sales_total"] - dt["sales_tax"]) - sum(sold.values(), Decimal("0"))
         if unaccounted > 0:
             sold["shop"] += unaccounted
-        back = refund_by_day.get(d.isoformat(), {})
+        back = book["refunds"].get(d.isoformat(), {})
         part = {k: sold[k] - back.get(k, Decimal("0")) for k in split}
         # A refund the ledger counts but no return row explains - a sale marked refunded without a return, or one
         # recorded by a stock movement alone - has no lines to read a treatment from. It comes off the taxable part,
