@@ -97,23 +97,53 @@ def refund_tax(ret, sale, sale_items=None) -> Decimal:
     the amount refunded."""
     if sale is None:
         return Decimal("0")
+    return sum((_refund_line_tax(ri, it, shares, sale, line_taxed)
+                for ri, it, shares, line_taxed in _refund_lines(ret, sale, sale_items)), Decimal("0"))
+
+
+def _refund_lines(ret, sale, sale_items=None):
+    """`(return line, the sale line it gives back, paid_by_line, sale has line tax)` for each line of a return."""
     lines = list(getattr(sale, "items", None) or [])
     if sale_items is None:
         sale_items = {i.id: i for i in lines}
-    if sum((D(str(getattr(it, "tax_amount", 0) or 0)) for it in lines), Decimal("0")) > Decimal("0"):
-        shares = paid_by_line(sale)
-        total = Decimal("0")
-        for ri in ret.items:
-            it = sale_items.get(ri.sale_item_id) if ri.sale_item_id else None
-            share = shares.get(getattr(it, "id", None), Decimal("0")) if it is not None else Decimal("0")
-            if share > Decimal("0"):
-                # the returned amount is tax-inclusive, so the share is taken against what the customer paid for
-                # that line: 14.00 of VAT on a line paid 114.00 comes back as 14.00, not 15.96
-                total += money_round(D(str(it.tax_amount or 0)) * D(str(ri.amount)) / share)
-        return total
+    line_taxed = sum((D(str(getattr(it, "tax_amount", 0) or 0)) for it in lines), Decimal("0")) > Decimal("0")
+    shares = paid_by_line(sale)
+    for ri in ret.items:
+        yield ri, (sale_items.get(ri.sale_item_id) if ri.sale_item_id else None), shares, line_taxed
+
+
+def _refund_line_tax(ri, it, shares, sale, line_taxed) -> Decimal:
+    """The VAT inside one returned line, the rule `refund_tax` applies line by line."""
+    if it is None:
+        return Decimal("0")
+    if line_taxed:
+        share = shares.get(getattr(it, "id", None), Decimal("0"))
+        if share <= Decimal("0"):
+            return Decimal("0")
+        # the returned amount is tax-inclusive, so the share is taken against what the customer paid for
+        # that line: 14.00 of VAT on a line paid 114.00 comes back as 14.00, not 15.96
+        return money_round(D(str(it.tax_amount or 0)) * D(str(ri.amount)) / share)
     if D(str(getattr(sale, "total_amount", 0) or 0)) > Decimal("0"):
-        return refund_tax_share_amount(ret.refund_amount, sale.tax_amount, sale.total_amount)
+        return refund_tax_share_amount(ri.amount, sale.tax_amount, sale.total_amount)
     return Decimal("0")
+
+
+def refund_net_by_treatment(ret, sale, sale_items=None) -> dict:
+    """A refund's value without VAT, split by the treatment of the lines it gives back.
+
+    The VAT report's base is net of refunds, and a refund leaves the bucket it came out of (#1915): giving back an
+    exempt line lowers the exempt base and leaves the taxable one alone, where taking the whole refund off the
+    taxable base would report a loss of taxable sales the shop never made. Each line's VAT is the same
+    `_refund_line_tax` the ledger and the return JSON read, so the parts add up to the refund's own net."""
+    out = {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")}
+    if sale is None:
+        return out
+    for ri, it, shares, line_taxed in _refund_lines(ret, sale, sale_items):
+        treatment = (getattr(it, "tax_treatment", None) or "shop") if it is not None else "shop"
+        if treatment not in out:
+            treatment = "shop"
+        out[treatment] += money_round(D(str(ri.amount))) - _refund_line_tax(ri, it, shares, sale, line_taxed)
+    return out
 
 
 def refund_tax_share_amount(refund_amount, sale_tax, sale_total) -> Decimal:

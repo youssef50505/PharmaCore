@@ -13,7 +13,7 @@ from typing import Optional
 from fastapi import HTTPException
 from fastapi.responses import Response
 from sqlalchemy import case, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.modules.analytics.report_export import pct_of
 from app.modules.purchasing.purchases_service import po_tax_share
@@ -23,10 +23,11 @@ from app.modules.finance.payroll_paid import (employer_insurance_parts, employer
 from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
-from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift,
-                            ShiftHandover, SupplierCreditNote, User)
+from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
+                            Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
+from app.shared.values import refund_net_by_treatment
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
@@ -173,8 +174,13 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
     purchase orders received in the month (issue 242): `input_vat_recorded` says whether any was entered, `input_vat`
-    is the total (booked like the ledger - capped at each order's received value) and `net_vat_payable` nets it against
-    the output. `net_tax_due` stays the output-only figure it always was, so existing consumers are unchanged."""
+    is the total (booked like the ledger - the tax of the goods that arrived) and `net_vat_payable` nets it against
+    the output. `net_tax_due` stays the output-only figure it always was, so existing consumers are unchanged.
+
+    The taxable base is read from the invoice's lines by their own `tax_treatment`, not from the invoice total
+    (#1915): `taxable_sales + exempt_sales + zero_rated_sales` is the month's net sales, and the taxable part is the
+    only part that carries the collected tax. Refunds are split the same way, each one coming off the treatment it
+    was sold under, so the three parts are the month's net base rather than its gross sales."""
     _owner(current_user)
     check_branch(db, branch_id)
     first, last, label = _month_bounds(month)
@@ -185,10 +191,71 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     by_day: dict = {}
     for r in rows:
         by_day.setdefault(r["day"], []).append(r)
+    # The taxable base comes from the invoice's own lines, never from its total: a bill that mixes a taxable medicine
+    # with an exempt one carries a single tax figure for the whole invoice, so `total - tax` calls the exempt line
+    # taxable and the month reports 200.00 of sales against 14.00 of tax - 7% on a 14% sale (#1915). Each line
+    # snapshots the treatment it was sold under (#1683), so the split is read there. The three parts add up to the
+    # invoice's own net (`sales_total - sales_tax`): nothing is counted twice and nothing goes missing.
+    treatment = func.coalesce(SaleItem.tax_treatment, "shop")
+    lq = (db.query(treatment.label("treatment"), func.coalesce(func.sum(SaleItem.line_total), 0), func.date(Sale.created_at))
+          .join(Sale, Sale.id == SaleItem.sale_id)
+          # the same population sale_effects counts as sales of the window: made here, whether or not refunded since
+          .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi)
+          .group_by(treatment, func.date(Sale.created_at)))
+    if branch_id:
+        lq = lq.filter(Sale.branch_id == branch_id)
+    split = {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")}
+    split_by_day: dict = {}
+    for name, net, day in lq.all():
+        key = name if name in split else "shop"
+        # collected per day only: the month's three figures are the sum of its days, built once below, so a day and
+        # the month can never disagree
+        per_day = split_by_day.setdefault(str(day)[:10], {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")})
+        per_day[key] += D(net or 0)
+    # Refunds leave the bucket they came out of (#1915): a return gives back the lines it took, and each line carries
+    # the treatment it was sold under, so returning an exempt medicine lowers the exempt base and leaves the taxable
+    # one alone. `refund_net_by_treatment` is the rule the ledger and the return JSON read for the VAT inside a refund,
+    # so the report cannot disagree with the voucher the customer was handed.
+    rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items))
+          .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
+    if branch_id:
+        rq = rq.filter(SaleReturn.branch_id == branch_id)
+    refunds = {k: Decimal("0") for k in split}
+    refund_by_day: dict = {}
+    for ret in rq.all():
+        if ret.sale is None:  # a stand-alone return invoice: there are no sale lines to read a treatment from
+            continue
+        given_back = refund_net_by_treatment(ret, ret.sale)
+        bucket = refund_by_day.setdefault(str(ret.created_at)[:10], {k: Decimal("0") for k in split})
+        for k, v in given_back.items():
+            bucket[k] += v
+            refunds[k] += v
     days = []
     for d in sorted(by_day):
         dt = totals(by_day[d])
-        days.append({"date": d.isoformat(), "taxable_sales": money_float(dt["sales_total"] - dt["sales_tax"]),
+        found = split_by_day.get(d.isoformat(), {})
+        sold = {k: found.get(k, Decimal("0")) for k in split}
+        # A sale with no line rows at all - written before the lines were stored, or imported - carries no treatment
+        # to read. Its net is counted as taxable, and that is an assumption in the treasury's favour, not a real
+        # classification: an exemption the rows do not prove must not be claimed on a return, and the three parts
+        # still have to cover the day's net sales.
+        unaccounted = (dt["sales_total"] - dt["sales_tax"]) - sum(sold.values(), Decimal("0"))
+        if unaccounted > 0:
+            sold["shop"] += unaccounted
+        back = refund_by_day.get(d.isoformat(), {})
+        part = {k: sold[k] - back.get(k, Decimal("0")) for k in split}
+        # A refund the ledger counts but no return row explains - a sale marked refunded without a return, or one
+        # recorded by a stock movement alone - has no lines to read a treatment from. It comes off the taxable part,
+        # the way every refund did before the split, and the day still nets to the ledger's own refund figure.
+        unexplained = (dt["refund_total"] - dt["refund_tax"]) - sum(back.values(), Decimal("0"))
+        if unexplained:
+            part["shop"] -= unexplained
+        for k, v in part.items():
+            split[k] += v
+        days.append({"date": d.isoformat(),
+                     "taxable_sales": money_float(part["shop"]),
+                     "exempt_sales": money_float(part["exempt"]),
+                     "zero_rated_sales": money_float(part["zero"]),
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
                      "net_tax": money_float(dt["tax"])})
     # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
@@ -224,9 +291,15 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     days_total = money_float(input_vat)
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
-        "taxable_sales": money_float(t["sales_total"] - t["sales_tax"]),
+        "taxable_sales": money_float(split["shop"]),
+        # the part of the month's sales that carries no VAT at all: it was missing from the answer entirely, so a
+        # mixed month could not state its own exemption even after the taxable figure was read from the lines (#1915)
+        "exempt_sales": money_float(split["exempt"]),
+        "zero_rated_sales": money_float(split["zero"]),
         "refunded_sales": money_float(t["refund_total"] - t["refund_tax"]),
-        "net_taxable_sales": money_float(t["revenue"]),
+        # the three parts above are net of the refunds that came out of them, so the taxable one is already the month's
+        # taxable base: on a month with no exempt goods it is the profit and loss revenue, as it always was
+        "net_taxable_sales": money_float(split["shop"]),
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
         "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
         # entered, and saying otherwise would read as "nobody filled this in"
