@@ -130,6 +130,9 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "eta_activity_code": _text(20),
     "eta_sale_receipt_type": _text(20),
     "eta_return_receipt_type": _text(20),
+    # read by the receipt printer (pos/sales_service.py: `settings.get("default_language")`): the sale receipt is
+    # printed in the language the shop chose. A read with no writer is invisible behaviour, so the tab writes it.
+    "default_language": _choice("en", "ar"),
     "receipt_footer_en": _text(300),
     "receipt_footer_ar": _text(300),
     "near_expiry_days": _int(1, 365),
@@ -139,7 +142,6 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "default_min_stock": _int(0, 100000),
     "auto_logout_minutes": _int(5, 1440),
     "pricing_policy": _choice("default_price", "batch_price"),
-    "default_language": _choice("en", "ar"),
     "currency": _text(5, required=True),
     "currency_symbol_ar": _text(10, required=True),
     "wallet_fee_pct": _decimal(Decimal("0"), Decimal("100")),
@@ -166,6 +168,9 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "payroll_insurance_ceiling": _decimal(Decimal("0"), Decimal("100000000")),  # 0 = no ceiling
     "payroll_tax_exempt_monthly": _decimal(Decimal("0"), Decimal("100000000")),
     "payroll_tax_brackets": _brackets,
+    # The year the statutory payroll numbers were last checked against the official tables. The screen warns
+    # when it is behind the current year, so nobody runs a payroll on numbers that aged out.
+    "payroll_law_year": _int(2000, 2100),
     "overtime_multiplier_day": _decimal(Decimal("0"), Decimal("10")),
     "overtime_multiplier_night": _decimal(Decimal("0"), Decimal("10")),
     "backup_auto_enabled": _choice("true", "false"),

@@ -10,6 +10,19 @@ import { digitsToAscii } from '@/shared/lib/countInput';
 import { DesktopControlPanel } from '@/modules/platform/components/DesktopControlPanel';
 import { isOwnerRole } from '@/shared/lib/roles';
 
+// Month names for the e-invoice start date: the order of the three dropdowns never changes with the
+// machine's language, which a native date field does.
+const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const MONTHS_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ETA_YEARS = Array.from({ length: 9 }, (_, i) => String(new Date().getFullYear() - 4 + i));
+const LAW_YEARS = Array.from({ length: 12 }, (_, i) => String(new Date().getFullYear() - 9 + i));
+
+// These two are the server's own fallbacks, not new numbers: held_service.py DEFAULT_TTL_HOURS = 24 and
+// attendance_service.py closes at grace_min = 120 when the key is unset. The screen shows exactly what the
+// system already does, and a test on each side pins them together so neither can drift alone.
+const HELD_INVOICE_DEFAULT_HOURS = 24;
+const ATTENDANCE_GRACE_DEFAULT_MIN = 120;
+
 // Numeric settings stay strings in state, but the API only understands ASCII digits.
 // An Arabic keyboard types ٦٠, so map the digits and drop anything that is not a number.
 const cleanInt = (v: string) => digitsToAscii(v).replace(/[^0-9]/g, '');
@@ -61,10 +74,34 @@ export const SettingsPage: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loaded) return;
+    if (taxRateUnset) {
+      setTaxRateError(lang === 'ar'
+        ? 'لازم تحدد نسبة الضريبة قبل الحفظ. النسبة العامة للصيدلية مش بتنزل لصفر، والإعفاء بيتحدد على الصنف نفسه مش على الصيدلية كلها.'
+        : 'Set the VAT rate before saving. The pharmacy-wide rate never drops to zero; exemption is set on the item, not on the whole pharmacy.');
+      return;
+    }
+    setTaxRateError('');
+    // An empty operations field means "use the default the screen shows". Save that number explicitly, so a
+    // later change to the server's fallback cannot silently move a pharmacy that never chose a value.
+    const heldEmpty = !String(settings.held_invoice_ttl_hours ?? '').trim();
+    const graceEmpty = !String(settings.attendance_auto_checkout_grace_min ?? '').trim();
+    if (heldEmpty) setField('held_invoice_ttl_hours', String(HELD_INVOICE_DEFAULT_HOURS));
+    if (graceEmpty) setField('attendance_auto_checkout_grace_min', String(ATTENDANCE_GRACE_DEFAULT_MIN));
+    if (!graceEmpty && String(settings.attendance_auto_checkout_grace_min).trim() === '0') {
+      const ok = window.confirm(lang === 'ar'
+        ? 'المھلة صفر: النظام هيقفل بصمة أي حد لسه شغال معاد الشيفت بالظبط من غير أي وقت إضافي. متأكد؟'
+        : 'Grace is zero: anyone still clocked in is closed exactly at shift end, with no extra time. Sure?');
+      if (!ok) return;
+    }
     await guard(async () => {
       setSaving(true);
       try {
-        await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings }) });
+        const payloadSettings = {
+          ...settings,
+          held_invoice_ttl_hours: String(settings.held_invoice_ttl_hours ?? '').trim() || String(HELD_INVOICE_DEFAULT_HOURS),
+          attendance_auto_checkout_grace_min: String(settings.attendance_auto_checkout_grace_min ?? '').trim() || String(ATTENDANCE_GRACE_DEFAULT_MIN),
+        };
+        await apiRequest('/api/settings', { method: 'PUT', body: JSON.stringify({ settings: payloadSettings }) });
         notify(lang === 'ar' ? 'تم حفظ الإعدادات بنجاح' : 'System settings updated');
       } catch (err: any) {
         notify(err.message, 'error');
@@ -158,14 +195,80 @@ export const SettingsPage: React.FC = () => {
     catch (err: any) { notify(err.message, 'error'); }
   });
 
-  const [section, setSection] = useState<'all' | 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop'>('all');
-  const show = (id: 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop') => section === 'all' || section === id;
+  const [section, setSection] = useState<'all' | 'appearance' | 'pharmacy' | 'tax' | 'payroll' | 'backup' | 'ops' | 'rules' | 'drivers' | 'desktop'>('all');
+  const show = (id: 'appearance' | 'pharmacy' | 'tax' | 'payroll' | 'backup' | 'ops' | 'rules' | 'drivers' | 'desktop') => section === 'all' || section === id;
 
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
   // the VAT rate is the one setting that changes what every new invoice charges: say what it is, refuse a
   // number outside 0..100 here, and say that the invoices already issued keep the rate they were sold at.
   const taxRateText = String(settings.tax_rate ?? '').trim();
-  const taxRateBad = taxRateText !== '' && (!/^\d+(\.\d+)?$/.test(taxRateText) || Number(taxRateText) > 100);
+  // 0 used to render as a real rate: every invoice then went out at zero VAT and the screen looked normal.
+  // A rate that was never set (or is a stored 0) shows as an empty field, and the save refuses it.
+  const taxRateUnset = taxRateText === '' || Number(taxRateText) === 0;
+  const taxRateBad = !taxRateUnset && (!/^\d+(\.\d+)?$/.test(taxRateText) || Number(taxRateText) < 1 || Number(taxRateText) > 100);
+  const [taxRateError, setTaxRateError] = useState('');
+  // The ETA registration number is nine digits. Say so here, before the save, the same way the rate is checked.
+  const etaRinText = String(settings.eta_rin ?? '').trim();
+  const etaRinBad = etaRinText !== '' && !/^\d{9}$/.test(etaRinText);
+  // The start date is three dropdowns, not a native date field: the native one shows whatever the machine's
+  // locale says, so an Arabic screen could show mm/dd/yyyy and read a July date as December. Fixed order,
+  // Arabic month names, and no impossible date (the day list is cut to the chosen month).
+  const etaStartMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(settings.eta_start_at ?? '').trim());
+  const etaStartYear = etaStartMatch ? etaStartMatch[1] : '';
+  const etaStartMonth = etaStartMatch ? etaStartMatch[2] : '';
+  const etaStartDay = etaStartMatch ? etaStartMatch[3] : '';
+  const etaMonthLength = etaStartYear && etaStartMonth ? new Date(Number(etaStartYear), Number(etaStartMonth), 0).getDate() : 31;
+  const etaDays = Array.from({ length: etaMonthLength }, (_, i) => String(i + 1).padStart(2, '0'));
+  const setEtaStart = (y: string, m: string, d: string) => {
+    if (!y || !m || !d) { setField('eta_start_at', ''); return; }
+    const maxDay = new Date(Number(y), Number(m), 0).getDate();
+    const day = Math.min(Number(d), maxDay);
+    setField('eta_start_at', `${y}-${m}-${String(day).padStart(2, '0')}`);
+  };
+  // What the e-invoice needs before it can be sent at all, named inside the tab so the pharmacist sees the gap
+  // before they ever try to send an invoice - not as an error after pressing save.
+  const etaRequired: Array<[string, string, string]> = [
+    ['tax_number', 'رقم التسجيل الضريبي (في بيانات الصيدلية)', 'tax registration number (Pharmacy Profile)'],
+    ['eta_rin', 'رقم التسجيل للـETA', 'ETA registration number'],
+    ['eta_pos_serial', 'سيريال الكاشير', 'POS serial'],
+    ['eta_branch_code', 'كود الفرع', 'branch code'],
+    ['eta_branch_governorate', 'المحافظة', 'governorate'],
+    ['eta_branch_region_city', 'المدينة', 'city'],
+    ['eta_branch_street', 'الشارع', 'street'],
+    ['eta_branch_building', 'رقم المبنى', 'building'],
+  ];
+  const etaMissing = etaRequired.filter(([k]) => !String(settings[k] ?? '').trim()).map(([, ar, en]) => (lang === 'ar' ? ar : en));
+  // The income-tax brackets are stored as JSON, which no pharmacist should ever have to type: the tab shows
+  // them as rows (up to amount + percent) and turns them back into the JSON the server validates.
+  const bracketsRaw = String(settings.payroll_tax_brackets ?? '[]');
+  const bracketRows: Array<{ up_to: string; pct: string }> = (() => {
+    try {
+      const arr = JSON.parse(bracketsRaw);
+      if (Array.isArray(arr)) {
+        return arr.map((r: any) => ({ up_to: r?.up_to === null || r?.up_to === undefined ? '' : String(r.up_to), pct: String(r?.pct ?? '') }));
+      }
+    } catch {
+      // a value that is not JSON shows as an empty list, and saving from here writes a valid one
+    }
+    return [];
+  })();
+  // The statutory numbers are only as good as the year they were copied from: say which year, and say it out
+  // loud when that year is behind us.
+  const payrollLawYear = String(settings.payroll_law_year ?? '').trim();
+  const thisYear = new Date().getFullYear();
+  const payrollYearStale = !payrollLawYear || Number(payrollLawYear) < thisYear;
+  const writeBrackets = (rows: Array<{ up_to: string; pct: string }>) =>
+    setField('payroll_tax_brackets', JSON.stringify(rows.map((r) => ({ up_to: r.up_to.trim() === '' ? null : Number(r.up_to), pct: Number(r.pct || '0') }))));
+  const payrollNumbers: Array<[string, string, string, string?, string?]> = [
+    ['payroll_hours_divisor', 'عدد ساعات الشهر اللي بنقسم عليها', 'Hours in the month used as the divisor'],
+    ['payroll_insurance_floor', 'أقل أجر بيتحسب عليه التأمين (جنيه)', 'Insurance floor (EGP)'],
+    ['payroll_insurance_ceiling', 'أكبر أجر بيتحسب عليه التأمين (جنيه)', 'Insurance ceiling (EGP)', '0 معناها من غير حد أقصى', '0 means no ceiling'],
+    ['payroll_insurance_employee_pct', 'نسبة التأمين على الموظف %', 'Employee insurance %'],
+    ['payroll_insurance_employer_pct', 'نسبة التأمين على الصيدلية %', 'Employer insurance %'],
+    ['payroll_tax_exempt_monthly', 'المبلغ المعفى من الضريبة كل شهر (جنيه)', 'Monthly tax-exempt amount (EGP)'],
+    ['overtime_multiplier_day', 'معامل الإضافي بالنهار (ساعة عادية = 1)', 'Day overtime multiplier'],
+    ['overtime_multiplier_night', 'معامل الإضافي بالليل', 'Night overtime multiplier'],
+  ];
 
   return (
     <div className="space-y-6 max-w-5xl w-full">
@@ -175,10 +278,18 @@ export const SettingsPage: React.FC = () => {
           { id: 'all', ar: 'عرض الكل', en: 'All Settings' },
           { id: 'appearance', ar: 'المظهر والألوان', en: 'Appearance' },
           { id: 'pharmacy', ar: 'بيانات الصيدلية', en: 'Pharmacy Profile' },
+          { id: 'tax', ar: 'الضريبة والفاتورة الإلكترونية', en: 'Tax & E-Invoice' },
+          { id: 'payroll', ar: 'الرواتب والتأمينات', en: 'Payroll & Insurance' },
+          { id: 'backup', ar: 'النسخ الاحتياطي', en: 'Backups' },
+          { id: 'ops', ar: 'التشغيل', en: 'Operations' },
           { id: 'rules', ar: 'التنبيهات والصلاحيات', en: 'Alerts & Roles' },
           { id: 'drivers', ar: 'مندوبو التوصيل', en: 'Drivers' },
           { id: 'desktop', ar: 'الديسك توب والطابعة', en: 'Desktop & Printer' },
-        ] as const).map((tabItem) => (
+        ] as const)
+          // The statutory payroll numbers are the owner's: a pharmacist never sees the tab, and the server
+          // refuses a settings write from anyone who is not the owner anyway.
+          .filter((tabItem) => (tabItem.id !== 'payroll' && tabItem.id !== 'backup') || isOwnerRole(user?.role))
+          .map((tabItem) => (
           <button
             key={tabItem.id}
             type="button"
@@ -359,20 +470,6 @@ export const SettingsPage: React.FC = () => {
             <input id="set-field-4" dir="ltr" value={settings.tax_number || ''} onChange={(e) => setField('tax_number', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
           </div>
           <div>
-            <label htmlFor="set-field-tax-rate" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نسبة ضريبة القيمة المضافة %' : 'VAT rate %'}</label>
-            <input id="set-field-tax-rate" type="text" inputMode="decimal" dir="ltr" value={settings.tax_rate ?? '0'} onChange={(e) => setField('tax_rate', cleanDecimal(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
-            <p className="text-[11px] text-slate-500 mt-1">
-              {lang === 'ar'
-                ? 'بتسري على الفواتير الجديدة بس: كل فاتورة اتباعت محفوظة بمعدلها يوم البيع، فتقرير الشهر اللي فات ما بيتغيرش. المسموح من 0 إلى 100.'
-                : 'Applies to new invoices only: an invoice already issued keeps the rate it was sold at, so last month\'s report does not change. Allowed 0 to 100.'}
-            </p>
-            {taxRateBad && (
-              <p role="alert" className="text-[11px] text-rose-700 mt-1">
-                {lang === 'ar' ? 'اكتب نسبة من 0 إلى 100.' : 'Enter a rate between 0 and 100.'}
-              </p>
-            )}
-          </div>
-          <div>
             <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
             <input id="set-field-5" type="text" inputMode="numeric" dir="ltr" value={settings.near_expiry_days || '60'} onChange={(e) => setField('near_expiry_days', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
@@ -417,6 +514,14 @@ export const SettingsPage: React.FC = () => {
             <label htmlFor="set-field-11" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تذييل الفاتورة (عربي)' : 'Receipt Footer (Arabic)'}</label>
             <input id="set-field-11" value={settings.receipt_footer_ar || ''} onChange={(e) => setField('receipt_footer_ar', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
+          <div>
+            <label htmlFor="set-field-receipt-lang" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'لغة الفاتورة المطبوعة' : 'Printed receipt language'}</label>
+            <select id="set-field-receipt-lang" value={settings.default_language || 'en'} onChange={(e) => setField('default_language', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <option value="en">{lang === 'ar' ? 'إنجليزي' : 'English'}</option>
+              <option value="ar">{lang === 'ar' ? 'عربي' : 'Arabic'}</option>
+            </select>
+            <p className="mt-1 text-[11px] text-slate-500">{lang === 'ar' ? 'اللغة اللي تتطبع بيها الفاتورة للعميل.' : 'The language the customer receipt is printed in.'}</p>
+          </div>
 
           {isOwnerRole(user?.role) && (
             <div className="sm:col-span-2 pt-2">
@@ -430,6 +535,416 @@ export const SettingsPage: React.FC = () => {
               </button>
             </div>
           )}
+        </form>
+      </div>
+      )}
+      {show('tax') && (
+      <div className="bg-white rounded-2xl border border-slate-200 p-6" data-testid="settings-tax-section">
+        <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'الضريبة والفاتورة الإلكترونية' : 'Tax & E-Invoice (ETA)'}</h3>
+        <p className="text-xs text-slate-500 mb-4">
+          {lang === 'ar'
+            ? 'النسبة اللي بتتحصّل على الفواتير الجديدة، وبيانات الشركة اللي بتروح مع الفاتورة الإلكترونية لمصلحة الضرائب.'
+            : 'The rate charged on new invoices, and the company data the e-invoice is sent to the tax authority with.'}
+        </p>
+
+        <div
+          className={`rounded-xl border px-3 py-2 text-xs mb-4 ${etaMissing.length ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50 border-emerald-300 text-emerald-900'}`}
+          role="status"
+          data-testid="eta-missing"
+        >
+          {etaMissing.length
+            ? (lang === 'ar' ? `ناقص قبل ما تقدر تبعت فاتورة إلكترونية: ${etaMissing.join('، ')}` : `Still needed before an e-invoice can be sent: ${etaMissing.join(', ')}`)
+            : (lang === 'ar' ? 'كل الحقول الإلزامية موجودة' : 'All required fields are filled')}
+        </div>
+
+        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="sm:col-span-2">
+            <label htmlFor="set-field-eta-enabled" className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input id="set-field-eta-enabled" type="checkbox" checked={String(settings.eta_enabled) === 'true'} onChange={(e) => setField('eta_enabled', e.target.checked ? 'true' : 'false')} className="w-4 h-4 accent-teal-700" />
+              {lang === 'ar' ? 'إرسال الفواتير إلكترونيًا لمصلحة الضرائب (ETA)' : 'Send invoices electronically to the tax authority (ETA)'}
+            </label>
+          </div>
+          <div>
+            <label htmlFor="set-field-tax-rate" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نسبة ضريبة القيمة المضافة %' : 'VAT rate %'}</label>
+            <input id="set-field-tax-rate" type="text" inputMode="decimal" dir="ltr" placeholder="14" value={taxRateUnset ? '' : taxRateText} onChange={(e) => { setTaxRateError(''); setField('tax_rate', cleanDecimal(e.target.value)); }} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? 'بتتطبق على الفواتير الجديدة بس. كل فاتورة بتتحفظ بتاريخ البيع، فتغيير النسبة مايأثرش على الفواتير القديمة. المسموح من 1 لـ100، والإعفاء بيتحدد على الصنف مش على الصيدلية كلها.'
+                : 'Applies to new invoices only: an invoice already issued keeps the rate it was sold at, so a month already reported does not change. Allowed 0 to 100.'}
+            </p>
+            {taxRateBad && (
+              <p role="alert" data-testid="tax-rate-range" className="text-[11px] text-rose-700 mt-1">{lang === 'ar' ? 'اكتب نسبة من 1 لـ100.' : 'Enter a rate between 1 and 100.'}</p>
+            )}
+            {taxRateError && (
+              <p role="alert" data-testid="tax-rate-required" className="text-[11px] text-rose-700 mt-1">{taxRateError}</p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-rin" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل للـETA (9 أرقام)' : 'ETA registration number (9 digits)'}</label>
+            <input id="set-field-eta-rin" type="text" inputMode="numeric" dir="ltr" value={settings.eta_rin ?? ''} onChange={(e) => setField('eta_rin', digitsToAscii(e.target.value).replace(/[^0-9]/g, '').slice(0, 9))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+            {etaRinBad && (
+              <p role="alert" className="text-[11px] text-rose-700 mt-1">{lang === 'ar' ? 'رقم التسجيل لازم 9 أرقام.' : 'The registration number is 9 digits.'}</p>
+            )}
+          </div>
+          <div>
+            <span className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تاريخ بدء الإصدار الإلكتروني' : 'E-invoicing start date'}</span>
+            <div className="flex items-center gap-1.5 mt-1" data-testid="eta-start-date">
+              <select aria-label={lang === 'ar' ? 'اليوم' : 'Day'} value={etaStartDay} onChange={(e) => setEtaStart(etaStartYear, etaStartMonth, e.target.value)} className="w-20 px-2 py-2 rounded-xl border border-slate-200 text-xs">
+                <option value="">{lang === 'ar' ? 'يوم' : 'day'}</option>
+                {etaDays.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+              <select aria-label={lang === 'ar' ? 'الشهر' : 'Month'} value={etaStartMonth} onChange={(e) => setEtaStart(etaStartYear, e.target.value, etaStartDay)} className="flex-1 px-2 py-2 rounded-xl border border-slate-200 text-xs">
+                <option value="">{lang === 'ar' ? 'شهر' : 'month'}</option>
+                {MONTHS_AR.map((m, i) => <option key={m} value={String(i + 1).padStart(2, '0')}>{lang === 'ar' ? m : MONTHS_EN[i]}</option>)}
+              </select>
+              <select aria-label={lang === 'ar' ? 'السنة' : 'Year'} value={etaStartYear} onChange={(e) => setEtaStart(e.target.value, etaStartMonth, etaStartDay)} className="w-24 px-2 py-2 rounded-xl border border-slate-200 text-xs">
+                <option value="">{lang === 'ar' ? 'سنة' : 'year'}</option>
+                {ETA_YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-pos" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سيريال جهاز الكاشير (POS)' : 'POS serial'}</label>
+            <input id="set-field-eta-pos" dir="ltr" value={settings.eta_pos_serial ?? ''} onChange={(e) => setField('eta_pos_serial', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-activity" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'كود النشاط' : 'Activity code'}</label>
+            <input id="set-field-eta-activity" dir="ltr" value={settings.eta_activity_code ?? ''} onChange={(e) => setField('eta_activity_code', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-branch" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'كود الفرع' : 'Branch code'}</label>
+            <input id="set-field-eta-branch" dir="ltr" value={settings.eta_branch_code ?? ''} onChange={(e) => setField('eta_branch_code', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-gov" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المحافظة' : 'Governorate'}</label>
+            <input id="set-field-eta-gov" dir="ltr" value={settings.eta_branch_governorate ?? ''} onChange={(e) => setField('eta_branch_governorate', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-city" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'المدينة / المنطقة' : 'City / region'}</label>
+            <input id="set-field-eta-city" dir="ltr" value={settings.eta_branch_region_city ?? ''} onChange={(e) => setField('eta_branch_region_city', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-street" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الشارع' : 'Street'}</label>
+            <input id="set-field-eta-street" dir="ltr" value={settings.eta_branch_street ?? ''} onChange={(e) => setField('eta_branch_street', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-building" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم المبنى' : 'Building number'}</label>
+            <input id="set-field-eta-building" dir="ltr" value={settings.eta_branch_building ?? ''} onChange={(e) => setField('eta_branch_building', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-postal" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'الرمز البريدي' : 'Postal code'}</label>
+            <input id="set-field-eta-postal" dir="ltr" value={settings.eta_branch_postal_code ?? ''} onChange={(e) => setField('eta_branch_postal_code', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-sale-type" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نوع إيصال البيع' : 'Sale receipt type'}</label>
+            <input id="set-field-eta-sale-type" dir="ltr" value={settings.eta_sale_receipt_type ?? ''} onChange={(e) => setField('eta_sale_receipt_type', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+          <div>
+            <label htmlFor="set-field-eta-return-type" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نوع إيصال المرتجع' : 'Return receipt type'}</label>
+            <input id="set-field-eta-return-type" dir="ltr" value={settings.eta_return_receipt_type ?? ''} onChange={(e) => setField('eta_return_receipt_type', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+          </div>
+
+          {isOwnerRole(user?.role) && (
+            <div className="sm:col-span-2 pt-2">
+              <button type="submit" disabled={saving || !loaded} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+                <Save className="w-4 h-4" />
+                {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ الضريبة والفاتورة' : 'Save Tax & E-Invoice')}
+              </button>
+            </div>
+          )}
+        </form>
+      </div>
+      )}
+      {show('payroll') && isOwnerRole(user?.role) && (
+      <div className="bg-white rounded-2xl border border-slate-200 p-6" data-testid="settings-payroll-section">
+        <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'الرواتب والتأمينات' : 'Payroll & Insurance'}</h3>
+        <p className="text-xs text-slate-500 mb-3">
+          {lang === 'ar'
+            ? 'الأرقام اللي مرتب كل موظف والتأمينات بتتحسب بيها. بتتغيّر من سنة لسنة، فراجعها قبل أول مرتب في السنة.'
+            : 'The numbers every salary and insurance deduction is computed from. They change from year to year, so review them before the first payroll of the year.'}
+        </p>
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 mb-4" role="note" data-testid="payroll-statutory-note">
+          {lang === 'ar'
+            ? 'الأرقام دي بتتغيّر بقرار قانوني — راجعها كل سنة. أي تعديل بيتسجّل في سجل النشاط بالقديم والجديد.'
+            : 'These numbers change by law, so review them every year. Every change is recorded in the activity log with the old and the new value.'}
+        </div>
+
+        {payrollYearStale && (
+          <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 mb-4" role="alert" data-testid="payroll-year-stale">
+            {payrollLawYear
+              ? (lang === 'ar'
+                ? `الأرقام اللي تحت متسجّلة على قانون سنة ${payrollLawYear}، والسنة الحالية ${thisYear}. راجع الجدول الرسمي وحدّثها قبل أول مرتب.`
+                : `These numbers are set against the ${payrollLawYear} rules, and it is now ${thisYear}. Check the official tables and update them before the next payroll.`)
+              : (lang === 'ar'
+                ? `مفيش سنة قانون مسجّلة للأرقام دي. راجع جدول مصلحة الضرائب والتأمينات الرسمي وحدّد السنة قبل أول مرتب.`
+                : `No law year is set for these numbers. Check the official tax and insurance tables and set the year before the next payroll.`)}
+            <span className="block mt-1">
+              {lang === 'ar' ? 'الجدول الرسمي: ' : 'Official tables: '}
+              <a
+                href="https://eta.gov.eg/ar/content/payroll-services"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold"
+                data-testid="payroll-law-link"
+              >
+                {lang === 'ar' ? 'منظومة احتساب ضريبة المرتبات — مصلحة الضرائب' : 'Payroll tax system — Egyptian Tax Authority'}
+              </a>
+              {lang === 'ar' ? ' ولو مش لاقي جدول السنة، اسأل محاسبك عنه.' : ' If the current year is not there, ask your accountant.'}
+            </span>
+          </div>
+        )}
+
+        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="sm:col-span-2">
+            <label htmlFor="set-field-payroll-law-year" className="text-xs font-semibold text-slate-600">
+              {lang === 'ar' ? 'الأرقام دي متحدّثة على قانون سنة' : 'These numbers follow the rules of'}
+            </label>
+            <select
+              id="set-field-payroll-law-year"
+              value={payrollLawYear}
+              onChange={(e) => setField('payroll_law_year', e.target.value)}
+              className="w-40 mt-1 px-3 py-2 rounded-xl border border-slate-200 text-xs"
+            >
+              <option value="">{lang === 'ar' ? 'مش محددة' : 'not set'}</option>
+              {LAW_YEARS.map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
+          </div>
+          {payrollNumbers.map(([key, ar, en, arHint, enHint]) => (
+            <div key={key}>
+              <label htmlFor={`set-field-${key}`} className="text-xs font-semibold text-slate-600">{lang === 'ar' ? ar : en}</label>
+              <input
+                id={`set-field-${key}`}
+                type="text"
+                inputMode="decimal"
+                dir="ltr"
+                value={settings[key] ?? ''}
+                onChange={(e) => setField(key, cleanDecimal(e.target.value))}
+                className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"
+              />
+              {(lang === 'ar' ? arHint : enHint) && (
+                <p className="text-[11px] text-slate-500 mt-1">{lang === 'ar' ? arHint : enHint}</p>
+              )}
+            </div>
+          ))}
+
+          <div className="sm:col-span-2 border-t border-slate-100 pt-4">
+            <p className="text-xs font-semibold text-slate-600 mb-1">{lang === 'ar' ? 'شرائح ضريبة المرتب الشهرية' : 'Monthly salary tax brackets'}</p>
+            <p className="text-[11px] text-slate-500 mb-2">
+              {lang === 'ar'
+                ? 'كل شريحة: لحد كام جنيه، ونسبتها. سيب آخر شريحة من غير رقم عشان تبقى مفتوحة لآخر المرتب. الترتيب من الأقل للأعلى.'
+                : 'Each bracket: up to how much, and its rate. Leave the last one blank so it stays open-ended. Keep them in ascending order.'}
+            </p>
+            {bracketRows.length === 0 && (
+              <p className="text-[11px] text-amber-800 mb-2" data-testid="payroll-brackets-empty">
+                {lang === 'ar' ? 'مفيش شرائح مسجّلة، يعني ضريبة المرتب مش هتتحسب صح. راجع جدول مصلحة الضرائب وحدّثه قبل أول مرتب.' : 'No brackets are set, so salary tax will not be computed correctly. Check the tax authority table and set it before the next payroll.'}
+              </p>
+            )}
+            <div className="space-y-2">
+              {bracketRows.map((row, i) => (
+                <div key={i} className="flex items-center gap-2" data-testid={`payroll-bracket-${i}`}>
+                  <input
+                    aria-label={lang === 'ar' ? `لحد مبلغ (شريحة ${i + 1})` : `Up to (bracket ${i + 1})`}
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={row.up_to}
+                    placeholder={lang === 'ar' ? 'بدون حد' : 'no limit'}
+                    onChange={(e) => writeBrackets(bracketRows.map((r, j) => (j === i ? { ...r, up_to: cleanDecimal(e.target.value) } : r)))}
+                    className="w-1/2 px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                  <input
+                    aria-label={lang === 'ar' ? `نسبة الشريحة ${i + 1} %` : `Rate of bracket ${i + 1} %`}
+                    type="text"
+                    inputMode="decimal"
+                    dir="ltr"
+                    value={row.pct}
+                    onChange={(e) => writeBrackets(bracketRows.map((r, j) => (j === i ? { ...r, pct: cleanDecimal(e.target.value) } : r)))}
+                    className="w-24 px-3 py-2 rounded-xl border border-slate-200"
+                  />
+                  <span className="text-xs text-slate-500">%</span>
+                  <button
+                    type="button"
+                    onClick={() => writeBrackets(bracketRows.filter((_, j) => j !== i))}
+                    className="px-2 py-1 rounded-lg text-[11px] text-rose-700 hover:bg-rose-50 cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'حذف' : 'Remove'}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => writeBrackets([...bracketRows, { up_to: '', pct: '' }])}
+              className="mt-2 px-3 py-1.5 rounded-xl border border-slate-200 text-[11px] font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {lang === 'ar' ? '+ شريحة' : '+ Bracket'}
+            </button>
+          </div>
+
+          <div className="sm:col-span-2 pt-2">
+            <button type="submit" disabled={saving || !loaded} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              <Save className="w-4 h-4" />
+              {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ أرقام الرواتب' : 'Save Payroll Numbers')}
+            </button>
+          </div>
+        </form>
+      </div>
+      )}
+      {show('backup') && isOwnerRole(user?.role) && (
+      <div className="bg-white rounded-2xl border border-slate-200 p-6" data-testid="settings-backup-section">
+        <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'النسخ الاحتياطي' : 'Backups'}</h3>
+        <p className="text-xs text-slate-500 mb-3">
+          {lang === 'ar'
+            ? 'النسخة بتتحفظ لوحدها كل فترة، ولو الجهاز باظ بتفتح منها على طول. من غير نسخة، ضياع الجهاز معناه ضياع حساب اليوم كله.'
+            : 'A copy is written on a schedule, so a broken machine does not take the day with it. Without a copy, a dead computer means a dead day.'}
+        </p>
+        {(!String(settings.backup_interval_hours ?? '').trim() || !String(settings.backup_keep_last ?? '').trim()) && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 mb-4" role="note" data-testid="backup-unset">
+            {lang === 'ar'
+              ? 'لسه فيه أرقام مش محددة تحت. حدّد كل كام ساعة وكام نسخة تتحفظ، وإلا النسخ التلقائي مش هيشتغل صح.'
+              : 'Some numbers below are still unset. Leave them empty and automatic backups will not run right: set how often and how many to keep.'}
+          </div>
+        )}
+
+        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="sm:col-span-2">
+            <label htmlFor="set-field-backup-auto" className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input
+                id="set-field-backup-auto"
+                type="checkbox"
+                checked={String(settings.backup_auto_enabled) === 'true'}
+                onChange={(e) => setField('backup_auto_enabled', e.target.checked ? 'true' : 'false')}
+                className="w-4 h-4 accent-teal-700"
+              />
+              {lang === 'ar' ? 'خُد نسخة احتياطية لوحدها' : 'Take a backup automatically'}
+            </label>
+          </div>
+          <div>
+            <label htmlFor="set-field-backup-interval" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'كل كام ساعة' : 'Every how many hours'}</label>
+            <input
+              id="set-field-backup-interval"
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              placeholder="24"
+              value={settings.backup_interval_hours ?? ''}
+              onChange={(e) => setField('backup_interval_hours', cleanDecimal(e.target.value))}
+              className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"
+            />
+          </div>
+          <div>
+            <label htmlFor="set-field-backup-keep" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد النسخ اللي تتحفظ' : 'How many copies to keep'}</label>
+            <input
+              id="set-field-backup-keep"
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              placeholder="7"
+              value={settings.backup_keep_last ?? ''}
+              onChange={(e) => setField('backup_keep_last', cleanDecimal(e.target.value))}
+              className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar' ? 'أقدم نسخة بتتشال لوحدها لما العدد يزيد.' : 'The oldest copy is dropped once the count goes past this.'}
+            </p>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="set-field-backup-second" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نسخة تانية على مسار مختلف (اختياري)' : 'A second copy somewhere else (optional)'}</label>
+            <input
+              id="set-field-backup-second"
+              type="text"
+              dir="ltr"
+              placeholder="D:\backup"
+              value={settings.backup_second_dir ?? ''}
+              onChange={(e) => setField('backup_second_dir', e.target.value)}
+              className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar' ? 'فلاشة أو جهاز تاني على الشبكة. لو سِبتها فاضية، النسخة بتتحفظ على الجهاز نفسه بس.' : 'A USB drive or another machine on the network. Left empty, the copy stays on this machine only.'}
+            </p>
+          </div>
+
+          <div className="sm:col-span-2 pt-2">
+            <button type="submit" disabled={saving || !loaded} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              <Save className="w-4 h-4" />
+              {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ إعدادات النسخ' : 'Save Backup Settings')}
+            </button>
+          </div>
+        </form>
+      </div>
+      )}
+      {show('ops') && (
+      <div className="bg-white rounded-2xl border border-slate-200 p-6" data-testid="settings-ops-section">
+        <h3 className="font-bold text-slate-900 mb-1">{lang === 'ar' ? 'التشغيل' : 'Operations'}</h3>
+        <p className="text-xs text-slate-500 mb-3">
+          {lang === 'ar'
+            ? 'الإعدادين دول بيحددوا سلوك الكاشير والحضور. القيمة اللي في الخانة هي اللي النظام بيشتغل بيها فعلاً.'
+            : 'Two settings that change how the till and attendance behave. The value in the box is what the system actually uses.'}
+        </p>
+
+        <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+          <div className="sm:col-span-2">
+            <label htmlFor="set-field-auto-checkout" className="flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+              <input
+                id="set-field-auto-checkout"
+                type="checkbox"
+                checked={String(settings.attendance_auto_checkout) === 'true'}
+                onChange={(e) => setField('attendance_auto_checkout', e.target.checked ? 'true' : 'false')}
+                className="w-4 h-4 accent-teal-700"
+              />
+              {lang === 'ar' ? 'اقفل بصمة اللي نسي معاد الشيفت لوحده' : 'Close the attendance of anyone who forgot, at shift end'}
+            </label>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar' ? 'لو المفتاح ده مقفول، مهلة القفل اللي تحت مش بتشتغل خالص.' : 'With this off, the grace below never runs.'}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="set-field-held-ttl" className="text-xs font-semibold text-slate-600">
+              {lang === 'ar' ? 'السلة المعلّقة بتتشال بعد كام ساعة' : 'A held cart is dropped after how many hours'}
+            </label>
+            <input
+              id="set-field-held-ttl"
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              placeholder={String(HELD_INVOICE_DEFAULT_HOURS)}
+              value={settings.held_invoice_ttl_hours ?? ''}
+              onChange={(e) => setField('held_invoice_ttl_hours', cleanDecimal(e.target.value))}
+              className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? `فاضية = ${HELD_INVOICE_DEFAULT_HOURS} ساعة (اللي النظام بيعمله دلوقتي). من 1 لـ168.`
+                : `Empty = ${HELD_INVOICE_DEFAULT_HOURS} hours (what the system does today). Allowed 1 to 168.`}
+            </p>
+          </div>
+          <div>
+            <label htmlFor="set-field-grace" className="text-xs font-semibold text-slate-600">
+              {lang === 'ar' ? 'مهلة قفل البصمة بعد معاد الشيفت (دقيقة)' : 'Attendance auto-checkout grace after shift end (minutes)'}
+            </label>
+            <input
+              id="set-field-grace"
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              placeholder={String(ATTENDANCE_GRACE_DEFAULT_MIN)}
+              value={settings.attendance_auto_checkout_grace_min ?? ''}
+              onChange={(e) => setField('attendance_auto_checkout_grace_min', cleanDecimal(e.target.value))}
+              className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? `فاضية = ${ATTENDANCE_GRACE_DEFAULT_MIN} دقيقة (اللي النظام بيعمله دلوقتي). و«0» مكتوبة صريحة معناها يقفل معاد الشيفت بالظبط من غير مهلة — وده بيسألك تأكيد قبل الحفظ.`
+                : `Empty = ${ATTENDANCE_GRACE_DEFAULT_MIN} minutes (what the system does today). An explicit "0" means close exactly at shift end with no grace, and asks you to confirm before saving.`}
+            </p>
+          </div>
+
+          <div className="sm:col-span-2 pt-2">
+            <button type="submit" disabled={saving || !loaded} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
+              <Save className="w-4 h-4" />
+              {saving ? (lang === 'ar' ? 'جاري الحفظ...' : 'Saving...') : (lang === 'ar' ? 'حفظ إعدادات التشغيل' : 'Save Operations Settings')}
+            </button>
+          </div>
         </form>
       </div>
       )}

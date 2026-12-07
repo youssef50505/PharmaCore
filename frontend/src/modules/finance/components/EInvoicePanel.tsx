@@ -79,7 +79,7 @@ export const EInvoicePanel: React.FC = () => {
         </div>
       )}
       {status && status.configured && !status.enabled && (
-        <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">{tr('Sending is switched off in settings.', 'الإرسال مقفول من الإعدادات.')}</div>
+        <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">{tr('Sending is switched off. Turn it on in Settings -> Tax & E-Invoice.', 'الإرسال مقفول. فعّله من الإعدادات ← الضريبة والفاتورة الإلكترونية.')}</div>
       )}
       {q?.stuck > 0 && (
         <div className="rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs text-rose-900 space-y-1" role="alert" data-testid="eta-stuck">

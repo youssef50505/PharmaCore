@@ -68,6 +68,9 @@ AUTO_CHECKOUT_KEY = "attendance_auto_checkout"
 
 
 AUTO_CHECKOUT_GRACE_KEY = "attendance_auto_checkout_grace_min"
+# What the sweep uses when the setting was never written. The settings screen shows this same number, and a
+# test pins the two together so the screen can never display a default the server does not use.
+DEFAULT_GRACE_MIN = 120
 
 
 SCHED_RE = re.compile(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})")
@@ -80,9 +83,9 @@ def sweep_auto_checkout(db: Session) -> int:
         return 0
     grace_row = db.query(SystemSetting).filter(SystemSetting.key == AUTO_CHECKOUT_GRACE_KEY).first()
     try:
-        grace_min = max(0, int(grace_row.value)) if grace_row else 120
+        grace_min = max(0, int(grace_row.value)) if grace_row else DEFAULT_GRACE_MIN
     except ValueError:
-        grace_min = 120
+        grace_min = DEFAULT_GRACE_MIN
     now = clock.now()
     open_rows = (
         db.query(Attendance)
