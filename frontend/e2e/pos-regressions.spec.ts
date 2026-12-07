@@ -33,8 +33,12 @@ async function api(request: APIRequestContext): Promise<Api> {
 }
 
 async function salesCount(request: APIRequestContext, headers: HeadersInit): Promise<number> {
-  const r = await request.get('/api/sales?limit=100', { headers });
+  // The list is a page; the count is the header. Counting rows capped this at the page size, so once the demo data
+  // held 100 invoices the count never moved again and "before + 1" could never be true (#2333, same family).
+  const r = await request.get('/api/sales?limit=1', { headers });
   expect(r.ok(), 'sales list').toBeTruthy();
+  const total = r.headers()['x-total-count'];
+  if (total !== undefined) return Number(total);
   const body = await r.json();
   const rows = Array.isArray(body) ? body : body.items || body.sales || [];
   return rows.length;
