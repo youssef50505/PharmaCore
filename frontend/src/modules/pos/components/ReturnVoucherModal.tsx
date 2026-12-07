@@ -114,6 +114,19 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
                 {shop.pharmacy_name_en || 'PharmaCore Pharmacy'}
                 {shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ''}
               </div>
+              {/* The pharmacy's tax number and phone, printed only when the settings hold them: the backend's own
+                  return receipt prints them, and the paper the customer leaves with has to say the same thing. A
+                  slip with an empty "Tax No.:" line is worse than a slip without one (#2109). */}
+              {(shop.tax_number || shop.phone) && (
+                <div data-testid="voucher-shop-tax" className="flex flex-wrap items-center justify-center gap-x-3 text-[11px] text-slate-500 mt-0.5">
+                  {shop.tax_number ? (
+                    <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shop.tax_number}</span></span>
+                  ) : null}
+                  {shop.phone ? (
+                    <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shop.phone}</span></span>
+                  ) : null}
+                </div>
+              )}
               <div className="font-mono font-bold text-teal-700 mt-1">{ret.return_number}</div>
               <div className="text-[11px] text-slate-400">{formatDate(ret.created_at, lang, true)}</div>
               {ret.invoice_number && (
