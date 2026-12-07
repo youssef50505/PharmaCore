@@ -53,7 +53,22 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.core import security as sec  # noqa: E402
 from app.models import Customer, Medicine, MedicineBatch, Sale, User  # noqa: E402
+from app.models import SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+def _set_shop_tax_rate(rate):
+    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
+    db = SessionLocal()
+    try:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+        if row is None:
+            db.add(SystemSetting(key="tax_rate", value=str(rate)))
+        else:
+            row.value = str(rate)
+        db.commit()
+    finally:
+        db.close()
 
 
 class PosEdgeCaseTests(unittest.TestCase):
@@ -122,6 +137,7 @@ class PosEdgeCaseTests(unittest.TestCase):
     def sell(self, med_id, qty=1, headers=None, **over):
         body = {"branch_id": 1, "items": [{"medicine_id": med_id, "quantity": qty}], "payment_method": "cash", "amount_paid": 100000}
         body.update(over)
+        _set_shop_tax_rate(body.get("tax_rate", 0))
         return self.c.post("/api/sales", headers=headers or self.h, json=body)
 
     FUTURE = clock.today() + timedelta(days=200)

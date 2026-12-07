@@ -24,6 +24,20 @@ from app.core.clock import now as clock_now, today as clock_today  # noqa: E402
 LOGINS = {"admin": ("admin", "admin123"), "shift_manager": ("shift", "shift123"), "assistant": ("assistant", "assist123")}
 
 
+def _set_shop_tax_rate(rate):
+    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
+    db = SessionLocal()
+    try:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+        if row is None:
+            db.add(SystemSetting(key="tax_rate", value=str(rate)))
+        else:
+            row.value = str(rate)
+        db.commit()
+    finally:
+        db.close()
+
+
 class ReturnAccountingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -71,6 +85,7 @@ class ReturnAccountingTests(unittest.TestCase):
             db.close()
         body = {"branch_id": self.branch, "items": [{"medicine_id": ids[0], "quantity": qty, "unit": "box"}, {"medicine_id": ids[1], "quantity": 1, "unit": "box"}],
                 "payment_method": "cash", "amount_paid": 100000, "discount_amount": discount, "tax_rate": tax}
+        r = _set_shop_tax_rate(body.get("tax_rate", 0))
         r = self.call("assistant", "POST", "/api/sales", body)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()

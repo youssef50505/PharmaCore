@@ -19,6 +19,7 @@ from app.core import security as sec  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Customer, Medicine, MedicineBatch, Sale, User  # noqa: E402
+from app.models import SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -35,6 +36,20 @@ def _batch(db, med, qty, days, no, branch=1):
     db.add(b)
     db.flush()
     return b
+
+
+def _set_shop_tax_rate(rate):
+    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
+    db = SessionLocal()
+    try:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+        if row is None:
+            db.add(SystemSetting(key="tax_rate", value=str(rate)))
+        else:
+            row.value = str(rate)
+        db.commit()
+    finally:
+        db.close()
 
 
 class PosCheckoutMatrix(unittest.TestCase):
@@ -85,6 +100,7 @@ class PosCheckoutMatrix(unittest.TestCase):
         body = {"branch_id": 1, "items": items if items is not None else [{"medicine_id": self.a, "quantity": 1}],
                 "payment_method": "cash", "amount_paid": 100000}
         body.update(over)
+        _set_shop_tax_rate(body.get("tax_rate", 0))
         return self.c.post("/api/sales", headers=headers or h or self.h, json=body)
 
     def stock(self, mid):

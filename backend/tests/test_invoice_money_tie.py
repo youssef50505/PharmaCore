@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, Sale, Shift, ShiftMember  # noqa: E402
+from app.models import SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.shared.services import _sale_receipt_rows  # noqa: E402
 
@@ -33,6 +34,20 @@ def login(c, u, p):
     r = c.post("/api/auth/login", json={"username": u, "password": p})
     assert r.status_code == 200, (u, r.text)
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def _set_shop_tax_rate(rate):
+    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
+    db = SessionLocal()
+    try:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+        if row is None:
+            db.add(SystemSetting(key="tax_rate", value=str(rate)))
+        else:
+            row.value = str(rate)
+        db.commit()
+    finally:
+        db.close()
 
 
 class InvoiceMoneyTieTests(unittest.TestCase):
@@ -71,6 +86,7 @@ class InvoiceMoneyTieTests(unittest.TestCase):
 
     def sell(self):
         """3 x 33.33 less a piaster on the line, plus 2 x 12.34, less 1.11 on the invoice, at 14% tax."""
+        r = _set_shop_tax_rate(14)
         r = self.c.post("/api/sales", headers=self.admin, json={
             "branch_id": 1, "payment_method": "cash", "amount_paid": 140.85,
             "tax_rate": 14,

@@ -126,6 +126,19 @@ class SaleTaxRateContract(unittest.TestCase):
             self.assertIn(f"{stated}%", body["detail"], body["detail"])
         self.assertEqual(self.sales_count(), before, "a refused sale may not be recorded")
 
+    def test_5_no_role_may_state_a_rate_the_shop_does_not_have(self):
+        # The owner included: the rate is the shop's, and a different one is a named document type, not a number on
+        # the line. Nothing is written when the sale is refused.
+        self.set_rate(0)
+        before = self.sales_count()
+        r = self.c.post("/api/sales", headers=self.h["admin"],
+                        json={"branch_id": 1, "items": [{"medicine_id": self.med, "quantity": 1}],
+                              "payment_method": "cash", "amount_paid": 100000, "tax_rate": 14})
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_missing")
+        self.assertIn("14%", r.json()["detail"])
+        self.assertEqual(self.sales_count(), before, "a refused sale may not be recorded")
+
     def test_4_a_shop_with_no_rate_records_no_rate_and_a_stated_zero_records_zero(self):
         self.set_rate(0)
         silent = self.sale()

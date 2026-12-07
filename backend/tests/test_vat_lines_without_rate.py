@@ -28,6 +28,20 @@ from app.models import (Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shi
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+def _set_shop_tax_rate(rate):
+    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
+    db = SessionLocal()
+    try:
+        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+        if row is None:
+            db.add(SystemSetting(key="tax_rate", value=str(rate)))
+        else:
+            row.value = str(rate)
+        db.commit()
+    finally:
+        db.close()
+
+
 class VatLinesWithoutRate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -67,6 +81,7 @@ class VatLinesWithoutRate(unittest.TestCase):
                 "items": [{"medicine_id": self.med_id, "quantity": quantity}]}
         if rate is not None:
             body["tax_rate"] = rate
+        r = _set_shop_tax_rate(body.get("tax_rate", 0))
         r = self.c.post("/api/sales", headers=self.h, json=body)
         self.assertEqual(200, r.status_code, r.text)
         sale_id = r.json()["id"]

@@ -85,13 +85,15 @@ class PosTaxRateTests(unittest.TestCase):
         self.set_rate(0)
         r = self.sale("till", tax_rate=0)
         self.assertAlmostEqual(r.json()["total_amount"], 100.0, places=2)
-        self.assertEqual(self.sale("till", tax_rate=14).status_code, 403)
+        self.assertEqual(self.sale("till", tax_rate=14).status_code, 422)
 
-    def test_23_owner_may_override(self):
+    def test_23_the_owner_cannot_state_a_rate_the_shop_does_not_have(self):
+        # The rate is the shop's setting, and no role is exempt: a different rate is a named document type, not a
+        # number on the line (the owner's call, 2026-12-07).
         self.set_rate(0)
         r = self.sale("admin", tax_rate=14)
-        self.assertEqual(r.status_code, 200, r.text)
-        self.assertAlmostEqual(r.json()["total_amount"], 114.0, places=2)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_missing")
 
 
 if __name__ == "__main__":
