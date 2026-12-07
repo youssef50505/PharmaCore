@@ -37,7 +37,8 @@ from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
 from app.modules.pos.shift_read_model import (
-    cash_out_threshold, credit_down_payment, debt_cancelled, debt_paid_allocation, return_rails, split_return_rails,
+    cash_out_threshold, credit_down_payment, debt_cancelled, debt_paid_allocation, return_rails, shift_figures,
+    split_return_rails,
 )
 
 # admin, shift manager (counts as pharmacist), pharmacist and assistant (counts as cashier)
@@ -728,6 +729,38 @@ def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleR
         "net_to_customer": money_float(net),
         "refund_method": method,
         "rails": {m: money_float(v) for m, v in rails.items()} if rails else None,
+        "drawer": _drawer_preview(db, current_user, sale, method, net),
+    }
+
+
+def _drawer_preview(db: Session, current_user: User, sale: Sale, method: str, net: Decimal):
+    """The drawer the cash would leave from and what it holds afterwards (#1489).
+
+    A drawer that goes negative is not a reason to refuse: the shop owes the customer the money, and turning the
+    customer away over the float is worse than a till that is short until the shift closes. So the figure is shown
+    before the money leaves - the refund, and the drawer after it, in pounds - and the cashier decides."""
+    if method != "cash" or net <= 0:
+        return None
+    try:
+        shift = open_shift_for(db, sale.branch_id, current_user)
+    except ApiError:
+        return None  # no drawer open: create_return refuses with its own message, the preview stays readable
+    now = D(shift_figures(db, shift)["expected_cash"])
+    after = money_round(now - net)
+    if after < 0:
+        message_ar = f"المرتجع {net:,.2f} ج.م والدرج هيبقى سالب بـ {abs(after):,.2f} ج.م"
+        message_en = f"The refund is {net:,.2f} EGP and the drawer will be {abs(after):,.2f} EGP negative."
+    else:
+        message_ar = f"المرتجع {net:,.2f} ج.م والدرج هيبقى {after:,.2f} ج.م"
+        message_en = f"The refund is {net:,.2f} EGP and the drawer will hold {after:,.2f} EGP."
+    return {
+        "shift_id": shift.id,
+        "expected_cash_now": money_float(now),
+        "cash_out": money_float(net),
+        "expected_cash_after": money_float(after),
+        "goes_negative": after < 0,
+        "message_ar": message_ar,
+        "message_en": message_en,
     }
 
 
