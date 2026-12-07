@@ -2,10 +2,10 @@
 
 "Which day does a refund belong to?" is answered by one query: the sale's first REFUND stock movement, falling back
 to the sale day, and an invoice settled through returns booked per return on each return's own day instead of as one
-whole refund. On `main` the rule is written by hand in seven places across six modules, and the copy in the owner's
-card had lost the returns half of it: an invoice of 300 paid back as 150 yesterday and 150 today showed as one refund
-on the sale day and nothing on the day the drawer paid out (fixed in #2175). Six sites remain; issue #2176 carries
-them with a lane each.
+whole refund. The rule used to be written by hand in seven places across six modules, and the copy in the owner's card
+had lost the returns half of it: an invoice of 300 paid back as 150 yesterday and 150 today showed as one refund on
+the sale day and nothing on the day the drawer paid out (fixed in #2175). The home is `app/shared/refund_days.py`
+(#2179); five sites in four files still write it themselves, and issue #2176 carries them with a lane each.
 
 This guard fails on a NEW copy and only warns when a known entry is gone: a guard that goes red when someone pays a
 debt gets deleted a week later, and the deletion looks like housekeeping.
@@ -23,13 +23,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 _REFUND_MOVEMENT = re.compile(r"reference_type\s*==\s*[\"']REFUND[\"']")
 _FIRST_REFUND = re.compile(r"func\.min\(\s*StockMovement\.created_at\s*\)")
 
-# Measured on fef15434: 7 sites in 6 files. Issue #2176 carries them with a lane each. #2175 removes the owner's card
-# from the list - when it merges the warning below asks for that entry to be dropped.
+# Measured on 32b0b8eb, after #2179 moved reports_refunds and reports_customer_books onto the home: 5 sites in 4
+# files. Issue #2176 carries them with a lane each. #2175 removes the owner's card from the list - when it merges the
+# warning below asks for that entry to be dropped.
 KNOWN_REFUND_DAY_COPIES = {
     "app/modules/analytics/owner_kpi_service.py",  # the owner's card, fixed in #2175
-    "app/modules/analytics/reports_refunds.py",
-    "app/modules/analytics/reports_customer_books.py",
-    "app/modules/analytics/reports_employee.py",
+    "app/modules/analytics/reports_employee.py",  # busy under #2090
     "app/modules/finance/accounting.py",  # 2 sites: sale_effects and cashier_effects
     "app/modules/finance/ledger.py",
 }
