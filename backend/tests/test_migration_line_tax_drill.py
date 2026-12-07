@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
-REVISION = "line_tax_treatment"
+REVISION = "0085_line_tax_treatment"
 PARENT = "0084_supplier_credit_note_tax"
 
 

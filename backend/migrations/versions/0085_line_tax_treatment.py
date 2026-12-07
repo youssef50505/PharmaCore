@@ -21,7 +21,7 @@ with - so the downgrade fails loudly instead of losing it.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "line_tax_treatment"
+revision = "0085_line_tax_treatment"
 down_revision = "0084_supplier_credit_note_tax"
 branch_labels = None
 depends_on = None
