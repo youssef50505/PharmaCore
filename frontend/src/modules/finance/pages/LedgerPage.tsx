@@ -18,7 +18,8 @@ interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: n
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
-interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean }
+interface SheetWarning { code: string; severity: string; message_en: string; message_ar: string; inventory_value: number; opening_balances_recorded: boolean }
+interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[] }
 interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
@@ -319,11 +320,18 @@ export const LedgerPage: React.FC = () => {
                   {pick('The balance sheet and the comparison below cover the whole shop, not only the selected branch.', 'الميزانية والمقارنة اللي تحتها بتغطي المحل كله، مش الفرع المختار بس.')}
                 </p>
               )}
-              {!bs.opening_balances_recorded && (
+              {!bs.opening_balances_recorded && !(bs.warnings ?? []).some((w) => w.code === 'opening_inventory_missing') && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('No opening balances yet: the sheet starts from nothing. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه: الميزانية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}
                 </p>
               )}
+              {(bs.warnings ?? []).map((w) => (
+                <div key={w.code} role="alert" className="text-xs text-rose-800 bg-rose-50 border border-rose-300 rounded-xl p-3">
+                  <div className="font-bold">{pick('This sheet is not the whole picture', 'الميزانية دي مش الصورة الكاملة')}</div>
+                  <div className="mt-1">{pick(w.message_en, w.message_ar)}</div>
+                  <div className="mt-1 text-rose-700">{pick(`Stock on the shelves: ${formatNum(w.inventory_value)}`, `المخزون اللي على الرفوف: ${formatNum(w.inventory_value)}`)}</div>
+                </div>
+              ))}
               <div className="grid md:grid-cols-2 gap-3">
                 {([['Assets', 'الأصول', bs.assets, bs.total_assets], ['Liabilities', 'الالتزامات', bs.liabilities, bs.total_liabilities]] as const).map(([en, ar, rows, total]) => (
                   <div key={en} className="bg-white rounded-2xl border border-slate-200 p-3">
@@ -358,7 +366,7 @@ export const LedgerPage: React.FC = () => {
                   </tbody></table>
                 </div>
               )}
-              <div className="text-xs font-bold text-slate-700">{bs.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</div>
+              <div className={`bg-white rounded-2xl border border-slate-200 px-3 py-2 text-xs font-bold text-start ${bs.balanced ? 'text-emerald-700' : 'text-rose-700'}`}>{bs.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</div>
             </div>
           )}
           {tab === 'opening' && opening && (

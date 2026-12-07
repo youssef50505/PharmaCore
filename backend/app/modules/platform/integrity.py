@@ -3,7 +3,7 @@
 Each check returns the ids of rows that look wrong. `severity` is "error" for data that is certainly inconsistent
 (orphans, impossible times, installments that do not add up) and "warning" for data that may be legitimate
 but deserves a look (an open shift left for more than a day, a user on a deactivated branch)."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
@@ -44,7 +44,9 @@ from app.modules.platform.integrity_checks import (  # noqa: F401  (moved out; t
     _open_shifts_without_register,
     _sales_money,
     _sales_stock,
-    _customer_balance_gaps
+    _customer_balance_gaps,
+    _inventory_on_the_books,
+    _inventory_against_stock,
 )
 
 def run_checks(db: Session) -> list[dict]:
@@ -54,6 +56,7 @@ def run_checks(db: Session) -> list[dict]:
     unexplained_balances, hand_edited_balances = _customer_balance_gaps(db)
     sale_bad_total, sale_bad_lines = _sales_money(db)
     sale_stock_bad, sale_no_movement = _sales_stock(db)
+    inventory_bad, inventory_label_en, inventory_label_ar = _inventory_against_stock(db)
     checks = [
         # key, severity, English, Arabic, ids
         ("users_inactive_branch", "warning", "Active staff on a deactivated branch", "موظفون نشطون على فرع موقوف",
@@ -107,6 +110,10 @@ def run_checks(db: Session) -> list[dict]:
         ("customers_balance_unexplained", "error", "Customer balances no movement explains", "أرصدة عملاء مش مشروحة بأي حركة", unexplained_balances),
         ("customers_balance_hand_edited", "warning", "Customer balances a hand edit changed (the audit log records it)", "أرصدة عملاء اتغيرت باليد (مسجلة في سجل التدقيق)", hand_edited_balances),
         ("customers_negative_debt", "error", "Customers with a negative debt balance", "عملاء رصيد مديونيتهم بالسالب", _ids(db, Customer.id, Customer.debt_balance < 0)),
+        ("inventory_ledger_vs_stock", "error",
+         inventory_label_en or "Inventory on the books matches the batches on the shelves",
+         inventory_label_ar or "المخزون في الدفاتر مطابق لتكلفة الدفعات على الرفوف",
+         inventory_bad),
         ("suppliers_negative_balance", "warning", "Suppliers with a negative balance due (overpaid)", "موردين رصيدهم بالسالب (مدفوع زيادة)", _ids(db, Supplier.id, Supplier.balance_due < 0)),
     ]
     return [{"key": k, "severity": sev, "label_en": en, "label_ar": ar, "count": len(ids), "sample_ids": ids[:SAMPLE]} for k, sev, en, ar, ids in checks]

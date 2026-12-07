@@ -12,6 +12,7 @@ from app.models import (
     Medicine,
     MedicineBatch,
     Notification,
+    OpeningBalance,
     PurchaseOrder,
     PurchaseOrderItem,
     Sale,
@@ -24,8 +25,10 @@ from app.models import (
     User,
 )
 from app.core.security import hash_password
+from app.modules.finance import ledger
 from app.core import clock
-from app.shared.services import ledger_row, movement_cost
+from app.core.config_checks import strict_enabled
+from app.shared.services import D, inventory_cost_on_hand, ledger_row, money_float, movement_cost
 
 
 def _demo_enabled() -> bool:
@@ -59,23 +62,59 @@ def demo_seed_notice(result: dict | None) -> str | None:
     )
 
 
-def _seed_minimal(db: Session) -> bool:
-    """Headless production start: one main branch and one owner account, only when
-    PHARMACORE_ADMIN_PASSWORD is set explicitly. Without it the database stays empty and the
-    first-run wizard (POST /api/setup/bootstrap, see docs/security-production.md) creates the
-    pharmacy, branch and owner from the UI - no generated passwords in logs. Returns whether it
-    wrote anything."""
+DEV_ADMIN_FLAG = "PHARMACORE_DEV_ADMIN"
+DEV_ADMIN_PASSWORD = "admin123"
+_DEV_ON = ("1", "true", "yes", "on")
+
+
+def dev_default_account_allowed() -> tuple[bool, str]:
+    """Whether this start may create the known development owner account. Two environment facts decide it: demo
+    data is off (when it is on, the demo seed writes its own accounts), and the production switch
+    PHARMACORE_STRICT_CONFIG is off. A database that already holds a branch is left alone before any of this is
+    asked. Returns (allowed, why), so a refusal can be said out loud instead of looking like a wrong password."""
+    if _demo_enabled():
+        return False, "demo data is on, and it seeds its own accounts"
+    if strict_enabled(os.getenv("PHARMACORE_STRICT_CONFIG")):
+        return False, "PHARMACORE_STRICT_CONFIG is on, which means a production start"
+    return True, "development"
+
+
+def _seed_minimal(db: Session) -> dict:
+    """Headless start: one main branch and one owner account. The password comes from
+    PHARMACORE_ADMIN_PASSWORD. Without it the database stays empty and the first-run wizard
+    (POST /api/setup/bootstrap, see docs/security-production.md) creates the pharmacy, branch and owner from the
+    UI - no generated passwords in logs - unless the operator asked for the development account by name with
+    PHARMACORE_DEV_ADMIN=1, which the production switch refuses. Returns what it did."""
     pwd = os.getenv("PHARMACORE_ADMIN_PASSWORD", "").strip()
+    account = "operator-password"
     if not pwd:
-        print("[PharmaCore] Fresh production database: open the app to complete the first-run setup wizard.", flush=True)
-        return False
+        wanted = os.getenv(DEV_ADMIN_FLAG, "").strip().lower() in _DEV_ON
+        allowed, why = dev_default_account_allowed()
+        if not (wanted and allowed):
+            print(
+                "[PharmaCore] Fresh database: no accounts exist yet, so sign-in fails until one does. "
+                f"Set {DEV_ADMIN_FLAG}=1 for a local development owner (admin/admin123), or set "
+                "PHARMACORE_ADMIN_PASSWORD to the owner's own password, or open the app and complete the "
+                "first-run setup wizard."
+                + (f" {DEV_ADMIN_FLAG} was set and refused: {why}." if wanted else ""),
+                flush=True,
+            )
+            return {"status": "wizard"}
+        pwd = DEV_ADMIN_PASSWORD
+        account = "dev-admin"
     branch = Branch(name_en="Main Branch", name_ar="الفرع الرئيسي", code="BR-MAIN-01", is_main=True)
     db.add(branch)
     db.flush()
     db.add(User(username="admin", full_name_en="Owner", full_name_ar="المدير العام", password_hash=hash_password(pwd),
                 role="admin", branch_id=branch.id, shift_schedule="Full Day (09:00 - 18:00)"))
     db.commit()
-    return True
+    if account == "dev-admin":
+        print(
+            f"[PharmaCore] {DEV_ADMIN_FLAG} is on: created the development owner 'admin' with the known "
+            "development password. This database is for development only - never expose it.",
+            flush=True,
+        )
+    return {"status": "minimal", "account": account}
 
 
 def seed_database(db: Session) -> dict:
@@ -93,8 +132,7 @@ def seed_database(db: Session) -> dict:
             "medicines": db.query(Medicine).count(),
         }
     if not _demo_enabled():
-        wrote = _seed_minimal(db)
-        return {"status": "minimal" if wrote else "wizard"}
+        return _seed_minimal(db)
 
     today = clock.today()
     now = clock.now()
@@ -481,11 +519,11 @@ def seed_database(db: Session) -> dict:
     rng = random.Random(42)
     payment_methods = ["cash", "cash", "card", "instapay", "wallet"]
     sale_plan = []  # (created_ts, branch, customer_index|None, cashier_index, payment_method, [(medicine_index, qty, pool)])
-    for days_ago in range(13, -1, -1):
+    for days_ago in range(29, -1, -1):
         sale_day = now - timedelta(days=days_ago)
-        num_sales = 5 if days_ago == 0 else rng.randint(3, 6)
+        num_sales = 18 if days_ago == 0 else rng.randint(18, 26)
         for s_idx in range(num_sales):
-            chosen_idx = rng.sample(range(min(18, len(medicines))), rng.randint(1, 3))
+            chosen_idx = rng.sample(range(min(18, len(medicines))), rng.randint(2, 5))
             cust_i = rng.choice(range(len(customers))) if rng.random() > 0.35 else None
             cash_i = rng.choice(range(len(cashiers)))
             pm = rng.choice(payment_methods)
@@ -791,6 +829,22 @@ def seed_database(db: Session) -> dict:
     }
     for k, v in default_settings.items():
         db.add(SystemSetting(key=k, value=v))
+
+    # 14. Opening balances: the shop was already trading on day one. Without them the demo showed 1200 at -10,768
+    # against 138,054 of stock on the shelves, a bank at -30,573 and a 41,696 loss for the month - a pharmacy
+    # drowning, which is a broken demo, not a healthy shop, and the first thing anyone opening the balance sheet
+    # sees. The opening is what the shop already had: the stock on the shelves, the cash in the drawer, the money
+    # in the bank. Equity (3000) is derived from those by the ledger, so the sheet balances from the first entry.
+    db.flush()
+    if not ledger.current_opening(db):
+        stock = inventory_cost_on_hand(db)
+        trial = ledger.trial_balance(ledger.journal(db, date(2000, 1, 1), today))
+        books = next((D(str(row["balance"])) for row in trial["accounts"] if row["code"] == ledger.INVENTORY_ACCOUNT), D("0"))
+        opening = {"1000": D("15000"), "1010": D("60000"), "1200": stock - books}
+        opening_as_of = today - timedelta(days=90)  # before every seeded record: sales start 13 days ago
+        for account, amount in opening.items():
+            db.add(OpeningBalance(version=1, as_of=opening_as_of, account=account, amount=money_float(amount),
+                                  note="Opening balances: stock on the shelves, cash and bank", created_by=u_admin.id))
 
     db.commit()
     return {
