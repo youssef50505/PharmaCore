@@ -168,6 +168,10 @@ class StockMovement(Base):
     # pack, and quantity_change is in tablets, so value = quantity_change * unit_cost_per_tablet. cost_basis is 'box'
     # on rows whose unit_cost is known to be per box and NULL on rows from before this (never guessed).
     unit_cost = Column(Price, default=0.0)
+    # value taken out of inventory by a row that has no quantity change: a unit that is still on the shelf but can
+    # never be sold (an expired return), so the money leaves 1200 for 6900 while the shelf keeps counting it (#1701).
+    # NULL on every row written before it, which is not the same as 0: nothing is recalculated.
+    written_off_value = Column(Price, nullable=True)
     unit_cost_per_tablet = Column(Price, nullable=True)
     cost_basis = Column(String(8), nullable=True)
     reference_type = Column(String(40), default="")

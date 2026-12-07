@@ -342,12 +342,16 @@ def _quarantining_recall(db: Session, medicine_id: int, batch_number: str):
 
 
 def _receiving_batch_for_closed_lot(db: Session, rb: MedicineBatch, qty: int, loose: int = 0) -> MedicineBatch:
-    """The batch the item was sold from went back to the supplier or to disposal since the sale: it stays
-    closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling
-    row of the same lot - quarantined when an open recall covers the lot or the lot's latest closed recall
-    kept it in quarantine, sellable stock otherwise."""
+    """The batch the item was sold from went back to the supplier, to disposal, or past its expiry since the sale: it
+    stays closed (pouring into it would hide live stock in a dead row), so the returned units land in a sibling row of
+    the same lot - expired when the lot is past its expiry, quarantined when an open recall covers the lot or the lot's
+    latest closed recall kept it in quarantine, sellable stock otherwise."""
     recall = _quarantining_recall(db, rb.medicine_id, rb.batch_number)
-    status = "recalled" if recall else "active"
+    # expiry day itself counts as expired, the same rule receiving applies (stock_service._expiry_bucket_key): a lot
+    # past its date is never sellable again, so its returned units go to an explicit expired row that no allocation
+    # reads and the expiry screen shows, never to an active row the shelf can never sell (#1701)
+    expired = rb.status == "expired" or rb.expiry_date <= clock.today()
+    status = "expired" if expired else ("recalled" if recall else "active")
     same_lot = (
         MedicineBatch.medicine_id == rb.medicine_id, MedicineBatch.branch_id == rb.branch_id,
         MedicineBatch.batch_number == rb.batch_number, MedicineBatch.expiry_date == rb.expiry_date,
@@ -422,8 +426,13 @@ def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[i
     if rb is None:
         return None
     partial = unit != line_unit
-    target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(
-        db, rb, 0 if partial else qty, loose=tablets if partial else 0)
+    # a batch past its expiry is as closed as a disposed one: receiving refuses to pour stock into it
+    # (batch_not_active), so the return lands on the same rule instead of growing a lot nothing can sell (#1701).
+    # The unit stays on the shelf - it is physically in the shop until a committee disposes of it - so it gets a row of
+    # its own marked expired; the caller then books it out of the sellable count and into expenses.
+    closed = rb.status in ("disposed", "returned", "expired") or rb.expiry_date <= clock.today()
+    target = _receiving_batch_for_closed_lot(
+        db, rb, 0 if partial else qty, loose=tablets if partial else 0) if closed else rb
     if partial or line_unit == "tablet":
         pack = _line_pack(it)[0] or (tablets_per_box(rm) if rm else 1)
         restore_tablets(target, tablets, max(1, pack), db=db)
@@ -641,6 +650,8 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line was
             # sold with (the same size the money side uses)
             moved = qty * _unit_tablets(_med_of(it), unit, it)
+            pack = _line_pack(it)[0] or tablets_per_box(_med_of(it))
+            box_cost = _refund_box_cost(db, it, receiving_batch_id)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,
@@ -648,14 +659,39 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                     branch_id=sale.branch_id,
                     movement_type="refund",
                     quantity_change=moved,
-                    units_per_box=_line_pack(it)[0] or tablets_per_box(_med_of(it)),
-                    **movement_cost(_refund_box_cost(db, it, receiving_batch_id), _med_of(it)),
+                    units_per_box=pack,
+                    **movement_cost(box_cost, _med_of(it)),
                     reference_type="RETURN",
                     reference_id=ret.id,
                     reason=f"Return on {sale.invoice_number}",
                     user_id=current_user.id,
                 )
             )
+            # the units came back into a lot that is past its expiry: they can never be sold. They stay on the shelf -
+            # they are physically in the shop until a committee disposes of them, and the pharmacist must count them -
+            # so this movement carries no quantity: the cost leaves inventory (1200) for expenses (6900) and the shelf
+            # keeps the box, which is why the ledger's closing and the shelf still count the same units and the
+            # difference column keeps measuring the data instead of the expiry (#1701).
+            landed = (db.query(MedicineBatch).filter(MedicineBatch.id == receiving_batch_id).first()
+                      if receiving_batch_id else None)
+            if landed is not None and (landed.status == "expired" or landed.expiry_date <= clock.today()):
+                db.add(
+                    StockMovement(
+                        medicine_id=it.medicine_id,
+                        batch_id=landed.id,
+                        branch_id=sale.branch_id,
+                        movement_type="adjustment_out",
+                        quantity_change=0,
+                        units_per_box=pack,
+                        written_off_value=money_float(D(box_cost) * D(qty)),
+                        **movement_cost(box_cost, _med_of(it)),
+                        reference_type="RETURN",
+                        reference_id=ret.id,
+                        reason=(f"Return of expired batch {it.batch_number or ''} on {sale.invoice_number} "
+                                f"(expired {landed.expiry_date}) written off").strip(),
+                        user_id=current_user.id,
+                    )
+                )
 
         # customer: take back a share of the points, lower the debt on credit sales and short door collections
         if sale.customer_id:
