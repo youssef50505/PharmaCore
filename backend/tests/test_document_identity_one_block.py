@@ -169,7 +169,7 @@ class OneIdentityBlockTests(unittest.TestCase):
             admin = db.get(User, self.admin_id)
             branch = admin.branch
             settings = {row.key: row.value for row in db.query(SystemSetting).all()}
-            expected = list(pharmacy_identity(settings, branch, "en"))
+            expected = list(_identity(settings, branch, "en"))
         finally:
             db.close()
         self.assertEqual(self.purchase_order_block(), expected,
@@ -180,3 +180,14 @@ class OneIdentityBlockTests(unittest.TestCase):
         self.assertEqual(rows.get("Address"), "12 El Geish St., Building 4, Ismailia, Ismailia", rows)
         self.assertEqual(rows.get("Phone"), "064 391 2288", rows)
         self.assertEqual(rows.get("Registration no. (RIN)"), "774552901", rows)
+
+
+def _identity(settings, branch=None, lang="en"):
+    """The identity block, with the ETA config resolved the way the documents resolve it.
+
+    shared/pdf.py takes the config from its caller because shared/ may not import a module at all
+    (tests/test_architecture_layout.py reads every import, local ones included), so a test that asks the block
+    directly has to hand the config in too - otherwise it asks a different question than the paper does.
+    """
+    from app.modules.finance.einvoice_config import load_config_or_none
+    return pharmacy_identity(settings, branch, lang, eta_cfg=load_config_or_none(settings, branch))

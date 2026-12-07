@@ -516,6 +516,7 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
     from app.shared.pdf import pharmacy_identity
+    from app.modules.finance.einvoice_config import load_config_or_none
     from app.shared.services import get_settings_dict
     settings = get_settings_dict(db)
     pdf_bytes = build_pdf_report(
@@ -527,7 +528,9 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
         # The branch comes from the document the note was raised against, not from whoever pressed download: the
         # credit note is that branch's paperwork. A note written before it was tied to a document has no branch of
         # its own, and only then does the printer's branch stand in for it.
-        identity=pharmacy_identity(settings, _credit_note_branch(db, note, current_user), lang),
+        identity=pharmacy_identity(
+            settings, _credit_note_branch(db, note, current_user), lang,
+            eta_cfg=load_config_or_none(settings, _credit_note_branch(db, note, current_user))),
         # a credit note is one dated document: its date is the period line, so the subtitle carries supplier and reason
         period=(document_date(note.created_at, lang), None),
     )

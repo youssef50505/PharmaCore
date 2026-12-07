@@ -128,9 +128,12 @@ def po_document_identity(po, lang: str, settings: dict) -> list:
     so its own tax number can never be read as the pharmacy's.
     """
     from app.shared.pdf import pharmacy_identity
+    from app.modules.finance.einvoice_config import load_config_or_none
 
     labels = _SUPPLIER_LABELS["ar" if lang == "ar" else "en"]
-    rows = list(pharmacy_identity(settings, getattr(po, "branch", None), lang))
+    po_branch = getattr(po, "branch", None)
+    rows = list(pharmacy_identity(settings, po_branch, lang,
+                                  eta_cfg=load_config_or_none(settings, po_branch)))
     sup = getattr(po, "supplier", None)
     if sup is None:
         return rows

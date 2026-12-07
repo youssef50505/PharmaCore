@@ -433,12 +433,16 @@ def statement_pdf(db: Session, customer_id: int, date_from: Optional[str], date_
     lang = "en" if str(lang).lower().startswith("en") else "ar"
     lab = _STATEMENT_LABELS[lang]
     from app.shared.pdf import pharmacy_identity
+    from app.modules.finance.einvoice_config import load_config_or_none
     settings = get_settings_dict(db)
+    # the customer is not tied to a branch, so the paper carries the issuing branch's identity
+    identity_branch = db.get(Branch, user.branch_id) if getattr(user, "branch_id", None) else None
     return build_pdf_report(lab["title"], statement_document_subtitle(data, lang), lab["headers"],
                             statement_document_rows(data, lang), lang=lang,
                             # the customer is not tied to a branch, so the paper carries the issuing branch's identity
                             identity=pharmacy_identity(
-                                settings, db.get(Branch, user.branch_id) if getattr(user, "branch_id", None) else None, lang),
+                                settings, identity_branch, lang,
+                                eta_cfg=load_config_or_none(settings, identity_branch)),
                             period=_statement_period(data, lang),
                             # the pharmacy issues the statement, so it prints first and the customer is named under it
                             party_after_identity=True)

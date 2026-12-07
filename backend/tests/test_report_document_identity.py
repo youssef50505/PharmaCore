@@ -63,12 +63,12 @@ def _texts(elements):
 
 
 def test_the_identity_rows_come_from_the_receipt_block_with_the_phone_added():
-    ar = dict(pharmacy_identity(SETTINGS, None, "ar"))
+    ar = dict(_identity(SETTINGS, None, "ar"))
     assert ar["البائع"] == "صيدلية فارما كور"
     assert "Main street" in ar["العنوان"] and "Ismailia" in ar["العنوان"]
     assert ar["رقم التسجيل الضريبي (RIN)"] == "774552901"
     assert ar["التليفون"] == "01100005555"
-    en = dict(pharmacy_identity(SETTINGS, None, "en"))
+    en = dict(_identity(SETTINGS, None, "en"))
     # the document's language picks the name; the RIN is the same number in both
     assert en["Seller"] == "PharmaCore Care Pharmacy"
     assert en["Registration no. (RIN)"] == "774552901"
@@ -86,11 +86,11 @@ def test_a_zero_branch_code_is_not_printed():
     """The column defaults to "0"; a document going to a supplier with "Branch code: 0" on it reads as unfinished."""
     from app.shared.pdf import pharmacy_identity
 
-    unset = dict(pharmacy_identity({"pharmacy_name_en": "Al Nour", "eta_branch_code": "0"}, None, "en"))
+    unset = dict(_identity({"pharmacy_name_en": "Al Nour", "eta_branch_code": "0"}, None, "en"))
     assert "Branch code" not in unset, unset
-    blank = dict(pharmacy_identity({"pharmacy_name_en": "Al Nour", "eta_branch_code": ""}, None, "en"))
+    blank = dict(_identity({"pharmacy_name_en": "Al Nour", "eta_branch_code": ""}, None, "en"))
     assert "Branch code" not in blank, blank
-    real = dict(pharmacy_identity({"pharmacy_name_en": "Al Nour", "eta_branch_code": "BR-NSR-01"}, None, "en"))
+    real = dict(_identity({"pharmacy_name_en": "Al Nour", "eta_branch_code": "BR-NSR-01"}, None, "en"))
     assert real["Branch code"] == "BR-NSR-01", real
 
 
@@ -170,7 +170,7 @@ def test_a_document_that_goes_outside_prints_the_identity_the_period_and_a_signa
     # asserted in English: an Arabic line is shaped for printing, so its plain text is the visual order, not the
     # logical one. The Arabic period and signature strings are pinned in the test above, where they are compared
     # before they reach the page.
-    elements = _story(lang="en", identity=pharmacy_identity(SETTINGS, None, "en"),
+    elements = _story(lang="en", identity=_identity(SETTINGS, None, "en"),
                       period=("2026-12-01", "2026-12-06"))
     text = _texts(elements)
     assert "Period: from 2026-12-01 to 2026-12-06" in text
@@ -218,5 +218,16 @@ def test_the_receipt_and_the_statement_name_the_issuer_the_same_way():
     }
     shared = ["البائع", "العنوان", "رقم التسجيل الضريبي (RIN)", "كود الفرع"]
     receipt_rows = [row for row in pdf.receipt_identity_rows(eta, "ar") if row[0] in shared]
-    statement_rows = [row for row in pharmacy_identity(settings, branch, "ar") if row[0] in shared]
+    statement_rows = [row for row in _identity(settings, branch, "ar") if row[0] in shared]
     assert receipt_rows == statement_rows, f"receipt {receipt_rows} vs statement {statement_rows}"
+
+
+def _identity(settings, branch=None, lang="en"):
+    """The identity block, with the ETA config resolved the way the documents resolve it.
+
+    shared/pdf.py takes the config from its caller because shared/ may not import a module at all
+    (tests/test_architecture_layout.py reads every import, local ones included), so a test that asks the block
+    directly has to hand the config in too - otherwise it asks a different question than the paper does.
+    """
+    from app.modules.finance.einvoice_config import load_config_or_none
+    return pharmacy_identity(settings, branch, lang, eta_cfg=load_config_or_none(settings, branch))
