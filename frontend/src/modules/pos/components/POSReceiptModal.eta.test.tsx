@@ -30,8 +30,10 @@ describe('POSReceiptModal e-invoice reference', () => {
   it('prints the UUID whenever the outbox holds a row, so the sale can be found at ETA', () => {
     renderSlip({ etaUuid: UUID });
     const line = screen.getByTestId('eta-uuid');
-    expect(line.textContent).toContain(UUID);
     expect(line.getAttribute('dir')).toBe('ltr');
+    // the break is fixed at 36 + 28 so the number reads the same on every printer, not wherever 80mm ends
+    expect(line.textContent).toContain(`${UUID.slice(0, 36)} ${UUID.slice(36)}`);
+    expect(line.textContent?.replace(/\s/g, '')).toContain(UUID);
   });
 
   it('prints no UUID line when there is no row to stand behind', () => {

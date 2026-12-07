@@ -320,7 +320,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                       <div className="text-[9px] font-semibold text-slate-500">
                         {L('رقم الإيصال الإلكتروني', 'E-invoice UUID')}
                       </div>
-                      <div className="text-[8.5px] font-mono text-slate-600 break-all">{etaUuid}</div>
+                      {/* split where it is meant to be split (36 + 28), not wherever the 80mm line happens to end:
+                          the same two lines on every printer, and the reader can read the number out in halves */}
+                      <div className="text-[8.5px] font-mono text-slate-600 break-all">
+                        {etaUuid.length > 36 ? `${etaUuid.slice(0, 36)} ${etaUuid.slice(36)}` : etaUuid}
+                      </div>
                     </div>
                   ) : null}
                   {qrSlot}
