@@ -317,7 +317,7 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             # its own code: the page has to tell "this is someone else's drawer" apart from "the count does not
             # match", because the two ask for different reasons
             raise ApiError(409, "close_reason_required",
-                           "close_reason_required: you are closing someone else's drawer, write the reason.")
+                           "close_reason_required: you are closing someone else's drawer, write why in close_reason.")
         shift.closed_at = clock.now()
         fig = shift_figures(db, shift)
         counted = D(payload.counted_cash)
@@ -328,7 +328,8 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
         reason = payload.difference_reason.strip()
         if abs(diff) >= 0.01 and len(reason) < 3:
             db.rollback()
-            raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
+            raise ApiError(409, "reason_required",
+                           "reason_required: the count does not match Expected, write why in difference_reason.")
         shift.difference = diff
         shift.difference_reason = reason
         if shift.reopened_at is None:  # a fresh close has no earlier count to preserve; a re-close keeps the one it was reopened from, so the sheet can print it (#1705)
@@ -563,7 +564,11 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
         diff = money_float(money_round(counted - expected))
         reason = payload.difference_reason.strip()
         if abs(diff) >= 0.01 and len(reason) < 3:
-            raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
+            # its own code: a handover count that does not match is not the same refusal as closing a drawer short,
+            # and both have to say which field they want before the drawer changes hands (#1721)
+            raise ApiError(409, "handover_reason_required",
+                           "handover_reason_required: the handover count does not match Expected, write why in "
+                           "difference_reason before the drawer changes hands.")
         who = current_user.id
         row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
                             counted_cash=money_float(counted), expected_cash=money_float(expected),

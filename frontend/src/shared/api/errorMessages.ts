@@ -56,6 +56,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   tax_rate_forbidden: { ar: 'نسبة الضريبة إعداد المالك، مينفعش تتغير من الكاشير.', en: 'The tax rate is the owner setting and cannot be changed from the till.' },
   amount_too_small: { ar: 'المبلغ أصغر من الحد المسموح.', en: "That amount is below the minimum." },
   close_reason_required: { ar: 'اكتب سبب قفل الشيفت.', en: "Write the reason for closing the shift." },
+  handover_reason_required: { ar: 'عدد التسليم مش مطابق. اكتب السبب في difference_reason قبل التسليم.', en: "The handover count does not match. Write why in difference_reason before handing the drawer over." },
   correction_reason_required: { ar: 'اكتب سبب التصحيح.', en: "Write the reason for the correction." },
   correction_type_invalid: { ar: 'نوع التصحيح مش صالح.', en: "That correction type is not valid." },
   delivery_overcollected: { ar: 'المبلغ المتحصل أكبر من قيمة الطلب.', en: "The amount collected is more than the order." },

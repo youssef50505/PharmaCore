@@ -92,6 +92,17 @@ describe('ShiftsPage closing slip for a shift with a handover', () => {
     expect(split.textContent).toContain('EGP 40.00');
   });
 
+  it('names the two differences on the paper: the closing variance at the top, the drawer figure at the last count', async () => {
+    await renderClosed();
+    // the parent asked for the two figures to be told apart on the printed slip (#1721)
+    const top = screen.getByTestId('slip-closing-variance');
+    expect(top.textContent).toContain('Closing variance');
+    expect(top.textContent).toContain('EGP 20.00');  // 266 counted against the shift's 246 expected
+    const drawer = screen.getByTestId('slip-drawer-variance');
+    expect(drawer.textContent).toContain('at the last count');
+    expect(drawer.textContent).toContain('EGP 20.00');
+  });
+
   it('prints the close a reopen preserved, with its own difference', async () => {
     await renderClosed();
     const previous = screen.getByTestId('slip-previous-close');

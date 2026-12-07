@@ -371,7 +371,8 @@
 | `shift_close_forbidden` | The user may not close the shift (403). |
 | `shift_not_your_drawer` | Only the opener, a member of that shift, or the owner closing it deliberately with a reason may close the drawer; anyone else is refused and the attempt is audited (403). |
 | `expense_not_your_drawer` | A cash expense that names a drawer (`shift_id`) must name one the user holds: opener, member, or the owner; anyone else is refused so another person's drawer count is never lowered (403, #1307). |
-| `close_reason_required` | The owner is closing a drawer they did not hold and has not written why; the page asks for it in its own box, apart from a count that does not match (409). |
+| `close_reason_required` | The owner is closing a drawer they did not hold and has not written why in `close_reason`; the page asks for it in its own box, apart from a count that does not match (409). |
+| `handover_reason_required` | A handover count does not match Expected and `difference_reason` is empty; the drawer does not change hands until the reason is written (409). |
 | `shift_owner_only` | Only the owner may do this on a shift (403). |
 | `shift_corrections_forbidden` | The user may not see shift corrections (403). |
 | `correction_type_invalid` | Unknown correction type (400). |

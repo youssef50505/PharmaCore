@@ -151,6 +151,11 @@ export const ShiftsPage: React.FC = () => {
         // the owner is closing a drawer they did not hold: that asks why, not why the count is short
         setNeedCloseReason(true);
         notify(ar ? 'انت بتقفل درج حد تاني. اكتب السبب.' : 'You are closing someone else\'s drawer. Write why.', 'error');
+      } else if (refusal.startsWith('handover_reason_required')) {
+        // the drawer does not change hands until the reason is written: ask for it on the handover box, not the close
+        setNeedReason(false);
+        setHandNeedReason(true);
+        notify(ar ? 'عدد التسليم مش مطابق. اكتب السبب قبل ما تسلم الدرج.' : 'The handover count does not match. Write the reason before you hand the drawer over.', 'error');
       } else if (refusal.startsWith('reason_required')) {
         setNeedReason(!onHand.current);
         setHandNeedReason(onHand.current);
@@ -579,6 +584,15 @@ export const ShiftsPage: React.FC = () => {
                 ))}
               </div>
             )}
+            {slip.shift_difference !== undefined && slip.shift_difference !== null && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-closing-variance">
+                <div className={`flex justify-between font-extrabold ${Math.abs(Number(slip.shift_difference)) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  <span>{ar ? 'فرق الإقفال (الشفت كله من الفتح للقفل)' : 'Closing variance (the whole shift, open to close)'}</span>
+                  <span><span className="amount">{money(slip.shift_difference)}</span></span>
+                </div>
+                <div className="text-[10px] text-slate-500">{ar ? 'ده فرق الشفت كله: المعدود ناقص متوقع الشفت من عهدية أوله. فرق الدرج تحت مقاس على آخر عدّ.' : 'This is the whole shift: the counted cash against the shift expected from its opening float. The drawer figure below is measured at the last count.'}</div>
+              </div>
+            )}
             {slip.drawer && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-drawer-recon">
                 <div className="font-bold">{ar ? 'من إيه للمتوقع: الدرج سطر سطر' : 'How the drawer gets to Expected'}</div>
@@ -600,7 +614,7 @@ export const ShiftsPage: React.FC = () => {
                 <div className="flex justify-between font-bold border-t border-slate-200 pt-1"><span>{ar ? '= المتوقع في الدرج' : '= Expected in the drawer'}</span><span data-testid="slip-drawer-expected"><span className="amount">{money(slip.drawer.expected)}</span></span></div>
                 <div className="flex justify-between"><span>{ar ? 'الكاش المعدود' : 'Counted cash'}</span><span><span className="amount">{money(slip.counted_cash)}</span></span></div>
                 <div className={`flex justify-between font-extrabold ${Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`} data-testid="slip-drawer-variance">
-                  <span>{Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)) < 0.005 ? (ar ? 'الدرج مضبوط' : 'Drawer matches') : Number(slip.counted_cash) - Number(slip.drawer.expected) < 0 ? (ar ? 'عجز' : 'Shortage') : (ar ? 'زيادة' : 'Surplus')}</span>
+                  <span>{Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)) < 0.005 ? (ar ? 'الدرج مضبوط عند آخر عدّ' : 'Drawer matches at the last count') : Number(slip.counted_cash) - Number(slip.drawer.expected) < 0 ? (ar ? 'عجز عند آخر عدّ' : 'Shortage at the last count') : (ar ? 'زيادة عند آخر عدّ' : 'Surplus at the last count')}</span>
                   <span><span className="amount">{money(Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)))}</span></span>
                 </div>
                 <div className="text-[10px] text-slate-500">{ar ? 'المتوقع = العهدية + اللي دخل - اللي خرج. مفيش سطر معروض على الإيصال مستثنى من الحساب.' : 'Expected = opening float + cash in - cash out. No line printed on this slip is left out of the sum.'}</div>
