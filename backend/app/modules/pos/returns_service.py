@@ -917,19 +917,22 @@ def _allowance_words(med, tablets: int) -> tuple[str, str]:
     return f"{tablets} علبة", f"{tablets} boxes"
 
 
-def _open_sale_lines(db: Session, branch_id: int, medicine_id: int) -> list:
+def _open_sale_lines(db: Session, branch_id: int, medicine_id: int, sale_id: Optional[int] = None) -> list:
     """Every sale line of this medicine in this branch, newest first, with the tablets still returnable on it.
 
     A return entered without the invoice reads the split from one of these: how much of that line the insurer carried
     and how much the customer paid. The newest line is tried first - the goods a customer brings back are the ones they
     bought last - and a line that is already fully returned is not a source at all."""
-    rows = (
+    q = (
         db.query(SaleItem, Sale)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .filter(Sale.branch_id == branch_id, Sale.status == "completed", SaleItem.medicine_id == medicine_id)
-        .order_by(Sale.created_at.desc(), SaleItem.id.desc())
-        .all()
     )
+    if sale_id is not None:
+        # the invoice the cashier is on, and no other: the newest open line of the same medicine can belong to a
+        # different invoice, and a return that came off this one must never be booked against that one (#2123)
+        q = q.filter(Sale.id == sale_id)
+    rows = q.order_by(Sale.created_at.desc(), SaleItem.id.desc()).all()
     out = []
     for item, sale in rows:
         size = 1 if item.medicine is None else _unit_tablets(item.medicine, item.unit or "box", item)
@@ -1009,6 +1012,15 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
     if not is_owner(current_user) and current_user.branch_id and branch_id != current_user.branch_id:
         raise ApiError(403, "branch_forbidden", "This is not your branch.")
     can_set_price = has_role(current_user, "admin", "pharmacist")
+
+    linked_sale_id = None
+    if payload.sale_id is not None:
+        linked = db.query(Sale).filter(Sale.id == payload.sale_id, Sale.branch_id == branch_id).first()
+        if linked is None:
+            raise ApiError(404, "sale_not_found",
+                           f"Invoice #{payload.sale_id} is not in this branch. (الفاتورة رقم {payload.sale_id} "
+                           f"مش في الفرع ده.)")
+        linked_sale_id = linked.id
 
     key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
@@ -1109,11 +1121,22 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             # the allowance still caps it. With no price given, the sale line decides - never the pack's price (#1979).
             source = None
             if line.unit_price is None:
-                source = _newest_line_for(source_lines.setdefault(med.id, _open_sale_lines(db, branch_id, med.id)),
-                                          tablets, getattr(batch, "id", None))
+                source = _newest_line_for(
+                    source_lines.setdefault(med.id, _open_sale_lines(db, branch_id, med.id, linked_sale_id)),
+                    tablets, getattr(batch, "id", None))
             amount = None
             src_item_id = None
             net_unit = None
+            if source is None and linked_sale_id is not None and line.unit_price is None:
+                # the cashier named an invoice and this medicine is not on it: paying it out of this invoice's line
+                # would book the return against goods that never came off it (#2123)
+                raise ApiError(
+                    400,
+                    "return_item_not_on_invoice",
+                    f"{med.name_en}: الصنف ده مش على الفاتورة رقم {linked_sale_id}. "
+                    f"({med.name_en}: this item is not on invoice #{linked_sale_id}; return it from the invoice it "
+                    f"was sold on, or without an invoice.)",
+                )
             if source is None and line.unit_price is not None:
                 # A price the pharmacist typed is the money the customer leaves with, VAT inside it - never a net
                 # with the tax added on top, which would pay more than the pharmacist said (#2074 follow-up). The
@@ -1214,8 +1237,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             db.commit()
             return {"pending": True, "request_id": request.id, "total": money_float(total),
                     "threshold": money_float(approval_threshold)}
+        # a return that names its invoice is booked against it; one that names none keeps an empty header and lets
+        # its lines carry the sale they came off - the customer's receipt must not print an invoice number for a
+        # return that was made without one (#2123)
         ret = SaleReturn(
-            sale_id=None, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
+            sale_id=linked_sale_id, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
             refund_amount=money_float(total), company_part=money_float(company_total),
             reason=(payload.reason or "")[:255], idempotency_key=key,
         )
