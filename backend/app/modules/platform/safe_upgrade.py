@@ -91,11 +91,16 @@ def run(check_only: bool = False, out=print) -> int:
         else:
             command.upgrade(cfg, "head")  # PostgreSQL: the whole upgrade in one transaction
     except BaseException as e:  # BaseException, not Exception: a SystemExit or a hard stop here must still be named
-        after = migration_state()
+        try:
+            after = migration_state()
+            stopped_at = after["current"] or "not tracked"
+        except BaseException:
+            # reading the state can itself fail right after a failed DDL (the version table may be unreadable). The
+            # stop message must go out either way: a failure that prints nothing is a failure nobody can fix.
+            stopped_at = "unknown (the version table could not be read)"
         # The revision is read again after the stop, not reused from before it: the steps that ran before the
         # failing one are on disk (SQLite commits each step on its own), so reporting the starting revision would
         # tell an owner their database is older than it is and send them to a backup they do not need.
-        stopped_at = after["current"] or "not tracked"
         out(f"STOP: the upgrade did not finish. Nothing was deleted. Database revision is now: {stopped_at}.")
         out("توقفت ترقية قاعدة البيانات ولم يُحذف أي شيء. أصلح الصف أو الإعداد المذكور بالأعلى، ثم شغّل الترقية مرة أخرى.")
         # the kind of failure, not only its text: an exception with an empty message printed nothing at all, and a
