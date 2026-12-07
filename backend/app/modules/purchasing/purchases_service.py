@@ -273,6 +273,47 @@ def payables_aging(db: Session, current_user: User):
 DEFAULT_PO_PAGE = 200
 
 
+def po_receipt_lots(db: Session, po_ids: list) -> dict:
+    """Every lot a purchase order actually took in, in the order it arrived (#1784).
+
+    The order line keeps one `batch_number` and one `expiry_date`, so a second receipt overwrites the first and the
+    order can no longer say which lots came in on it - the question asked in an inspection, a supplier dispute, or a
+    recall that starts from an invoice. The receipts themselves are already in the ledger: one `purchase` movement
+    per receipt, against the order. This reads them back, whole boxes and the tablets of an opened box apart.
+    """
+    if not po_ids:
+        return {}
+    rows = (
+        db.query(StockMovement)
+        .options(joinedload(StockMovement.batch), joinedload(StockMovement.user))
+        .filter(
+            StockMovement.reference_type == "PO",
+            StockMovement.reference_id.in_(list(po_ids)),
+            StockMovement.movement_type == "purchase",
+        )
+        .order_by(StockMovement.created_at, StockMovement.id)
+        .all()
+    )
+    out: dict = {}
+    for mv in rows:
+        batch = mv.batch
+        upb = max(1, mv.units_per_box or 1)
+        boxes, loose = divmod(max(0, mv.quantity_change or 0), upb)
+        out.setdefault(mv.reference_id, []).append({
+            "medicine_id": mv.medicine_id,
+            "batch_number": batch.batch_number if batch is not None else "",
+            "expiry_date": batch.expiry_date.isoformat() if batch is not None and batch.expiry_date else None,
+            "boxes": boxes,
+            "loose_units": loose,
+            "units_per_box": upb,
+            "quantity_tablets": mv.quantity_change,
+            "received_at": mv.created_at.isoformat() if mv.created_at else None,
+            "received_by_en": mv.user.full_name_en if mv.user is not None else "",
+            "received_by_ar": mv.user.full_name_ar if mv.user is not None else "",
+        })
+    return out
+
+
 def list_purchase_orders(
     branch_id: Optional[int],
     db: Session,
@@ -303,6 +344,7 @@ def list_purchase_orders(
         .offset(offset)
         .all()
     )
+    lots_by_po = po_receipt_lots(db, [po.id for po in orders])
     return [
         {
             "id": po.id,
@@ -322,6 +364,8 @@ def list_purchase_orders(
             "expected_date": po.expected_date.isoformat() if po.expected_date else None,
             "received_date": po.received_date.isoformat() if po.received_date else None,
             "notes": po.notes,
+            # every lot this order received, in arrival order: the line keeps only the last one (#1784)
+            "receipt_lots": lots_by_po.get(po.id, []),
             "items": [
                 {
                     "id": it.id,
@@ -336,6 +380,8 @@ def list_purchase_orders(
                     "line_total": money_float(D(it.quantity_ordered) * D(it.unit_cost)),
                     "batch_number": it.batch_number,
                     "expiry_date": it.expiry_date.isoformat() if it.expiry_date else None,
+                    # the lots that line took in; the order-level list above is the same rows, unsplit
+                    "receipt_lots": [lot for lot in lots_by_po.get(po.id, []) if lot["medicine_id"] == it.medicine_id],
                 }
                 for it in po.items
             ],
