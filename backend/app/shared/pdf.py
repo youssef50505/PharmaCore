@@ -435,9 +435,24 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
     def name(it) -> str:
         return (getattr(it, "medicine_name_ar", "") or it.medicine_name_en) if ar else it.medicine_name_en
 
+    def marked(it) -> str:
+        """The line says what it is, always.
+
+        A customer holding a bill of exempt medicine has to be able to read why there is no VAT on it, and an all-exempt
+        bill is the common case in a pharmacy - not the mixed one the note under the table covers. `zero-rated` is a
+        different statement from `exempt` on a return, so the paper names both. A shop-rate line stays unmarked: it is
+        the ordinary case, and a mark on every line says nothing.
+        """
+        treatment = getattr(it, "tax_treatment", None) or "shop"
+        if treatment == "exempt":
+            return f"{name(it)} ({'معفى' if ar else 'exempt'})"
+        if treatment == "zero":
+            return f"{name(it)} ({'صفر٪' if ar else 'zero-rated'})"
+        return name(it)
+
     rows = [
         [
-            name(it),
+            marked(it),
             it.batch_number or "-",
             sold_unit_qty(it) if not ar else _qty_ar(sold_unit_qty(it)),
             sold_unit_price_text(it),
@@ -794,9 +809,9 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
 def _mixed_bill_note(sale, ar: bool, base: str, align, use_font: bool) -> List:
     """One line under a mixed bill saying the exempt lines carry no VAT, and nothing on a bill that is all one kind.
 
-    The item name is what the customer matches against the box, so no marker is appended to it. The exemption is
-    said once for the bill: on a mixed bill it is the only thing that explains why the tax line is smaller than the
-    bill suggests, and on a bill that is entirely exempt (or entirely taxed) there is nothing to separate.
+    Each line already names its own treatment (`marked` in `_sale_receipt_rows`), so this note is not what tells the
+    customer an item is exempt: it explains the bill's single tax figure, which on a mixed bill is smaller than the
+    bill suggests because only the taxable lines carry it. On a bill that is all one kind there is nothing to explain.
     """
     treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
     if not ("exempt" in treatments and len(treatments) > 1):
