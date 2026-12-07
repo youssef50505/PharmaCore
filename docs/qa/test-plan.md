@@ -148,3 +148,17 @@ severity, and the module. Test-quality defects name the test file and line and s
 - The gate is re-run for every release candidate; the result is posted with the release.
 - The coverage matrix is updated when a module's tests change materially, and reviewed weekly.
 - QA reports a scorecard: modules covered, defects open by severity, and the three weakest places.
+
+## Backend suite: serial only in a sandbox
+
+Run the backend suite in one pytest process, the way `nightly.yml` does:
+
+```
+cd backend && python -m pytest tests -q
+```
+
+`pytest -n 8` and `-n 4 --dist loadfile` fail in a single-machine sandbox: the workers share one SQLite database, so
+collection differs between workers ("Different tests were collected between gw2 and gw3") and modules collide with
+`OperationalError: database is locked`. That red is an artefact of parallelism, not a broken test — CI shards the suite
+across separate runners, each with its own database, so a parallel local run tells you nothing about a real failure.
+Cost of getting this wrong: half an hour spent hunting a defect that does not exist.

@@ -65,3 +65,9 @@ move prove itself.
 ## Security
 
 Do not open public issues for vulnerabilities and never commit secrets, `.env` files or database files. See [docs/security-production.md](docs/security-production.md).
+
+### Running the backend tests
+
+Run them serially (`cd backend && python -m pytest tests -q`). `pytest -n 8` / `--dist loadfile` share one SQLite
+database between workers and produce phantom failures (collection mismatches, `database is locked`); CI shards across
+runners with a database each. See `docs/qa/test-plan.md`.
