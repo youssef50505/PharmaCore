@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
+from app.modules.pos.vat_split import allocate_by_weight as _allocate_by_weight, invoice_tax
 from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
@@ -339,19 +340,6 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
     }
 
 
-def _allocate_by_weight(total: Decimal, weights: list) -> list:
-    """Split `total` over `weights` with `allocate_money`, but never hand a share to a zero weight.
-
-    A line discounted to nothing, or an exempt line in a mixed basket, has no taxable amount: it takes zero, and the
-    rounding remainder goes to the last line that does have one (#1683)."""
-    out = [Decimal("0")] * len(weights)
-    positive = [i for i, w in enumerate(weights) if D(w) > 0]
-    if not positive or D(total) == 0:
-        return out
-    parts = allocate_money(D(total), [D(weights[i]) for i in positive])
-    for i, part in zip(positive, parts):
-        out[i] = part
-    return out
 
 
 def _store_line_tax(rows: list, line_tax, treatment: str, reason: str, shop_rate: Decimal) -> None:
@@ -552,14 +540,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if total_invoice_discount > net_subtotal:
             total_invoice_discount = net_subtotal
 
-        taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
-        # Per-line VAT (#1683). The invoice discount is spread over the lines before tax, so each line's tax stands on
-        # its own; a basket that is entirely at the shop rate keeps today's invoice figure exactly, and the line taxes
-        # are an allocation of that figure so they still add up to it.
+        # Per-line VAT (#1683), computed by the same function the till's estimate uses (#2208): the invoice discount
+        # is spread over the lines before tax, an exempt line carries nothing, and a basket entirely at the shop rate
+        # keeps today's invoice figure exactly.
         line_nets = [max(Decimal("0"), money_round(line_gross - item_disc))
                      for _m, _i, _a, item_disc, _u, line_gross in prepared_allocations]
-        disc_shares = _allocate_by_weight(total_invoice_discount, line_nets)
-        line_taxable = [max(Decimal("0"), net - share) for net, share in zip(line_nets, disc_shares)]
         treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
         reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
         # A shop that never recorded its rate sold everything at 0% VAT without a word: the paper said 0.00, the
@@ -573,13 +558,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if any(t == "shop" for t in treatments) and not recorded_rate:
             raise ApiError(409, "tax_rate_missing",
                            "نسبة الضريبة مش مسجلة في الإعدادات — سجّل النسبة، أو سجّل صفر لو الصيدلية مش مسجلة.")
-        if all(t == "shop" for t in treatments):
-            tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
-            line_taxes = _allocate_by_weight(tax_amount, line_taxable)
-        else:
-            line_taxes = [money_round(net * (tax_rate_pct if t == "shop" else Decimal("0")) / Decimal("100"))
-                          for net, t in zip(line_taxable, treatments)]
-            tax_amount = money_round(sum(line_taxes, Decimal("0")))
+        taxable, tax_amount, line_taxes = invoice_tax(line_nets, treatments, total_invoice_discount, tax_rate_pct)
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:
