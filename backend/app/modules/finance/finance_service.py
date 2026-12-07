@@ -110,6 +110,15 @@ def _payroll_figures(db: Session, start: date, end: date, branch_id: Optional[in
     return payroll_monthly, payroll_estimate, payroll_unrecorded
 
 
+def expense_net(e) -> Decimal:
+    """What an expense cost the business: the money that left minus the input VAT booked to 2100.
+
+    The VAT is not a cost - it is claimed back - so every figure that reports expense reads this one name: the total,
+    the categories and the branches. Two of them reading the gross is a screen whose branches do not add up to its own
+    total by exactly the VAT, and a pharmacist with no way to tell which figure to believe (#2075)."""
+    return D(e.amount) - D(getattr(e, "tax_amount", 0) or 0)
+
+
 def _breakdowns(effects: list, expenses: list):
     """Payment-method, expense-category and per-branch totals built from the period's rows."""
     payment_breakdown: dict[str, Decimal] = {}
@@ -118,7 +127,7 @@ def _breakdowns(effects: list, expenses: list):
 
     expense_breakdown: dict[str, Decimal] = {}
     for e in expenses:
-        expense_breakdown[e.category] = expense_breakdown.get(e.category, Decimal("0")) + D(e.amount)
+        expense_breakdown[e.category] = expense_breakdown.get(e.category, Decimal("0")) + expense_net(e)
 
     by_branch: dict[int, dict] = {}
     for r in effects:
@@ -127,7 +136,7 @@ def _breakdowns(effects: list, expenses: list):
         row["cogs"] += r["sign"] * r["cost"]
     for e in expenses:
         row = by_branch.setdefault(e.branch_id, {"revenue": Decimal("0"), "cogs": Decimal("0"), "expenses": Decimal("0")})
-        row["expenses"] += D(e.amount)
+        row["expenses"] += expense_net(e)
     return payment_breakdown, expense_breakdown, by_branch
 
 
@@ -164,7 +173,7 @@ def finance_summary(db: Session, current_user: User, branch_id: Optional[int], d
     # The VAT inside an expense is input VAT the month already paid, not a cost of it: the ledger books the net to the
     # expense account and the tax against 2100 (#2075), so the accrual figures read the net here too. The cash view
     # below still leaves the whole amount out of the bank, because the tax left the account with the rest of the bill.
-    expenses_cost = sum((D(e.amount) - D(e.tax_amount or 0) for e in expenses), Decimal("0"))
+    expenses_cost = sum((expense_net(e) for e in expenses), Decimal("0"))
     expenses_cash = sum((D(e.amount) for e in expenses), Decimal("0"))
     operating_expenses = expenses_cost
     salaries_recorded = sum((D(e.amount) for e in expenses if e.category == "salaries"), Decimal("0"))
