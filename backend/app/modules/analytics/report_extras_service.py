@@ -28,7 +28,8 @@ from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, S
                             Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
-from app.shared.values import line_net_after_discount
+from app.shared.values import line_net_after_discount, refund_net_by_sale_item
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.vat_book import TREATMENTS, vat_book
@@ -308,6 +309,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # base above, not off this figure.
     without_rate_net = Decimal("0")
     if without_rate:
+        rate_less: set = set()
         sold_q = (db.query(Sale).options(joinedload(Sale.items))
                   .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
         if branch_id:
@@ -317,6 +319,35 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             for it in sale.items:
                 if (it.tax_treatment or "shop") == "shop" and it.tax_rate_pct is None:
                     without_rate_net += nets.get(it.id, Decimal("0"))
+                    rate_less.add(it.id)
+        # the returns that came off those lines come off this figure too, line by line, the same way they come off the
+        # base above: a sheet whose two figures are on two different footings is the defect this whole paper is fixing
+        # (#2160). Returns entered with the invoice first, then the whole-invoice refunds no return speaks for.
+        if rate_less:
+            rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
+                  .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
+            if branch_id:
+                rq = rq.filter(SaleReturn.branch_id == branch_id)
+            returns = rq.all()
+            named = {ri.sale_item_id for ret in returns for ri in ret.items if ri.sale_item_id}
+            sale_items = ({i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(named)).all()}
+                          if named else {})
+            for ret in returns:
+                for item_id, net in refund_net_by_sale_item(ret, ret.sale, sale_items).items():
+                    if item_id in rate_less:
+                        without_rate_net -= net
+            first_refund = first_refund_subquery(db)
+            refund_at = refund_day(first_refund)
+            back_q = (db.query(Sale).options(joinedload(Sale.items))
+                      .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
+                              not_settled_by_returns(db)))
+            if branch_id:
+                back_q = back_q.filter(Sale.branch_id == branch_id)
+            for sale in back_q.all():
+                nets = line_net_after_discount(sale)
+                for it in sale.items:
+                    if it.id in rate_less:
+                        without_rate_net -= nets.get(it.id, Decimal("0"))
     if not taxable_lines:
         tax_rate, tax_rate_reason = None, "no_taxable_lines"
     elif without_rate:

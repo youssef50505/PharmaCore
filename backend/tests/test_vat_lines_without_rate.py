@@ -22,7 +22,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale, SaleItem, Shift, ShiftMember  # noqa: E402
+from app.models import (Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shift,  # noqa: E402
+                        ShiftMember)
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -82,6 +83,23 @@ class VatLinesWithoutRate(unittest.TestCase):
             db.close()
         return sale_id
 
+    def _return(self, sale_id, month, quantity=1):
+        db = SessionLocal()
+        try:
+            item_id = db.query(SaleItem.id).filter(SaleItem.sale_id == sale_id).first()[0]
+        finally:
+            db.close()
+        r = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": item_id, "quantity": quantity}], "reason": "one back"})
+        self.assertEqual(200, r.status_code, r.text)
+        db = SessionLocal()
+        try:
+            ret = db.query(SaleReturn).filter(SaleReturn.sale_id == sale_id).one()
+            ret.created_at = datetime(month[0], month[1], 16, 12, 0, 0)
+            db.commit()
+        finally:
+            db.close()
+
     def _report(self, month):
         r = self.c.get(f"/api/reports/vat?month={month[0]:04d}-{month[1]:02d}", headers=self.h)
         self.assertEqual(200, r.status_code, r.text)
@@ -97,6 +115,19 @@ class VatLinesWithoutRate(unittest.TestCase):
         self.assertEqual("rate_not_stored", body["tax_rate_reason"], body)
         # the two figures are the same base: the rate-less part is inside the taxable one
         self.assertLessEqual(body["lines_without_rate_net"], body["taxable_sales"])
+
+    def test_a_return_on_a_rate_less_line_takes_its_money_off_the_figure(self):
+        # 200.00 sold with no rate and 200.00 at 14%, then one box of the rate-less line comes back: the base is
+        # 300.00 and the rate-less part of it is 100.00 - the sheet's two figures are on the same footing (#2160)
+        rate_less = self._sell((2024, 11), 2, None, stored_rate=False)
+        self._sell((2024, 11), 2, 14)
+        self._return(rate_less, (2024, 11), quantity=1)
+        body = self._report((2024, 11))
+        self.assertEqual(1, body["lines_without_rate"], body)
+        self.assertEqual(100.0, body["lines_without_rate_net"], body)
+        self.assertEqual(300.0, body["taxable_sales"], body)
+        # the rated 200.00 is the rest of the base: the two parts add up to it
+        self.assertAlmostEqual(body["taxable_sales"], body["lines_without_rate_net"] + 200.0, places=2, msg=body)
 
     def test_a_month_whose_lines_all_carry_a_rate_sends_nothing_to_explain(self):
         self._sell((2024, 10), 2, 14)
