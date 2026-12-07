@@ -51,8 +51,10 @@ export const StockLedgerPage: React.FC = () => {
     return () => ctl.abort();
   }, [from, to, q, offset, tick, selectedBranchId]);
 
-  const th = 'px-1.5 2xl:px-2 py-2 text-xs font-bold text-slate-500 whitespace-nowrap text-end';
-  const td = 'px-1.5 2xl:px-2 py-2 text-xs tabular-nums text-end whitespace-nowrap';
+  // 15 columns in a 718px card at 1024: below xl the padding and the type shrink and the long headers wrap, so the
+  // closing-balance and on-hand columns stay on screen instead of hiding behind the card's horizontal scroll.
+  const th = 'px-1 py-2 text-[10px] xl:px-1.5 xl:text-xs 2xl:px-2 font-bold text-slate-500 leading-tight whitespace-normal xl:whitespace-nowrap text-end';
+  const td = 'px-1 py-2 text-[10px] xl:px-1.5 xl:text-xs 2xl:px-2 tabular-nums text-end whitespace-nowrap';
   const fmt = (n: number) => (n > 0 ? `+${formatNum(n, lang)}` : formatNum(n, lang));
   const num = (n: number | undefined | null) => (n == null ? '' : <bdi dir="ltr">{formatNum(n, lang)}</bdi>);
   const inp = 'px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
@@ -100,7 +102,7 @@ export const StockLedgerPage: React.FC = () => {
             {/* Fourteen columns of numbers: below this width the table keeps a readable minimum and the card
                 scrolls sideways, instead of squeezing every column into a sliver at 1024x768 (#1554). */}
             <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-              <table className="w-full min-w-[960px]">
+              <table className="w-full xl:min-w-[960px]">
                 <thead className="bg-slate-50"><tr>
                   <th className={`${th} text-start`}>{pick('Medicine', 'الدواء')}</th>
                   <th className={th}>{withUnit(pick('Opening', 'أول المدة'))}</th>
@@ -111,7 +113,7 @@ export const StockLedgerPage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {data.rows.map((r, i) => (
                     <tr key={r.medicine_id ?? i}>
-                      <td className="px-2 py-2 text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
+                      <td className="px-1.5 py-2 text-[10px] xl:px-2 xl:text-xs font-medium">{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                       <td className={td}>{num(r.opening)}</td>
                       {KINDS.map(([k]) => <td key={k} className={`${td} ${r[k] < 0 ? 'text-rose-700' : r[k] > 0 ? 'text-emerald-700' : 'text-slate-400'}`}><bdi dir="ltr">{r[k] ? fmt(r[k]) : formatNum(0, lang)}</bdi></td>)}
                       <td className={`${td} font-bold`}>{num(r.closing)}</td>
