@@ -129,7 +129,7 @@ export const VatReturnPanel: React.FC = () => {
   if (!owner) return null;
 
   const branch = selectedBranchId ? branches.find((b) => b.id === selectedBranchId) : null;
-  const branchLabel = branch ? pick(branch.name_en, branch.name_ar) : pick('All branches', 'كل الفروع');
+  const branchLabel = branch ? pick(branch.name_en, branch.name_ar) : pick('All branches', 'جميع الفروع');
   const closeRow = periods?.find((r) => r.month === month) || null;
   const periodsKnown = periods !== null;
   // A close row with no date is a close that did not finish: the books say the month was being closed, not that it
@@ -399,8 +399,8 @@ export const VatReturnPanel: React.FC = () => {
               </tr>
               {line(pick('Taxable sales', 'مبيعات خاضعة للضريبة'), shown.taxable_sales, { testId: 'vat-taxable-sales' })}
               {split && line(pick('VAT-exempt sales', 'مبيعات معفاة من الضريبة'), shown.exempt_sales, { testId: 'vat-exempt-sales' })}
-              {split && line(pick('Zero-rated sales', 'مبيعات صفرية الضريبة'), shown.zero_rated_sales, { testId: 'vat-zero-sales' })}
-              {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مرتجعات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+              {split && line(pick('Zero-rated sales', 'مبيعات بمعدل صفر'), shown.zero_rated_sales, { testId: 'vat-zero-sales' })}
+              {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مردودات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
 
               <tr>
                 <td colSpan={2} className="px-3 pt-3 pb-1 text-xs font-bold text-slate-500">
@@ -408,7 +408,7 @@ export const VatReturnPanel: React.FC = () => {
                 </td>
               </tr>
               {line(pick('Tax collected on sales', 'ضريبة محصلة على المبيعات'), shown.tax_collected, { testId: 'vat-tax-collected' })}
-              {shown.tax_refunded > 0 && line(pick('Tax given back on returns', 'ضريبة مرتجعة على المرتجعات'), shown.tax_refunded, { testId: 'vat-tax-refunded' })}
+              {shown.tax_refunded > 0 && line(pick('Tax given back on returns', 'ضريبة مردودات المبيعات'), shown.tax_refunded, { testId: 'vat-tax-refunded' })}
               {line(pick('Net output tax', 'صافي ضريبة المخرجات'), shown.net_tax_due, { strong: true, testId: 'vat-net-tax-due' })}
 
               <tr>
@@ -416,12 +416,12 @@ export const VatReturnPanel: React.FC = () => {
                   {pick('Input tax', 'ضريبة المدخلات')}
                 </td>
               </tr>
-              {line(pick('Input VAT on purchases', 'ضريبة مدخلة على المشتريات'), shown.input_vat, { testId: 'vat-input-vat' })}
+              {line(pick('Input VAT on purchases', 'ضريبة المدخلات على المشتريات'), shown.input_vat, { testId: 'vat-input-vat' })}
 
               <tr className="bg-slate-50 font-bold" data-testid="vat-net-payable">
                 <td className="px-3 py-2.5 text-start">
                   {refundable
-                    ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح المحل)')
+                    ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح الصيدلية)')
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
                 <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
@@ -442,7 +442,7 @@ export const VatReturnPanel: React.FC = () => {
             <div>
               {pick(
                 'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
-                'المبالغ بالجنيه المصري بمنزلتين عشريتين، محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
+                'المبالغ بالجنيه المصري بمنزلتين عشريتين، محسوبة من مبيعات الشهر ومردوداته وأوامر الشراء المستلمة فيه.',
               )}
             </div>
             {/* The base on this paper is already net of the returns, and the tax refunded is shown beside it for
@@ -461,16 +461,16 @@ export const VatReturnPanel: React.FC = () => {
               {/* The day table carries the output side only: input VAT comes from purchase orders, which have no daily
                   sales row, so its net column adds up to net output tax and never to the net payable. Saying so in the
                   heading is what stops an accountant adding the column and expecting the month's last line. */}
-              <div className="font-bold text-slate-700 pb-1">{pick('Day by day (output tax)', 'تفصيل يوم بيوم (ضريبة المخرجات)')}</div>
+              <div className="font-bold text-slate-700 pb-1">{pick('Day by day (output tax)', 'تفصيل يومي (ضريبة المخرجات)')}</div>
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-slate-200">
                     <th scope="col" className={th}>{pick('Date', 'التاريخ')}</th>
                     <th scope="col" className={`${th} text-end`}>{pick('Taxable sales', 'مبيعات خاضعة')}</th>
                     {split && <th scope="col" className={`${th} text-end`}>{pick('Exempt', 'معفاة')}</th>}
-                    {split && <th scope="col" className={`${th} text-end`}>{pick('Zero-rated', 'صفرية')}</th>}
+                    {split && <th scope="col" className={`${th} text-end`}>{pick('Zero-rated', 'بمعدل صفر')}</th>}
                     <th scope="col" className={`${th} text-end`}>{pick('Tax collected', 'ضريبة محصلة')}</th>
-                    <th scope="col" className={`${th} text-end`}>{pick('Tax refunded', 'ضريبة مرتجعة')}</th>
+                    <th scope="col" className={`${th} text-end`}>{pick('Tax refunded', 'ضريبة المردودات')}</th>
                     <th scope="col" className={`${th} text-end`}>{pick('Net tax', 'صافي الضريبة')}</th>
                   </tr>
                 </thead>
