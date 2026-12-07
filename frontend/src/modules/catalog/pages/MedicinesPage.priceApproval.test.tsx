@@ -17,15 +17,18 @@ const OWNER = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: '
 const PHARMACIST = { ...OWNER, id: 2, username: 'shift', full_name_en: 'Pharmacist', full_name_ar: 'صيدلي', role: 'pharmacist' };
 const MED = { id: 5, name_en: 'Panadol', name_ar: 'بنادول', brand_name: '', barcode: '1', category: 'General', total_stock: 10, min_stock: 2, purchase_price: 1, selling_price: 2, margin_percent: 50, is_active: true, available_quantity: 5, expired_quantity: 0, is_low_stock: false, batches: [], active_ingredient: '', storage_requirements: '', manufacturer: '' };
 
-const REFUSAL = 'Changing the selling price from 2.00 to 60.00 is +2900.0%, above the 25% limit. Confirm the new price to save it.';
+// the refusal the server actually sends: the sentence, the code, and the numbers as fields
+const REFUSAL = 'Changing the selling price from 46.00 to 60.00 is +30.4%, above the 25% limit. Confirm the new price to save it.';
+const REFUSAL_BODY = { detail: REFUSAL, code: 'price_change_needs_approval', old_price: 46.0, new_price: 60.0, pct: 30.4, limit_pct: 25 };
 
-function mountAs(me: any) {
+function mountAs(me: any, refusalBody: any = REFUSAL_BODY) {
   vi.stubGlobal('fetch', vi.fn((url: string, o?: RequestInit) => {
     const method = (o?.method || 'GET').toUpperCase();
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, me));
     // the shop's limit is a setting the dialog reads, so the sentence can name the same figure the server refused on
-    if (url.includes('/api/settings')) return Promise.resolve(json(200, { max_price_change_pct: '25' }));
-    if (method === 'PUT') return Promise.resolve(json(422, { detail: REFUSAL, code: 'price_change_needs_approval' }));
+    // a DIFFERENT limit on purpose: the dialog must name the one the refusal carried, not this setting
+    if (url.includes('/api/settings')) return Promise.resolve(json(200, { max_price_change_pct: '40' }));
+    if (method === 'PUT') return Promise.resolve(json(422, refusalBody));
     if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
     return Promise.resolve(json(200, []));
   }));
@@ -64,6 +67,18 @@ describe('a price past the limit on an Arabic screen', () => {
     await askForApproval();
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'أوافق على السعر الجديد' })).toBeInTheDocument();
+  });
+
+  it('drops the figures instead of computing them when the server sends none', async () => {
+    // an older server (or a rollback) sends the sentence and the code without the numbers. The dialog keeps its shape
+    // and says the move is past the limit; it does not compute a percentage of its own, because the server is the one
+    // that decides and a second number on the cashier's screen would disagree with it.
+    mountAs(OWNER, { detail: REFUSAL, code: 'price_change_needs_approval' });
+    await askForApproval();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('فوق الحد المسموح');
+    expect(dialog.textContent).not.toContain('بنسبة');
+    expect(dialog.textContent).not.toContain('2900');
   });
 
   it('tells a pharmacist to ask the owner instead of giving them a button that can only fail', async () => {

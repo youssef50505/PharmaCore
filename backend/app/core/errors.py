@@ -35,12 +35,19 @@ class ApiError(HTTPException):
     `except HTTPException` and the default handler path keep working; only the envelope gains `code`."""
 
     def __init__(self, status_code: int, code: str, detail=None, headers: dict | None = None,
-                 detail_ar: str | None = None):
+                 detail_ar: str | None = None, extra: dict | None = None):
         super().__init__(status_code=status_code, detail=detail if detail is not None else code, headers=headers)
         self.code = code
         # a caller-built Arabic sentence, for a detail that carries a name or a number the dictionary cannot
         # translate (the record a busy money writer is told about). Preferred over the translation when set.
         self.detail_ar = detail_ar
+        # structured facts the screen needs as numbers, not as a sentence it has to parse: the two prices, the
+        # percentage a move is, the limit it broke. They ride in the same envelope as top-level fields.
+        self.extra = dict(extra or {})
+
+
+# The envelope's own keys. An error may carry facts beside them, never over them.
+_RESERVED_BODY_KEYS = frozenset({"detail", "code", "request_id", "errors"})
 
 
 def error_body(status_code: int, detail, code: str | None = None, request: Request | None = None, **extra) -> dict:
@@ -112,9 +119,14 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     detail_ar = getattr(exc, "detail_ar", None)
     if detail_ar and wants_arabic(request):
         detail = detail_ar  # built by the raiser, because it names something the dictionary cannot translate
+    extra = {k: v for k, v in (getattr(exc, "extra", None) or {}).items() if k not in _RESERVED_BODY_KEYS}
+    if detail_ar:
+        # the sentence is in the payload whichever language was asked for, so a screen that shows its own Arabic
+        # text beside the numbers does not depend on the request's Accept-Language
+        extra["detail_ar"] = detail_ar
     return JSONResponse(
         status_code=exc.status_code,
-        content=error_body(exc.status_code, detail, getattr(exc, "code", None), request),
+        content=error_body(exc.status_code, detail, getattr(exc, "code", None), request, **extra),
         headers=getattr(exc, "headers", None),
     )
 

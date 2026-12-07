@@ -167,6 +167,56 @@ class PriceChangeNeedsApproval(unittest.TestCase):
         self.assertIn("+40.0%", lines[0])
         self.assertIn("approved above the 25% limit", lines[0])
 
+    # -- the refusal a screen can draw without parsing English (#2315 follow-up) ---------------------------------
+    def test_the_refusal_carries_the_numbers_and_an_arabic_sentence(self):
+        mid = self.new_medicine(110.0)
+        r = self.put_price(mid, 154.0)  # 110.00 -> 154.00 is +40%
+        self.assertEqual(r.status_code, 422, r.text)
+        body = r.json()
+        self.assertEqual(body["code"], "price_change_needs_approval")  # the code the screen branches on is unchanged
+        self.assertEqual(body["old_price"], 110.0)
+        self.assertEqual(body["new_price"], 154.0)
+        self.assertAlmostEqual(body["pct"], 40.0, places=1)
+        self.assertEqual(body["limit_pct"], 25.0)
+        self.assertIn("detail_ar", body)
+        self.assertIn("40.0%", body["detail_ar"])
+        self.assertIn("25%", body["detail_ar"])
+        self.assertNotIn("\n", body["detail_ar"])
+        self.assertEqual(self.price_of(mid), 110.0)  # the refusal still changed nothing
+
+    def test_the_arabic_sentence_is_what_an_arabic_client_reads(self):
+        mid = self.new_medicine(110.0)
+        r = self.c.put(f"/api/medicines/{mid}", headers={**self.h, "Accept-Language": "ar"},
+                       json={"selling_price": 154.0})
+        self.assertEqual(r.status_code, 422, r.text)
+        body = r.json()
+        self.assertEqual(body["detail"], body["detail_ar"])  # the dialog is Arabic, not English inside Arabic
+        r_en = self.c.put(f"/api/medicines/{mid}", headers={**self.h, "Accept-Language": "en"},
+                          json={"selling_price": 154.0})
+        self.assertEqual(r_en.status_code, 422, r_en.text)
+        self.assertIn("above the 25% limit", r_en.json()["detail"])  # the English default is untouched
+
+    def test_a_move_with_no_old_price_carries_a_null_percentage(self):
+        mid = self.new_medicine(selling_price=0.0)
+        body = self.put_price(mid, 40.0).json()
+        self.assertEqual(body["code"], "price_change_needs_approval")
+        self.assertIsNone(body["pct"])  # there is no percentage to report, and null says so
+        self.assertEqual(body["old_price"], 0.0)
+        self.assertEqual(body["new_price"], 40.0)
+        self.assertEqual(body["limit_pct"], 25.0)
+        self.assertTrue(body["detail_ar"])
+
+    def test_the_owner_only_refusal_is_arabic_too(self):
+        mid = self.new_medicine()
+        r = self.c.put(f"/api/medicines/{mid}", headers=self.login("pharmacist", "pharma123"),
+                       json={"selling_price": 140.0, "allow_large_price_change": True})
+        self.assertEqual(r.status_code, 403, r.text)
+        body = r.json()
+        self.assertEqual(body["code"], "price_change_needs_owner")  # status and code unchanged
+        self.assertTrue(body["detail_ar"])
+        self.assertIn("صاحب الصيدلية", body["detail_ar"])
+        self.assertEqual(self.price_of(mid), 100.0)
+
     def test_the_limit_is_the_shop_setting_and_the_edit_answers_to_it(self):
         mid = self.new_medicine()
         self.set_limit("100")

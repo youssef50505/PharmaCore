@@ -308,39 +308,29 @@ export const MedicinesPage: React.FC = () => {
     });
   };
 
-  // The refusal's own sentence is English and this is an Arabic screen, so the dialog says it in Arabic from the
-  // numbers it has: the old price on the row, the new one it just sent. The server's structured fields are used when
-  // it sends them, and the limit is only ever the server's number - never a guess, never parsed out of a sentence.
-  // The limit is the shop's setting, and the server names it in an English sentence; parsing that sentence would be
-  // the wrong way to get a number. The setting itself is readable, so the dialog reads it and says the same figure.
-  const priceChangeLimit = async (): Promise<number | null> => {
-    try {
-      const all = await apiRequest<Record<string, string>>('/api/settings');
-      const raw = Number(all?.max_price_change_pct);
-      return Number.isFinite(raw) && raw > 0 ? raw : null;
-    } catch {
-      return null;
-    }
-  };
-
   // Latin digits on purpose: the cashier reads the figures off the server's own sentence, and every price in this
   // dialog has to be the same shape as the one the till prints (and as the e2e reads back).
   const figure = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+  // Every figure in this sentence is the server's own: the two prices, the percentage the move is and the limit it
+  // broke ride in the refusal as fields. A screen that computes the percentage itself would show one number while the
+  // server decides on another, and the server is the one that answers 422. When a field is missing - an older server,
+  // a rollback - the sentence keeps its shape and drops the figure rather than inventing one here.
   const priceApprovalSentence = async (err: any, fields: Record<string, any>) => {
     const detail = err?.detail || {};
-    const oldPrice = Number(detail.old_price ?? editing?.selling_price ?? 0);
-    const newPrice = Number(detail.new_price ?? fields?.selling_price ?? 0);
-    const pct = detail.pct != null ? Number(detail.pct)
-      : (oldPrice > 0 ? ((newPrice - oldPrice) * 100) / oldPrice : null);
-    const limit = detail.limit != null ? Number(detail.limit) : await priceChangeLimit();
     if (lang !== 'ar') return String(err?.message || '');
+    const oldPrice = detail.old_price != null ? Number(detail.old_price) : null;
+    const newPrice = detail.new_price != null ? Number(detail.new_price) : null;
+    const pct = detail.pct != null ? Number(detail.pct) : null;
+    // the refusal names the limit it broke as `limit_pct`; nothing here reads the setting a second time
+    const limit = detail.limit_pct != null ? Number(detail.limit_pct) : null;
     const limitText = limit == null ? 'فوق الحد المسموح للمحل' : `فوق الحد المسموح ${limit}%`;
+    if (oldPrice == null || newPrice == null) {
+      return `السعر الجديد ${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
+    }
     if (pct == null) {
       return `السعر بيتغيّر من ${figure(oldPrice)} ج.م إلى ${figure(newPrice)}، ومفيش نسبة تتقاس بيه، و${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
     }
-    // A full sentence with a verb, then the instruction: the previous wording hung «أكّد» in the middle of the line and
-    // left the cashier to re-read it. No sign on the percentage either, «فوق الحد» already says it is a rise.
     return `السعر بيتغيّر من ${figure(oldPrice)} ج.م إلى ${figure(newPrice)}، بنسبة ${Math.abs(pct).toFixed(1)}% ${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
   };
 
