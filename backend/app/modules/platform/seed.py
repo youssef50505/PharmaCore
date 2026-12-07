@@ -303,6 +303,10 @@ def seed_database(db: Session) -> dict:
                 tablets_per_strip=spec[16],
                 # the VAT treatment of the item itself: a drug is exempt, a shelf product carries the shop rate
                 tax_treatment=spec[17],
+                # and the reason that belongs to it - a row that says "exempt" while carrying the shop's reason is a
+                # document that contradicts itself. The codes are the closed set in vat_treatment_service.REASONS
+                # (the same ones #2200's seed writes), never free text.
+                tax_reason_code=("vat_exempt_medicine" if spec[17] == "exempt" else "shop_default"),
             )
         )
     db.add_all(medicines)
