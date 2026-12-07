@@ -49,8 +49,10 @@ type Vat = {
   tax_refunded: number;
   net_tax_due: number;
   input_vat_recorded: boolean;
-  input_vat: number;
-  net_vat_payable: number;
+  // null when the month's purchases were never entered: a figure nobody entered is not zero, and printing 0.00 on a
+  // return that goes to the tax authority reads as "nothing to deduct" (#2181)
+  input_vat: number | null;
+  net_vat_payable: number | null;
   // the shop rate the tax was charged at, and the refunds no treatment bucket holds. Absent on a server build that
   // predates them, and then the two checks below stay quiet rather than guessing a rate.
   tax_rate?: number;
@@ -132,7 +134,7 @@ export const VatReturnPanel: React.FC = () => {
   const taxRateBroken = !!shown && shown.taxable_sales > 0 && shown.tax_collected === 0;
   // input VAT of exactly zero has two very different causes: nobody entered it (a gap) or the supplier's credit
   // notes took it all back (a fact). Only the first one is a warning.
-  const inputVatMissing = !!shown && shown.input_vat === 0 && !shown.input_vat_recorded;
+  const inputVatMissing = !!shown && shown.input_vat === null;
   const inputVatWiped = !!shown && shown.input_vat === 0 && shown.input_vat_recorded;
   const boughtSomething = purchased !== null && purchased > 0;
   const showInputWarning = inputVatMissing && (purchased === null || boughtSomething);
@@ -148,13 +150,24 @@ export const VatReturnPanel: React.FC = () => {
   const refundGap = shown ? Number(shown.refund_gap) || 0 : 0;
 
   const split = !!shown && (shown.exempt_sales !== 0 || shown.zero_rated_sales !== 0);
-  const refundable = !!shown && shown.net_vat_payable < 0;
-  const netFigure = shown ? (refundable ? Math.abs(shown.net_vat_payable) : shown.net_vat_payable) : 0;
+  const refundable = !!shown && shown.net_vat_payable !== null && shown.net_vat_payable < 0;
+  // null stays null all the way to the paper: a payable netted against purchases nobody entered is not a figure
+  const netFigure = shown && shown.net_vat_payable !== null
+    ? (refundable ? Math.abs(shown.net_vat_payable) : shown.net_vat_payable)
+    : null;
 
-  const line = (label: string, value: number, opts: { strong?: boolean; tone?: string; testId?: string } = {}) => (
+  const notRecorded = (
+    <span className="text-xs font-bold text-amber-700" data-testid="vat-not-recorded">
+      {pick('Not recorded', 'غير مسجل')}
+    </span>
+  );
+
+  const line = (label: string, value: number | null, opts: { strong?: boolean; tone?: string; testId?: string } = {}) => (
     <tr data-testid={opts.testId} className={opts.strong ? 'bg-slate-50 font-bold' : ''}>
       <td className={`px-3 py-2 text-start ${opts.strong ? '' : 'text-slate-700'}`}>{label}</td>
-      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}><span className="amount tabular-nums">{money(value)}</span></td>
+      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}>
+        {value === null ? notRecorded : <span className="amount tabular-nums">{money(value)}</span>}
+      </td>
     </tr>
   );
 
@@ -345,10 +358,12 @@ export const VatReturnPanel: React.FC = () => {
                     ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح المحل)')
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
-                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
-                  <span className="amount tabular-nums">
-                    {closingBroken ? pick('Not closed', 'مش مقفول') : money(netFigure)}
-                  </span>
+                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : (netFigure ?? 0) > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
+                  {netFigure === null ? notRecorded : (
+                    <span className="amount tabular-nums">
+                      {closingBroken ? pick('Not closed', 'مش مقفول') : money(netFigure)}
+                    </span>
+                  )}
                 </td>
               </tr>
             </tbody>
