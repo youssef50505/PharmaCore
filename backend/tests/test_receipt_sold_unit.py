@@ -36,8 +36,11 @@ class SoldUnitOnTheReceipt(unittest.TestCase):
         with SessionLocal() as db:
             seed_database(db)
             # 2 strips of 12 tablets in a box at 36.50: one strip is 18.25
+            # a medicine, so exempt: the figures below are the shelf price of a strip, and a shop-rate line would
+            # print that price with VAT added on top of it, which is a different number and a different question
             med = Medicine(name_en="Panadol", name_ar="بانادول", barcode="SOLD-UNIT-1",
-                           strips_per_box=2, tablets_per_strip=12, purchase_price=25, selling_price=36.50)
+                           strips_per_box=2, tablets_per_strip=12, purchase_price=25, selling_price=36.50,
+                           tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="SU-1", quantity=5, loose_units=0,
