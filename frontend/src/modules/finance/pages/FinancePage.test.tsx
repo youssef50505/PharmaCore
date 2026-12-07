@@ -85,6 +85,7 @@ describe('FinancePage expenses (Arabic)', () => {
     await screen.findByText('إيجار نوفمبر');
     const desc = screen.getByLabelText('الوصف');
     fireEvent.change(desc, { target: { value: 'مياه' } });
+    fireEvent.change(screen.getByLabelText('المبلغ'), { target: { value: '500' } });
     fireEvent.submit(desc.closest('form')!);
     expect(await screen.findByText('هذا الفرع موقوف.')).toBeInTheDocument();
   });
@@ -94,6 +95,7 @@ describe('FinancePage expenses (Arabic)', () => {
     await screen.findByText('إيجار نوفمبر');
     const desc = screen.getByLabelText('الوصف');
     fireEvent.change(desc, { target: { value: 'مياه' } });
+    fireEvent.change(screen.getByLabelText('المبلغ'), { target: { value: '500' } });
     fireEvent.submit(desc.closest('form')!);
     expect(await screen.findByText(/الشهر المحاسبي ده مقفول/)).toBeInTheDocument();
   });
