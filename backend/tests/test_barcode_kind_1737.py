@@ -93,6 +93,40 @@ class BarcodeKindTests(unittest.TestCase):
         self.assertGreaterEqual(body["count"], 1)
         self.assertIn("6221001123456", [m["barcode"] for m in body["medicines"]])
 
+    def test_the_review_list_shrinks_as_the_owner_resolves_each_one(self):
+        created = self.c.post("/api/medicines", json=payload(name_en="Review Me", name_ar="راجعني",
+                                                            barcode="6221001999999"), headers=self.h).json()
+        before = self.c.get("/api/medicines/barcode-review", headers=self.h).json()
+        self.assertIn("6221001999999", [m["barcode"] for m in before["medicines"]])
+
+        r = self.c.post(f"/api/medicines/{created['id']}/barcode-review", json={"action": "kept"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["barcode_review_action"], "kept")
+        self.assertEqual(r.json()["barcode"], "6221001999999", "keeping it leaves the number exactly as it was")
+
+        after = self.c.get("/api/medicines/barcode-review", headers=self.h).json()
+        self.assertLess(after["count"], before["count"])
+        self.assertNotIn("6221001999999", [m["barcode"] for m in after["medicines"]])
+
+    def test_replacing_generates_an_in_store_code_and_marks_the_kind(self):
+        created = self.c.post("/api/medicines", json=payload(name_en="Replace Me", name_ar="بدّلني",
+                                                            barcode="6221001888888"), headers=self.h).json()
+        r = self.c.post(f"/api/medicines/{created['id']}/barcode-review", json={"action": "replaced"}, headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["barcode_review_action"], "replaced")
+        self.assertEqual(body["barcode_kind"], "in_store")
+        self.assertTrue(body["barcode"].startswith("2"))
+        self.assertEqual(gs1_check_digit(body["barcode"][:-1]), int(body["barcode"][-1]))
+
+    def test_an_unknown_action_is_refused(self):
+        created = self.c.post("/api/medicines", json=payload(name_en="Bad Action", name_ar="غلط",
+                                                            barcode="6221001777777"), headers=self.h).json()
+        r = self.c.post(f"/api/medicines/{created['id']}/barcode-review", json={"action": "deleted"},
+                        headers=self.h)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertIn("barcode_review_action_invalid", r.text)
+
 
 if __name__ == "__main__":
     unittest.main()

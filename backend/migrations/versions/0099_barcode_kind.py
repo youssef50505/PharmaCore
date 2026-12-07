@@ -29,10 +29,18 @@ def upgrade():
     cols = {c["name"] for c in sa.inspect(bind).get_columns("medicines")}
     if "barcode_kind" not in cols:
         op.add_column("medicines", sa.Column("barcode_kind", sa.String(16), nullable=False, server_default="printed"))
+    if "barcode_reviewed_at" not in cols:
+        op.add_column("medicines", sa.Column("barcode_reviewed_at", sa.DateTime(), nullable=True))
+    if "barcode_review_action" not in cols:
+        op.add_column("medicines", sa.Column("barcode_review_action", sa.String(16), nullable=True))
 
 
 def downgrade():
     bind = op.get_bind()
     cols = {c["name"] for c in sa.inspect(bind).get_columns("medicines")}
+    if "barcode_review_action" in cols:
+        op.drop_column("medicines", "barcode_review_action")
+    if "barcode_reviewed_at" in cols:
+        op.drop_column("medicines", "barcode_reviewed_at")
     if "barcode_kind" in cols:
         op.drop_column("medicines", "barcode_kind")

@@ -716,7 +716,8 @@ def barcodes_failing_check_digit(db: Session) -> dict:
     from app.modules.catalog.importing.normalize import gs1_check_digit
 
     suspects = []
-    for med in db.query(Medicine).filter(Medicine.barcode.isnot(None)).all():
+    query = db.query(Medicine).filter(Medicine.barcode.isnot(None), Medicine.barcode_reviewed_at.is_(None))
+    for med in query.all():
         code = (med.barcode or "").strip()
         if not code.isdigit() or len(code) not in (8, 12, 13, 14):
             continue  # not a GTIN shape: a supplier's own code, nothing to check
@@ -726,6 +727,39 @@ def barcodes_failing_check_digit(db: Session) -> dict:
                          "barcode": code, "barcode_kind": getattr(med, "barcode_kind", "printed"),
                          "starts_with_egypt_prefix": code.startswith("622")})
     return {"count": len(suspects), "medicines": suspects}
+
+
+def resolve_barcode_review(db: Session, current_user: User, medicine_id: int, action: str) -> dict:
+    """The owner's answer on one flagged barcode: keep the number, or replace it with a generated in-store one (#1737).
+
+    Neither path rewrites silently: "kept" records the decision and leaves the code exactly as it is (it may already be
+    on a shelf label), and "replaced" goes through the same in_store generation as the add form. Both are audited with
+    who and when, and the medicine drops out of the review list either way.
+    """
+    if action not in ("kept", "replaced"):
+        raise ApiError(400, "barcode_review_action_invalid", "Action must be 'kept' or 'replaced'.")
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "Medicine not found.")
+        before = med.barcode
+        if action == "replaced":
+            if getattr(med, "barcode_kind", "printed") == "in_store":
+                pass  # already an in-store code: nothing to regenerate, the decision is what is recorded
+            else:
+                payload = MedicineCreate(name_en=med.name_en, name_ar=med.name_ar, barcode="", barcode_kind="in_store",
+                                         purchase_price=med.purchase_price, selling_price=med.selling_price)
+                med.barcode = _in_store_barcode(db, payload, "")
+                med.barcode_kind = "in_store"
+        med.barcode_reviewed_at = clock.now()
+        med.barcode_review_action = action
+        log_audit(db, "MEDICINE_BARCODE_REVIEWED", "medicine", str(med.id),
+                  f"{action} {before}" + (f" -> {med.barcode}" if action == "replaced" else ""), user=current_user)
+        db.commit()
+        db.refresh(med)
+        return {"id": med.id, "barcode": med.barcode, "barcode_kind": getattr(med, "barcode_kind", "printed"),
+                "barcode_reviewed_at": med.barcode_reviewed_at.isoformat() if med.barcode_reviewed_at else None,
+                "barcode_review_action": med.barcode_review_action}
 
 
 def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) -> None:

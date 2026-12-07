@@ -69,6 +69,13 @@ def barcode_review(db: Session = Depends(get_db), current_user: User = Depends(r
     return medicines_service.barcodes_failing_check_digit(db)
 
 
+@router.post("/api/medicines/{medicine_id}/barcode-review")
+def resolve_barcode_review(medicine_id: int, body: dict, db: Session = Depends(get_db),
+                           current_user: User = Depends(require_page_roles("medicines", _MANAGE_ROLES))):
+    """Keep a flagged barcode or replace it with a generated in-store one - never a silent rewrite (#1737)."""
+    return medicines_service.resolve_barcode_review(db, current_user, medicine_id, str(body.get("action", "")))
+
+
 @router.get("/api/medicines/barcode/{barcode}")
 def lookup_medicine_by_barcode(
     barcode: str,
