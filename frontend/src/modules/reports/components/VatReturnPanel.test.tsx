@@ -62,7 +62,7 @@ describe('VatReturnPanel', () => {
   });
 
   it('warns loudly when a month has taxable sales and no tax collected (#2076)', async () => {
-    setup({ vatBody: vat({ taxable_sales: 15300.95, tax_collected: 0, net_tax_due: 0, input_vat_recorded: false, input_vat: 0, net_vat_payable: 0 }) });
+    setup({ vatBody: vat({ taxable_sales: 15300.95, tax_collected: 0, net_tax_due: 0, input_vat_recorded: false, input_vat: null, net_vat_payable: null }) });
     const warn = await screen.findByTestId('vat-warning-tax-rate');
     expect(warn.textContent).toContain('نسبة الضريبة مش مضبوطة');
     expect(warn.textContent).toContain(formatEGP(15300.95, 'ar'));
@@ -77,11 +77,29 @@ describe('VatReturnPanel', () => {
   });
 
   it('warns that input VAT is missing when stock was bought and none was recorded', async () => {
-    setup({ vatBody: vat({ input_vat_recorded: false, input_vat: 0, net_vat_payable: 2138.21 }), purchased: 5000 });
+    setup({ vatBody: vat({ input_vat_recorded: false, input_vat: null, net_vat_payable: null }), purchased: 5000 });
     const warn = await screen.findByTestId('vat-warning-input');
     expect(warn.textContent).toContain('ضريبة مدخلة');
     // the box starts on the softer sentence and hardens once the month's purchases come back with a figure
     await waitFor(() => expect(screen.getByTestId('vat-warning-input').textContent).toContain(formatEGP(5000, 'ar')));
+  });
+
+  it('prints "not recorded" instead of 0.00 when the month\'s purchases were never entered (#2181)', async () => {
+    // the server sends null, not zero: zero on a return that goes to the tax authority reads as "nothing to deduct"
+    setup({ vatBody: vat({ input_vat_recorded: false, input_vat: null, net_vat_payable: null }), purchased: null });
+    await screen.findByTestId('vat-print-sheet');
+    const inputRow = screen.getByTestId('vat-input-vat');
+    expect(inputRow.textContent).toContain('غير مسجل');
+    expect(inputRow.textContent).not.toContain(formatEGP(0, 'ar'));
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain('غير مسجل');
+  });
+
+  it('prints a recorded zero as a zero, not as missing data (#2181)', async () => {
+    // an order was received and its tax really was zero: the difference between "not entered" and "entered, zero"
+    setup({ vatBody: vat({ input_vat_recorded: true, input_vat: 0, net_vat_payable: 28 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.getByTestId('vat-input-vat').textContent).toContain(formatEGP(0, 'ar'));
+    expect(screen.queryByTestId('vat-not-recorded')).toBeNull();
   });
 
   it('prints a negative net as a refund, not as a minus sign', async () => {
