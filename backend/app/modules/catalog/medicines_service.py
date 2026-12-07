@@ -19,7 +19,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicinePriceHistory, StockMovement, Supplier, User
 from app.models.base import local_now
-from app.core.permissions import can_see_cost
+from app.core.permissions import can_see_cost, has_role
 from app.schemas import MAX_MONEY
 from app.modules.catalog import price_change_guard
 from app.modules.catalog.importing.normalize import normalize_header, parse_decimal
@@ -765,6 +765,10 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         update_data = payload.model_dump(exclude_unset=True)
         # The approval switch is part of the request, not a column: it never reaches the row.
         approved_price_move = bool(update_data.pop("allow_large_price_change", False))
+        if approved_price_move and not has_role(current_user, "admin"):
+            # A switch any caller can flip is not an approval: past the limit, the owner is the one who says yes.
+            raise ApiError(403, "price_change_needs_owner",
+                           "Only the owner can approve a selling-price change past the limit.")
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):

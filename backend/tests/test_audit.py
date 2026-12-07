@@ -42,7 +42,7 @@ class AuditTests(unittest.TestCase):
             mid, old = med.id, med.selling_price
         finally:
             db.close()
-        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 7, "allow_large_price_change": True}, headers=self.h["pharmacist"])
+        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 7}, headers=self.h["pharmacist"])  # +9.3% on the seeded price: inside the limit, no approval needed
         self.assertEqual(r.status_code, 200, r.text)
         logs = self.c.get("/api/security/audit-logs?group=prices", headers=self.h["admin"]).json()
         self.assertEqual(len(logs), 1)
@@ -65,7 +65,7 @@ class AuditTests(unittest.TestCase):
             mid, old = med.id, med.selling_price
         finally:
             db.close()
-        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 13, "allow_large_price_change": True}, headers=self.h["pharmacist"])
+        r = self.c.put(f"/api/medicines/{mid}", json={"selling_price": old + 13}, headers=self.h["pharmacist"])  # +17.3%: still inside the limit
         self.assertEqual(r.status_code, 200, r.text)
 
         needle = f"{old + 13}"  # the new price appears verbatim in the logged details

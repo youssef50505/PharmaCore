@@ -47,6 +47,7 @@ EXACT: dict[str, str] = {
     "No image.": "مفيش صورة للصنف ده.",
     "Invalid image data.": "بيانات الصورة غير صالحة.",
     "Medicine not found.": "الدواء غير موجود.",
+    "Only the owner can approve a selling-price change past the limit.": "موافقة تغيير سعر البيع فوق الحد دي للمالك بس.",
     "Image must be JPEG, PNG or WebP.": "الصورة لازم تكون JPEG أو PNG أو WebP.",
     "Image is larger than 100 KB after resizing.": "الصورة أكبر من 100 كيلوبايت بعد التصغير.",
     "No medicine found matching this barcode.": "مفيش دواء بالباركود ده.",

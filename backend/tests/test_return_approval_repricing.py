@@ -99,9 +99,11 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
         self.assertAlmostEqual(body["total"], price, places=2)
         return body
 
-    def _set_price(self, price: float) -> None:
-        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h["admin"],
-                       json={"selling_price": price, "allow_large_price_change": True})
+    def _set_price(self, price: float, approved: bool = False) -> None:
+        body = {"selling_price": price}
+        if approved:  # the move is past the limit: only the test that means it asks for the approval
+            body["allow_large_price_change"] = True
+        r = self.c.put(f"/api/medicines/{self.med_id}", headers=self.h["admin"], json=body)
         self.assertEqual(r.status_code, 200, r.text)
 
     def _audit(self, action: str) -> list:
@@ -113,7 +115,7 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
 
     def test_a_price_drop_between_request_and_approval_refuses_instead_of_paying_half(self):
         req = self._ask_return(600.0)
-        self._set_price(15)  # 0.50 a tablet: the same 600 tablets now price at 300.00
+        self._set_price(15, approved=True)  # 0.50 a tablet: the same 600 tablets now price at 300.00
 
         approve = self.c.post(f"/api/return-approval-requests/{req['request_id']}/approve", headers=self.h["admin"], json={})
         self.assertEqual(approve.status_code, 409, f"an approval that would pay a different amount must be refused: {approve.text}")
@@ -136,7 +138,7 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
 
     def test_a_price_rise_between_request_and_approval_is_refused_with_both_figures(self):
         req = self._ask_return(600.0)
-        self._set_price(300)  # 10.00 a tablet: 6000.00 against 600.00 paid
+        self._set_price(300, approved=True)  # 10.00 a tablet: 6000.00 against 600.00 paid
 
         approve = self.c.post(f"/api/return-approval-requests/{req['request_id']}/approve", headers=self.h["admin"], json={})
         self.assertEqual(approve.status_code, 409, approve.text)

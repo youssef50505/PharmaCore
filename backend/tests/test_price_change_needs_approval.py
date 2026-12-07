@@ -72,6 +72,11 @@ class PriceChangeNeedsApproval(unittest.TestCase):
         finally:
             db.close()
 
+    def login(self, username, password):
+        r = self.c.post("/api/auth/login", json={"username": username, "password": password})
+        self.assertEqual(r.status_code, 200, r.text)
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
     def set_limit(self, value):
         r = self.c.put("/api/settings", headers=self.h, json={"settings": {"max_price_change_pct": value}})
         self.assertEqual(r.status_code, 200, r.text)
@@ -132,6 +137,30 @@ class PriceChangeNeedsApproval(unittest.TestCase):
         self.assertEqual(self.price_of(mid), 0.0)
         self.assertEqual(self.put_price(mid, 40.0, allow_large_price_change=True).status_code, 200)
         self.assertEqual(self.price_of(mid), 40.0)
+
+    def test_only_the_owner_can_approve_a_move_past_the_limit(self):
+        mid = self.new_medicine()
+        # a pharmacist may edit a price, but the approval past the limit is not theirs to give
+        r = self.c.put(f"/api/medicines/{mid}", headers=self.login("pharmacist", "pharma123"),
+                       json={"selling_price": 140.0, "allow_large_price_change": True})  # 100.00 -> 140.00 is +40%
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json()["code"], "price_change_needs_owner")
+        self.assertEqual(self.price_of(mid), 100.0)
+        self.assertEqual(self.review_lines(mid), [])
+        self.assertEqual(self.price_history(mid), [])
+        # a cashier cannot reach the medicine edit at all, flag or not
+        rc = self.c.put(f"/api/medicines/{mid}", headers=self.login("cashier", "cash123"),
+                        json={"selling_price": 140.0, "allow_large_price_change": True})
+        self.assertEqual(rc.status_code, 403, rc.text)
+        self.assertEqual(self.price_of(mid), 100.0)
+        # the owner's own request goes through, and the review line says it was approved
+        r = self.put_price(mid, 140.0, allow_large_price_change=True)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.price_of(mid), 140.0)
+        lines = self.review_lines(mid)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("+40.0%", lines[0])
+        self.assertIn("approved above the 25% limit", lines[0])
 
     def test_the_limit_is_the_shop_setting_and_the_edit_answers_to_it(self):
         mid = self.new_medicine()
