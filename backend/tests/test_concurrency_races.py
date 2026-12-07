@@ -28,50 +28,103 @@ from pathlib import Path
 PG_URL = os.environ.get("PHARMACORE_TEST_PG")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from sqlalchemy import create_engine, text  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import app.core.database as _db  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Customer, Medicine, MedicineBatch, Sale, SaleReturn, Shift  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
 # --- this file gets its own database ----------------------------------------
 # The PG suite shares one scratch database per shard. A concurrency file that calls drop_all/create_all on
 # the shared engine would wipe the tables from under every file that runs after it - a failure that shows up
 # in somebody else's test, on some other shard, at random. So this module derives its own database from
 # PHARMACORE_TEST_PG (`<name>_races`), builds it here, and drops it at the end. It never touches the shared one.
-_races_engine = None
-if PG_URL:
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.engine import make_url
-    from sqlalchemy.orm import sessionmaker
+_ENGINE_MODULES = ("app.main", "app.core.schema_guard", "app.modules.platform.backups",
+                   "app.modules.platform.restore_service")
+# what the app pointed at before this file touched it: the environment variable, app.core.database's engine
+# and SessionLocal, and every module that captured `engine` by name
+_original: dict = {}
 
-    _base = make_url(PG_URL)
-    _races_name = f"{_base.database}_races"
-    _admin = create_engine(_base.set(database="postgres"), isolation_level="AUTOCOMMIT", future=True)
-    with _admin.connect() as _conn:
-        _conn.execute(text(f'DROP DATABASE IF EXISTS "{_races_name}" WITH (FORCE)'))
-        _conn.execute(text(f'CREATE DATABASE "{_races_name}"'))
-    _admin.dispose()
-    # `str(URL)` renders the password as `***` - SQLAlchemy hides it on purpose - so a URL passed through
-    # str() connects as postgres with the literal password "***" and dies with "password authentication
-    # failed". That is what turned shard 3 red on b748a5d3. render_as_string(hide_password=False) is the
-    # only way to get a usable string back out of a URL.
-    os.environ["DATABASE_URL"] = _base.set(database=_races_name).render_as_string(hide_password=False)
 
-from fastapi.testclient import TestClient  # noqa: E402
+def _base_url():
+    return make_url(PG_URL)
 
-import app.core.database as _db  # noqa: E402
 
-if PG_URL:
-    # point the app at this file's database: get_db() resolves SessionLocal at call time, so replacing it
-    # here redirects every request. The modules that captured `engine` by name are rebound too.
-    _races_engine = create_engine(_base.set(database=_races_name), future=True, **_db.engine_options(False))
-    _db.engine = _races_engine
-    _db.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=_races_engine, future=True)
-    for _mod_name in ("app.main", "app.core.schema_guard", "app.modules.platform.backups",
-                      "app.modules.platform.restore_service"):
-        _mod = sys.modules.get(_mod_name)
-        if _mod is not None and hasattr(_mod, "engine"):
-            _mod.engine = _races_engine
+def _races_name() -> str:
+    return f"{_base_url().database}_races"
 
-from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.main import app  # noqa: E402
-from app.models import Customer, Medicine, MedicineBatch, Sale, SaleReturn, Shift  # noqa: E402
-from app.modules.platform.seed import seed_database  # noqa: E402
+
+def _create_races_database() -> None:
+    base = _base_url()
+    admin = create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT", future=True)
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{_races_name()}" WITH (FORCE)'))
+            conn.execute(text(f'CREATE DATABASE "{_races_name()}"'))
+    finally:
+        admin.dispose()
+
+
+def _drop_races_database() -> None:
+    base = _base_url()
+    admin = create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT", future=True)
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{_races_name()}" WITH (FORCE)'))
+    finally:
+        admin.dispose()
+
+
+def _point_the_app_at_the_races_database() -> None:
+    """Redirect the app at this file's database, saving everything that has to be put back afterwards.
+    `str(URL)` renders the password as `***` - SQLAlchemy hides it on purpose - so a URL passed through str()
+    connects as postgres with the literal password "***" and dies with "password authentication failed".
+    render_as_string(hide_password=False) is the only way to get a usable string back out of a URL."""
+    base = _base_url()
+    _original["DATABASE_URL"] = os.environ.get("DATABASE_URL")
+    _original["engine"] = _db.engine
+    _original["SessionLocal"] = _db.SessionLocal
+    _original["modules"] = {name: getattr(sys.modules[name], "engine", None)
+                            for name in _ENGINE_MODULES if name in sys.modules}
+    races = create_engine(base.set(database=_races_name()), future=True, **_db.engine_options(False))
+    _original["races_engine"] = races
+    os.environ["DATABASE_URL"] = base.set(database=_races_name()).render_as_string(hide_password=False)
+    _db.engine = races
+    _db.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=races, future=True)
+    for name in _original["modules"]:
+        setattr(sys.modules[name], "engine", races)
+
+
+def _give_everything_back() -> None:
+    """Put the app back on the shard's own database, in a finally.
+
+    This is the whole point of the file's shape: a test module that leaves the app pointed at a database it
+    has just dropped does not fail its own tests, it fails every file that runs after it in the same shard.
+    On shard 3 that was 88 failed, 230 passed and 986 errors, none of them in this file (#2273)."""
+    try:
+        races = _original.get("races_engine")
+        if races is not None:
+            races.dispose()
+    finally:
+        try:
+            if _original.get("engine") is not None:
+                _db.engine = _original["engine"]
+            if _original.get("SessionLocal") is not None:
+                _db.SessionLocal = _original["SessionLocal"]
+            for name, eng in (_original.get("modules") or {}).items():
+                if name in sys.modules:
+                    setattr(sys.modules[name], "engine", eng)
+            if _original.get("DATABASE_URL") is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = _original["DATABASE_URL"]
+        finally:
+            _original.clear()
 
 
 def _client():
@@ -108,40 +161,49 @@ def _run_together(fns):
 class ConcurrencyRaces(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        Base.metadata.drop_all(bind=engine)
-        Base.metadata.create_all(bind=engine)
-        db = SessionLocal()
+        _create_races_database()
+        _point_the_app_at_the_races_database()
         try:
-            seed_database(db)
-            cls._make_item(db, "RACE-A", 3)   # three boxes: six buyers will fight over them
-            cls._make_item(db, "RACE-B", 20)
-            cls._make_item(db, "RACE-C", 20)
-            cls._make_item(db, "RACE-D", 2)
-            cu = Customer(name_en="RACE-CUST", name_ar="عميل السباق", phone="01000009911", address="Ismailia")
-            db.add(cu)
-            db.commit()
-            cls.customer_id = cu.id
-        finally:
-            db.close()
-        c = _client()
-        try:
-            c.put("/api/settings", json={"settings": {"tax_rate": "14"}}, headers=cls._auth(c))
-            c.post("/api/shifts/open", json={"branch_id": 1, "opening_cash": 1000}, headers=cls._auth(c))
-        finally:
-            c.__exit__(None, None, None)
+            _db.Base.metadata.drop_all(bind=_db.engine)
+            _db.Base.metadata.create_all(bind=_db.engine)
+            db = _db.SessionLocal()
+            try:
+                seed_database(db)
+                cls._make_item(db, "RACE-A", 3)   # three boxes: six buyers will fight over them
+                cls._make_item(db, "RACE-B", 20)
+                cls._make_item(db, "RACE-C", 20)
+                cls._make_item(db, "RACE-D", 2)
+                cu = Customer(name_en="RACE-CUST", name_ar="عميل السباق", phone="01000009911", address="Ismailia")
+                db.add(cu)
+                db.commit()
+                cls.customer_id = cu.id
+            finally:
+                db.close()
+            c = _client()
+            try:
+                c.put("/api/settings", json={"settings": {"tax_rate": "14"}}, headers=cls._auth(c))
+                c.post("/api/shifts/open", json={"branch_id": 1, "opening_cash": 1000}, headers=cls._auth(c))
+            finally:
+                c.__exit__(None, None, None)
+        except BaseException:
+            # a class that fails to build must not leave the app on a database it is about to drop
+            try:
+                _drop_races_database()
+            finally:
+                _give_everything_back()
+            raise
 
     @classmethod
     def tearDownClass(cls):
-        """Drop this file's own database. The shared shard database is never dropped here."""
-        if _races_engine is None:
-            return
-        _races_engine.dispose()
-        admin = create_engine(_base.set(database="postgres"), isolation_level="AUTOCOMMIT", future=True)
+        """Drop this file's own database and put the app back on the shard's. The shared shard database is
+        never dropped here, and the restore runs even when the drop fails."""
+        races = _original.get("races_engine")
         try:
-            with admin.connect() as conn:
-                conn.execute(text(f'DROP DATABASE IF EXISTS "{_races_name}" WITH (FORCE)'))
+            if races is not None:
+                races.dispose()
+            _drop_races_database()
         finally:
-            admin.dispose()
+            _give_everything_back()
 
     @staticmethod
     def _auth(c):
@@ -163,7 +225,7 @@ class ConcurrencyRaces(unittest.TestCase):
 
     @staticmethod
     def _med_id(name):
-        db = SessionLocal()
+        db = _db.SessionLocal()
         try:
             return db.query(Medicine).filter(Medicine.name_en == name).one().id
         finally:
@@ -171,7 +233,7 @@ class ConcurrencyRaces(unittest.TestCase):
 
     @staticmethod
     def _stock(med_id):
-        db = SessionLocal()
+        db = _db.SessionLocal()
         try:
             b = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med_id).first()
             return b.quantity, b.loose_units
@@ -253,7 +315,7 @@ class ConcurrencyRaces(unittest.TestCase):
             return ("sale", r.status_code, r.json().get("code") or r.json().get("invoice_number"))
 
         out = _run_together([close, sell])
-        db = SessionLocal()
+        db = _db.SessionLocal()
         try:
             shift = db.query(Shift).filter(Shift.id == shift_id).first()
             closed_at = shift.closed_at
@@ -279,7 +341,7 @@ class ConcurrencyRaces(unittest.TestCase):
             sale = c.post("/api/sales", headers=h, json={
                 "branch_id": 1, "payment_method": "cash",
                 "items": [{"medicine_id": med, "quantity": 2}], "amount_paid": 500}).json()
-            db = SessionLocal()
+            db = _db.SessionLocal()
             try:
                 from app.models import SaleItem
                 line = db.query(SaleItem).filter(SaleItem.sale_id == sale["id"]).first().id
@@ -303,7 +365,7 @@ class ConcurrencyRaces(unittest.TestCase):
         out = _run_together([give_back, sell])
         qty, loose = self._stock(med)
         self.assertGreaterEqual(qty * 10 + loose, 0, f"the shelf never goes negative: {out}")
-        db = SessionLocal()
+        db = _db.SessionLocal()
         try:
             returns = db.query(SaleReturn).filter(SaleReturn.sale_id == sale["id"]).all()
         finally:
@@ -315,12 +377,12 @@ class ConcurrencyRaces(unittest.TestCase):
         """`SELECT ... FOR UPDATE` on one batch: the second writer waits, reads what the first wrote, and
         the two decrements add up. On SQLite this test cannot pass - the second writer reads the old
         quantity and overwrites the first (a lost update), which is exactly why the suite runs it on PG."""
-        lock_db = SessionLocal()
+        lock_db = _db.SessionLocal()
         try:
             med = self._make_item(lock_db, "RACE-LOCK", 5)
         finally:
             lock_db.close()
-        db = SessionLocal()
+        db = _db.SessionLocal()
         try:
             start = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med).one().quantity
         finally:
@@ -330,7 +392,7 @@ class ConcurrencyRaces(unittest.TestCase):
         barrier = threading.Barrier(2)
 
         def writer():
-            s = SessionLocal()
+            s = _db.SessionLocal()
             try:
                 barrier.wait(timeout=10)
                 row = s.query(MedicineBatch).filter(MedicineBatch.medicine_id == med).with_for_update().one()
@@ -362,3 +424,19 @@ class ConcurrencyRaces(unittest.TestCase):
             finally:
                 c.__exit__(None, None, None)
         return cls._token_cache
+
+
+@unittest.skipUnless(PG_URL, "set PHARMACORE_TEST_PG to a scratch postgres URL")
+class AfterTheRaceDatabaseIsRestored(unittest.TestCase):
+    """The guard for the leak this file caused on shard 3 (#2273): once the races class is done, a normal
+    session must still reach the shard's own database. A test file that leaves the app pointed at a database
+    it has just dropped does not fail its own tests - it fails every file that runs after it, and the failure
+    lands on somebody else's name."""
+
+    def test_the_shard_database_is_still_there(self):
+        self.assertNotIn("_races", str(_db.engine.url))
+        db = _db.SessionLocal()
+        try:
+            self.assertEqual(db.execute(text("SELECT 1")).scalar(), 1)
+        finally:
+            db.close()
