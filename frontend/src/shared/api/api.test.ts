@@ -21,6 +21,34 @@ describe('token storage', () => {
   });
 });
 
+describe('apiRequest refusals', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('carries the status and the code on the error, and leaves the message as it was', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(422, {
+      detail: 'Changing the selling price from 100.00 to 320.00 is +220.0%, above the 25% limit. Confirm the new price to save it.',
+      code: 'price_change_needs_approval',
+    }));
+
+    const err: any = await apiRequest('/api/medicines/1', { method: 'PUT', body: '{}' }).catch((e) => e);
+
+    expect(err.status).toBe(422);
+    expect(err.code).toBe('price_change_needs_approval');
+    expect(err.message).toBe('Changing the selling price from 100.00 to 320.00 is +220.0%, above the 25% limit. Confirm the new price to save it.');
+  });
+
+  it('leaves the code undefined when the answer carries none', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(500, { detail: 'boom' }));
+
+    const err: any = await apiRequest('/api/things').catch((e) => e);
+
+    expect(err.status).toBe(500);
+    expect(err.code).toBeUndefined();
+  });
+});
+
 describe('apiRequest', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

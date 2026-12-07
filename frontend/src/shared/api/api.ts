@@ -243,8 +243,10 @@ export async function apiRequest<T = any>(
         ? say('السيرفر مش متاح أو حصل فيه خطأ. حاول تاني بعد شوية.', 'The server is unavailable or hit an error. Try again in a moment.')
         : say(`فشل الطلب (${res.status}). حاول تاني.`, `Request failed (${res.status}). Try again.`);
     }
-    // `code` lets a screen react to a known refusal (for example file_changed) without matching message text
-    throw Object.assign(new Error(msg), code ? { code } : {});
+    // `code` lets a screen react to a known refusal (for example file_changed) without matching message text, and
+    // `status` rides along because "422 with this code" and "500 with this code" are different answers: the screen
+    // should not have to guess the kind of refusal from the sentence
+    throw Object.assign(new Error(msg), { status: res.status }, code ? { code } : {});
   }
 
   // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now
