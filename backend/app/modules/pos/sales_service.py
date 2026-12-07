@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core import clock
+from app.models.base import local_now
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.core.database import WRITE_LOCK
@@ -70,6 +71,40 @@ def hide_cost(data: dict) -> dict:
     for line in data.get("items", []):
         line.pop("unit_cost", None)
     return data
+
+
+PRINT_OUTCOMES = ("silent_ok", "dialog", "failed")
+
+
+def record_print_attempt(db: Session, sale_id: int, outcome: str, current_user: User) -> dict:
+    """Write down that the till tried to put this sale on paper (#2193).
+
+    A failed attempt is recorded exactly like a successful one - the count is the history, and a list of invoices
+    that left without paper is only useful if the failures are in it. `printed_at` is set only when the printer
+    itself accepted the job (`silent_ok`); an opened print window is not proof that paper came out.
+
+    A sale issued before this record existed has `print_attempts is None`: unknown, not zero. The first recorded
+    attempt turns it into a number, because from then on the till does know.
+    """
+    outcome = (outcome or "").strip().lower()
+    if outcome not in PRINT_OUTCOMES:
+        raise ApiError(400, "print_outcome_invalid", "outcome must be one of: " + ", ".join(PRINT_OUTCOMES))
+    sale = db.query(Sale).filter(Sale.id == sale_id).first()
+    if not sale:
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
+    sale.print_attempts = (sale.print_attempts or 0) + 1
+    sale.print_outcome = outcome
+    if outcome == "silent_ok":
+        sale.printed_at = local_now()
+    db.commit()
+    return {
+        "sale_id": sale.id,
+        "print_attempts": sale.print_attempts,
+        "printed_at": sale.printed_at.isoformat() if sale.printed_at else None,
+        "print_outcome": sale.print_outcome,
+    }
 
 
 def serialize_sale(sale: Sale, viewer: Optional[User] = None, returns_known: bool = True) -> dict:

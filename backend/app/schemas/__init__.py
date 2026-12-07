@@ -44,6 +44,7 @@ from app.schemas.sales_customers import (
     ReturnLine,
     SaleCreate,
     SaleItemIn,
+    PrintAttemptIn,
     RefundIn,
     SaleReturnCreate,
     ShiftClose,
