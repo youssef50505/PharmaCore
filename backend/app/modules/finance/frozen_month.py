@@ -14,6 +14,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from app.core import clock
 from app.core.errors import ApiError
 from app.models import AccountingPeriodClose, Branch, User
 from app.modules.finance import ledger
@@ -57,7 +58,7 @@ def build_snapshot(db: Session, month: str, first: date, next_first: date, user:
         }
     return {
         "schema_version": SCHEMA_VERSION,
-        "frozen_at": datetime.now().isoformat(timespec="seconds"),
+        "frozen_at": clock.now().isoformat(timespec="seconds"),
         "closed_by": getattr(user, "id", None),
         # the six numbers the close screen has always shown, kept so nothing that reads them has to change
         "revenue": money_float(t["revenue"]), "tax_net": money_float(t["tax"]), "cogs": money_float(t["cogs"]),
