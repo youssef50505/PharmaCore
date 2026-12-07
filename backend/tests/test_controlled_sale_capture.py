@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import ControlledDispensing, Medicine, Shift, ShiftMember  # noqa: E402
@@ -69,7 +70,11 @@ class ControlledSaleCaptureTests(unittest.TestCase):
         sale = r.json()
         self.assertEqual(len(sale["controlled_dispensing"]), 1)
         self.assertEqual(sale["controlled_dispensing"][0]["prescription_no"], "RX-1")
-        reg = self.c.get(f"/api/controlled/register?medicine_id={self.ctrl_id}", headers=self.h).json()
+        # The demo sells this medicine all month, so the register's default page (200 rows) is full of seeded
+        # movements and the invoice just rung is not on it. Read the register for today, where this sale is.
+        today = clock.today().isoformat()
+        reg = self.c.get(f"/api/controlled/register?medicine_id={self.ctrl_id}&date_from={today}&date_to={today}",
+                         headers=self.h).json()
         mine = [e for e in reg["entries"] if e["reference_id"] == sale["id"]]
         self.assertTrue(mine and not mine[0]["missing_prescription"])
 

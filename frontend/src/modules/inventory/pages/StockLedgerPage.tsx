@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { apiDownload, apiRequest } from '@/shared/api/api';
+import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
-import { Download } from 'lucide-react';
 
 const KINDS: [string, string, string][] = [
   ['received', 'Received', 'مستلم'],
@@ -74,22 +73,6 @@ export const StockLedgerPage: React.FC = () => {
         <label className="text-xs text-slate-600 block">{pick('From', 'من')}<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('Search medicine', 'بحث عن دواء')}<input type="search" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
-        {/* the same ledger as a file: this is an inspection document, and "where did this movement come from" needs
-            paper the inspector can take away. The endpoint had no caller (#1773 family) */}
-        <button
-          type="button"
-          disabled={to < from}
-          onClick={() => {
-            const p = new URLSearchParams({ date_from: from, date_to: to });
-            if (q.trim()) p.set('q', q.trim());
-            if (selectedBranchId) p.set('branch_id', String(selectedBranchId));
-            apiDownload(`/api/inventory/stock-ledger/export?${p}`, `stock-ledger-${from}-${to}.csv`);
-          }}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold cursor-pointer"
-        >
-          <Download className="w-4 h-4" />
-          {pick('Export CSV', 'تصدير CSV')}
-        </button>
       </div>
       {to < from ? <p role="alert" className="text-sm text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</p>
         : err ? <LoadError onRetry={() => setTick((t) => t + 1)} />
@@ -131,7 +114,11 @@ export const StockLedgerPage: React.FC = () => {
                 </tr></tfoot>
               </table>
             </div>
-            <p className="text-xs text-slate-500"><span className="font-bold text-rose-700">!</span> {pick('The ledger closing does not match what is on the shelf now. Stock that was loaded without a movement record causes this.', 'رصيد الكارت مش مطابق للموجود فعلا دلوقتي. السبب غالبا مخزون اتحمل من غير تسجيل حركة.')}</p>
+            {/* The legend explains the "!" in the table, so it belongs on the page only while that "!" is there: a
+                red warning under a ledger whose rows all match is the first thing a new pharmacy reads. */}
+            {data.rows.some((r) => !!r.difference) && (
+              <p className="text-xs text-slate-500"><span className="font-bold text-rose-700">!</span> {pick('The ledger closing does not match what is on the shelf now. Stock that was loaded without a movement record causes this.', 'رصيد الكارت مش مطابق للموجود فعلا دلوقتي. السبب غالبا مخزون اتحمل من غير تسجيل حركة.')}</p>
+            )}
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>{pick(`${formatNum(data.total, lang)} ${data.total === 1 ? 'medicine' : 'medicines'}`, `${formatNum(data.total, lang)} دواء`)}</span>
               <span className="space-x-2 rtl:space-x-reverse">
