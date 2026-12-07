@@ -483,7 +483,7 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div>
             <label htmlFor="set-field-eta-start" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'تاريخ بدء الإصدار الإلكتروني' : 'E-invoicing start date'}</label>
-            <input id="set-field-eta-start" dir="ltr" placeholder="YYYY-MM-DD" value={settings.eta_start_at ?? ''} onChange={(e) => setField('eta_start_at', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <input id="set-field-eta-start" dir="ltr" placeholder={lang === 'ar' ? 'سنة-شهر-يوم' : 'YYYY-MM-DD'} value={settings.eta_start_at ?? ''} onChange={(e) => setField('eta_start_at', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
           </div>
           <div>
             <label htmlFor="set-field-eta-pos" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سيريال جهاز الكاشير (POS)' : 'POS serial'}</label>
