@@ -48,6 +48,7 @@ describe('VatTreatmentPanel (#1683)', () => {
     }));
     const { findByTestId, findAllByRole } = render(<AppProvider><VatTreatmentPanel /></AppProvider>);
     const row = await findByTestId('vat-row-7');
+    fireEvent.change(row.querySelectorAll('select')[0], { target: { value: 'exempt' } });
     const save = await waitFor(() => {
       const b = Array.from(row.querySelectorAll('button')).find((x) => x.textContent === 'حفظ');
       expect(b).toBeTruthy();
@@ -71,8 +72,11 @@ describe('VatTreatmentPanel (#1683)', () => {
     const { findByTestId } = render(<AppProvider><VatTreatmentPanel /></AppProvider>);
     const row = await findByTestId('vat-row-7');
     const selects = row.querySelectorAll('select');
-    expect(Array.from(selects[1].options).map((o) => o.value)).toEqual(['vat_exempt_medicine', 'owner_manual']);
-    fireEvent.change(selects[0], { target: { value: 'shop' } });
+    expect(selects[0].value).toBe('shop');
+    expect(Array.from(selects[1].options).map((o) => o.value)).toEqual(['shop_default']);
+    fireEvent.change(selects[0], { target: { value: 'exempt' } });
+    await waitFor(() => expect(Array.from(row.querySelectorAll('select')[1].options).map((o) => o.value)).toEqual(['vat_exempt_medicine', 'owner_manual']));
+    fireEvent.change(row.querySelectorAll('select')[0], { target: { value: 'shop' } });
     await waitFor(() => expect(Array.from(row.querySelectorAll('select')[1].options).map((o) => o.value)).toEqual(['shop_default']));
   });
 });

@@ -60,7 +60,12 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
     return () => ctl.abort();
   }, [branchId, tick]);
 
-  const choiceOf = (row: any) => draft[row.id] || { treatment: 'exempt' as Treatment, reason: 'vat_exempt_medicine' };
+  // The selects start on the treatment the item is stored with, so an unclassified row never looks classified: the
+  // owner changes it deliberately rather than saving whatever happened to be pre-selected.
+  const choiceOf = (row: any) => draft[row.id] || {
+    treatment: (row.tax_treatment || 'shop') as Treatment,
+    reason: row.tax_reason_code || REASONS[(row.tax_treatment || 'shop') as Treatment][0].id,
+  };
 
   const save = async (row: any) => {
     const choice = choiceOf(row);
@@ -113,12 +118,12 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase">
             <tr>
-              <th scope="col" className="px-4 py-3 text-start">{pick('Item', 'الصنف')}</th>
-              <th scope="col" className="px-4 py-3 text-start">{pick('Why it is listed', 'سبب ظهوره')}</th>
-              <th scope="col" className="px-4 py-3 text-end">{pick('Sold', 'مبيعاته')}</th>
-              <th scope="col" className="px-4 py-3 text-start">{pick('Treatment', 'المعاملة')}</th>
-              <th scope="col" className="px-4 py-3 text-start">{pick('Reason', 'السبب')}</th>
-              <th scope="col" className="px-4 py-3 text-end"></th>
+              <th scope="col" className="px-2 sm:px-4 py-3 text-start">{pick('Item', 'الصنف')}</th>
+              <th scope="col" className="hidden md:table-cell px-2 sm:px-4 py-3 text-start">{pick('Why it is listed', 'سبب ظهوره')}</th>
+              <th scope="col" className="px-2 sm:px-4 py-3 text-end">{pick('Sold', 'مبيعاته')}</th>
+              <th scope="col" className="px-2 sm:px-4 py-3 text-start">{pick('Treatment', 'المعاملة')}</th>
+              <th scope="col" className="px-2 sm:px-4 py-3 text-start">{pick('Reason', 'السبب')}</th>
+              <th scope="col" className="px-2 sm:px-4 py-3 text-end"></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -127,7 +132,7 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
               return (
                 <tr key={row.id} className="hover:bg-slate-50/70" data-testid={`vat-row-${row.id}`}>
                   <td className="px-4 py-3">
-                    <div className="font-bold text-slate-900">{pick(row.name_en, row.name_ar)}</div>
+                    <div className="font-bold text-slate-900 whitespace-normal">{pick(row.name_en, row.name_ar)}</div>
                     <div className="text-[11px] text-slate-500">
                       {row.category || '-'} {row.egs_tax_code ? `• ${row.egs_tax_code}` : ''}
                     </div>
@@ -135,7 +140,7 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
                   <td className="px-4 py-3 text-xs text-slate-600">
                     {(row.hints || []).map((h: string) => (HINTS[h] ? pick(HINTS[h].en, HINTS[h].ar) : h)).join(' • ')}
                   </td>
-                  <td className="px-4 py-3 text-end text-xs font-semibold text-slate-700 whitespace-nowrap">
+                  <td className="px-2 sm:px-4 py-3 text-end text-xs font-semibold text-slate-700 whitespace-nowrap">
                     {formatNum(row.sold_lines, lang)} • {money(row.turnover)}
                   </td>
                   <td className="px-4 py-3">
@@ -161,7 +166,7 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
                       {REASONS[choice.treatment].map((r) => <option key={r.id} value={r.id}>{pick(r.en, r.ar)}</option>)}
                     </select>
                   </td>
-                  <td className="px-4 py-3 text-end">
+                  <td className="px-2 sm:px-4 py-3 text-end">
                     <button
                       type="button"
                       onClick={() => save(row)}
@@ -176,7 +181,7 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">
+                <td colSpan={6} className="px-2 sm:px-4 py-6 text-center text-xs text-slate-500">
                   {pick('Nothing left to classify.', 'مفيش أصناف محتاجة تصنيف.')}
                 </td>
               </tr>
