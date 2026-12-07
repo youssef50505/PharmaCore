@@ -28,8 +28,10 @@ def upgrade() -> None:
     if "medicines" not in set(sa.inspect(bind).get_table_names()):
         return
     if "tax_review_needed" not in {c["name"] for c in sa.inspect(bind).get_columns("medicines")}:
+        # sa.false(), not text("0"): PostgreSQL refuses an integer default on a boolean column
+        # (DatatypeMismatch on "BOOLEAN DEFAULT 0"), and SQLite has no boolean type to disagree with.
         op.add_column("medicines", sa.Column("tax_review_needed", sa.Boolean(), nullable=False,
-                                             server_default=sa.text("0")))
+                                             server_default=sa.false()))
 
 
 def downgrade() -> None:

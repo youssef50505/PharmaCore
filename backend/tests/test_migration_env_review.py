@@ -34,6 +34,12 @@ class EnvReviewTests(unittest.TestCase):
     def test_0007_downgrade_works_when_the_index_is_missing(self):
         """The app's start-up ALTER can add branch_id without the index; the downgrade must not need it."""
         command.upgrade(cfg(), "head")
+        # 0085's downgrade refuses to drop the VAT treatment columns while a row still carries a treatment that is not
+        # the shop rate, and the seeded catalogue carries its medicines exempt. The guard is right: dropping the columns
+        # would lose the reason those lines were not taxed. So a walker that steps below 0085 says so first, which is
+        # what the guard's own message asks for, and this test walks the whole ladder.
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE medicines SET tax_treatment = 'shop', tax_reason_code = 'shop_default'"))
         with engine.begin() as conn:
             conn.execute(text("DROP INDEX IF EXISTS ix_supplier_payments_branch_id"))
             # 0085 refuses to drop the treatment columns while a row carries a treatment that is not the shop rate,

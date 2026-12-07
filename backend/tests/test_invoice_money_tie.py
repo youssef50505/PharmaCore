@@ -57,6 +57,7 @@ class InvoiceMoneyTieTests(unittest.TestCase):
             # bill is about the arithmetic of a taxed one. So the two lines are marked taxable here, on purpose.
             for med in meds[:2]:
                 med.tax_treatment = "shop"
+                med.tax_reason_code = "shop_default"
             db.commit()
         finally:
             db.close()

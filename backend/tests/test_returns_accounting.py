@@ -67,6 +67,11 @@ class ReturnAccountingTests(unittest.TestCase):
                      .filter(MedicineBatch.branch_id == self.branch, MedicineBatch.status == "active", MedicineBatch.quantity > 20,
                              MedicineBatch.expiry_date > clock_today(), Medicine.requires_prescription == False).limit(2).all())
             ids = [b.medicine_id for b in metas]
+            # the seeded catalogue is exempt (medicines are VAT-exempt in Egypt), and this test measures the VAT a
+            # return hands back: the two items it sells say shop out loud, the way every tax test must
+            db.query(Medicine).filter(Medicine.id.in_(ids)).update(
+                {"tax_treatment": "shop", "tax_reason_code": "shop_default"}, synchronize_session=False)
+            db.commit()
         finally:
             db.close()
         body = {"branch_id": self.branch, "items": [{"medicine_id": ids[0], "quantity": qty, "unit": "box"}, {"medicine_id": ids[1], "quantity": 1, "unit": "box"}],
