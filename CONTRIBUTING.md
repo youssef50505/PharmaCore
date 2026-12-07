@@ -41,6 +41,8 @@ cd ../frontend && npm run build && npm run test
 
 Backend tests run in one pytest process, like CI. `backend/tests/conftest.py` binds one throwaway database and resets shared state before every module (see docs/TESTING.md).
 
+`conftest.py` loads under **pytest only**, and it is what sets `PHARMACORE_DEMO_DATA=1`. A module that is also run with `python -m unittest` - a single file, a shard, a `-k` selection - must set that flag itself (`os.environ["PHARMACORE_DEMO_DATA"] = "1"` before the app is imported), or it runs against an empty database and passes or fails for a reason that has nothing to do with the code. A test written for pytest (module-level fixtures, plain functions) also collects **zero** tests under unittest instead of failing loudly.
+
 ## Pull request description
 
 Say what changed, why, how you tested it, and attach an Arabic screenshot for UI changes. The template pre-fills this.
