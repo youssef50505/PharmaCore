@@ -72,5 +72,7 @@ describe('a price past the limit on an Arabic screen', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByRole('button', { name: 'أوافق على السعر الجديد' })).toBeNull();
     expect(dialog.textContent).toContain('كلّم المالك');
+    // a cashier cannot approve, so nothing may tell them the approval would be recorded under their name
+    expect(dialog.textContent).not.toContain('باسمك');
   });
 });

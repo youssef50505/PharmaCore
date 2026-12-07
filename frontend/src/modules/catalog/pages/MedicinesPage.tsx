@@ -994,26 +994,32 @@ export const MedicinesPage: React.FC = () => {
           <DialogBox onClose={() => setPriceApproval(null)} labelledBy="price-approval-title"
             className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
             <h3 id="price-approval-title" className="text-lg font-bold text-slate-800 mb-2">{pick('Confirm a selling price above the limit', 'تأكيد سعر بيع فوق الحد')}</h3>
-            <p className="text-sm text-slate-700 mb-3">{priceApproval.message}</p>
-            <p className="text-xs text-slate-500 mb-4">
-              {pick('This is an exception: an ordinary price edit saves without approval. Only the owner can approve this one, and it is recorded in the price history under your name.',
-                'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة. الموافقة دي للمالك بس، وبتتسجل في سجل الأسعار باسمك.')}
+            <p className="w-full text-start text-sm leading-relaxed text-slate-700 mb-3">{priceApproval.message}</p>
+            {/* what happens, not who decides: the amber line below says whose call it is, once, and the paragraph
+                used to repeat it, and told a cashier an approval they cannot give would be recorded under their name */}
+            <p className="w-full text-start text-xs leading-relaxed text-slate-500 mb-4">
+              {canApprovePriceChange
+                ? pick('This is an exception: an ordinary price edit saves without approval. Approving it is recorded in the price history under your name.',
+                  'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة. لو وافقت، ده بيتسجل في سجل الأسعار باسمك.')
+                : pick('This is an exception: an ordinary price edit saves without approval.',
+                  'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة.')}
             </p>
+            {!canApprovePriceChange && (
+              <p className="w-full text-start rounded-lg bg-amber-50 px-3 py-2 mb-4 text-sm font-semibold leading-relaxed text-amber-800">
+                {pick("Approving a price above the limit is the owner's call. Ask the owner.",
+                  'الموافقة على تعديل سعر فوق الحد للمالك. كلّم المالك.')}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setPriceApproval(null)}
                 className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50">
                 {pick('Cancel', 'إلغاء')}
               </button>
-              {canApprovePriceChange ? (
+              {canApprovePriceChange && (
                 <button type="button" onClick={approvePriceChange}
                   className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
                   {pick('Approve the new price', 'أوافق على السعر الجديد')}
                 </button>
-              ) : (
-                <p className="text-sm font-semibold text-amber-700 self-center">
-                  {pick("Approving a price above the limit is the owner's call. Ask the owner.",
-                    'الموافقة على تعديل سعر فوق الحد للمالك بس. كلّم المالك.')}
-                </p>
               )}
             </div>
           </DialogBox>
