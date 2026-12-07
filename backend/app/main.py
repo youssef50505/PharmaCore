@@ -278,9 +278,13 @@ def health():
     except Exception:
         return JSONResponse(
             status_code=503,
-            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}"},
+            content={"status": "degraded", "database": "unreachable", "system": f"PharmaCore v{app.version}",
+                     "version": app.version},
         )
-    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "mode": "pharmacy-management-v1"}
+    # `version` is the same number on its own: `system` is a sentence, and a client that has to parse a sentence to
+    # learn which build it is talking to breaks the moment the wording changes (#2315 follow-up).
+    return {"status": "ok", "database": "ok", "system": f"PharmaCore v{app.version}", "version": app.version,
+            "mode": "pharmacy-management-v1"}
 
 
 # A crash in the page itself. Small, bounded, and only useful while error reporting is on.
