@@ -1,5 +1,5 @@
 """POS-lane fixture audit: fixture fields the real server never sends, that a screen actually reads."""
-import json, re, collections, os, glob
+import json, re, collections, glob
 
 import argparse, os
 
