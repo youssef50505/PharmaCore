@@ -152,6 +152,56 @@ class PrintedCreditNoteTests(unittest.TestCase):
         self.assertEqual(r.headers["content-type"], "application/pdf")
         self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
 
+    def test_the_note_prints_the_branch_the_stock_came_from(self):
+        """The credit note belongs to the branch whose stock went back, not to whoever pressed download: the admin
+        sits in the main branch, and the paper has to name the branch the supplier actually delivered to."""
+        from datetime import date, timedelta
+        from app.models import Branch
+        from app.modules.purchasing import suppliers_service
+
+        db = SessionLocal()
+        try:
+            source = db.query(Branch).filter(Branch.name_en == "Maadi Branch").first()
+            self.assertIsNotNone(source, "the seed has a second branch to test with")
+            batch = MedicineBatch(
+                medicine_id=self.med_id, supplier_id=self.sup["id"], branch_id=source.id,
+                batch_number="CN-BRANCH-1", quantity=10, purchase_price=40.0,
+                expiry_date=date.today() + timedelta(days=300), status="active",
+            )
+            db.add(batch)
+            db.commit()
+            batch_id = batch.id
+        finally:
+            db.close()
+        r = self.c.post(f"/api/suppliers/{self.sup['id']}/returns", headers=self.admin,
+                        json={"batch_id": batch_id, "quantity": 2, "reason": "damaged in transit"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            cn_id = db.query(SupplierCreditNote).order_by(SupplierCreditNote.id.desc()).first().id
+        finally:
+            db.close()
+
+        seen = {}
+        real = suppliers_service.build_pdf_report
+
+        def spy(title, subtitle, headers, rows, lang="en", **extra):
+            seen.update(extra)
+            return real(title, subtitle, headers, rows, lang=lang, **extra)
+
+        suppliers_service.build_pdf_report = spy
+        try:
+            r = self.c.get(f"/api/suppliers/{self.sup['id']}/credit-notes/{cn_id}/pdf", headers=self.admin,
+                           params={"lang": "en"})
+        finally:
+            suppliers_service.build_pdf_report = real
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        values = [value for _label, value in (seen.get("identity") or [])]
+        self.assertIn("18 Road 9, Maadi, Cairo", values,
+                      f"the note has to name the branch the stock came from: {values}")
+        self.assertNotIn("42 Abbas El-Akkad St., Nasr City, Cairo", values,
+                         f"and not the branch of the user who printed it: {values}")
+
     def test_an_unknown_note_is_not_found(self):
         r = self.c.get(f"/api/suppliers/{self.sup['id']}/credit-notes/999999/pdf", headers=self.admin)
         self.assertEqual(r.status_code, 404, r.text[:200])
@@ -212,11 +262,14 @@ class PrintedCreditNoteTests(unittest.TestCase):
         seen = {}
         real = service.build_pdf_report
 
-        def spy(title, subtitle, headers, rows, lang="en"):
+        # the spy has to accept what the caller passes now: the identity block and the period line (P2)
+        def spy(title, subtitle, headers, rows, lang="en", **extra):
             seen["title"] = title
             seen["headers"] = list(headers)
             seen["rows"] = [list(row) for row in rows]
-            return real(title, subtitle, headers, rows, lang=lang)
+            seen["identity"] = extra.get("identity")
+            seen["period"] = extra.get("period")
+            return real(title, subtitle, headers, rows, lang=lang, **extra)
 
         service.build_pdf_report = spy
         try:
@@ -228,7 +281,23 @@ class PrintedCreditNoteTests(unittest.TestCase):
         self.assertTrue(r.content.startswith(b"%PDF"), r.content[:8])
         self.assertGreater(len(r.content), 1000, "the download is not a rendered document")
         self.assertTrue(seen, "the PDF was never built")
+        self.last_seen = seen
         return seen["rows"][0]
+
+    def test_the_credit_note_carries_the_pharmacy_identity_and_a_period(self):
+        """P2: the note goes to a supplier, so the page says who issued it and when, and leaves a line to sign.
+
+        The identity comes from `shared.pdf.pharmacy_identity` (the e-receipt's own block plus the phone), and the period
+        is the note's date, so the supplier is not handed a page that could have come from any pharmacy.
+        """
+        note = self.return_of(25, "tablet")
+        self.printed(note["id"], "ar")
+        identity = dict(self.last_seen["identity"] or [])
+        self.assertTrue(identity, "the credit note printed no pharmacy identity")
+        self.assertEqual(identity.get("البائع"), "صيدلية فارما كور للعناية الدوائية")
+        self.assertIn("التليفون", identity)
+        self.assertEqual(len(self.last_seen["period"] or ()), 2)
+        self.assertTrue(self.last_seen["period"][0], "the credit note printed no date")
 
     def test_a_tablet_return_prints_tablets_not_boxes(self):
         """25 tablets at 100.00 a box of 20 is 125.00, and the line must say tablets against it."""

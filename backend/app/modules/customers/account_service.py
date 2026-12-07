@@ -13,7 +13,7 @@ from app.core.security import in_own_branch, log_audit
 from app.models import AuditLog, Branch, Customer, CustomerPayment, CustomerWriteOff, Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
-from app.shared.services import D, build_pdf_report, money_float, money_round
+from app.shared.services import D, build_pdf_report, get_settings_dict, money_float, money_round
 from app.shared.print_format import document_date, document_money
 
 _CHUNK = 500
@@ -330,11 +330,11 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 _STATEMENT_LABELS = {
     "ar": {"title": "كشف حساب عميل", "headers": ["التاريخ", "البيان", "مدين", "دائن", "الرصيد"],
-           "opening": "رصيد سابق", "closing": "الرصيد المستحق", "customer": "العميل", "phone": "تليفون",
+           "opening": "رصيد سابق", "closing": "الرصيد المستحق", "customer": "العميل", "phone": "تليفون", "for_customer": "كشف حساب للعميل",
            "unreconciled": "جزء من المديونية مش مشروح بحركة مسجلة",
            "gap": "فرق عن الحركات المسجلة", "gap_after": "حركات بعد نهاية الفترة أو غير مشروحة"},
     "en": {"title": "Customer statement", "headers": ["Date", "Description", "Debit", "Credit", "Balance"],
-           "opening": "Opening balance", "closing": "Balance due", "customer": "Customer", "phone": "Phone",
+           "opening": "Opening balance", "closing": "Balance due", "customer": "Customer", "phone": "Phone", "for_customer": "Statement for",
            "unreconciled": "part of the debt no recorded movement explains",
            "gap": "difference not explained by the listed movements", "gap_after": "movements after the period, or unexplained"},
 }
@@ -398,11 +398,10 @@ def statement_document_subtitle(data: dict, lang: str = "ar") -> str:
     lab = _STATEMENT_LABELS.get(lang, _STATEMENT_LABELS["ar"])
     c = data.get("customer") or {}
     name = (c.get("name_ar") or c.get("name_en") or "") if lang == "ar" else (c.get("name_en") or c.get("name_ar") or "")
-    parts = [f"{lab['customer']}: {name}"]
+    parts = [f"{lab['for_customer']}: {name}"]
     if c.get("phone"):
         parts.append(f"{lab['phone']}: {c['phone']}")
-    if data.get("from") or data.get("to"):
-        parts.append(f"{_st_date(data.get('from') or '', lang)} - {_st_date(data.get('to') or '', lang)}")
+    # the period is its own line on the paper (report_period_text), so the subtitle does not repeat it
     unexplained = D(data.get("unreconciled") or 0)
     if unexplained:
         # the screen discloses the part of the debt no movement explains; the paper must say it too, or the
@@ -411,10 +410,35 @@ def statement_document_subtitle(data: dict, lang: str = "ar") -> str:
     return " · ".join(parts)
 
 
+def _statement_period(data: dict, lang: str) -> Optional[tuple]:
+    """The span the paper covers, and a statement always prints one.
+
+    A period the caller asked for prints exactly that period. With no dates asked for, the statement prints the span
+    of the movements it lists, so the customer can tell what he is holding. With no movements either, it prints
+    "up to today": a statement with no period on it is not a statement, it is a table of numbers.
+    """
+    start, end = data.get("from"), data.get("to")
+    if start or end:
+        return (_st_date(start, lang) if start else None, _st_date(end, lang) if end else None)
+    lines = data.get("lines") or []
+    if lines:
+        return (_st_date(lines[0]["date"], lang), _st_date(lines[-1]["date"], lang))
+    return (None, _st_date(clock.today().isoformat(), lang))
+
+
 def statement_pdf(db: Session, customer_id: int, date_from: Optional[str], date_to: Optional[str], lang: str, user: User):
-    """The statement as the pharmacist hands it to the customer: same numbers as the screen, Arabic by default."""
+    """The statement as the pharmacist hands it to the customer: same numbers as the screen, Arabic by default, with
+    the pharmacy's identity above the movements, the period it covers and a line to sign."""
     data = statement(db, customer_id, date_from, date_to, user)
     lang = "en" if str(lang).lower().startswith("en") else "ar"
     lab = _STATEMENT_LABELS[lang]
+    from app.shared.pdf import pharmacy_identity
+    settings = get_settings_dict(db)
     return build_pdf_report(lab["title"], statement_document_subtitle(data, lang), lab["headers"],
-                            statement_document_rows(data, lang), lang=lang)
+                            statement_document_rows(data, lang), lang=lang,
+                            # the customer is not tied to a branch, so the paper carries the issuing branch's identity
+                            identity=pharmacy_identity(
+                                settings, db.get(Branch, user.branch_id) if getattr(user, "branch_id", None) else None, lang),
+                            period=_statement_period(data, lang),
+                            # the pharmacy issues the statement, so it prints first and the customer is named under it
+                            party_after_identity=True)

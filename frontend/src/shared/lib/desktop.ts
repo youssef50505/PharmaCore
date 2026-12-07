@@ -215,10 +215,13 @@ export function buildThermalReceiptDocument(
   html, body {
     margin: 0;
     padding: 0;
-    width: ${printableWidthMm}mm;
+    width: ${paperWidthMm}mm;
     background: #ffffff;
     color: #000000;
-    font-family: 'Cairo', 'Courier New', Courier, monospace, sans-serif;
+    /* Arabic is never set in a monospace family: a monospace gives every Arabic letter the same advance, so a
+       word prints broken («ص يدل ية» instead of «صيدلية», #1826). Mono is for the Latin and numeric lines only,
+       and those ask for it themselves with .font-mono. */
+    font-family: 'Cairo', 'Noto Naskh Arabic', 'Noto Sans Arabic', 'Segoe UI', Tahoma, 'DejaVu Sans', Arial, sans-serif;
     font-size: ${baseFontPx}px;
     line-height: 1.35;
     -webkit-print-color-adjust: exact;
@@ -233,7 +236,10 @@ export function buildThermalReceiptDocument(
   }
   .thermal-receipt {
     width: ${printableWidthMm}mm;
-    padding: 2mm 1.5mm;
+    /* the roll's printable width, centred on the paper: a thermal head has a 2-4mm unprintable edge on both sides,
+       and a slip laid flush against it printed its UUID line off the edge (#1826) */
+    margin: 0 auto;
+    padding: 2mm 3mm;
     background: #ffffff !important;
   }
   img {
@@ -244,10 +250,25 @@ export function buildThermalReceiptDocument(
     margin: 0 auto 4px;
   }
   .flex { display: flex; }
+  /* the e-invoice block stacks its UUID above the QR; without flex-direction it printed as one row and ran off the
+     roll (#1826) */
+  .flex-col { flex-direction: column; }
   .justify-between { justify-content: space-between; }
   .justify-center { justify-content: center; }
   .items-center { align-items: center; }
+  .gap-1 { gap: 2px; }
   .gap-2 { gap: 4px; }
+  .mx-auto { margin-left: auto; margin-right: auto; }
+  /* a 64-character UUID has no space to break at: without this it overflows the printable width and the thermal head
+     cuts its first and last characters (#1826) */
+  .break-all { word-break: break-all; overflow-wrap: anywhere; }
+  .break-normal { word-break: normal; overflow-wrap: normal; }
+  .whitespace-nowrap { white-space: nowrap; }
+  .leading-tight { line-height: 1.15; }
+  .leading-snug { line-height: 1.25; }
+  /* the QR is drawn at 24mm: the generic img cap above would otherwise squeeze it to 18mm and letterbox it (#1826) */
+  .w-24 { width: 24mm; max-width: 24mm; }
+  .h-24 { height: 24mm; max-height: 24mm; }
   .text-center { text-align: center; }
   .font-mono { font-family: 'Courier New', Courier, monospace; }
   .font-semibold { font-weight: 600; }
@@ -257,6 +278,10 @@ export function buildThermalReceiptDocument(
   .text-sm { font-size: ${baseFontPx + 1}px; }
   .text-xs { font-size: ${baseFontPx}px; }
   .text-\\[11px\\], .text-\\[10px\\] { font-size: ${subFontPx}px; }
+  /* the sizes the slip actually asks for: the shop name, the seller block and the UUID line (#1826) */
+  .text-\\[15px\\] { font-size: ${baseFontPx + 2}px; }
+  .text-\\[9px\\] { font-size: ${paperWidthMm === 58 ? 7 : 8}px; }
+  .text-\\[8\\.5px\\] { font-size: ${paperWidthMm === 58 ? 7 : 8}px; }
   .border { border: none !important; }
   .border-b { border-bottom: 1px dashed #000000; }
   .border-t { border-top: 1px dashed #000000; }
@@ -264,6 +289,12 @@ export function buildThermalReceiptDocument(
   .pb-2 { padding-bottom: 4px; }
   .pb-3 { padding-bottom: 6px; }
   .pt-1 { padding-top: 2px; }
+  /* the voucher's gap above the signature line: without it the two signatures print against the totals (#1827) */
+  .pt-6 { padding-top: 12px; }
+  /* the shop's logo prints at the size the voucher asks for, not the generic img cap: a logo squeezed to 18mm beside
+     an 80mm slip reads as a mistake on a document a customer keeps (#1827) */
+  .max-h-16 { max-height: 64px; }
+  .max-w-\\[160px\\] { max-width: 160px; }
   .pt-2, .pt-2\\.5 { padding-top: 4px; }
   .mt-0\\.5 { margin-top: 2px; }
   .mt-1 { margin-top: 3px; }

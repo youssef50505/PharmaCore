@@ -6,6 +6,9 @@ import { AppProvider } from '@/shared/state/AppContext';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { DesktopBridge } from '@/shared/lib/desktop';
 import { SaleRecord } from '@/shared/types';
+import { apiDownload } from '@/shared/api/api';
+
+vi.mock('@/shared/api/api', async (orig) => ({ ...(await orig<Record<string, unknown>>()), apiDownload: vi.fn() }));
 
 const SAMPLE_SALE: SaleRecord = {
   id: 101,
@@ -318,5 +321,17 @@ describe('a failed silent print on an Arabic till', () => {
     await user.click(screen.getByRole('button', { name: /طباعة|Print/i }));
     await waitFor(() => expect(document.body.textContent || '').toContain('أُلغيت الطباعة الصامتة'));
     expect(document.body.textContent || '').not.toContain('cancelled');
+  });
+
+  it('downloads the A4 document of the sale, the page that carries the whole e-receipt (#1827)', async () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    const user = userEvent.setup();
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{ pharmacy_name_en: 'PharmaCore' }} onClose={() => {}} />
+      </AppProvider>
+    );
+    await user.click(screen.getByRole('button', { name: /A4 receipt/ }));
+    expect(apiDownload).toHaveBeenCalledWith(`/api/sales/${SAMPLE_SALE.id}/receipt/pdf?lang=en`, `${SAMPLE_SALE.invoice_number}.pdf`);
   });
 });

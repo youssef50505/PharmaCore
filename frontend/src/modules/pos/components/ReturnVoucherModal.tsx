@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer } from 'lucide-react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { clampCopies, printFailureNotice, printPage } from '@/shared/lib/print';
+import { apiDownload } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { digitsToAscii } from '@/shared/lib/countInput';
 import { buildThermalReceiptDocument, getDesktopBridge } from '@/shared/lib/desktop';
+import ReceiptEtaBlock, { SlipEtaIdentity } from '@/modules/pos/components/ReceiptEtaBlock';
 
 export interface ReturnVoucherItem {
   medicine_name_en: string;
@@ -14,6 +17,7 @@ export interface ReturnVoucherItem {
 }
 
 export interface ReturnVoucherData {
+  id?: number;
   return_number: string;
   invoice_number?: string;
   created_at: string;
@@ -40,9 +44,14 @@ export interface ReturnVoucherModalProps {
   ret: ReturnVoucherData | null;
   shop: Record<string, string>;
   onClose: () => void;
+  /** the return's own e-receipt block, the same one the sale slip prints (#1827) */
+  etaUuid?: string;
+  etaIdentity?: SlipEtaIdentity | null;
+  etaNotice?: React.ReactNode;
+  qrSlot?: React.ReactNode;
 }
 
-export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, shop, onClose }) => {
+export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, shop, onClose, etaUuid, etaIdentity, etaNotice, qrSlot }) => {
   const { lang, pick, money, notify } = useApp();
   // Esc closes, like the return-entry modal, so a keyboard-only cashier is never stuck
   useEffect(() => {
@@ -52,12 +61,25 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
     return () => window.removeEventListener('keydown', k);
   }, [ret, onClose]);
   const [printing, setPrinting] = useState(false);
+  // the same copies control the receipt has: a shop that prints two copies of a sale prints two of a return
+  const [copies, setCopies] = useState(1);
   const voucherRef = useRef<HTMLDivElement>(null);
 
   if (!ret) return null;
 
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const methodLabel = REFUND_LABELS[ret.refund_method] ? L(REFUND_LABELS[ret.refund_method].ar, REFUND_LABELS[ret.refund_method].en) : ret.refund_method;
+
+  /** The A4 page of this return: the whole e-receipt on a sheet, for a customer who wants it stamped or an insurer
+   *  that files it. The thermal voucher is what the till hands over (#1827). */
+  const downloadA4 = async () => {
+    if (!ret?.id) return;
+    try {
+      await apiDownload(`/api/returns/${ret.id}/receipt/pdf`, `${ret.return_number}.pdf`);
+    } catch (e: any) {
+      notify(e?.message || L('تعذر تنزيل الإيصال', 'Could not download the receipt'), 'error');
+    }
+  };
 
   const triggerPrint = async () => {
     const bridge = getDesktopBridge();
@@ -76,7 +98,7 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
               const doc = buildThermalReceiptDocument(innerHtml, lang, paperWidthMm);
               const res = await bridge.printReceiptHtml(doc, {
                 deviceName: cfg.printerName || undefined,
-                copies: 1,
+                copies,
                 paperWidthMm,
                 openDrawer,
               });
@@ -105,7 +127,12 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
           </button>
         </div>
         <div ref={voucherRef} className="print-area">
-          <div className="p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs">
+          {Array.from({ length: copies }).map((_, ci) => (
+          <div
+            key={ci}
+            className="p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs"
+            style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
+          >
             <div className="text-center border-b border-dashed border-slate-300 pb-3">
               {shop.pharmacy_logo && (
                 <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
@@ -125,6 +152,7 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
                 {L('الكاشير', 'Cashier')}: {pick(ret.user_name_en || '', ret.user_name_ar || '')}
               </div>
             </div>
+            {etaNotice}
             <div className="space-y-1.5">
               {ret.items.map((it, i) => (
                 <div key={i} className="flex justify-between gap-2">
@@ -174,6 +202,7 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
                 </div>
               )}
             </div>
+            <ReceiptEtaBlock etaIdentity={etaIdentity} etaUuid={etaUuid} qrSlot={qrSlot} />
             <div className="border-t border-dashed border-slate-300 pt-6 flex justify-between text-slate-500">
               <span>{L('توقيع العميل', 'Customer signature')}: ................</span>
               <span>{L('الصيدلي', 'Pharmacist')}: ................</span>
@@ -182,8 +211,24 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
               {L('تم استلام الأصناف وإرجاعها للمخزون', 'Items received and returned to stock')}
             </div>
           </div>
+          ))}
         </div>
         <div className="flex gap-2 mt-4">
+          <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
+            {L('عدد النسخ', 'Copies')}
+            <input
+              type="text"
+              inputMode="numeric"
+              dir="ltr"
+              value={copies}
+              onFocus={(e) => e.target.select()}
+              onChange={(e) => {
+                const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
+                if (raw !== '') setCopies(clampCopies(raw));
+              }}
+              className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
+            />
+          </label>
           <button
             type="button"
             onClick={triggerPrint}
@@ -192,6 +237,15 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
           >
             <Printer className="w-4 h-4" />
             {L('طباعة', 'Print')}
+          </button>
+          <button
+            type="button"
+            onClick={downloadA4}
+            disabled={!ret.id}
+            title={L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
+            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-60"
+          >
+            {L('إيصال A4 (PDF)', 'A4 receipt (PDF)')}
           </button>
           <button
             type="button"

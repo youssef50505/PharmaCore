@@ -19,9 +19,10 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics, ttfonts
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
+from app.shared.print_format import document_datetime, document_digits, document_money
 from app.shared.values import D, money_round, refund_tax as refund_tax_of
 
 
@@ -100,8 +101,10 @@ def shape_ar(text: str) -> str:
     text = str(text)
     if not re.search(r"[\u0600-\u06FF]", text):
         return text
-    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip.
-    text = re.sub(r"\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
+    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip. A leading sign belongs to
+    # the run: "+" and "-" are neutral in bidi, so a phone printed as "+20 2 2274 8810" came out as "20 2 2274 8810+"
+    # and a negative amount put its minus at the far end of the number.
+    text = re.sub(r"[+\-]?\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
     # Force an RTL paragraph: with auto detection, a string that starts with a number
     # (e.g. "3 مرة، 25 دقيقة") resolves LTR and the units end up before their numbers.
     return get_display(arabic_reshaper.reshape(text), base_dir="R").replace("\u200e", "")
@@ -152,8 +155,158 @@ def _is_figure(cell) -> bool:
     return bool(_FIGURE.match(str(cell)))
 
 
+def report_period_text(period: Optional[tuple], lang: str = "en") -> str:
+    """The period line a document that leaves the building prints: a range, a single date, or an open end.
+
+    `period` is (from, to) already formatted in the document's language by the caller, either side may be None."""
+    if not period:
+        return ""
+    start, end = (list(period) + [None, None])[:2]
+    start = str(start or "").strip()
+    end = str(end or "").strip()
+    ar = lang == "ar"
+    if start and end:
+        return f"الفترة: من {start} إلى {end}" if ar else f"Period: from {start} to {end}"
+    if start:
+        return f"التاريخ: {start}" if ar else f"Date: {start}"
+    if end:
+        return f"حتى {end}" if ar else f"Up to {end}"
+    return ""
+
+
+def report_signature_text(lang: str = "en") -> str:
+    """A document handed to a supplier, a customer or an inspector carries a line to sign on."""
+    return "التوقيع: ______________________________" if lang == "ar" else "Signature: ______________________________"
+
+
+_DOCUMENT_LABELS = {
+    "en": {"seller": "Seller", "address": "Address", "rin": "Registration no. (RIN)", "branch": "Branch code",
+           "phone": "Phone", "to": "Supplier", "supplier_address": "Supplier address",
+           "supplier_phone": "Supplier phone", "supplier_tax": "Supplier tax number",
+           "supplier_contact": "Supplier contact"},
+    "ar": {"seller": "البائع", "address": "العنوان", "rin": "رقم التسجيل الضريبي (RIN)", "branch": "كود الفرع",
+           "phone": "التليفون", "to": "إلى", "supplier_address": "عنوان المورد",
+           "supplier_phone": "تليفون المورد", "supplier_tax": "الرقم الضريبي للمورد",
+           "supplier_contact": "مسؤول التواصل"},
+}
+
+
+def _branch_code_text(value) -> str:
+    """The branch code as printed: a real code, or nothing. Zero is the unset default and is not printed."""
+    code = str(value or "").strip()
+    return "" if code in ("", "0") else code
+
+
+def pharmacy_identity(settings: dict, branch=None, lang: str = "en") -> List[tuple]:
+    """The pharmacy's own identity block: the single source for every document that leaves the building.
+
+    A purchase order, a credit note and a customer statement all print this block, so the pharmacy's name, address,
+    registration number, branch code and phone cannot say five different things on five documents. One implementation
+    in one place, and the documents call it; a second copy is how the three drifted apart in the first place.
+
+    The labels are the ones the printed e-receipt uses for the same facts, and the address is built from the same ETA
+    config the receipt and the e-invoice are built from, so a credit note cannot name the same registration number
+    differently from a receipt. The phone is added here because a receipt does not print it. A blank value is left
+    out rather than printed as an empty field, exactly as on the receipt.
+    """
+    labels = _DOCUMENT_LABELS["ar" if lang == "ar" else "en"]
+    from app.modules.finance.einvoice_config import load_config  # local: shared must not import a module at load
+
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        cfg = None
+    # the document's own language picks the name: an English credit note to a supplier does not open with the Arabic
+    # trade name (the receipt is Arabic-first because the customer is standing at the counter)
+    name = ((settings.get("pharmacy_name_ar") or "") if lang == "ar"
+            else (settings.get("pharmacy_name_en") or settings.get("pharmacy_name_ar") or "")).strip()
+    address = ""
+    if cfg is not None:
+        parts = [cfg.street, cfg.building_number, cfg.region_city, cfg.governorate]
+        if (cfg.postal_code or "").strip():
+            parts.append(cfg.postal_code)
+        address = ", ".join(str(p).strip() for p in parts if str(p or "").strip())
+    # the phone follows the same per-branch override the address does (phone_<branch id>, then the pharmacy's own
+    # number, then the branch's line): a supplier chasing a delivery calls the branch that placed the order
+    branch_id = getattr(branch, "id", None)
+    phone = (settings.get(f"phone_{branch_id}") or "").strip() if branch_id is not None else ""
+    phone = phone or (settings.get("phone") or "").strip() or (getattr(branch, "phone", "") or "").strip()
+    rows = [
+        (labels["seller"], name),
+        (labels["address"], address or (settings.get("pharmacy_address") or "").strip()),
+        (labels["rin"], (cfg.rin if cfg else "") or ""),
+        # "0" is the column's default, not a branch code: a document going to a supplier with "Branch code: 0" on it
+        # reads as an unfinished form, so a zero is left out like any other blank value.
+        (labels["branch"], _branch_code_text(getattr(branch, "eta_branch_code", "") or (cfg.branch_code if cfg else ""))),
+        (labels["phone"], phone),
+    ]
+    return [(label, value) for label, value in rows if str(value or "").strip()]
+
+
+def _report_identity_blocks(identity: List, lang: str, base_font: str, bold_font: str, align,
+                            use_font: bool) -> List:
+    """The letterhead above the lines, in the shape the e-receipt uses for its identity block.
+
+    A ("", "") row starts a new group: the issuer above the hairline, the party the paper is addressed to below it.
+    One table per group, so a supplier's tax number cannot be read as the pharmacy's (#1829)."""
+    style = ParagraphStyle("ridv", fontName=base_font, fontSize=8.2, leading=10.4, alignment=align)
+    label_style = ParagraphStyle("ridl", parent=style, fontName=bold_font)
+    rtl = lang == "ar"
+
+    def table_for(rows: List) -> Table:
+        body = []
+        for label, value in rows:
+            label_cell = _identity_paragraph(label, label_style, use_font)
+            value_cell = _identity_paragraph(value, style, use_font)
+            body.append([value_cell, label_cell] if rtl else [label_cell, value_cell])
+        # 140pt for the label column: "رقم التسجيل الضريبي (RIN)" wraps at 108 and leaves the number on a line of
+        # its own, which reads as a value without a label
+        table = Table(body, colWidths=[392, 140] if rtl else [140, 392])
+        table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 1),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+        ]))
+        return table
+
+    groups, current = [], []
+    for label, value in identity:
+        if not str(label or "").strip() and not str(value or "").strip():
+            if current:
+                groups.append(current)
+            current = []
+            continue
+        current.append((label, value))
+    if current:
+        groups.append(current)
+    out: List = []
+    for i, rows in enumerate(groups):
+        if i:
+            # the hairline reads faster than a gap, and marks where the buyer's block ends
+            out.append(HRFlowable(width="100%", thickness=0.6, color=colors.HexColor("#94a3b8"),
+                                  spaceBefore=5, spaceAfter=5))
+        out.append(table_for(rows))
+    return out
+
+
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
-                     extra: Optional[List] = None) -> bytes:
+                     extra: Optional[List] = None, identity: Optional[List] = None,
+                     period: Optional[tuple] = None, signature: Optional[List[str]] = None,
+                     party_after_identity: bool = False) -> bytes:
+    """A report page, with the letterhead and the signature a document that leaves the building needs.
+
+    `identity` is (label, value) rows: who issues the paper, and - after an empty ("", "") row, which prints a
+    hairline - the party it is addressed to, so a supplier's tax number never reads as the pharmacy's. `period`
+    prints the span the paper covers. `signature` is the lines it has to come back with; a document that passes an
+    identity and no signature gets the one default line. An internal sheet (a closing, an analytics export) passes
+    none of them and reads exactly as before.
+
+    `party_after_identity` puts the subtitle and the period below the identity instead of above it. A statement
+    opens with who issued it and then names the customer it is for; an order opens with its own dates and then the
+    letterhead. The issuer is never printed under the party the paper is addressed to.
+    """
     use_font = _register_fonts()
     rtl = lang == "ar" and use_font
     base_font = "PCSans" if use_font else "Helvetica"
@@ -184,12 +337,29 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
             return RtlParagraph(x, style, _escape)
         return Paragraph(fmt(x), style)
 
+    id_style = ParagraphStyle("i", parent=cell_style, fontSize=9, leading=12)
     elements = [
         Paragraph(f"<b>{fmt(title)}</b>", title_style) if (not use_font and not rtl) else para(title, title_style),
-        para(subtitle, sub_style),
-        Spacer(1, 14),
     ]
-    # A receipt carries identity above its lines; a report passes nothing here and is unchanged.
+
+    def party_lines() -> None:
+        elements.append(para(subtitle, sub_style))
+        period_text = report_period_text(period, lang)
+        if period_text:
+            elements.append(para(period_text, sub_style))
+
+    if not party_after_identity:
+        party_lines()
+    if identity:
+        # The buyer of a purchase order and the supplier of a credit note both need to know who issued the paper,
+        # and an inspector needs it on anything that leaves the building (P2: no report carried the identity).
+        elements.append(Spacer(1, 8))
+        elements.extend(_report_identity_blocks(identity, lang, base_font, bold_font, align, use_font))
+    if party_after_identity:
+        elements.append(Spacer(1, 8))
+        party_lines()
+    elements.append(Spacer(1, 14))
+    # Anything the caller wants above the table and below the identity: a receipt's totals, a notice, a stamp.
     if extra:
         elements.extend(extra)
         elements.append(Spacer(1, 8))
@@ -215,6 +385,13 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         )
     )
     elements.append(table)
+    signature_lines = signature if signature is not None else ([report_signature_text(lang)] if identity else [])
+    if signature_lines:
+        sig_style = ParagraphStyle("sig", parent=sub_style, fontSize=9, leading=12, alignment=align)
+        elements.append(Spacer(1, 26))
+        for line in signature_lines:
+            if str(line or "").strip():
+                elements.append(para(line, sig_style))
     doc.build(elements)
     return buf.getvalue()
 
@@ -279,70 +456,170 @@ def sold_unit_price_text(it) -> str:
     return f"{two:.2f}"
 
 
-def _sale_receipt_rows(sale) -> List[List[str]]:
-    """The receipt's table rows (the PDF builder and the tests share them)."""
+# The paper's own words (#1828). English is what the market prints today and stays byte-identical; Arabic is the
+# same table in the pharmacy's language, with print_format's digits, separators and dates.
+_RECEIPT_LABELS = {
+    "en": {
+        "title": "{pharmacy} — Sales Receipt",
+        "headers": ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"],
+        "subtotal": "Subtotal", "discount": "Discount", "tax": "Tax", "total": "TOTAL",
+        "wallet_fee": "Wallet fee", "insurer_share": "Insurer share", "customer_share": "Customer share",
+        "customer_paid_change": "Customer paid / Change", "paid_change": "Paid / Change",
+        "on_account": "On account", "collected": "Collected at the door", "to_collect": "To collect at the door",
+        "refunded_cash": "Refunded in cash", "debt_cancelled": "Debt cancelled",
+        "invoice": "Invoice", "date": "Date", "payment": "Payment", "status": "Status", "egp": "EGP",
+    },
+    "ar": {
+        "title": "{pharmacy} — إيصال بيع",
+        "headers": ["الصنف", "التشغيلة", "الكمية", "السعر (ج.م)", "الإجمالي (ج.م)"],
+        "subtotal": "المجموع", "discount": "الخصم", "tax": "الضريبة", "total": "الإجمالي",
+        "wallet_fee": "رسم المحفظة", "insurer_share": "حصة التأمين", "customer_share": "حصة العميل",
+        "customer_paid_change": "دفع العميل / الباقي", "paid_change": "المدفوع / الباقي",
+        "on_account": "على الحساب", "collected": "المحصّل عند التسليم", "to_collect": "المطلوب عند التسليم",
+        "refunded_cash": "المرتجع نقدًا", "debt_cancelled": "دين ملغي",
+        "invoice": "فاتورة", "date": "التاريخ", "payment": "الدفع", "status": "الحالة", "egp": "ج.م",
+    },
+}
+
+# How a payment rail reads on Arabic paper. A method the table does not know prints as stored, never as a guess.
+_AR_METHODS = {"cash": "نقدي", "card": "كارت", "instapay": "إنستاباي", "wallet": "محفظة",
+               "credit": "آجل", "insurance": "تأمين"}
+_AR_STATUS = {"completed": "مكتمل", "refunded": "مرتجع", "cancelled": "ملغي", "held": "معلّق",
+              "pending": "قيد الانتظار"}
+# plural first: "strips" must not be read as "strip" and left half translated
+_AR_UNIT_PHRASES = (("tablets", "أقراص"), ("tablet", "قرص"), ("strips", "شرائط"), ("strip", "شريط"),
+                    ("boxes", "علبة"), ("boxs", "علبة"), ("box", "علبة"))
+
+
+def _paper_money(value, lang: str) -> str:
+    """A money cell on the receipt: Arabic-Indic digits and the Arabic separators on Arabic paper, 68.00 otherwise."""
+    return document_money(value, lang) if lang == "ar" else f"{value:.2f}"
+
+
+def _paper_price(text: str, lang: str) -> str:
+    """A unit price that can carry four decimals (a tablet share of a box): the digits change, the precision does not."""
+    return document_digits(str(text), lang).replace(".", "\u066b") if lang == "ar" else str(text)
+
+
+def _paper_qty(it, lang: str) -> str:
+    """The count and its unit in the paper's language, with the tablet count beside a strip exactly as in English."""
+    text = sold_unit_qty(it)
+    if lang != "ar":
+        return text
+    for word, arabic in _AR_UNIT_PHRASES:
+        text = re.sub(rf"\b{word}\b", arabic, text)
+    return document_digits(text, lang)
+
+
+def sale_payment_label(sale, lang: str = "en") -> str:
+    """How the bill was paid, in the paper's language: every rail of a split tender, not only the largest."""
+    label = payment_label(sale)
+    if lang != "ar":
+        return label
+    return " + ".join(_AR_METHODS.get(part.strip().lower(), part.strip()) for part in label.split("+"))
+
+
+def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
+    """The receipt's table rows (the PDF builder and the tests share them). English is the default and unchanged."""
+    L = _RECEIPT_LABELS[lang]
     rows = [
         [
             # an exempt line says so on its own row: on a mixed bill the customer has to be able to see which item
-            # carried the VAT and which did not (the totals below only show the invoice's tax)
-            f"{it.medicine_name_en} (exempt)" if getattr(it, "tax_treatment", None) == "exempt" else it.medicine_name_en,
+            # carried the VAT and which did not (the totals below only show the invoice's tax). The name is the
+            # paper's language (#1828); the marker follows it rather than printing a Latin word on Arabic paper.
+            (
+                (it.medicine_name_ar or it.medicine_name_en) if lang == "ar" else it.medicine_name_en
+            ) + ((" (معفى)" if lang == "ar" else " (exempt)") if getattr(it, "tax_treatment", None) == "exempt" else ""),
             it.batch_number or "-",
-            sold_unit_qty(it),
-            sold_unit_price_text(it),
-            f"{it.line_total:.2f}",
+            _paper_qty(it, lang),
+            _paper_price(sold_unit_price_text(it), lang),
+            _paper_money(it.line_total, lang),
         ]
         for it in sale.items
     ]
-    rows.append(["", "", "", "Subtotal", f"{sale.subtotal:.2f}"])
+    rows.append(["", "", "", L["subtotal"], _paper_money(sale.subtotal, lang)])
     if sale.discount_amount > 0:
-        rows.append(["", "", "", "Discount", f"-{sale.discount_amount:.2f}"])
+        rows.append(["", "", "", L["discount"], f"-{_paper_money(sale.discount_amount, lang)}"])
     if sale.tax_amount > 0:
-        rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
+        rows.append(["", "", "", L["tax"], _paper_money(sale.tax_amount, lang)])
+    rows.append(["", "", "", L["total"], f"{_paper_money(sale.total_amount, lang)} {L['egp']}"])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
         # line the receipt shows the customer handing over more than the total with nothing explaining the extra
-        rows.append(["", "", "", "Wallet fee", f"{wallet_fee:.2f}"])
+        rows.append(["", "", "", L["wallet_fee"], _paper_money(wallet_fee, lang)])
     claim = getattr(sale, "claim", None)
     if claim is not None:
-        rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
-        rows.append(["", "", "", "Customer share", f"{claim.customer_share:.2f}"])
-        rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+        if claim.company:
+            company = (claim.company.name_ar or claim.company.name_en) if lang == "ar" else claim.company.name_en
+        else:
+            company = ""
+        pct = document_digits(f"{claim.coverage_pct:.0f}", lang)
+        insurer = (f"{L['insurer_share']} ({company}, {pct}٪)" if lang == "ar"
+                   else f"{L['insurer_share']} ({company}, {pct}%)")
+        rows.append(["", "", "", insurer, _paper_money(claim.company_share, lang)])
+        rows.append(["", "", "", L["customer_share"], _paper_money(claim.customer_share, lang)])
+        rows.append(["", "", "", L["customer_paid_change"],
+                     f"{_paper_money(sale.amount_paid - claim.company_share, lang)} / "
+                     f"{_paper_money(sale.change_amount, lang)}"])
     else:
-        rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+        rows.append(["", "", "", L["paid_change"],
+                     f"{_paper_money(sale.amount_paid, lang)} / {_paper_money(sale.change_amount, lang)}"])
     # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
     # rail the sale is stored under (its largest leg) and the customer's card payment appears nowhere
     legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
             if (p.method or "") != "insurance" and D(p.amount) > 0]
     if len(legs) > 1:
         for method, amount in legs:
-            rows.append(["", "", "", method.capitalize(), f"{amount:.2f}"])
+            label = _AR_METHODS.get(method, method) if lang == "ar" else method.capitalize()
+            rows.append(["", "", "", label, _paper_money(amount, lang)])
     if claim is None and sale.payment_method == "credit":
         # a credit sale leaves part of the bill on the customer's account: the receipt says how much, instead of
         # leaving him to subtract what he paid from the total
         owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
         if owed > 0:
-            rows.append(["", "", "", "On account", f"{owed:.2f}"])
+            rows.append(["", "", "", L["on_account"], _paper_money(owed, lang)])
     if getattr(sale, "cash_at_door", False) and (sale.delivery_status or "") not in ("failed", "cancelled"):
         # the driver collects this invoice at the door: the paper has to say how much he must bring back, and once
         # it is delivered, what he actually collected and the shortfall the customer now owes
         total = D(sale.total_amount)
         collected = max(Decimal("0"), D(sale.delivery_collected or 0))
         if sale.delivery_status == "delivered":
-            rows.append(["", "", "", "Collected at the door", f"{collected:.2f}"])
+            rows.append(["", "", "", L["collected"], _paper_money(collected, lang)])
             if total - collected > 0 and sale.payment_method != "credit":  # a credit sale already shows its debt above
-                rows.append(["", "", "", "On account", f"{total - collected:.2f}"])
+                rows.append(["", "", "", L["on_account"], _paper_money(total - collected, lang)])
         else:
-            rows.append(["", "", "", "To collect at the door", f"{max(Decimal('0'), total - collected):.2f}"])
+            rows.append(["", "", "", L["to_collect"], _paper_money(max(Decimal("0"), total - collected), lang)])
     if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
         # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
         # and the receipt shows both (NULL on older rows: their split is not known)
         cancelled = D(sale.refund_debt_cancelled)
-        rows.append(["", "", "", "Refunded in cash", f"{D(sale.total_amount) - cancelled:.2f}"])
+        rows.append(["", "", "", L["refunded_cash"], _paper_money(D(sale.total_amount) - cancelled, lang)])
         if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+            rows.append(["", "", "", L["debt_cancelled"], _paper_money(cancelled, lang)])
     return rows
+
+
+def sale_receipt_document(sale, settings: dict[str, str], lang: str = "en") -> dict:
+    """The sale receipt as a document: title, subtitle, table headers and rows, in one language (#1828).
+
+    One model, so the printed page, the paper's tests and the till's own copy cannot describe the same sale in two
+    different languages or with two different figures.
+    """
+    lang = "ar" if str(lang or "").strip().lower() == "ar" else "en"
+    L = _RECEIPT_LABELS[lang]
+    pharmacy = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if lang == "ar"
+                else settings.get("pharmacy_name_en")) or "PharmaCore Pharmacy"
+    status = (sale.status or "").strip()
+    status_label = _AR_STATUS.get(status.lower(), status.upper()) if lang == "ar" else status.upper()
+    subtitle = " | ".join([
+        f"{L['invoice']}: {sale.invoice_number}",
+        f"{L['date']}: {document_datetime(sale.created_at, lang)}",
+        f"{L['payment']}: {sale_payment_label(sale, lang)}",
+        f"{L['status']}: {status_label}",
+    ])
+    return {"lang": lang, "title": L["title"].format(pharmacy=pharmacy), "subtitle": subtitle,
+            "headers": list(L["headers"]), "rows": _sale_receipt_rows(sale, lang)}
 
 
 def _refund_label(ret) -> str:
@@ -456,8 +733,8 @@ def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
         # The setting's own name stays out of the Arabic sentence: a Latin key inside RTL text breaks the line's
         # direction and makes a paper an inspector reads look sloppy. It prints on its own line below
         # (receipt_eta_detail) where it reads left to right as the key it is.
-        return ("E-invoice: not configured. Nothing was submitted.",
-                "الإيصال الإلكتروني: ناقص إعداد. مفيش حاجة اتبعتت.")
+        return ("E-invoice: submission is stopped, the settings are incomplete. This paper is NOT an e-receipt.",
+                "الإرسال للضريبة متوقف — الإعدادات ناقصة. الورقة دي مش فاتورة إلكترونية.")
     return ("E-invoice: not submitted yet.", "الإيصال الإلكتروني لسه ما اتبعتش.")
 
 
@@ -473,30 +750,66 @@ def receipt_eta_detail(eta: dict[str, str]) -> str:
     return f"Missing: {detail}" if detail else "Missing: settings"
 
 
-def receipt_identity_rows(eta: dict[str, str]) -> List[tuple[str, str]]:
+_IDENTITY_LABELS = {
+    "en": {"seller": "Seller", "address": "Address", "rin": "Registration no. (RIN)", "branch": "Branch code",
+           "pos": "POS serial", "buyer": "Buyer", "buyer_id": "Buyer ID", "payment": "Payment method",
+           "reference": "Reference", "uuid": "E-receipt UUID", "not_submitted": ("E-invoice", "not submitted")},
+    "ar": {"seller": "البائع", "address": "العنوان", "rin": "رقم التسجيل الضريبي (RIN)", "branch": "كود الفرع",
+           "pos": "سيريال الكاشير", "buyer": "العميل", "buyer_id": "رقم العميل", "payment": "طريقة الدفع",
+           "reference": "المرجع", "uuid": "رقم الإيصال الإلكتروني", "not_submitted": ("الإيصال الإلكتروني", "لسه ما اتبعتش")},
+}
+
+
+def _payment_label(raw: str, lang: str) -> str:
+    """The payment method as the paper's own language names it (#1828).
+
+    The block printed the raw column value, so an Arabic receipt told the customer "Payment method: CASH" - the till's
+    word, in the till's alphabet, on a paper written in his. English keeps the value the document carries.
+    """
+    text = str(raw or "").strip()
+    if not text or lang != "ar":
+        return text
+    return " + ".join(_AR_METHODS.get(part.strip().lower(), part.strip()) for part in text.split("+"))
+
+
+def receipt_identity_rows(eta: dict[str, str], lang: str = "en") -> List[tuple[str, str]]:
     """The lines a legal e-receipt carries besides its items (Law 206/2020 art. 37, Executive Regulations art. 42).
 
     An empty value is left out rather than printed as a blank field: a page that says "Registration no. (RIN):" with
     nothing after it looks complete and is not, so the missing piece stays visibly missing.
     """
-    if receipt_eta_notice(eta)[0]:
-        return []  # no identity block at all: a page that is not an e-receipt must not look like one
+    # The seller's own identity is not conditional on the e-invoice having been sent: the tax registration number, the
+    # branch code and the till's serial are facts of the pharmacy whatever the submission state is. A paper that hides
+    # them because ETA is switched off leaves the customer holding a receipt with no issuer on it (P1 on the paper).
+    L = _IDENTITY_LABELS["ar" if str(lang or "").strip().lower() == "ar" else "en"]
     rows = [
-        ("Seller", eta.get("seller_name", "")),
-        ("Address", eta.get("seller_address", "")),
-        ("Registration no. (RIN)", eta.get("rin", "")),
-        ("Branch code", eta.get("branch_code", "")),
-        ("POS serial", eta.get("pos_serial", "")),
-        ("Buyer", eta.get("buyer_name", "")),
-        ("Buyer ID", eta.get("buyer_id", "")),
-        ("Payment method", eta.get("payment", "")),
-        ("Reference", eta.get("reference", "")),
-        ("E-receipt UUID", eta.get("uuid", "")),
+        (L["seller"], eta.get("seller_name", "")),
+        (L["address"], eta.get("seller_address", "")),
+        (L["rin"], eta.get("rin", "")),
+        # "0" is the column's default, not a branch code: a receipt that says "Branch code: 0" reads as an unfinished
+        # form in the customer's hand, the same rule the statement and the purchase order follow (#1829)
+        (L["branch"], _branch_code_text(eta.get("branch_code", ""))),
+        (L["pos"], eta.get("pos_serial", "")),
+        (L["buyer"], eta.get("buyer_name", "")),
+        (L["buyer_id"], eta.get("buyer_id", "")),
+        (L["payment"], _payment_label(eta.get("payment", ""), lang)),
+        (L["reference"], eta.get("reference", "")),
+        (L["uuid"], eta.get("uuid", "")),
     ]
     out = [(label, str(value).strip()) for label, value in rows if str(value or "").strip()]
     if not str(eta.get("uuid", "") or "").strip():
-        out.append(("E-invoice", "not submitted"))
+        out.append(L["not_submitted"])
     return out
+
+
+# What the code under the QR is called, in the paper's two languages. One source: the till's slip, the return voucher
+# and the A4 PDF all print these exact words (#1826/#1827), so a customer cannot be handed two names for one code.
+RECEIPT_QR_CAPTION = {"ar": "إيصال إلكتروني — مصلحة الضرائب", "en": "E-invoice — ETA"}
+
+
+def receipt_qr_caption(lang: str = "en") -> str:
+    """The caption under the QR in the paper's language."""
+    return RECEIPT_QR_CAPTION["ar" if str(lang or "").strip().lower() == "ar" else "en"]
 
 
 def receipt_qr_drawing(qr: str, size: float = 92.0) -> Optional[Drawing]:
@@ -518,14 +831,34 @@ def _identity_paragraph(text: str, style, use_font: bool):
     return Paragraph(_escape(value), style)
 
 
+def receipt_eta_notice_lines(eta: dict[str, str], lang: str = "en") -> List[str]:
+    """The notice's lines in the order the paper prints them: the paper's own language comes first (#1828).
+
+    An Arabic receipt that opens its warning in English makes the customer read a sentence he may not read at all
+    before the one written for him.
+    """
+    en, ar = receipt_eta_notice(eta)
+    if not en:
+        return []
+    if str(lang or "").strip().lower() == "ar" and ar:
+        return [ar, en]
+    return [en] + ([ar] if ar else [])
+
+
 def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
-                    notice_eta: Optional[dict[str, str]] = None) -> List:
-    """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
+                    notice_eta: Optional[dict[str, str]] = None, lang: str = "en") -> List:
+    """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape.
+
+    The paper's own language comes first: an Arabic receipt that opens its warning in English makes the customer read
+    a sentence he may not read at all before the one written for him (#1828).
+    """
     style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
     ar_style = ParagraphStyle("etana", parent=style)
-    lines = [_identity_paragraph(notice[0], style, use_font)]
-    if notice[1]:
-        lines.append(_identity_paragraph(notice[1], ar_style, use_font))
+    ordered = receipt_eta_notice_lines(notice_eta if notice_eta is not None else {}, lang) or [notice[0]]
+    lines = []
+    for text in ordered:
+        style_for = ar_style if text == notice[1] and notice[1] else style
+        lines.append(_identity_paragraph(text, style_for, use_font))
     detail = receipt_eta_detail(notice_eta) if notice_eta is not None else ""
     if detail:
         detail_style = ParagraphStyle("etand", fontName=base_font, fontSize=7.4, leading=9.4, alignment=0)
@@ -540,20 +873,33 @@ def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, ali
     return [box]
 
 
-def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
+               lang: str = "en") -> List:
     """Identity table plus the QR, above the item table on a receipt - or a boxed notice when it is not an e-receipt."""
     notice = receipt_eta_notice(eta)
+    # The notice says what the paper is not; the identity says who issued it. Both belong on the page: a boxed warning
+    # is not a replacement for the pharmacy's registration number and the till's serial (P1 on the paper).
+    blocks: List = []
     if notice[0]:
-        return _eta_notice_box(notice, base_font, bold_font, align, use_font, eta)
-    rows = receipt_identity_rows(eta)
+        blocks.extend(_eta_notice_box(notice, base_font, bold_font, align, use_font, eta, lang))
+    rows = receipt_identity_rows(eta, lang)
     qr = receipt_qr_drawing(eta.get("qr", ""))
     if not rows and qr is None:
-        return []
+        return blocks
     style = ParagraphStyle("etav", fontName=base_font, fontSize=7.6, leading=9.8, alignment=align)
     label_style = ParagraphStyle("etal", parent=style, fontName=bold_font)
-    body = [[_identity_paragraph(label, label_style, use_font), _identity_paragraph(value, style, use_font)]
-            for label, value in rows]
-    identity = Table(body, colWidths=[104, 316])
+    # The label sits on the right and its value to its left on an Arabic paper, the same way the statement prints the
+    # same block (#1829): a mirrored block is what RTL means, and the value column is the wide one so the value ends
+    # beside its label instead of being flung to the far edge of the page.
+    rtl = lang == "ar"
+    body = []
+    for label, value in rows:
+        label_cell = _identity_paragraph(label, label_style, use_font)
+        value_cell = _identity_paragraph(value, style, use_font)
+        body.append([value_cell, label_cell] if rtl else [label_cell, value_cell])
+    # 132pt for the Arabic label column, the width the statement gives it: "رقم التسجيل الضريبي (RIN)" wraps below
+    # that and leaves the number on a line of its own, which reads as a value without a label (#1829 measured it)
+    identity = Table(body, colWidths=[296, 132] if rtl else [104, 324])
     identity.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -561,22 +907,25 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
         ("TOPPADDING", (0, 0), (-1, -1), 1),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
     ]))
+    if qr is not None:
+        # the code prints with its own name, the same words the till's slip prints under it
+        cap_style = ParagraphStyle("etac", fontName=base_font, fontSize=7.2, leading=9, alignment=TA_CENTER)
+        qr = [qr, _identity_paragraph(receipt_qr_caption(lang), cap_style, use_font)]
     cells = [[identity, qr]] if qr is not None else [[identity]]
     outer = Table(cells, colWidths=[428, 104] if qr is not None else [532])
     outer.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                                ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-    return [outer]
+    blocks.append(outer)
+    return blocks
 
 
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
-    rows = _sale_receipt_rows(sale)
-    subtitle = (
-        f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
-    )
+def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
+                           lang: str = "en") -> bytes:
+    """The sale receipt PDF in the paper's language: the language is a parameter, not the build's own default (#1828)."""
+    document = sale_receipt_document(sale, settings, lang)
     fonts = _register_fonts()
     extra = _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
-                       TA_LEFT, fonts) if eta else []
-    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows, extra=extra)
+                       TA_RIGHT if document["lang"] == "ar" else TA_LEFT, fonts,
+                       lang=document["lang"]) if eta else []
+    return build_pdf_report(document["title"], document["subtitle"], document["headers"], document["rows"],
+                            lang=document["lang"], extra=extra)

@@ -5,8 +5,12 @@ import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { DesktopBridge } from '@/shared/lib/desktop';
+import { apiDownload } from '@/shared/api/api';
+
+vi.mock('@/shared/api/api', async (orig) => ({ ...(await orig<Record<string, unknown>>()), apiDownload: vi.fn() }));
 
 const RET: ReturnVoucherData = {
+  id: 12,
   return_number: 'RET-00012',
   invoice_number: 'INV-2026-0042',
   created_at: '2026-12-02T10:00:00Z',
@@ -149,8 +153,31 @@ describe('ReturnVoucherModal', () => {
     expect((bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0][1].openDrawer).toBe(true);
   });
 
+  it('prints the copies the cashier asks for, from the same control the receipt has (#1827)', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    setup();
+    // the voucher had copies: 1 pinned in code, so a shop printing two copies of every sale got one of every return
+    const copies = screen.getByLabelText(/Copies/i);
+    fireEvent.change(copies, { target: { value: '3' } });
+    expect((copies as HTMLInputElement).value).toBe('3');
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    const options = (bridge.printReceiptHtml as unknown as { mock: { calls: [string, { copies: number }][] } }).mock.calls[0][1];
+    expect(options.copies).toBe(3);
+  });
+
   it('renders nothing when there is no return to show', () => {
     const { container } = render(<AppProvider><ReturnVoucherModal ret={null} shop={{}} onClose={() => {}} /></AppProvider>);
     expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('downloads the A4 document of the return, the page that carries the whole e-receipt (#1827)', async () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole('button', { name: /A4 receipt/ }));
+    expect(apiDownload).toHaveBeenCalledWith('/api/returns/12/receipt/pdf', 'RET-00012.pdf');
   });
 });
