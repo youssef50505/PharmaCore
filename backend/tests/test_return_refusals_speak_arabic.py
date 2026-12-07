@@ -205,18 +205,43 @@ class ReturnRefusalsSpeakArabic(unittest.TestCase):
         detail = self.assert_arabic(r, "return_request_note_required", "اكتب سبب")
         self.assertIn("Say why the return is refused", detail, f"the English is kept: {detail}")
 
+    def _requester_is_gone(self, db, request_id):
+        """Write the state the guard defends against: a pending request whose requester row no longer exists.
+
+        Both engines enforce that foreign key, so the row is written around it - the way a restore, or a delete made
+        outside the app, leaves it - and the constraint goes back on before the request is approved. The module is
+        written against an isolated SQLite file, but on the PostgreSQL shard it runs on the shard's database, so the
+        way around the constraint has to be asked of the engine rather than assumed.
+        """
+        from sqlalchemy import text
+
+        engine_name = db.bind.dialect.name
+        if engine_name == "sqlite":
+            db.execute(text("PRAGMA foreign_keys=OFF"))
+            restore = text("PRAGMA foreign_keys=ON")
+        else:
+            try:
+                # the RI triggers are internal: only a superuser session can step around them for this transaction
+                db.execute(text("SET session_replication_role = replica"))
+            except Exception as exc:  # noqa: BLE001 - the role depends on how the shard's database was made
+                db.rollback()
+                self.skipTest(f"this database does not let the test step around the foreign key: {exc}")
+            restore = text("SET session_replication_role = DEFAULT")
+        gone = db.query(User.id).order_by(User.id.desc()).first()[0] + 1000
+        req = db.get(ReturnApprovalRequest, request_id)
+        req.requested_by = gone
+        db.commit()
+        db.execute(restore)
+        db.commit()
+        self.assertIsNone(db.get(User, gone), "the requester has to be gone for this case to mean anything")
+        return gone
+
     def test_a_request_whose_requester_is_gone_says_to_run_the_return_from_the_till(self):
         request_id = self.big_return_request()
         db = SessionLocal()
         try:
-            # the person who asked left the pharmacy after asking. The row keeps their id; the user behind it is gone,
-            # which is the state the service defends against, so the foreign key is stepped around to build it.
-            db.execute(__import__("sqlalchemy").text("PRAGMA foreign_keys=OFF"))
-            gone = db.query(User.id).order_by(User.id.desc()).first()[0] + 1000
-            req = db.get(ReturnApprovalRequest, request_id)
-            req.requested_by = gone
-            db.commit()
-            self.assertIsNone(db.get(User, gone), "the requester has to be gone for this case to mean anything")
+            # the person who asked left the pharmacy after asking: the row keeps their id, the user behind it is gone
+            self._requester_is_gone(db, request_id)
         finally:
             db.close()
         r = self.call("admin", "POST", f"/api/return-approval-requests/{request_id}/approve", {})
