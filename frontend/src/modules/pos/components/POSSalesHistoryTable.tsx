@@ -39,8 +39,10 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
   const canReturn = user && hasAnyRole(user.role, ['admin', 'shift_manager', 'pharmacist', 'assistant']);
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-      <div className="overflow-x-auto">
+    // The card bounds the table instead of clipping it (#1869): it takes the height it is given, and the wrapper
+    // scrolls both ways inside it, so every row's print, PDF and return buttons can be reached.
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col min-h-0">
+      <div className="overflow-auto min-h-0 flex-1">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
             <tr>

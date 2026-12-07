@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest, clearEtags, getStoredToken, setActiveUserId, setStoredToken } from '@/shared/api/api';
 import { formatEGP, Lang, pickLang, translate } from '@/shared/i18n/i18n';
 import { AuthUser, BranchItem, PageId } from '@/shared/types';
@@ -88,12 +88,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const dialogBox = useDialogBox(toasts.length > 0);
   const [posQuickBarcode, setPosQuickBarcode] = useState<string | null>(null);
 
+  // One dismiss timer per message, so a repeat can restart the toast's life instead of leaving it on the first
+  // attempt's clock (#1852).
+  const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  useEffect(() => () => { toastTimers.current.forEach((t) => clearTimeout(t)); }, []);
+
   const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((x) => x.id !== id));
-    }, 3800);
+    // One refusal is one toast (#1852): a validator that runs twice for the same event - a state updater React
+    // invokes more than once, a field and the cart both rejecting the same value - used to stack the same sentence
+    // twice, doubling the area the stack covers and reading as two separate problems. The same message already on
+    // screen is the same problem still being reported, so it is not added again.
+    setToasts((prev) => (prev.some((t) => t.message === message) ? prev : [...prev, { id, message, type }]));
+    // ...but its life starts from the last attempt (#1852): a cashier scanning the same wrong strip again must not
+    // watch the sentence vanish while they are still trying, which is what a timer still bound to the first attempt
+    // did (measured: gone 3194ms after the repeat).
+    const timers = toastTimers.current;
+    const pending = timers.get(message);
+    if (pending) clearTimeout(pending);
+    timers.set(message, setTimeout(() => {
+      timers.delete(message);
+      setToasts((prev) => prev.filter((x) => x.message !== message));
+    }, 3800));
   }, []);
 
   const setLang = useCallback((next: Lang) => {
@@ -363,7 +379,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role="status"
           aria-live="polite"
           data-toast-layer="corner"
-          className={`fixed bottom-4 end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+          className={`fixed end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+          /* Clear of the till's tender bar, whose height it publishes as --tender-bar-h (#1851): the change due is the
+             figure the cashier reads while taking money, and a toast must never sit on it. Outside the till the
+             variable is unset and the stack keeps its usual corner. */
+          style={{ bottom: 'calc(var(--tender-bar-h, 0px) + 1rem)' }}
         >
           {toastItems}
         </div>
