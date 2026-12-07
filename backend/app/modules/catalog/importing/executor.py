@@ -64,8 +64,13 @@ def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: Cat
     today = clock.today()
     for n, lot in enumerate(lots, start=1):
         qty, expiry = lot["quantity"], lot["expiry_date"]
-        number = lot["batch_number"] or f"OPEN-{run.id}-{med.id}-{n}"
-        if lot["batch_number"] and med.id is not None and is_recalled(db, med.id, number):
+        number = lot["batch_number"]
+        if not number:
+            # never invented here: a made-up number is not the lot a recall looks up (#1462)
+            raise ApiError(400, "csv_batch_missing",
+                           "Opening stock needs the batch number printed on the pack. Nothing was imported. / "
+                           "الرصيد الافتتاحي محتاج رقم التشغيلة المطبوع على العبوة. لم يتم استيراد أي شيء.")
+        if med.id is not None and is_recalled(db, med.id, number):
             raise ApiError(400, "batch_recalled", f"Lot {number} is under an open recall and cannot be added as opening stock. Nothing was imported.")
         batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                 MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,

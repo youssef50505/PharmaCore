@@ -276,6 +276,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "csv_numeric_invalid": "A CSV numeric value is invalid (400).",
     "csv_quantity_invalid": "A CSV opening quantity is not a whole number in range (400).",
     "csv_expiry_missing": "A CSV row has an opening quantity but no expiry date (400).",
+    "csv_batch_missing": "A CSV row has an opening quantity but no batch number (400).",
     "csv_expiry_invalid": "A CSV expiry date is not a date (400).",
     "csv_columns_missing": "The medicines CSV has no barcode and name_en columns in its first row (400).",
     "csv_negative_values": "Negative prices and stock values are not allowed in the CSV (400).",
