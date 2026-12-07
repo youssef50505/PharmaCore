@@ -15,6 +15,7 @@ Pre-restore safety copies are never pruned.
 import base64
 import logging
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -169,8 +170,56 @@ def _pg_conn() -> tuple[str, dict]:
     return bare.render_as_string(hide_password=False), env
 
 
+_PG_VERSION_RE = re.compile(r"(\d+(?:\.\d+)?)")
+
+
+def pg_client_version(tool: str) -> Optional[str]:
+    """The version `pg_dump --version` (or `pg_restore --version`) reports, or None when the tool is missing."""
+    path = shutil.which(tool)
+    if not path:
+        return None
+    try:
+        proc = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    match = _PG_VERSION_RE.search(proc.stdout or "")
+    return match.group(1) if match else None
+
+
+def _pg_major(version: str) -> str:
+    return version.split(".")[0]
+
+
+def pg_tools_mismatch() -> Optional[str]:
+    """Why the two PostgreSQL clients cannot be used together, or None when they can.
+
+    The rule follows what actually breaks. The archive format is chosen by the major version - 18.6 and 18.7 both
+    write format 1.16 - so two minor releases of the same major read each other's files and only earn a warning.
+    Across a major boundary they do not: a dump written by 18.7 fails on a 16 client with "unsupported version (1.16)
+    in file header". Both tools were taken from PATH with no comparison at all, so a host that upgraded only pg_dump
+    wrote a backup every day and could restore none of them (#2314). The refusal names both versions and which tool
+    to bring into line, because "backup failed" sends an operator to look at the disk when the answer is the client.
+    """
+    dump, restore = pg_client_version("pg_dump"), pg_client_version("pg_restore")
+    missing = [name for name, value in (("pg_dump", dump), ("pg_restore", restore)) if value is None]
+    if missing:
+        return f"{' and '.join(missing)} not found on this server's PATH: PostgreSQL client tools are required."
+    if _pg_major(dump) != _pg_major(restore):
+        return (f"pg_dump is version {dump} and pg_restore is version {restore}. Their archive formats differ by "
+                f"major version, so a backup written by {dump} cannot be read by {restore} and every backup would be "
+                f"unreadable. Install pg_restore {_pg_major(dump)}.x (or pg_dump {_pg_major(restore)}.x) so both "
+                f"tools share a major version, then restart the server.")
+    if dump != restore:
+        logger.warning(
+            "pg_dump is %s and pg_restore is %s: same major version, so backups stay restorable, but the two tools "
+            "come from different minor releases. Install both from the same package when convenient.", dump, restore)
+    return None
+
+
 def pg_tools_available() -> bool:
-    return shutil.which("pg_dump") is not None and shutil.which("pg_restore") is not None
+    return pg_tools_mismatch() is None
 
 
 def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> None:
@@ -316,14 +365,67 @@ def create_backup_file() -> Path:
         dest = encrypt_backup(dest)
         logger.info("Backup created: %s (SQLite, %s bytes)", dest.name, dest.stat().st_size)
     else:
+        mismatch = pg_tools_mismatch()
+        if mismatch:
+            raise RuntimeError(mismatch)
         dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}{DUMP_SUFFIX}"
         pg_dump_to(dest)
         dest = encrypt_backup(dest)
+        _write_backup_metadata(dest)
+        _verify_written_backup(dest)
         logger.info("Backup created: %s (PostgreSQL, %s bytes)", dest.name, dest.stat().st_size)
     mirror_status = _mirror_to_second_destination(dest)
     if mirror_status:
         logger.info("Backup second destination: %s", mirror_status)
     return dest
+
+
+def _metadata_path(dest: Path) -> Path:
+    return dest.with_name(dest.name + ".meta.json")
+
+
+def _write_backup_metadata(dest: Path) -> None:
+    """Record which client wrote this snapshot, beside it.
+
+    The archive header carries a format number, not the client version, so the file that can answer "made with 18.7,
+    read by 16.16" is this one. A missing sidecar is not an error: older snapshots predate it."""
+    try:
+        _metadata_path(dest).write_text(json.dumps({
+            "pg_client": pg_client_version("pg_dump"),
+            "pg_restore": pg_client_version("pg_restore"),
+            "created_at": clock.now().isoformat(),
+            "bytes": dest.stat().st_size,
+        }), encoding="utf-8")
+    except OSError as exc:  # a backup is not refused because its note could not be written
+        logger.warning("Could not write backup metadata for %s: %s", dest.name, exc)
+
+
+def backup_metadata(path: Path) -> dict:
+    """What is known about the snapshot beside it, or an empty dict for one taken before this existed."""
+    try:
+        return json.loads(_metadata_path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _verify_written_backup(dest: Path) -> None:
+    """Read the file back before calling it a backup: a snapshot nobody can restore is worse than none.
+
+    `create_backup` used to answer 200 as soon as the file existed, and the read-back only happened on download or a
+    dry run - so a mismatched client left 357 KB on disk, listed as an ordinary backup, that failed with
+    "unsupported version" months later (#2314). The file is deleted here, so the folder never holds one."""
+    try:
+        inspect_backup(dest)
+    except ValueError as exc:
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+        try:
+            _metadata_path(dest).unlink()
+        except OSError:
+            pass
+        raise RuntimeError(f"The snapshot was written but cannot be read back, so it was deleted: {exc}")
 
 
 def list_backup_files() -> list[Path]:
@@ -350,6 +452,31 @@ def inspect_backup(path: Path) -> dict:
                 pass
 
 
+def _unreadable_archive_message(path: Path, stderr: str) -> str:
+    """Why this archive cannot be read here, in the owner's terms.
+
+    "Backup file is corrupted" sends a pharmacy looking for a bad disk. When the file was written by another client
+    version the file is perfectly good and the server is the thing to fix, so the message says which client wrote it
+    and which one is reading it (#2314)."""
+    local = pg_client_version("pg_restore") or "unknown"
+    made_with = (backup_metadata(path) or {}).get("pg_client")
+    header = ""
+    match = re.search(r"unsupported version \(([^)]+)\)", stderr or "")
+    if match:
+        header = f" (archive format {match.group(1)})"
+    if made_with and made_with != local:
+        return (f"This backup was written by PostgreSQL client {made_with} and this server reads it with {local}"
+                f"{header}. The file is not damaged: the two client versions must match to restore it. Install the "
+                f"matching client tools, or take a new backup with this server's client.")
+    if header:
+        return (f"This backup's archive format{header} is newer than this server's pg_restore {local} can read. "
+                f"Install matching PostgreSQL client tools, or take a new backup with this server's client.")
+    detail = " ".join((stderr or "").split())
+    if detail:
+        return f"Backup file is corrupted or not a valid pg_dump archive (pg_restore said: {detail})"
+    return "Backup file is corrupted or not a valid pg_dump archive."
+
+
 def _inspect_plain_backup(path: Path) -> dict:
     if path.suffix == DUMP_SUFFIX:
         try:
@@ -357,7 +484,7 @@ def _inspect_plain_backup(path: Path) -> dict:
         except FileNotFoundError:
             raise ValueError("pg_restore is not installed on this server; cannot inspect PostgreSQL backups.")
         if proc.returncode != 0:
-            raise ValueError("Backup file is corrupted or not a valid pg_dump archive.")
+            raise ValueError(_unreadable_archive_message(path, proc.stderr or ""))
         tables = sorted({ln.split()[5] for ln in proc.stdout.splitlines()
                          if len(ln.split()) > 5 and ln.split()[3] == "TABLE"})
         if "users" not in tables or "medicines" not in tables:
@@ -417,20 +544,45 @@ def _scheduled_settings(db: Session) -> tuple[bool, float, int]:
     return enabled, interval, keep_last
 
 
+def _record_scheduled_backup_failure(db: Session, reason: str) -> None:
+    """Put the reason on the trail the owner reads, at most once every twelve hours.
+
+    A refused backup returned None, exactly like "nothing was due": the schedule stayed on, the folder stopped
+    growing, and no screen or log line said why (#2314)."""
+    from datetime import timedelta
+
+    from app.models.system_audit import AuditLog
+
+    logger.error("Scheduled backup refused: %s", reason)
+    recent = (
+        db.query(AuditLog)
+        .filter(AuditLog.action == "SCHEDULED_BACKUP_FAILED", AuditLog.created_at >= clock.now() - timedelta(hours=12))
+        .first()
+    )
+    if recent:
+        return
+    log_audit(db, "SCHEDULED_BACKUP_FAILED", "system", "backup_tools", reason[:2000], username="system",
+              severity="critical")
+    db.commit()
+
+
 def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
     """Create a scheduled backup when enabled and the newest snapshot is older than the interval.
 
     Returns the new filename, or None when nothing was due. Safe to call often; the
     scheduler calls it periodically and tests call it directly.
     """
-    if not IS_SQLITE and not pg_tools_available():
-        return None
     now = time.time() if now is None else now
     db = SessionLocal()
     try:
         enabled, interval_hours, keep_last = _scheduled_settings(db)
         if not enabled:
             return None
+        if not IS_SQLITE:
+            blocked = pg_tools_mismatch()
+            if blocked:  # an enabled schedule that cannot run must say so, not look like "nothing was due"
+                _record_scheduled_backup_failure(db, blocked)
+                return None
         existing = [p for p in list_backup_files() if p.name.startswith(BACKUP_PREFIX)]
         # A snapshot whose mtime is in the future was written while the server clock was ahead (a wrong date
         # during setup, later corrected). Counting it as "newest" made the age negative, so the schedule
