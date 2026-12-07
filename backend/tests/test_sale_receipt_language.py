@@ -157,6 +157,35 @@ class ReceiptLanguageTests(unittest.TestCase):
         finally:
             set_setting("default_language", before or "en")
 
+    def test_the_shop_tax_number_and_phone_are_printed_when_they_are_set(self):
+        for query in ("?lang=ar", "?lang=en"):
+            text = self.paper(query)
+            self.assertIn("EG-774-552-901", text)
+            self.assertIn("19011", text)
+
+    def test_an_empty_tax_number_prints_no_label_at_all(self):
+        before = setting("tax_number")
+        try:
+            set_setting("tax_number", "")
+            text = self.paper("?lang=ar")
+            self.assertNotIn("الرقم الضريبي", text)
+            self.assertNotIn("EG-774-552-901", text)
+        finally:
+            set_setting("tax_number", before or "")
+
+    def test_the_return_slip_carries_the_same_shop_line(self):
+        sale = self.make_sale()
+        r = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
+                        json={"items": [{"sale_item_id": sale["items"][0]["id"], "quantity": 1}], "reason": "test"})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.c.get(f"/api/returns/{r.json()['id']}/receipt/pdf", headers=self.h)
+        self.assertEqual(r.status_code, 200, r.text)
+        pdf = TMP / "return.pdf"
+        pdf.write_bytes(r.content)
+        text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True).stdout
+        self.assertIn("EG-774-552-901", text)
+        self.assertIn("19011", text)
+
     def test_a_language_that_is_not_offered_is_refused(self):
         r = self.c.get(f"/api/sales/{self.sale['id']}/receipt/pdf?lang=fr", headers=self.h)
         self.assertEqual(r.status_code, 422, r.text)

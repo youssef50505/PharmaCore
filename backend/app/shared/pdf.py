@@ -583,8 +583,11 @@ def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[s
         f"Refund: {_refund_label(ret)}"
     )
     fonts = _register_fonts()
-    extra = _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
-                       TA_LEFT, fonts) if eta else []
+    base = "PCSans" if fonts else "Helvetica"
+    bold = "PCSans-Bold" if fonts else "Helvetica-Bold"
+    extra = _shop_line(settings, False, base, bold, TA_LEFT, fonts)
+    extra += _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
+                        TA_LEFT, fonts) if eta else []
     return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra)
 
 
@@ -732,6 +735,26 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
     return [outer]
 
 
+def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+    """The shop's tax registration and phone, printed when the settings hold them and omitted when they do not.
+
+    `tax_number` was collected in the settings and printed on no paper at all, so a wrong number sat there unseen.
+    The receipt and the return slip say it when it is set, and say nothing rather than an empty label when it is not.
+    There is no pharmacy address setting in this product: the only addresses stored are the branches' own.
+    """
+    parts = []
+    tax = (settings.get("tax_number") or "").strip()
+    phone = (settings.get("phone") or "").strip()
+    if tax:
+        parts.append(("الرقم الضريبي: " if ar else "Tax registration: ") + tax)
+    if phone:
+        parts.append(("هاتف: " if ar else "Phone: ") + phone)
+    if not parts:
+        return []
+    style = ParagraphStyle("shopline", fontName=base_font, fontSize=7.8, leading=10.4, alignment=align)
+    return [_identity_paragraph(" | ".join(parts), style, use_font)]
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
                            lang: str = "en") -> bytes:
     """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
@@ -758,6 +781,7 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     ar_fonts = ar and _register_arabic_fonts()
     base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
     bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
-    extra = _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
+    extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
     return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra)
