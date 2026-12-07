@@ -1,4 +1,5 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { addItem } from './posSearch';
 
 // #1558: the register has to fit a pharmacy counter screen.
 // - at 1366x768 and 1280x720 the Complete Sale (F9) button must be on screen without scrolling, because that is
@@ -44,15 +45,6 @@ async function openPos(page: Page, width: number, height: number) {
   if (await menu.isVisible().catch(() => false)) await menu.click();
   await page.getByRole('navigation').getByText('نقطة البيع (الكاشير)', { exact: true }).click();
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
-}
-
-async function addItem(page: Page, q = 'Panadol') {
-  await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill(q);
-  const first = page.locator('div.divide-y > div > button.flex-1').first();
-  await expect(first).toBeVisible();
-  await first.click();
-  await page.keyboard.press('Escape');
 }
 
 const payButton = (page: Page) => page.getByRole('button', { name: /F9/ }).first();

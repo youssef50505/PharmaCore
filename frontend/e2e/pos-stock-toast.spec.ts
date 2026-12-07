@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { addItem } from './posSearch';
 
 // POS-UI-11: raising the stock-limit toast must not set the provider's state while POSPage renders
 // ("Cannot update a component while rendering a different component").
@@ -25,12 +26,7 @@ test('typing more boxes than in stock clamps with one toast and no React render 
     if (await nudge.isVisible({ timeout: 2000 }).catch(() => false)) await nudge.click();
     await page.getByRole('navigation').getByText('Point of Sale (POS)', { exact: true }).click();
     await expect(page.getByText('Invoice items (0)')).toBeVisible();
-    await page.keyboard.press('F2');
-    await page.locator('div.fixed input[type=text]').fill('Panadol');
-    const first = page.locator('div.divide-y > div > button.flex-1').first();
-    await expect(first).toBeVisible({ timeout: 10_000 });
-    await first.click();
-    await page.keyboard.press('Escape');
+    await addItem(page, 'Panadol');
     const boxes = page.getByLabel(/ - boxes$/).first();
     await boxes.fill('99999');
     await expect(page.getByText('Exceeds available non-expired stock').first()).toBeVisible();

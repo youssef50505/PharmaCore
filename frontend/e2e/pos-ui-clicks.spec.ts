@@ -1,4 +1,5 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { addItem } from './posSearch';
 
 // POS UI click-through (area 6, UI angle). Every control on the register, History and Returns tabs,
 // in English and Arabic, light and dark, at 1366x768 and a phone width. Requires the demo database.
@@ -34,15 +35,6 @@ async function openPos(page: Page, lang: 'en' | 'ar', theme: 'light' | 'dark', u
   if (await menu.isVisible().catch(() => false)) await menu.click();
   await page.getByRole('navigation').getByText(lang === 'ar' ? 'نقطة البيع (الكاشير)' : 'Point of Sale (POS)', { exact: true }).click();
   await expect(page.getByText(lang === 'ar' ? /أصناف الفاتورة \([0٠]\)/ : 'Invoice items (0)')).toBeVisible();
-}
-
-async function addItem(page: Page, q = 'Panadol') {
-  await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill(q);
-  const first = page.locator('div.divide-y > div > button.flex-1').first();
-  await expect(first).toBeVisible();
-  await first.click();
-  await page.keyboard.press('Escape');
 }
 
 const shot = (name: string) => (process.env.SHOT_DIR ? { path: `${process.env.SHOT_DIR}/${name}.png` } : {});

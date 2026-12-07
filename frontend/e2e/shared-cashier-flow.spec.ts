@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openMedicineSearch, searchResults } from './posSearch';
 
 const shot = (name: string) => (process.env.SHOT_DIR ? { path: `${process.env.SHOT_DIR}/${name}.png` } : {});
 
@@ -31,10 +32,8 @@ test('cashier flow on a shared device: sell, switch, sell, close shift', async (
       // the previous sale toast must be gone, or we would read the old invoice number
       await expect(page.getByText(/تم إصدار الفاتورة INV-/)).toHaveCount(0, { timeout: 15_000 });
       await page.getByRole('navigation').getByText('نقطة البيع (الكاشير)', { exact: true }).click();
-      await page.getByRole('button', { name: /بحث F2/ }).click();
-      const scan = page.getByPlaceholder(/امسح الباركود/);
-      await scan.fill('Panadol');
-      const firstResult = page.locator('div.divide-y > div > button.flex-1').first();
+      const dialog = await openMedicineSearch(page, 'Panadol', (p) => p.getByRole('button', { name: /بحث F2/ }).click());
+      const firstResult = searchResults(dialog).first();
       await expect(firstResult).toBeVisible();  // search is debounced: wait for the result, not for a fixed time
       await firstResult.click();
       await expect(page.getByText('أصناف الفاتورة (١)')).toBeVisible();
