@@ -47,22 +47,35 @@ def ret(**kw):
 
 class TestReturnReceiptSplit:
 
-    def test_return_with_a_stored_split_shows_cash_back_and_debt_cancelled(self):
+    def test_return_with_a_stored_split_shows_cash_back_and_the_settled_balance(self):
         rows = _return_receipt_rows(ret(debt_part=30.0))
         assert ["", "", "", "", "Refund total", "80.00 EGP"] in rows
-        assert ["", "", "", "", "Refunded in cash", "50.00"] in rows
-        assert ["", "", "", "", "Debt cancelled", "30.00"] in rows
+        assert ["", "", "", "", "Paid in cash", "50.00"] in rows
+        assert ["", "", "", "", "Settled against balance", "30.00"] in rows
 
     def test_fully_paid_return_shows_only_the_cash_row(self):
         rows = _return_receipt_rows(ret(debt_part=0.0))
-        assert ["", "", "", "", "Refunded in cash", "80.00"] in rows
-        assert not any(r[4] == "Debt cancelled" for r in rows)
+        assert ["", "", "", "", "Paid in cash", "80.00"] in rows
+        assert not any(r[4] == "Settled against balance" for r in rows)
 
     def test_insurer_share_comes_off_the_cash_row(self):
         rows = _return_receipt_rows(ret(company_part=20.0, debt_part=10.0))
         assert ["", "", "", "", "Insurer share", "20.00"] in rows
-        assert ["", "", "", "", "Refunded in cash", "50.00"] in rows
+        assert ["", "", "", "", "Paid in cash", "50.00"] in rows
+
+    def test_the_voucher_header_names_the_customer_and_both_halves_of_the_settlement(self):
+        from app.shared.pdf import return_receipt_subtitle
+        from types import SimpleNamespace
+        customer = SimpleNamespace(name_en="Nadia", name_ar="نادية")
+        line = return_receipt_subtitle(ret(debt_part=30.0, customer=customer,
+                                          created_at=datetime(2026, 12, 1, 12, 0)), "")
+        assert "Customer: Nadia" in line
+        assert "Settled against balance: 30.00 EGP" in line
+        assert "Paid in cash: 50.00 EGP" in line
+        # a walk-in return (no stored split) keeps the header it always had
+        assert "Paid in cash" not in return_receipt_subtitle(
+            ret(debt_part=None, customer=customer, created_at=datetime(2026, 12, 1, 12, 0)), "")
 
     def test_older_return_without_a_stored_split_stays_as_before(self):
         rows = _return_receipt_rows(ret(debt_part=None))
-        assert not any(r[4] in ("Refunded in cash", "Debt cancelled") for r in rows)
+        assert not any(r[4] in ("Paid in cash", "Settled against balance") for r in rows)

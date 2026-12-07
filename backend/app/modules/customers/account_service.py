@@ -269,6 +269,20 @@ def _door_collection_moves(db: Session, customer_id: int) -> list:
     return moves
 
 
+def _invoice_less_return_moves(db: Session, customer_id: int) -> list:
+    """Returns that came back without an invoice and settled part of the balance (#1711).
+
+    The card drops by that amount and nothing else on the statement explains it, which is the unexplained balance
+    #1484 was about. The return document is the explanation: one credit line per return, under its own number."""
+    rows = (db.query(SaleReturn)
+            .filter(SaleReturn.customer_id == customer_id, SaleReturn.sale_id.is_(None),
+                    SaleReturn.debt_part.isnot(None))
+            .order_by(SaleReturn.id).all())
+    return [(r.created_at, 1, "return", f"RET-{r.id:05d}", "Return invoice settles balance",
+             "مرتجع بدون فاتورة يسدد المديونية", Decimal("0"), D(r.debt_part))
+            for r in rows if D(r.debt_part) > 0]
+
+
 def _write_off_moves(db: Session, customer_id: int) -> list:
     """Debt the owner gave up collecting. A credit, so the statement explains the balance it lowered instead of
     reporting the write-off as an unexplained gap (issue #1484)."""
@@ -289,6 +303,7 @@ def _movements(db: Session, customer_id: int) -> list:
     moves = []
     moves += _opening_move(db, customer_id)
     moves += _credit_sale_moves(db, customer_id)
+    moves += _invoice_less_return_moves(db, customer_id)
     moves += _door_collection_moves(db, customer_id)
     moves += _payment_moves(db, customer_id)
     moves += _write_off_moves(db, customer_id)

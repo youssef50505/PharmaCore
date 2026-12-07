@@ -168,6 +168,9 @@ class ReturnInvoiceCreate(_Base):
     # the invoice the cashier is working on, when there is one: its lines are then the only source the return may
     # read, and the return is recorded against it instead of against whatever line the medicine was sold on last
     sale_id: Optional[int] = None
+    # who is bringing the goods back. Optional, but a named customer's unpaid balance is settled before any cash
+    # leaves the drawer: a credit customer must not be paid cash for goods they never paid for (#1711).
+    customer_id: Optional[int] = None
     items: List[ReturnInvoiceLine] = Field(min_length=1)
     refund_method: str = "cash"
     reason: str = ""

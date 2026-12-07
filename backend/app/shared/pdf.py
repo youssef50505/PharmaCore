@@ -566,12 +566,13 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
         rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:
-        # paid-then-returned: the customer gets back what he actually paid; only the still-unpaid remainder
-        # cancelled debt, and the receipt shows both (NULL on older rows: their split is not known)
-        cancelled = D(ret.debt_part)
-        rows.append(["", "", "", "", "Refunded in cash", f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
-        if cancelled > 0:
-            rows.append(["", "", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+        # what came back and how it was settled, both on the paper (#1711): the part that paid the balance down and
+        # the part handed over at the counter, so the customer can do the arithmetic (NULL on older rows)
+        settled = D(ret.debt_part)
+        cash_out = D(ret.refund_amount) - D(ret.company_part or 0) - settled
+        rows.append(["", "", "", "", "Paid in cash", f"{cash_out:.2f}"])
+        if settled > 0:
+            rows.append(["", "", "", "", "Settled against balance", f"{settled:.2f}"])
     return rows
 
 
@@ -580,10 +581,7 @@ def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[s
     headers = ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
     rows = _return_receipt_rows(ret)
     invoice = ret.sale.invoice_number if ret.sale else ""
-    subtitle = (
-        f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Refund: {_refund_label(ret)}"
-    )
+    subtitle = return_receipt_subtitle(ret, invoice)
     fonts = _register_fonts()
     base = "PCSans" if fonts else "Helvetica"
     bold = "PCSans-Bold" if fonts else "Helvetica-Bold"
@@ -591,6 +589,25 @@ def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[s
     extra += _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
                         TA_LEFT, fonts) if eta else []
     return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra)
+
+
+def return_receipt_subtitle(ret, invoice: str) -> str:
+    """The voucher's header line: who brought the goods back and how the money was settled.
+
+    Both halves of the settlement are printed, the part that paid the balance down and the part handed over, so a
+    cash refund and a settled balance can never look alike on the paper (#1711).
+    """
+    customer = getattr(ret, "customer", None)
+    who = f" | Customer: {customer.name_en or customer.name_ar}" if customer is not None else ""
+    split = ""
+    if getattr(ret, "debt_part", None) is not None:
+        settled = D(ret.debt_part)
+        cash_out = D(ret.refund_amount) - D(ret.company_part or 0) - settled
+        split = f" | Settled against balance: {settled:.2f} EGP | Paid in cash: {cash_out:.2f} EGP"
+    return (
+        f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
+        f"Refund: {_refund_label(ret)}{who}{split}"
+    )
 
 
 def payment_label(sale) -> str:

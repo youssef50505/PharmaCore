@@ -318,6 +318,9 @@ def _has_history(db: Session, customer_id: int) -> bool:
         return True
     if db.query(CustomerPolicy.id).filter(CustomerPolicy.customer_id == customer_id).first():
         return True
+    # a return that settled part of the balance: the document that explains the card
+    if db.query(SaleReturn.id).filter(SaleReturn.customer_id == customer_id).first():
+        return True
     return db.query(PartyOpeningBalance.id).filter_by(kind="customer", party_id=customer_id).first() is not None
 
 
