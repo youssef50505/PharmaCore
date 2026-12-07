@@ -14,6 +14,7 @@ from app.core.permissions import (
     can_see_expected_cash,
 )
 from app.core.security import log_audit
+from app.modules.finance import ledger as finance_ledger
 from app.models import (
     CashOutRequest, Expense, Shift, User,
 )
@@ -112,6 +113,11 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
         log_audit(db, "SHIFT_CASH_OUT", "expense", str(exp.id),
                   f"Shift {shift.id}: {exp.category} {exp.amount:.2f} EGP, {exp.description}, receipt {exp.reference_no or 'none'}",
                   user=current_user, severity="warning" if not exp.reference_no else "info")
+        if finance_ledger.defaulted_expense_account(exp.category):
+            log_audit(db, "EXPENSE_CATEGORY_DEFAULTED", "expense", str(exp.id),
+                      f"{exp.category} has no account of its own in the chart, so it is booked to "
+                      f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
+                      user=current_user, severity="warning")
         db.commit()
     return {"id": exp.id, "amount": exp.amount, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
 
@@ -174,6 +180,11 @@ def approve_cash_out(db: Session, current_user: User, request_id: int, payload: 
         req.decision_note = (payload.note if payload else "").strip()
         log_audit(db, "SHIFT_CASH_OUT_APPROVED", "cash_out_request", str(req.id),
                   f"Shift {shift.id}: owner approved {req.amount:.2f} EGP ({req.description}), expense {exp.id}.", user=current_user)
+        if finance_ledger.defaulted_expense_account(exp.category):
+            log_audit(db, "EXPENSE_CATEGORY_DEFAULTED", "expense", str(exp.id),
+                      f"{exp.category} has no account of its own in the chart, so it is booked to "
+                      f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
+                      user=current_user, severity="warning")
         db.commit()
     return {"id": req.id, "status": req.status, "expense_id": exp.id, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
 

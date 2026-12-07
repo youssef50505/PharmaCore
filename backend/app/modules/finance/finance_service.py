@@ -12,6 +12,7 @@ from app.modules.finance.payroll_paid import (employer_insurance_parts, employer
 from app.modules.pos.shift_read_model import cash_out_threshold as _cash_out_threshold
 from app.core import clock
 from app.modules.finance.accounting import sale_effects, totals as acct_totals
+from app.modules.finance import ledger as finance_ledger
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
@@ -345,6 +346,11 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
         db.add(exp)
         db.flush()
         log_audit(db, "EXPENSE_RECORDED", "expense", str(exp.id), f"{exp.category}: {exp.amount:.2f} EGP", user=current_user)
+        if finance_ledger.defaulted_expense_account(exp.category):
+            log_audit(db, "EXPENSE_CATEGORY_DEFAULTED", "expense", str(exp.id),
+                      f"{exp.category} has no account of its own in the chart, so it is booked to "
+                      f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
+                      user=current_user, severity="warning")
         db.commit()
         return {"id": exp.id, "amount": exp.amount}
 
@@ -417,6 +423,11 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match, requ
     exp.expense_date = payload.expense_date or exp.expense_date
     exp.reference_no = payload.reference_no
     log_audit(db, "EXPENSE_UPDATED", "expense", str(exp.id), f"{before} -> {exp.category} {exp.amount:.2f} {exp.expense_date}", user=current_user)
+    if finance_ledger.defaulted_expense_account(exp.category):
+        log_audit(db, "EXPENSE_CATEGORY_DEFAULTED", "expense", str(exp.id),
+                  f"{exp.category} has no account of its own in the chart, so it is booked to "
+                  f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
+                  user=current_user, severity="warning")
     db.commit()
     return {"id": exp.id, "amount": exp.amount, "etag": expense_etag(exp)}
 

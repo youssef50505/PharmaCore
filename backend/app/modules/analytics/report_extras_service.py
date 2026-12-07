@@ -61,13 +61,22 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     # aggregate in SQL instead of loading every sale row of the month
     t = totals(sale_effects(db, lo, hi, branch_id))
     eq = db.query(Expense.category, func.coalesce(func.sum(Expense.amount), 0.0)).filter(
-        Expense.expense_date >= first, Expense.expense_date <= last, Expense.category != "supplier_payment"
+        Expense.expense_date >= first, Expense.expense_date <= last
     )
     if branch_id:
         eq = eq.filter(Expense.branch_id == branch_id)
     invoices, revenue, cogs, tax = t["invoices"], t["revenue"], t["cogs"], t["tax"]
     refunded_count, refunded_total = t["refunded_count"], t["refund_total"] - t["refund_tax"]
-    by_cat: dict[str, Decimal] = {cat: D(str(amt)) for cat, amt in eq.group_by(Expense.category).all()}
+    # Read the categories through the ledger's own naming, so a row typed as "سداد مورد" or "supplier-payment" lands
+    # on the same line as "supplier_payment" instead of being counted as a cost the ledger never booked.
+    by_cat: dict[str, Decimal] = {}
+    for raw_cat, amt in eq.group_by(Expense.category).all():
+        cat = finance_ledger.expense_category(raw_cat)
+        if cat == finance_ledger.SUPPLIER_PAYMENT_CATEGORY:
+            # money against a payable, not a cost of the month: the ledger books it to 2000 and the drawer leaves it
+            # out, so counting it here would put the two reports back out of step by exactly the payment
+            continue
+        by_cat[cat] = by_cat.get(cat, Decimal("0")) + D(str(amt))
     salaries_net = by_cat.get("salaries", Decimal("0"))
     # A run's expense row is the net it paid out; the whole gross is the salary expense, because what the employee
     # never received (his insurance, his income tax, the advance installment deducted from him) was spent on his
