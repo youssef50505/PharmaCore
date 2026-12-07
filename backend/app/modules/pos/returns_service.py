@@ -260,6 +260,20 @@ def _paid_share_of_line(sale: Sale, it, lines_sum: Optional[Decimal] = None) -> 
     return money_round(total * _line_gross(it) / lines_sum)
 
 
+def _paid_share_for_quantity(sale: Sale, it, tablets: int) -> Decimal:
+    """What the customer paid for this many tablets of one sale line: its share of the invoice total, pro-rated.
+
+    The invoice-linked route refunds exactly this figure (`_plan_sale_refund`), so a return entered without the
+    invoice can never hand back more than the same return made with it (#2159)."""
+    full = _paid_share_of_line(sale, it)
+    med = getattr(it, "medicine", None)
+    size = 1 if med is None else _unit_tablets(med, getattr(it, "unit", None) or "box", it)
+    line_tabs = int(it.quantity) * size
+    if line_tabs <= 0 or tablets >= line_tabs:
+        return full
+    return money_round(full * D(tablets) / D(line_tabs))
+
+
 def _medicine_tax_rate(settings: dict, med: Medicine) -> Decimal:
     """The VAT rate a medicine is charged at: the shop's own setting, and nothing at all for a medicine the catalogue
     carries as exempt or zero-rated. Read here, at the one place a refund is priced, so the till does not have to
@@ -1072,12 +1086,19 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # and put part of a box back on the shelf, so it is refused like any unit the medicine is not sold in
                 raise ApiError(400, "return_unit_invalid",
                                f"{med.name_en}: This medicine is not sold by strip.")
+            # The catalogue's selling price is a net; the price the customer pays - and the only figure the
+            # pharmacist sees, types and hands back - is that net with the VAT inside it. One price, one meaning,
+            # whatever route the return came in on (#2074).
+            rate = _medicine_tax_rate(settings, med)
             if unit == "strip":
-                default_price = D(med.selling_price) / D(strips)
+                shelf_net = D(med.selling_price) / D(strips)
             elif unit == "tablet":
-                default_price = D(med.selling_price) / D(tpb)
+                shelf_net = D(med.selling_price) / D(tpb)
             else:
-                default_price = D(med.selling_price)
+                shelf_net = D(med.selling_price)
+            # unrounded: rounding a tablet's share first loses the fraction of a piaster on a whole box
+            # (30 tablets at 0.8333 came to 24.90 for a 25.00 box), so only the amount is rounded
+            default_price = shelf_net * (Decimal("1") + rate)
             price = default_price if line.unit_price is None else D(line.unit_price)
             if abs(price - default_price) > Decimal("0.01") and not can_set_price:
                 raise ApiError(403, "refund_price_forbidden", "You cannot change the refund price. Ask the pharmacist or the owner.")
@@ -1172,10 +1193,14 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # returnable on the next return, and the customer is paid twice for one box (#1979)
                 src_item_id = src_item.id
                 if line.unit_price is None:
-                    # the till's price stands - it is what the customer is quoted - plus the VAT that sale line
-                    # carried on it, so the customer does not hand back the box and leave the VAT behind (#2074).
-                    # A price the pharmacist typed is a deliberate figure and goes back as typed.
-                    amount = refund_gross_for_net(src_item, money_round(price * D(line.quantity)))
+                    # The shelf price stands, VAT already inside it: it is what the customer is quoted today. What
+                    # it must not do is go up by the sale line's VAT a second time - 114.00 x 114/100 paid 129.96 for
+                    # a 114.00 box (#2074 follow-up). And the sale line is the ceiling: nobody gets back more than
+                    # the customer paid for that line, which is what a price raised since the sale would do (#2159).
+                    amount = money_round(price * D(line.quantity))
+                    paid = _paid_share_for_quantity(src_sale, src_item, tablets)
+                    if amount > paid:
+                        amount = paid
                 # the money side of the line, and the share of it the insurer carried (#1979): the refund as the
                 # customer gets it, the same figure the claim is reversed against on the invoice-linked route
                 sourced.append((src_sale, D(amount) if amount is not None else money_round(price * D(line.quantity))))
@@ -1328,6 +1353,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
                 )
             )
+        # The VAT this return hands back, stored on the return itself: a return entered without the invoice has no
+        # sale to read a line tax from afterwards, so the ledger and both VAT reports read this row instead of
+        # recomputing a figure nobody can reconstruct (#2074). One place computes it, everything else reads it.
+        db.flush()
+        ret.tax_amount = money_float(refund_tax_of(ret, None))
         log_audit(
             db, "SALE_RETURN", "return", str(ret.id),
             f"Return invoice RET-{ret.id:05d}: {money_float(total):.2f} EGP back by {method}", user=current_user, severity="warning",
