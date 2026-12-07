@@ -418,8 +418,9 @@ export const MedicinesPage: React.FC = () => {
       {/* Medicines Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="overflow-x-auto">
-          {/* Six columns with an action-icon column: below this width the card scrolls sideways and every column
-              keeps a readable width, instead of the edit/delete icons sitting outside the card (#1557). */}
+          {/* Seven columns, and the table is wider than its card below 1280 in both languages (802px in Arabic and
+              885px in English against a 718px card at 1024, measured after the Arabic face loads). The card is the
+              scroll container, so the row actions stay reachable and the page itself never scrolls sideways. */}
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
