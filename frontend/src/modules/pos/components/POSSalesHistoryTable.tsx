@@ -43,7 +43,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
     // scrolls both ways inside it, so every row's print, PDF and return buttons can be reached.
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col min-h-0">
       <div className="overflow-auto min-h-0 flex-1">
-        <table className="w-full text-sm">
+        <table className="w-full text-sm hist-table">
           <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
             <tr>
               <th className="px-4 py-3 text-start">{L('الفاتورة', 'Invoice')}</th>
@@ -69,8 +69,8 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
               return (
                 <tr key={s.id} className="hover:bg-slate-50">
                   <td className="px-4 py-3">
-                    <div className="font-mono text-xs font-bold text-teal-700">{s.invoice_number}</div>
-                    <div className="text-[11px] text-slate-400">{formatDate(s.created_at, lang, true)}</div>
+                    <div className="font-mono text-xs font-bold text-teal-700 whitespace-nowrap">{s.invoice_number}</div>
+                    <div className="text-[11px] text-slate-400 whitespace-nowrap">{formatDate(s.created_at, lang, true)}</div>
                   </td>
                   <td className="px-4 py-3 text-xs">
                     {customerDisplayName(s, lang)}

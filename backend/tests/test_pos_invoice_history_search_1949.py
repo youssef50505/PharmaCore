@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.clock import now as clock_now, today as clock_today  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale, Shift, ShiftMember  # noqa: E402
+from app.models import Medicine, MedicineBatch, Sale, SaleItem, Shift, ShiftMember  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 SALES = 45  # more than the 40-row window the till used to ask for
@@ -37,15 +37,32 @@ class InvoiceHistorySearchTests(unittest.TestCase):
         Base.metadata.create_all(bind=engine)
         db = SessionLocal()
         try:
-            seed_database(db)
+            # The demo catalogue is this file's raw material, so the file asks for it itself instead of depending on
+            # how the runner was started: without the flag the seed writes a minimal database with no medicines. The
+            # flag is put back afterwards so it cannot leak into another module in a one-process run.
+            was = os.environ.get("PHARMACORE_DEMO_DATA")
+            os.environ["PHARMACORE_DEMO_DATA"] = "1"
+            try:
+                seed_database(db)
+            finally:
+                if was is None:
+                    os.environ.pop("PHARMACORE_DEMO_DATA", None)
+                else:
+                    os.environ["PHARMACORE_DEMO_DATA"] = was
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
-            # the deepest batch in the seed: every sale below takes one unit from it
-            batch = (db.query(MedicineBatch).filter(MedicineBatch.quantity > SALES + 5,
-                                                    MedicineBatch.expiry_date > clock_today())
-                     .order_by(MedicineBatch.quantity.desc()).first())
-            assert batch is not None, "the seed has no batch deep enough for this many sales"
-            cls.med_id = batch.medicine_id
+            # The seed's own invoices are dated across the month, some of them later today than "now", so they would
+            # outrank and out-count anything this file makes. The fixture starts from an empty history and rings its
+            # own 45 invoices, which is the only history any assertion below is allowed to see.
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
+            # The fixture brings its own stock instead of leaning on how deep the seed's batches are (#1644): the test
+            # sells one unit of the same medicine 45 times, so it opens a batch deep enough and unexpired below, once
+            # it knows which branch the till sells from.
+            med = db.query(Medicine).order_by(Medicine.id).first()
+            assert med is not None, "the seed has no medicines"
+            cls.med_id = med.id
+            cls.med_price = getattr(med, "selling_price", None)
             db.commit()
         finally:
             db.close()
@@ -56,6 +73,15 @@ class InvoiceHistorySearchTests(unittest.TestCase):
         cls.branch = r.json()["user"]["branch_id"]
         assert cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": cls.branch,
                                                                    "opening_cash": 500}).status_code == 200
+        db = SessionLocal()
+        try:
+            db.add(MedicineBatch(medicine_id=cls.med_id, branch_id=cls.branch, batch_number="TEST-1949",
+                                 expiry_date=clock_today() + timedelta(days=365),
+                                 quantity=SALES + 20, initial_quantity=SALES + 20,
+                                 purchase_price=1.0, selling_price=cls.med_price, status="active"))
+            db.commit()
+        finally:
+            db.close()
         cls.invoices = []
         for _ in range(SALES):
             made = cls.c.post("/api/sales", headers=cls.h, json={
@@ -179,6 +205,72 @@ class InvoiceHistorySearchTests(unittest.TestCase):
         target = self.invoices[0]
         self.assertEqual([], self.numbers(limit=40, q=target, offset=1),
                          "one match, one page: the second page is empty, not the rest of the history")
+
+
+    # --- the barcode is the box in the pharmacist's hand --------------------------------
+
+    def _two_medicines_no_invoice_has_yet(self):
+        """Two medicines the invoices in this test have not sold yet, each with a batch this test opens itself, so a
+        barcode search can only find the invoice this test makes."""
+        from app.models import Medicine, MedicineBatch, SaleItem
+        db = SessionLocal()
+        try:
+            sold = {row[0] for row in db.query(SaleItem.medicine_id).distinct()}
+            picks = [m.id for m in db.query(Medicine).order_by(Medicine.id).all() if m.id not in sold][:2]
+            self.assertEqual(2, len(picks), "the seed has fewer than two medicines no invoice has sold")
+            for n, med_id in enumerate(picks):
+                db.add(MedicineBatch(medicine_id=med_id, branch_id=self.branch, batch_number=f"TEST-1949-B{n}",
+                                     expiry_date=clock_today() + timedelta(days=365),
+                                     quantity=10, initial_quantity=10, purchase_price=1.0,
+                                     selling_price=None, status="active"))
+            db.commit()
+            return picks
+        finally:
+            db.close()
+
+    def _barcode_the_two(self, first, second, base):
+        """Give the pair barcodes that share `base`, so a search on the base reaches both lines and a search on one of
+        them reaches one. Each test uses its own base: barcodes are unique across medicines."""
+        from app.models import Medicine
+        db = SessionLocal()
+        try:
+            db.get(Medicine, first).barcode = f"{base}1"
+            db.get(Medicine, second).barcode = f"{base}2"
+            db.commit()
+        finally:
+            db.close()
+
+    def _sale_of_both(self, first, second):
+        made = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": self.branch, "payment_method": "cash", "amount_paid": 100000,
+            "items": [{"medicine_id": first, "quantity": 1}, {"medicine_id": second, "quantity": 1}]})
+        self.assertEqual(200, made.status_code, made.text)
+        return made.json()["invoice_number"]
+
+    def test_a_barcode_finds_the_invoice_that_holds_it(self):
+        first, second = self._two_medicines_no_invoice_has_yet()
+        self._barcode_the_two(first, second, "900000000000")
+        invoice = self._sale_of_both(first, second)
+        # the scanner types the barcode of one box on the invoice, not the invoice number
+        found = self.history(limit=40, q="9000000000001")
+        self.assertEqual(200, found.status_code, found.text)
+        self.assertEqual([invoice], [row["invoice_number"] for row in found.json()])
+        self.assertEqual("1", found.headers.get("X-Total-Count"),
+                         "one matching invoice must count once, not once per matching line")
+
+    def test_a_sale_with_two_matching_lines_is_one_row_and_counts_once(self):
+        """A barcode search reaches through the sale's lines. A sale holding two medicines whose barcodes match the
+        same term would come back twice without the distinct: the pharmacist would read one invoice as two."""
+        first, second = self._two_medicines_no_invoice_has_yet()
+        self._barcode_the_two(first, second, "900000000001")
+        invoice = self._sale_of_both(first, second)
+        # "900000000001" is a prefix of both of this pair's barcodes, so both lines of this one invoice match
+        shared = self.history(limit=40, q="900000000001")
+        self.assertEqual(200, shared.status_code, shared.text)
+        rows = [row["invoice_number"] for row in shared.json()]
+        self.assertEqual(1, rows.count(invoice), f"the invoice appears {rows.count(invoice)} times in {rows}")
+        self.assertEqual(str(len(set(rows))), shared.headers.get("X-Total-Count"),
+                         "the counter must count the same distinct rows the page lists")
 
 
 if __name__ == "__main__":
