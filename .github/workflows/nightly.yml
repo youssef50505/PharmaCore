@@ -24,6 +24,10 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
+        # and test_the_runner_can_read_text_out_of_a_pdf fails instead of letting the skip hide the missing tool.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
         working-directory: backend
         run: python -m pytest tests -q --durations=10
