@@ -15,13 +15,14 @@ const SETTINGS = {
   session_max_hours: '14',
 };
 
-function setup(role: string, settingsStatus = 200, overrides: Record<string, string> = {}) {
+function setup(role: string, settingsStatus = 200, overrides: Record<string, string> = {}, taxReviewCount = 0) {
   const user = {
     id: 7, username: role, full_name_en: 'T', full_name_ar: 'ت', role, branch_id: 1,
     branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['settings'] },
   };
   const fn = vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+    if (url.includes('/api/settings/tax-review')) return Promise.resolve(json(200, { count: taxReviewCount, items: [] }));
     if (url.includes('/api/settings')) return Promise.resolve(json(settingsStatus, settingsStatus === 200 ? { ...SETTINGS, ...overrides } : { detail: 'boom' }));
     if (url.includes('/api/security/role-matrix')) return Promise.resolve(json(200, { roles: {}, capabilities: [] }));
     if (url.includes('/api/drivers')) return Promise.resolve(json(200, []));
@@ -107,5 +108,15 @@ describe('the VAT rate field', () => {
     const input = await screen.findByLabelText(/VAT rate|نسبة ضريبة القيمة المضافة/);
     fireEvent.change(input, { target: { value: '101' } });
     expect(await screen.findByRole('alert')).toHaveTextContent(/0.*100/);
+  });
+});
+
+describe('SettingsPage VAT classification counter', () => {
+  it('shows how many items nobody has given a VAT treatment', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setup('admin', 200, {}, 3);
+    // the exempt default is only safe if the shop can see how many items are sitting on it
+    expect(screen.getByText(/أصناف من غير تحديد ضريبي/)).toBeInTheDocument();
+    await waitFor(() => expect(document.getElementById('tax-review-count')?.textContent).toBe('3'));
   });
 });
