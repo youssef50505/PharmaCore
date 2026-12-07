@@ -1,5 +1,4 @@
 {
-  "test_vat_gross_taxable_pg.py": 1,
   "tests/test_absence_priced.py": 3,
   "tests/test_accounting_rules.py": 9,
   "tests/test_add_batch_recalled_lot.py": 20,
@@ -761,6 +760,10 @@
   "tests/test_username_case_unique.py": 1,
   "tests/test_users_hardening.py": 5,
   "tests/test_validation_errors.py": 3,
+  "tests/test_vat_gross_taxable.py": 2,
+  "tests/test_vat_gross_taxable_pg.py": 1,
+  "tests/test_vat_input_vat_zero.py": 5,
+  "tests/test_vat_lines_without_rate.py": 8,
   "tests/test_vat_report_exempt.py": 9,
   "tests/test_verified_branch_scope.py": 1,
   "tests/test_verified_branch_transfer.py": 1,
