@@ -191,5 +191,15 @@ class ReceiptLanguageTests(unittest.TestCase):
         self.assertEqual(r.status_code, 422, r.text)
 
 
+class TheProofToolIsOnTheRunner(unittest.TestCase):
+    """A skipped proof is not a proof: on CI a missing pdftotext has to fail the run, not quietly skip it."""
+
+    def test_the_runner_can_read_text_out_of_a_pdf(self):
+        if not os.environ.get("CI"):
+            self.skipTest("a developer machine may not have poppler; the runner must")
+        self.assertIsNotNone(shutil.which("pdftotext"),
+                             "pdftotext is missing on the runner: every receipt text test would skip instead of run")
+
+
 if __name__ == "__main__":
     unittest.main()
