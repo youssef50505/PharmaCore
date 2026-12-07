@@ -138,7 +138,9 @@ def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
             # declare the opposite of what the shop did; a refused receipt is the honest answer (#2188).
             raise ReceiptBuildError([
                 f"line '{line.description}' has a VAT treatment ETA has no code for: "
-                f"treatment={line.treatment!r}, reason={line.reason!r}"
+                f"treatment={line.treatment!r}, reason={line.reason!r}. Set the item's VAT treatment on the catalogue "
+                f"item (exempt for an exempt good, or a reason ETA names - zero_rated_export for an export), then "
+                f"print the receipt again."
             ])
         use_rate = line.rate if line.rate is not None else rate
         item["taxableItems"] = [
