@@ -706,8 +706,11 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
-        tax_treatment=payload.tax_treatment,
-        tax_reason_code=_reason_for(payload.tax_treatment, payload.tax_reason_code),
+        tax_treatment=payload.tax_treatment or "exempt",
+        tax_reason_code=_reason_for(payload.tax_treatment or "exempt", payload.tax_reason_code),
+        # nobody chose, so the item is exempt by default and flagged: the settings screen counts it until someone
+        # classifies it, and an explicit "exempt" from the screen clears the flag on its own
+        tax_review_needed=payload.tax_treatment is None,
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
         dosage_form=payload.dosage_form.strip(),

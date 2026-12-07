@@ -122,6 +122,8 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 storage_requirements=d.get("storage_requirements") or "Room temp (<25°C)",
                 strips_per_box=d.get("strips_per_box", 1), tablets_per_strip=d.get("tablets_per_strip", 1),
                 gtin=d.get("gtin") or None, egs_tax_code=d.get("egs_code", ""),
+                # an import file has no VAT column, so every row it creates is flagged for the owner to look at
+                tax_review_needed=True,
             )
             db.add(med)
             db.flush()
