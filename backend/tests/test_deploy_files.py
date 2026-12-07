@@ -419,6 +419,22 @@ class CodeQlWorkflow(unittest.TestCase):
         self.assertIn('"0 0 * * *"', on_block, "the nightly whole-tree scan is missing")
         self.assertIn('"0 6 * * 1"', on_block, "the weekly scan is missing")
 
+    def test_a_path_no_glob_recognises_scans_every_language(self):
+        """Fail open: a workflow or a helper script is exactly where a supply-chain change hides.
+
+        A run may only skip when every changed path is documentation or belongs to a language another run
+        analyses. Anything else scans every language.
+        """
+        self.assertIn('BENIGN:', CODEQL)
+        self.assertIn('unrecognised=$(printf', CODEQL)
+
+    def test_the_fail_open_union_covers_every_language_glob(self):
+        union = re.search(r"(?m)^\s+UNION: '(.+)'$", CODEQL).group(1)
+        globs = re.findall(r"(?m)^\s+paths: (\S+)$", CODEQL)
+        self.assertTrue(globs, "the matrix declares no language globs")
+        for glob in globs:
+            self.assertIn(glob, union, "a language glob the union does not list would be read as unknown")
+
     def test_each_language_is_scoped_to_the_paths_it_analyses(self):
         self.assertIn("^backend/", CODEQL)
         self.assertIn("^(frontend|desktop)/", CODEQL)

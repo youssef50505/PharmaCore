@@ -5,6 +5,10 @@ name: CodeQL
 #   push (main)   every merged commit, scoped to the language whose paths that merge touched: python for
 #                 backend/, js/ts for frontend/ or desktop/. A merge that touches neither scans neither, and
 #                 the run costs no runner minutes. This is the scan that covers the merged tree.
+#                 Scoping fails open. A changed path that no language glob recognises (scripts/, .github/,
+#                 deploy/, tooling) scans every language, because a workflow or a helper script is exactly
+#                 where a supply-chain change hides. Scanning nothing is allowed only when every changed path
+#                 is positively identified as documentation.
 #   schedule      02:00 Cairo (00:00 UTC) nightly, and Monday 06:00 UTC: the whole tree, both languages,
 #                 whatever changed. This is the backstop for anything a merge scan did not cover.
 # Deliberately NOT on a pull request (2026-12-07): it ran on 334 pull requests a day and is not one of the five
@@ -57,10 +61,14 @@ jobs:
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
           PATHS: ${{ matrix.paths }}
+          # Every language glob in the matrix below, so a path that belongs to another language is recognised
+          # as code we already analyse rather than as something unknown. A test keeps the two in step.
+          UNION: '^backend/|^(frontend|desktop)/'
+          # Positively identified as having nothing to analyse. Only a diff made entirely of these may skip.
+          BENIGN: '^(docs/|.*[.]mdx?$|LICENSE$)'
         run: |
           set -euo pipefail
           case "$EVENT" in
@@ -80,14 +88,23 @@ jobs:
               exit 0
               ;;
           esac
+          matched_self=false
           if printf '%s\n' "$changed" | grep -qE "$PATHS"; then
+            matched_self=true
+          fi
+          # Paths this run's globs do not claim, minus the ones positively known to hold no code. Anything left
+          # is a path no glob recognises: a workflow, a helper script, a tool directory.
+          unrecognised=$(printf '%s\n' "$changed" | grep -vE "$UNION" | grep -vE "$BENIGN" || true)
+          if [ "$matched_self" = true ] || [ -n "$unrecognised" ]; then
             echo "scan=true" >> "$GITHUB_OUTPUT"
           else
+            # Every changed path is documentation, or belongs to a language this run does not analyse.
             echo "scan=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Say what this run is not scanning
         if: steps.scope.outputs.scan != 'true'
-        run: echo "No ${{ matrix.language }} path changed in this merge, so there is nothing to analyse."
+        run: |
+          echo "Nothing this merge touched is ${{ matrix.language }} code: documentation, or another language's paths."
       - uses: github/codeql-action/init@v4
         if: steps.scope.outputs.scan == 'true'
         with:
