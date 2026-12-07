@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, PurchaseOrder, Supplier, User  # noqa: E402
+from app.models import Branch, Medicine, PurchaseOrder, PurchaseOrderItem, Supplier, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -52,12 +52,21 @@ class ClosedMonthVatReportTests(unittest.TestCase):
         engine.dispose()
 
     def po(self, number, tax):
-        """A received order on the closed month's own dates: the report's input VAT counts it on that day."""
+        """A received order on the closed month's own dates: the report's input VAT counts it on that day.
+
+        The order carries one line and all of it arrived: since #1878 the order's VAT follows the goods received
+        (`tax x received / ordered`), so an order with no lines carries no input VAT at all.
+        """
         db = SessionLocal()
         try:
-            db.add(PurchaseOrder(po_number=number, supplier_id=self.supplier_id, branch_id=self.branch_id,
-                                 status="received", total_amount=1000.0, tax_amount=tax, paid_amount=0.0,
-                                 order_date=self.day, received_date=self.day, created_by=self.admin_id))
+            po = PurchaseOrder(po_number=number, supplier_id=self.supplier_id, branch_id=self.branch_id,
+                               status="received", total_amount=1000.0, tax_amount=tax, paid_amount=0.0,
+                               order_date=self.day, received_date=self.day, created_by=self.admin_id)
+            db.add(po)
+            db.flush()
+            med_id = db.query(Medicine).order_by(Medicine.id).first().id
+            db.add(PurchaseOrderItem(purchase_order_id=po.id, medicine_id=med_id, quantity_ordered=10,
+                                     quantity_received=10, unit_cost=100.0))
             db.commit()
         finally:
             db.close()
