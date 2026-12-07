@@ -36,6 +36,13 @@ PAYABLES = (
 )
 KEYS = tuple(key for _code, key, _what in PAYABLES)
 
+# what the three offices are called in an Arabic sentence the person reads: a code would tell them nothing
+ARABIC = {"insurance": "التأمينات", "tax": "الضريبة", "employer": "حصة الشركة"}
+
+
+def _arabic_name(key: str) -> str:
+    return ARABIC.get(key, key)
+
 
 def _sum(db: Session, column) -> Decimal:
     return D(str(db.query(func.coalesce(func.sum(column), 0)).scalar() or 0)).quantize(Decimal("0.01"))
@@ -63,16 +70,6 @@ def outstanding(db: Session) -> dict:
     return out
 
 
-def split(db: Session, amount: Decimal) -> dict:
-    """The part of `amount` that closes each account, in PAYABLES order, never more than that account still owes."""
-    left, due, out = amount, outstanding(db), {}
-    for _code, key, _what in PAYABLES:
-        take = min(left, due[key])
-        out[key] = take
-        left -= take
-    return out
-
-
 def closed_month_message(day: date) -> str:
     """The refusal for a remittance dated in a closed month: it names the month the owner closed."""
     return (f"The accounting month {day.year:04d}-{day.month:02d} of this remittance is closed. "
@@ -89,9 +86,14 @@ def _row(s: StatutorySettlement) -> dict:
 def record(db: Session, payload, current_user: User) -> dict:
     """Record one payment to the insurance and tax authority and return what is still owed afterwards.
 
+    The split is decided here, from what the request says: the three office shares when they are given (they must add
+    up to `amount`), else the one office the request names, else the only office that is owed. An amount that covers
+    more than one office and names none is refused with what each office is owed, never spread in account order.
+
     Refused (400 `settlement_amount_too_small`) below one piaster, (400 `no_statutory_dues`) when nothing is owed,
-    (400 `settlement_exceeds_balance`) above what is still owed, and (409 `period_closed`) when the day the money moves
-    falls in a month the owner closed."""
+    (400 `settlement_exceeds_balance`) above what is still owed, (409 `period_closed`) when the day the money moves
+    falls in a month the owner closed, (409 `settlement_split_required`) when one amount covers more than one office
+    and no shares are given, and (409 `settlement_split_mismatch`) when the shares do not add up to `amount`."""
     with WRITE_LOCK:
         amt = money_round(D(str(payload.amount)))
         if amt <= ZERO:
@@ -113,7 +115,51 @@ def record(db: Session, payload, current_user: User) -> dict:
             raise ApiError(404, "branch_not_found", "Branch not found.")
         method = (payload.payment_method or "cash").strip().lower()
         drawer = open_drawer_or_none(db, branch_id, current_user) if method == "cash" and branch_id is not None else None
-        parts = split(db, amt)
+        # A receipt that names each office's share is used as written: the three lines are what the person read off
+        # the receipt, and the total is their sum, not a fourth number that disagrees with them (#1900).
+        shares = {k: money_round(D(str(getattr(payload, f"{k}_amount")))) for k in KEYS
+                  if getattr(payload, f"{k}_amount") is not None}
+        if shares:
+            parts = {k: shares.get(k, ZERO) for k in KEYS}
+            lines_total = sum(parts.values(), ZERO)
+            if lines_total != amt:
+                apart = abs(amt - lines_total)
+                raise ApiError(409, "settlement_split_mismatch",
+                               f"The three shares add up to {float(lines_total):.2f} EGP, but the remittance is "
+                               f"{float(amt):.2f} EGP: {float(apart):.2f} EGP apart.",
+                               detail_ar=f"مجموع الجهات التلاتة {float(lines_total):.2f} جنيه، والمبلغ المورَّد "
+                                         f"{float(amt):.2f} جنيه: الفرق {float(apart):.2f} جنيه.")
+            for key in KEYS:
+                if parts[key] > due[key]:
+                    raise ApiError(400, "settlement_exceeds_balance",
+                                   f"The remittance is more than what is still owed on {key} ({float(due[key]):.2f} EGP).",
+                                   detail_ar=f"المبلغ أكبر من المستحق على {_arabic_name(key)} "
+                                             f"({float(due[key]):.2f} جنيه).")
+        else:
+            # One amount and no shares: it can only be one office's money. When exactly one office is owed the money
+            # went there and nothing is guessed. When several are owed the order a remittance used to close them in
+            # was the defect itself - money paid at the tax office closed the insurance payable first (#1319) - so the
+            # request is refused with what each office is owed, and the person says how it splits.
+            owing = [k for k in KEYS if due[k] > ZERO]
+            key = payload.authority
+            if key is None:
+                if len(owing) != 1:
+                    spread = "، ".join(f"{_arabic_name(k)} {float(due[k]):.2f}" for k in owing)
+                    listing = ", ".join(f"{k} {float(due[k]):.2f}" for k in owing)
+                    raise ApiError(409, "settlement_split_required",
+                                   f"This remittance covers more than one office. Say how much each: {listing} EGP.",
+                                   detail_ar=f"التوريد ده بيغطي أكتر من جهة. حدد كل جهة بكام: {spread} جنيه.")
+                key = owing[0]
+            # one office, one payable: what is owed on this account alone, and nothing moved on the other two
+            if due[key] <= ZERO:
+                raise ApiError(400, "no_statutory_dues", f"Nothing is owed on {key}: that payable is already settled.",
+                               detail_ar=f"مفيش مستحق على {_arabic_name(key)}: الحساب ده اتسدد خلاص.")
+            if amt > due[key]:
+                raise ApiError(400, "settlement_exceeds_balance",
+                               f"The remittance is more than what is still owed on {key} ({float(due[key]):.2f} EGP).",
+                               detail_ar=f"المبلغ أكبر من المستحق على {_arabic_name(key)} "
+                                         f"({float(due[key]):.2f} جنيه).")
+            parts = {k: (amt if k == key else ZERO) for k in KEYS}
         paid_at = datetime.combine(day, clock.now().time())
         s = StatutorySettlement(branch_id=branch_id, shift_id=drawer.id if drawer else None, amount=money_float(amt),
                                 insurance_amount=money_float(parts["insurance"]), tax_amount=money_float(parts["tax"]),
@@ -132,6 +178,10 @@ def record(db: Session, payload, current_user: User) -> dict:
 def view(db: Session, current_user: Optional[User] = None) -> dict:
     """What is still owed to the authority per account, and the remittances already recorded, newest first."""
     due = outstanding(db)
+    cr, st = credited(db), settled(db)
     rows = db.query(StatutorySettlement).order_by(StatutorySettlement.paid_at.desc(), StatutorySettlement.id.desc()).limit(50).all()
-    return {"payables": [{"code": code, "what": what, "outstanding": money_float(due[key])} for code, key, what in PAYABLES],
+    # owed, paid and left per office: the screen shows all three side by side, and the person paying has to see what the
+    # month accrued before deciding what to send (#1319)
+    return {"payables": [{"code": code, "what": what, "credited": money_float(cr[key]), "settled": money_float(st[key]),
+                          "outstanding": money_float(due[key])} for code, key, what in PAYABLES],
             "total_outstanding": money_float(due["total"]), "settlements": [_row(s) for s in rows]}

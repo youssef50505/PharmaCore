@@ -359,6 +359,8 @@ EXACT: dict[str, str] = {
     "Import run not found.": "عملية الاستيراد دي مش موجودة.",
     "User is not assigned to a branch.": "المستخدم ده مش مربوط بفرع.",
     "Remittance amount must be at least 0.01 EGP.": "مبلغ التوريد لازم يكون 0.01 جنيه على الأقل.",
+    "A remittance must name the authority it pays: insurance, tax or employer share.":
+        "التوريد لازم يحدد الجهة اللي بيتدفع لها: التأمينات، أو الضريبة، أو حصة الشركة.",
     "There is nothing left to remit: the insurance, income tax and employer share payables are already settled.":
         "مفيش حاجة متبقية للتوريد: مستحقات التأمينات والضريبة وحصة الشركة كلها اتسددت.",
     "Another request is still holding this record. Nothing was changed; try again.":

@@ -4,7 +4,7 @@ Moved verbatim from finance/api/ledger_api.py; the router keeps the routes and t
 """
 from datetime import date
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
@@ -98,6 +98,15 @@ class SettlementIn(BaseModel):
     notes: str = Field(default="", max_length=255)
     branch_id: Optional[int] = None  # which branch's drawer a cash payment comes out of; default: the payer's branch
     paid_on: Optional[date] = None
+    # which payable this payment closes. Left out, the amount is spread over the three payables in PAYABLES order, which
+    # is the behaviour every existing caller gets; the screen always names one, because insurance and income tax are two
+    # different offices with two different due dates and paying one of them must never close the other (#1319)
+    authority: Optional[Literal["insurance", "tax", "employer"]] = None
+    # the exact share of each office when one receipt covers more than one: the three lines are what the
+    # person read off the receipt, and they must add up to `amount` (#1900)
+    insurance_amount: Optional[Decimal] = Field(default=None, ge=0, le=Decimal("999999999999"))
+    tax_amount: Optional[Decimal] = Field(default=None, ge=0, le=Decimal("999999999999"))
+    employer_amount: Optional[Decimal] = Field(default=None, ge=0, le=Decimal("999999999999"))
 
     @field_validator("payment_method", mode="after")
     @classmethod
