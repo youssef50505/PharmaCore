@@ -299,6 +299,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "return_quantity_invalid": "A return line needs at least one unit (400).",
     "return_quantity_exceeds_sales": "A no-invoice return cannot exceed the unreturned quantity previously sold by this branch (409).",
     "return_amount_exceeds_sales": "A no-invoice refund cannot exceed the unrefunded value previously sold by this branch (409).",
+    "return_insured_needs_invoice": "The item was sold on an insurance claim, so the invoice is needed to know the customer's share (409).",
     "return_owner_approval_required": "A no-invoice return above the approval threshold must be completed by the owner (403).",
     "return_request_decide_forbidden": "Only the owner decides on a return above the limit (403).",
     "return_request_not_found": "No such return request (404).",

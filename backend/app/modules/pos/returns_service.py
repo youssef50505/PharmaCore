@@ -21,6 +21,7 @@ from app.models import (
     Medicine,
     MedicineBatch,
     Sale,
+    SaleClaim,
     SaleItem,
     Shift,
     ReturnApprovalRequest,
@@ -868,6 +869,81 @@ def _allowance_words(med, tablets: int) -> tuple[str, str]:
     return f"{tablets} علبة", f"{tablets} boxes"
 
 
+def _open_sale_lines(db: Session, branch_id: int, medicine_id: int) -> list:
+    """Every sale line of this medicine in this branch, newest first, with the tablets still returnable on it.
+
+    A return entered without the invoice reads the split from one of these: how much of that line the insurer carried
+    and how much the customer paid. The newest line is tried first - the goods a customer brings back are the ones they
+    bought last - and a line that is already fully returned is not a source at all."""
+    rows = (
+        db.query(SaleItem, Sale)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .filter(Sale.branch_id == branch_id, Sale.status == "completed", SaleItem.medicine_id == medicine_id)
+        .order_by(Sale.created_at.desc(), SaleItem.id.desc())
+        .all()
+    )
+    out = []
+    for item, sale in rows:
+        size = 1 if item.medicine is None else _unit_tablets(item.medicine, item.unit or "box", item)
+        line_tabs = int(item.quantity) * size
+        done_qty, _done_amount = returned_so_far(db, item.id)
+        done_tabs = int((D(done_qty) * D(size)).to_integral_value(rounding=ROUND_HALF_UP))
+        left = line_tabs - done_tabs
+        if left > 0:
+            out.append((sale, item, left))
+    return out
+
+
+def _newest_line_for(lines: list, tablets: int, batch_id: Optional[int] = None):
+    """The still-returnable sale line that can carry this many tablets, taken out of `lines` so one request cannot
+    draw the same line twice.
+
+    The batch the customer handed back decides when the till named one: the same medicine can be sold twice, once on a
+    claim and once for cash, and reading the wrong line would take money off the wrong customer's insurer. Only when no
+    line was sold from that batch does the newest open line answer."""
+    if batch_id is not None:
+        for i, (sale, item, left) in enumerate(lines):
+            if getattr(item, "batch_id", None) == batch_id and left >= tablets:
+                lines.pop(i)
+                return sale, item, left
+    for i, (sale, item, left) in enumerate(lines):
+        if left >= tablets:
+            lines.pop(i)
+            return sale, item, left
+    return None
+
+
+def _returned_off_this_sale_without_it(db: Session, sale: Sale) -> Decimal:
+    """What already came back off this sale's lines through a return that has no `sale_id` (the invoice-less route).
+
+    Those rows carry the sale item they came off, so the line knows how much of itself is gone; the sale does not,
+    because the return never named it."""
+    item_ids = [it.id for it in sale.items]
+    if not item_ids:
+        return Decimal("0")
+    total = (
+        db.query(func.coalesce(func.sum(SaleReturnItem.amount), 0))
+        .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+        .filter(SaleReturnItem.sale_item_id.in_(item_ids), SaleReturn.sale_id.is_(None))
+        .scalar()
+    )
+    return D(total or 0)
+
+
+def _sold_insured_here(db: Session, branch_id: int, medicine_id: int) -> bool:
+    """Was this medicine ever sold on an insurance claim in this branch? If it was, a return that cannot name the
+    invoice cannot know the customer's share, and the price of the pack is not a substitute for that share."""
+    return (
+        db.query(SaleItem.id)
+        .join(Sale, Sale.id == SaleItem.sale_id)
+        .join(SaleClaim, SaleClaim.sale_id == Sale.id)
+        .filter(Sale.branch_id == branch_id, Sale.status.in_(("completed", "refunded")),
+                SaleItem.medicine_id == medicine_id)
+        .first()
+        is not None
+    )
+
+
 def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoiceCreate, idem_key: Optional[str] = None,
                           approved_by: Optional[User] = None) -> dict:
     """Return invoice that is not tied to an old sale: the customer brings back any items.
@@ -907,6 +983,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         medicines_by_id = {med.id: med for med in locked_medicines}
         plan = []
         quarantine: dict = {}  # id(line) -> recall holding that line's new batch in quarantine
+        source_lines: dict[int, list] = {}  # medicine id -> its still-returnable sale lines, newest first
+        sourced: list = []  # (sale, amount) for every line that came off a real sale
         for line in payload.items:
             med = medicines_by_id.get(line.medicine_id)
             if not med:
@@ -973,12 +1051,40 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     raise ApiError(400, "return_batch_required", f"{med.name_en} has no batch here. Give a batch number and expiry date.")
             if batch.expiry_date and batch.expiry_date <= clock.today():
                 raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
-            plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line))))
+            # The refund the till computed stays as it is; what the sale line adds is the split - the customer paid
+            # their share of that line and the insurer paid the rest, and only the line knows the two apart (#1979).
+            tablets = _quantity_in_tablets(line.quantity, unit, med)
+            # A price the pharmacist typed is a deliberate figure (a damaged box comes back for less), so it stands and
+            # the allowance still caps it. With no price given, the sale line decides - never the pack's price (#1979).
+            source = None
+            if line.unit_price is None:
+                source = _newest_line_for(source_lines.setdefault(med.id, _open_sale_lines(db, branch_id, med.id)),
+                                          tablets, getattr(batch, "id", None))
+            amount = None
+            src_item_id = None
+            if source is not None:
+                src_sale, src_item, _left = source
+                # the money side of the line is the refund the till computed (its price and quantity); what the sale
+                # line adds is the split - how much of that money the insurer carried (#1979)
+                sourced.append((src_sale, money_round(price * D(line.quantity))))
+                # the line this came off is recorded on the item: without it the same sale line reads as still
+                # returnable on the next return, and the customer is paid twice for one box (#1979)
+                src_item_id = src_item.id
+            elif _sold_insured_here(db, branch_id, med.id):
+                # guessing here pays the customer the insurer's share and leaves the claim standing (#1979)
+                raise ApiError(
+                    409,
+                    "return_insured_needs_invoice",
+                    f"{med.name_en}: الصنف ده اتباع بتأمين، ومحتاجين الفاتورة عشان نعرف حصة العميل. "
+                    f"({med.name_en}: this item was sold on an insurance claim; the invoice is needed to know the "
+                    f"customer's share. Bring the invoice, or return it from the invoice in the sales history.)",
+                )
+            plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line)), amount, src_item_id))
 
         # Pool duplicate request lines by medicine so splitting a large return across
         # multiple lines cannot bypass either the quantity or value allowance.
         requested_by_medicine: dict[int, dict] = {}
-        for med, _batch, unit, quantity, price, tpb, _rc in plan:
+        for med, _batch, unit, quantity, price, tpb, _rc, _amount, _src in plan:
             request = requested_by_medicine.setdefault(
                 med.id,
                 {"medicine": med, "quantity": 0, "amount": Decimal("0")},
@@ -1011,7 +1117,19 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     f"{money_float(available_value):.2f} EGP still returnable in this branch.)",
                 )
 
-        total = sum((money_round(p * q) for _, _, _, q, p, _, _ in plan), Decimal("0"))
+        total = sum((money_round(p * D(q)) if amount is None else D(amount)
+                     for _m, _b, _u, q, p, _t, _rc, amount, _src in plan), Decimal("0"))
+        # The insurer's share of this refund, taken off its claim exactly as the invoice-linked route takes it. One
+        # call per return, in the order the lines came in, so a sale returned in pieces reverses the same total.
+        company_total = Decimal("0")
+        prior_refunded: dict[int, Decimal] = {}
+        for src_sale, amount in sourced:
+            if src_sale.id not in prior_refunded:
+                prior_refunded[src_sale.id] = sum(
+                    (D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == src_sale.id).all()),
+                    Decimal("0")) + _returned_off_this_sale_without_it(db, src_sale)
+            company_total += insurance_service.reverse_for_return(src_sale, D(amount), prior_refunded[src_sale.id])
+            prior_refunded[src_sale.id] += D(amount)
         # Above the owner's limit a non-owner's return waits for the owner: the till gets a pending request back
         # instead of a refusal, and nothing moves until the owner approves it. The approval path passes approved_by.
         approval_threshold = _limit_for_owner(db, current_user, approved_by, total)
@@ -1031,7 +1149,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     "threshold": money_float(approval_threshold)}
         ret = SaleReturn(
             sale_id=None, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
-            refund_amount=money_float(total), reason=(payload.reason or "")[:255], idempotency_key=key,
+            refund_amount=money_float(total), company_part=money_float(company_total),
+            reason=(payload.reason or "")[:255], idempotency_key=key,
         )
         db.add(ret)
         try:
@@ -1042,7 +1161,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if replay is None:
                 raise
             return replay
-        for med, batch, unit, qty, price, tpb, lot_recall in plan:
+        for med, batch, unit, qty, price, tpb, lot_recall, amount, src_item_id in plan:
             if batch.id is None:
                 db.add(batch)
                 try:
@@ -1082,8 +1201,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     db.expire(batch, ["quantity", "loose_units"])
             if batch.status not in ("active", "recalled"):  # a recalled lot stays quarantined, the returned units go back into it
                 batch.status = "active"
-            db.add(SaleReturnItem(return_id=ret.id, sale_item_id=None, medicine_id=med.id, batch_id=batch.id, unit=unit,
-                                  unit_price=money_float(price), quantity=qty, amount=money_float(money_round(price * qty))))
+            line_amount = money_round(price * qty) if amount is None else money_round(D(amount))
+            # the price of the unit that came back, not the pack's: what the voucher prints next to the quantity
+            per_unit = (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount)
+            db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id, batch_id=batch.id, unit=unit,
+                                  unit_price=float(per_unit), quantity=qty, amount=money_float(line_amount)))
             db.add(
                 StockMovement(
                     medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
