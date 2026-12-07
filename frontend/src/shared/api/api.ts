@@ -182,8 +182,9 @@ export async function apiRequest<T = any>(
     // the refusal's own fields (two prices, the percentage, the limit it broke) ride at the top level of the
     // envelope; a screen that draws the sentence itself needs them as numbers, not as a sentence to parse
     let envelope: any = null;
+    let data: any = null;
     try {
-      const data = await res.json();
+      data = await res.json();
       envelope = data;
       if (data?.detail) {
         msg = typeof data.detail === 'string'
@@ -199,7 +200,11 @@ export async function apiRequest<T = any>(
       // The desktop's LAN proxy answers with cashier-facing text in both languages, and says when a save may
       // already have been recorded. Prefer it over `detail`, which there is diagnostic and carries the server
       // URL: a cashier must be told to check the sale before repeating it, not shown an IP address.
-      if (typeof data?.error_ar === 'string' || typeof data?.error_en === 'string') {
+      // `detail_ar` is the server's own Arabic for this refusal: it wins over any table line here, so there is one
+      // text per refusal and it cannot go stale on this side.
+      if (typeof data?.detail_ar === 'string' && data.detail_ar.trim()) {
+        msg = say(String(data.detail_ar), String(data?.detail || data.detail_ar));
+      } else if (typeof data?.error_ar === 'string' || typeof data?.error_en === 'string') {
         msg = say(String(data.error_ar || data.error_en || ''), String(data.error_en || data.error_ar || ''));
       }
     } catch {
@@ -208,11 +213,6 @@ export async function apiRequest<T = any>(
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
-    if (code === 'idempotency_key_reused') {
-      // the till sent a basket under a key the server already used for a different one: reloading is what clears it
-      msg = say('الشاشة بعتت السلة دي بمفتاح مستخدم قبل كده لسلة تانية. اعمل تحديث للصفحة (F5) وراجع قائمة الفواتير قبل ما تعيد البيع.',
-        'This basket was sent under a key already used for a different one. Reload the page (F5) and check the sales list before selling again.');
-    }
     if (code === 'shift_required') {
       msg = say('لازم تفتح شيفت للفرع قبل ما تسجل أي فاتورة.', 'Open a shift for this branch before recording a sale.');
     }
@@ -262,7 +262,33 @@ export async function apiRequest<T = any>(
     // `code` lets a screen react to a known refusal (for example file_changed) without matching message text, and
     // `status` rides along because "422 with this code" and "500 with this code" are different answers: the screen
     // should not have to guess the kind of refusal from the sentence
-    throw Object.assign(new Error(msg), { status: res.status }, code ? { code } : {}, envelope ? { detail: envelope } : {});
+    // A retry that is safe to offer, and one that is not: "same key" is a request that is still running (the screen
+    // may repeat it), "new key" is an outcome nobody knows (only a deliberate resend with a fresh key is safe).
+    const retry = code === 'idempotency_request_in_progress' ? 'same-key'
+      : code === 'idempotency_outcome_unknown' ? 'new-key'
+      : undefined;
+    // `recorded` means the server is telling us this request already went through (a reused key): the screen must
+    // send the person to look at what was recorded, never resend - a new key would make a second sale.
+    const recorded = code === 'idempotency_key_reused';
+    // The 499 answer also carries where the first attempt went and when it was created. `retry_at` is the first
+    // attempt's timestamp, not a time to retry at, so it travels as `firstAttemptAt` and no screen may present it
+    // as "retry at ...". `request_id` is what support traces the call by.
+    const extra = code === 'idempotency_outcome_unknown'
+      ? {
+          ...(typeof data?.retry_path === 'string' ? { retryPath: data.retry_path } : {}),
+          ...(typeof data?.retry_at === 'string' ? { firstAttemptAt: data.retry_at } : {}),
+        }
+      : {};
+    throw Object.assign(
+      new Error(msg),
+      { status: res.status },
+      code ? { code } : {},
+      retry ? { retry } : {},
+      recorded ? { recorded } : {},
+      typeof data?.request_id === 'string' ? { requestId: data.request_id } : {},
+      extra,
+      envelope ? { detail: envelope } : {},
+    );
   }
 
   // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now
