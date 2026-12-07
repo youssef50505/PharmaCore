@@ -40,6 +40,8 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     TWOPLACES,
     D,
     allocate_money,
+    allocate_by_weight,
+    basket_line_taxes,
     digits_ar,
     money_float,
     money_round,

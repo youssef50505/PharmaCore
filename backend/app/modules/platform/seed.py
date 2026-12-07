@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 import os
 import random
 from sqlalchemy.orm import Session
@@ -26,6 +27,12 @@ from app.models import (
 from app.core.security import hash_password
 from app.core import clock
 from app.shared.services import ledger_row, movement_cost
+from app.shared.values import D, allocate_by_weight, basket_line_taxes, money_float, money_round
+
+
+# The demo's VAT rate. Section 14 stores it as the `tax_rate` setting and the sale lines are taxed by it, so it is one
+# value with two readers: a rate typed twice is a report and a till that disagree (#2279).
+DEMO_TAX_RATE = "0"
 
 
 def _demo_enabled() -> bool:
@@ -548,12 +555,16 @@ def seed_database(db: Session) -> dict:
         total_cost = 0.0
         sale_items = []
         sold_from = []  # (medicine, batch, qty) for the stock movements written after the flush
+        treatments = []  # the medicine's VAT class at the time of the sale, taken from the medicine, never defaulted
+        reasons = []
         for mi, qty, pool in lines:
             m = medicines[mi]
             batch = pool[0]
             line_total = round(m.selling_price * qty, 2)
             subtotal += line_total
             total_cost += round(m.purchase_price * qty, 2)
+            treatments.append(getattr(m, "tax_treatment", None) or "shop")
+            reasons.append(getattr(m, "tax_reason_code", None) or "shop_default")
             sale_items.append(
                 SaleItem(
                     medicine_id=m.id,
@@ -571,7 +582,20 @@ def seed_database(db: Session) -> dict:
             sold_from.append((m, batch, qty))
 
         discount = round(subtotal * 0.05, 2) if subtotal > 300 else 0.0
-        total_amount = round(subtotal - discount, 2)
+        # The VAT the till would charge on this same basket: the invoice discount is spread over the lines before tax,
+        # each line is taxed on its own net at its own class, and the equation is the one function the till calls too.
+        # Every seeded line used to go in unclassified with the invoice at 0.00, so the demo's own VAT return read
+        # "all taxable, no tax" (#2279).
+        line_nets = [money_round(D(it.line_total)) for it in sale_items]
+        disc_shares = allocate_by_weight(D(discount), line_nets)
+        line_taxable = [max(Decimal("0"), net - share) for net, share in zip(line_nets, disc_shares)]
+        line_taxes, tax_amount = basket_line_taxes(line_taxable, treatments, D(DEMO_TAX_RATE))
+        for item, line_tax, treatment, reason in zip(sale_items, line_taxes, treatments, reasons):
+            item.tax_treatment = treatment
+            item.tax_reason_code = reason
+            item.tax_rate_pct = D(DEMO_TAX_RATE) if treatment == "shop" else Decimal("0")
+            item.tax_amount = money_float(line_tax)
+        total_amount = round(subtotal - discount + money_float(tax_amount), 2)
 
         sale = Sale(
             invoice_number=f"INV-{today.year}-{inv_counter}",
@@ -580,7 +604,7 @@ def seed_database(db: Session) -> dict:
             cashier_id=cashier.id,
             subtotal=subtotal,
             discount_amount=discount,
-            tax_amount=0.0,
+            tax_amount=money_float(tax_amount),
             total_amount=total_amount,
             total_cost=total_cost,
             amount_paid=total_amount,
@@ -801,7 +825,7 @@ def seed_database(db: Session) -> dict:
         "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
         "currency": "EGP",
         "currency_symbol_ar": "ج.م",
-        "tax_rate": "0",
+        "tax_rate": DEMO_TAX_RATE,
         "near_expiry_days": "60",
         "default_min_stock": "15",
         "auto_logout_minutes": "60",

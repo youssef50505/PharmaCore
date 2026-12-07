@@ -36,6 +36,8 @@ from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
     D,
     allocate_money,
+    allocate_by_weight,
+    basket_line_taxes,
     allocate_fefo_batches,
     allocate_fefo_tablets,
     atomic_deduct_batch,
@@ -339,19 +341,9 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
     }
 
 
-def _allocate_by_weight(total: Decimal, weights: list) -> list:
-    """Split `total` over `weights` with `allocate_money`, but never hand a share to a zero weight.
-
-    A line discounted to nothing, or an exempt line in a mixed basket, has no taxable amount: it takes zero, and the
-    rounding remainder goes to the last line that does have one (#1683)."""
-    out = [Decimal("0")] * len(weights)
-    positive = [i for i, w in enumerate(weights) if D(w) > 0]
-    if not positive or D(total) == 0:
-        return out
-    parts = allocate_money(D(total), [D(weights[i]) for i in positive])
-    for i, part in zip(positive, parts):
-        out[i] = part
-    return out
+# The basket tax rules live in shared/values: the seed writes its demo sales through the same equation the till uses
+# (#2279). These names stay importable here.
+_allocate_by_weight = allocate_by_weight
 
 
 def _store_line_tax(rows: list, line_tax, treatment: str, reason: str, shop_rate: Decimal) -> None:
@@ -562,13 +554,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         line_taxable = [max(Decimal("0"), net - share) for net, share in zip(line_nets, disc_shares)]
         treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
         reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
-        if all(t == "shop" for t in treatments):
-            tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
-            line_taxes = _allocate_by_weight(tax_amount, line_taxable)
-        else:
-            line_taxes = [money_round(net * (tax_rate_pct if t == "shop" else Decimal("0")) / Decimal("100"))
-                          for net, t in zip(line_taxable, treatments)]
-            tax_amount = money_round(sum(line_taxes, Decimal("0")))
+        line_taxes, tax_amount = basket_line_taxes(line_taxable, treatments, tax_rate_pct)
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:

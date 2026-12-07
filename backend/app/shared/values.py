@@ -108,6 +108,37 @@ def line_net_after_discount(sale) -> dict:
     return {it.id: money_round(max(Decimal("0"), net - share)) for it, net, share in zip(lines, nets, shares)}
 
 
+def allocate_by_weight(total, weights) -> list:
+    """Split `total` over `weights` with `allocate_money`, but never hand a share to a zero weight.
+
+    A line discounted to nothing, or an exempt line in a mixed basket, has no taxable amount: it takes zero, and the
+    rounding remainder goes to the last line that does have one (#1683)."""
+    out = [Decimal("0")] * len(weights)
+    positive = [i for i, w in enumerate(weights) if D(w) > 0]
+    if not positive or D(total) == 0:
+        return out
+    parts = allocate_money(D(total), [D(weights[i]) for i in positive])
+    for i, part in zip(positive, parts):
+        out[i] = part
+    return out
+
+
+def basket_line_taxes(line_nets, treatments, tax_rate_pct):
+    """The VAT on each line of a basket and the basket's total: the till's own equation (#1683, #2279).
+
+    A basket entirely at the shop rate keeps the invoice figure exactly, and the line taxes are an allocation of it;
+    a mixed basket taxes only its shop lines, each on its own net, so an exempt line carries no VAT even when the rest
+    of the bill does. One function, because the till's sales and the seeded demo's sales have to land on the same
+    figures: a second copy of this rule is how the demo ended up with every sale line unclassified and no tax."""
+    rate = D(tax_rate_pct)
+    if all(t == "shop" for t in treatments):
+        total = money_round(sum((D(n) for n in line_nets), Decimal("0")) * (rate / Decimal("100")))
+        return allocate_by_weight(total, line_nets), total
+    taxes = [money_round(D(n) * (rate if t == "shop" else Decimal("0")) / Decimal("100"))
+             for n, t in zip(line_nets, treatments)]
+    return taxes, money_round(sum(taxes, Decimal("0")))
+
+
 def refund_tax(ret, sale, sale_items=None) -> Decimal:
     """The VAT inside one refund: one rule for the ledger and the return JSON.
 
