@@ -156,5 +156,48 @@ class CustomerOpenInvoiceTests(unittest.TestCase):
         self.assertIn("current", mine["buckets"])
 
 
+    def test_a_payment_larger_than_the_oldest_invoice_closes_it_and_carries_the_rest(self):
+        """Oldest first is the rule the replay writes down; this is the case that used to break it.
+
+        The fixture sale (200.00) is the oldest and a second sale of 400.00 follows it. A 350.00 payment has to close
+        the oldest invoice completely and carry the remaining 150.00 to the newer one. The payment row was added and
+        flushed before the replay ran, and the replay reads a payment with no allocations yet as unattributed money
+        and takes it off the oldest invoice first - so the same 350.00 was subtracted twice, the older invoice came out
+        at zero, and the whole allocation landed on the newer one. The customer had paid 350.00 and their oldest
+        invoice still showed open in full.
+        """
+        older = self.sale
+        newer = self._credit_sale(4)
+        self.assertEqual(Decimal(str(newer["total_amount"])), Decimal("400.00"))
+        paid = self._pay(350)
+
+        body = self._open()
+        rows = {i["sale_id"]: i for i in body["invoices"]}
+        older_row = rows.get(older["id"])
+        self.assertTrue(older_row is None or Decimal(str(older_row["open"])) == Decimal("0.00"),
+                        f"a 350.00 payment closes the 200.00 oldest invoice: {older_row}")
+        newer_row = rows.get(newer["id"])
+        self.assertIsNotNone(newer_row, f"the newer invoice keeps the 150.00 that is left: {body}")
+        self.assertEqual(Decimal(str(newer_row["open"])), Decimal("250.00"),
+                         "400.00 less the 150.00 the older invoice did not need")
+        self.assertEqual(Decimal(str(newer_row["paid"])), Decimal("150.00"))
+        self.assertEqual(Decimal(str(body["total_open"])), Decimal("250.00"))
+        self.assertEqual(Decimal(str(paid["debt_balance"])), Decimal("250.00"), "600.00 owed less 350.00 paid")
+        buckets = sum(Decimal(str(v)) for v in body["aging"].values())
+        self.assertEqual(buckets, Decimal("250.00"), "the buckets still add up to what is open")
+
+    def test_a_payment_never_leaves_the_oldest_invoice_open_while_the_newest_takes_the_money(self):
+        """The shape of the defect in one line: money went to the newest invoice and the oldest stayed untouched."""
+        older = self.sale
+        newer = self._credit_sale(4)
+        self._pay(350)
+        rows = {i["sale_id"]: i for i in self._open()["invoices"]}
+        older_open = Decimal(str(rows.get(older["id"], {"open": 0})["open"]))
+        newer_open = Decimal(str(rows.get(newer["id"], {"open": 0})["open"]))
+        self.assertLess(older_open, newer_open,
+                        f"the older invoice must be the one that got paid first, not the newer: "
+                        f"older open {older_open}, newer open {newer_open}")
+
+
 if __name__ == "__main__":
     unittest.main()

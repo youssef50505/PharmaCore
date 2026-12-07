@@ -221,6 +221,11 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         points_earned = int(amount // Decimal("20"))
         if points_earned > 0:
             c.loyalty_points = int(c.loyalty_points or 0) + points_earned
+        # read the invoices this money settles BEFORE the payment row exists. `_open_invoices` treats a payment with no
+        # allocations as unattributed money and takes it off the oldest invoice first, so a payment added first was
+        # counted twice - once as unattributed and once by the allocation loop below - and the allocation landed on the
+        # newest invoice instead of the oldest (#1723).
+        open_before = _open_invoices(db, c.id)
         p = CustomerPayment(customer_id=c.id, branch_id=payload.branch_id, shift_id=drawer.id if drawer else None,
                             user_id=user.id, amount=money_float(amount), method=payload.method,
                             note=payload.note.strip(), idempotency_key=key)
@@ -228,7 +233,7 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         db.flush()
         # which invoices this money settled, oldest first, so the ledger can book each branch its own share (#2006)
         left = amount
-        for sale, open_amount in _open_invoices(db, c.id):
+        for sale, open_amount in open_before:
             if left <= 0:
                 break
             take = min(left, open_amount)
