@@ -20,6 +20,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import Branch, Medicine, Sale, StockMovement, User  # noqa: E402
 from app.modules.analytics.report_export import ExportRequest, build_sheet  # noqa: E402
 from app.modules.analytics.reports_service import reports_analytics  # noqa: E402
+from app.modules.finance import ledger  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -86,6 +87,20 @@ class DailyProfitLedgerTieTests(unittest.TestCase):
         self.assertEqual(int(total[1]), an["summary"]["total_transactions"])
         self.assertEqual(Decimal(total[2]), Decimal("114.00"))  # 114 + 228 - 228
         self.assertEqual(Decimal(total[3]), Decimal("40.00"))  # (100-60) + (200-120) - (200-120)
+
+    def test_total_row_ties_to_the_ledger_journal(self):
+        """The export's profit must equal the ledger's own net income for the same days.
+
+        reports_analytics is the function the export itself reads, so the comparison above proves the sheet is
+        built from the numbers it is built from - it cannot fail. The ledger is the other book, written by
+        finance.ledger.journal from the same records by different rules, and that is the tie worth pinning
+        (#1463): a report that silently drops a ledger line passes the first test and fails this one."""
+        rows = self._rows()
+        with SessionLocal() as db:
+            tb = ledger.trial_balance(ledger.journal(db, self.end - timedelta(days=6), self.end, None))
+        self.assertEqual(tb["net_income"], 40.00)  # (100-60) + (200-120) - (200-120), nothing else in the window
+        self.assertEqual(Decimal(rows["TOTAL"][3]), Decimal(str(tb["net_income"])),
+                         "the daily profit export and the ledger must agree on the window's profit")
 
 
 if __name__ == "__main__":
