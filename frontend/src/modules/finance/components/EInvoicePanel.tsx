@@ -6,7 +6,7 @@ import { isOwnerRole } from '@/shared/lib/roles';
 import { arCountPhrase, AR_HOURS, AR_RECEIPTS_STUCK, AR_TRIES } from '@/shared/i18n/arabicCount';
 
 const STATUS_LABEL: Record<string, [string, string]> = {
-  blocked: ['Blocked', 'متوقف'], queued: ['Queued', 'في الانتظار'], submitted: ['Sent, waiting for ETA', 'اتبعت وبنستنى ردّ المصلحة'],
+  blocked: ['Blocked', 'متوقف'], queued: ['Queued', 'في الانتظار'], submitted: ['Submitted for review', 'اتبعتت للفحص'],
   valid: ['Accepted', 'مقبول'], invalid: ['Rejected', 'مرفوض'], superseded: ['Replaced', 'اتبدّل'],
 };
 const STATUS_CLS: Record<string, string> = {
