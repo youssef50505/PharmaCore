@@ -24,6 +24,19 @@ const PAY_METHOD_LABEL: Record<string, [string, string]> = {
 
 const PO_STATUS_AR: Record<string, string> = { pending: 'معلق', ordered: 'مطلوب', partial: 'استلام جزئي', received: 'مستلم', cancelled: 'ملغي' };
 
+// The receipts have to add up to the line they came on, and the comparison is in whole tablets: a lot of 7 tablets
+// out of a 10-tablet box is 7, never 0.7 of anything. Dividing into boxes made a false alarm on every pack that does
+// not divide evenly, and a warning that cries wolf is one people learn to ignore (#1784).
+const lotsTablets = (lots: any[]) => (lots || []).reduce(
+  (t: number, l: any) => t + Number(l.boxes || 0) * Math.max(1, Number(l.units_per_box || 1)) + Number(l.loose_units || 0), 0);
+const lotsBoxes = (lots: any[]) => (lots || []).reduce((t: number, l: any) => t + Number(l.boxes || 0), 0);
+const lotsLoose = (lots: any[]) => (lots || []).reduce((t: number, l: any) => t + Number(l.loose_units || 0), 0);
+// the line counts boxes; the tablets it stands for are whole tablets too, whatever the multiplication rounds to
+const lineTablets = (it: any, lots: any[]) => {
+  const upb = Math.max(1, Number((lots || [])[0]?.units_per_box || 1));
+  return Math.round(Number(it.quantity_received || 0) * upb);
+};
+
 export const SuppliersPage: React.FC = () => {
   const { user, lang, pick, money, branches, selectedBranchId, notify } = useApp();
   const guard = useSubmitGuard();
@@ -647,6 +660,45 @@ export const SuppliersPage: React.FC = () => {
                     <div>
                       <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="text-[11px] text-slate-400">{lang === 'ar' ? 'الكمية' : 'Qty'}: {formatNum(it.quantity_ordered, lang)} {it.unit === 'strip' ? (lang === 'ar' ? 'شريط' : 'strips') : (lang === 'ar' ? 'علبة' : 'boxes')} × {money(it.unit_cost)}</div>
+                      {/* a line keeps only the last lot it received; the lots that actually came in are listed here (#1784) */}
+                      {/* a line that says it received stock but has no receipt movement is a contradiction: the lots
+                          cannot be shown, and silence would read as "this screen does not do that" (#1784) */}
+                      {Number(it.quantity_received || 0) > 0 && !(Array.isArray(it.receipt_lots) && it.receipt_lots.length > 0) && (
+                        <div className="mt-1 text-[11px] text-amber-700" data-testid={`po-no-lots-${po.id}-${it.id}`}>
+                          {pick('Received, but no receipts are recorded in the ledger.',
+                                'مستلم، بس مفيش استلامات مسجلة في الليدجر.')}
+                        </div>
+                      )}
+                      {Array.isArray(it.receipt_lots) && it.receipt_lots.length > 0 && (
+                        <div className="mt-1" data-testid={`po-lots-${po.id}-${it.id}`}>
+                          <div className="text-[10px] font-semibold text-slate-500">
+                            {pick('Lots received', 'التشغيلات المستلمة')}: {formatNum(it.receipt_lots.length, lang)}
+                            {' · '}
+                            {lotsBoxes(it.receipt_lots) > 0 && <>{formatNum(lotsBoxes(it.receipt_lots), lang)} {lang === 'ar' ? 'علبة' : 'boxes'}</>}
+                            {lotsBoxes(it.receipt_lots) > 0 && lotsLoose(it.receipt_lots) > 0 && ' + '}
+                            {lotsLoose(it.receipt_lots) > 0 && <>{formatNum(lotsLoose(it.receipt_lots), lang)} {lang === 'ar' ? 'قرص' : 'tablets'}</>}
+                          </div>
+                          {/* the lots are the receipts: if they do not add up to the line, the movements disagree
+                              with the line and that has to be seen, not smoothed over */}
+                          {lotsTablets(it.receipt_lots) !== lineTablets(it, it.receipt_lots) && (
+                            <div className="text-[11px] text-rose-700 font-semibold" role="alert">
+                              {pick(
+                                `The lots add up to ${formatNum(lotsTablets(it.receipt_lots), lang)} tablets but the line stands for ${formatNum(lineTablets(it, it.receipt_lots), lang)}.`,
+                                `الـlots مجموعها ${formatNum(lotsTablets(it.receipt_lots), lang)} قرص والسطر بيمثل ${formatNum(lineTablets(it, it.receipt_lots), lang)}.`,
+                              )}
+                            </div>
+                          )}
+                          {it.receipt_lots.map((lot: any, i: number) => (
+                            <div key={`${lot.batch_number}-${i}`} className="text-[11px] text-slate-500">
+                              <bdi dir="ltr" className="font-mono">{lot.batch_number}</bdi>
+                              {' · '}{formatNum(lot.boxes, lang)} {lang === 'ar' ? 'علبة' : 'boxes'}
+                              {lot.loose_units > 0 && <>{' + '}{formatNum(lot.loose_units, lang)} {lang === 'ar' ? 'قرص' : 'tablets'}</>}
+                              {lot.expiry_date && <>{' · '}{lang === 'ar' ? 'صلاحية' : 'exp'} <bdi dir="ltr">{formatDate(lot.expiry_date, lang)}</bdi></>}
+                              {lot.received_at && <>{' · '}<bdi dir="ltr">{formatDate(lot.received_at, lang)}</bdi></>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="font-bold">{money(it.line_total)}</div>
                   </div>
