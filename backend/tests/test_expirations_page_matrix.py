@@ -347,10 +347,13 @@ def test_return_to_supplier_never_pushes_the_balance_below_zero(api):
     assert api.supplier_balance(supplier) == 0.0
 
 
-def test_return_without_a_supplier_still_clears_the_stock(api):
+def test_return_without_a_supplier_is_refused_and_clears_nothing(api):
+    """#1922 reverses the old rule: a batch with no supplier on record is not written off silently. The page asks
+    which supplier it came from, and the stock stays where it is until the answer is given."""
     batch = api.batch(expiry_offset=-1, quantity=3)
     r = api.act(batch, "return_supplier")
-    assert r.status_code == 200 and api.row(batch) == (0, "returned")
+    assert r.status_code == 400 and r.json()["code"] == "supplier_required", r.text
+    assert api.row(batch) == (3, "expired")
 
 
 def test_action_is_not_limited_to_expired_batches(api):
@@ -398,7 +401,7 @@ def test_dispose_then_return_is_refused_and_keeps_the_first_outcome(api):
 
 
 def test_return_then_dispose_is_refused_and_books_no_loss(api):
-    batch = api.batch(expiry_offset=-1, quantity=5)
+    batch = api.batch(expiry_offset=-1, quantity=5, supplier_id=api.supplier(balance=500.0))
     assert api.act(batch, "return_supplier").status_code == 200
     losses = api.losses(api.main)
     r = api.act(batch, "dispose")
@@ -497,7 +500,8 @@ def test_who_can_dispose(api, role, allowed):
 
 @pytest.mark.parametrize("role,allowed", [("admin", True), ("pharmacist", True), ("assistant", False), ("delivery", False)])
 def test_who_can_return_to_supplier(api, role, allowed):
-    batch = api.batch(expiry_offset=-1, quantity=6)
+    # a supplier on the batch, so the role check is the only thing the answer can be about (#1922)
+    batch = api.batch(expiry_offset=-1, quantity=6, supplier_id=api.supplier(balance=500.0))
     r = api.act(batch, "return_supplier", role=role)
     assert r.status_code == (200 if allowed else 403), r.text
     assert api.row(batch) == ((0, "returned") if allowed else (6, "expired"))

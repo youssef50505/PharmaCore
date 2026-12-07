@@ -21,6 +21,10 @@ export const ExpirationsPage: React.FC = () => {
   // while the refresh below is still in flight, so their own buttons cannot be pressed again
   const [handledIds, setHandledIds] = useState<number[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  // a lot can reach the shelf with no supplier (seeded, imported, or received before the supplier was recorded).
+  // Returning it used to empty the row and book nothing, so the page asks which supplier it came from (#1922)
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [pickedSupplier, setPickedSupplier] = useState<Record<number, number | ''>>({});
 
   const guard = useSubmitGuard();
   const nextSignal = useAbortSignal();
@@ -58,15 +62,38 @@ export const ExpirationsPage: React.FC = () => {
     load();
   }, [selectedBranchId]);
 
-  const handleAction = (batchId: number, action: 'dispose' | 'return_supplier') => {
+  useEffect(() => {
+    if (!canAct) return;
+    let live = true;
+    apiRequest<any[]>('/api/expirations/suppliers')
+      .then((rows) => { if (live) setSuppliers(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (live) setSuppliers([]); });  // the picker stays empty and the refusal still explains itself
+    return () => { live = false; };
+  }, [canAct]);
+
+  const handleAction = (row: any, action: 'dispose' | 'return_supplier') => {
+    const batchId = row.id;
+    const needsSupplier = action === 'return_supplier' && !row.supplier_name;
+    const chosen = pickedSupplier[batchId] || '';
+    if (needsSupplier && !chosen) {
+      notify(pick('Choose the supplier this batch came from first.', 'اختار المورد اللي التشغيلة دي جت منه الأول.'), 'error');
+      return;
+    }
+    const pickedRow = needsSupplier ? suppliers.find((s) => s.id === chosen) : undefined;
+    const chosenName = pickedRow ? pick(pickedRow.name_en || '', pickedRow.name_ar || '') : '';
     const msg =
       action === 'dispose'
         ? pick('Confirm disposing this batch? Quantity will be set to 0 and logged as loss.', 'تأكيد إعدام التشغيلة دي؟ الكمية هتبقى صفر وهتتسجل كخسارة.')
-        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
+        : needsSupplier
+          // the batch carries no supplier, so the promise is about what this click writes: the lot records who it
+          // came from and the credit note is booked against that account - not "the balance will be credited"
+          ? pick(`Confirm returning this batch to ${chosenName}? The supplier is recorded on the batch and a credit note is booked against their account.`,
+                 `تأكيد إرجاع التشغيلة دي للمورد ${chosenName}؟ المورد هيتسجل على الدفعة وهيتعمل إشعار دائن على حسابه.`)
+          : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
     if (!confirm(msg)) return;
     return guard(async () => {
       try {
-        await apiRequest(`/api/expirations/${batchId}/action?action=${action}`, { method: 'POST' });
+        await apiRequest(`/api/expirations/${batchId}/action?action=${action}${needsSupplier ? `&supplier_id=${chosen}` : ''}`, { method: 'POST' });
         notify(action === 'dispose' ? pick('Batch marked disposed', 'تم إعدام التشغيلة') : pick('Batch returned to supplier', 'تم إرجاع التشغيلة للمورد'));
         setHandledIds((prev) => (prev.includes(batchId) ? prev : [...prev, batchId]));
         load();
@@ -184,7 +211,16 @@ export const ExpirationsPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {list.map((b: any) => (
               <tr key={b.id} className="hover:bg-slate-50">
-                <td className="px-2.5 xl:px-4 py-3 font-bold text-slate-900">{pick(b.medicine_name_en, b.medicine_name_ar)}</td>
+                <td className="px-2.5 xl:px-4 py-3 font-bold text-slate-900">
+                  <span className="block">{pick(b.medicine_name_en, b.medicine_name_ar)}</span>
+                  {/* the supplier decides whether the batch can go back to one at all, so it is on the row before
+                      anyone clicks (#1922) */}
+                  <span className={`block text-[11px] font-semibold ${b.supplier_name ? 'text-slate-500' : 'text-rose-600'}`}>
+                    {b.supplier_name
+                      ? `${lang === 'ar' ? 'المورد' : 'Supplier'}: ${b.supplier_name}`
+                      : (lang === 'ar' ? 'بدون مورد — اختار المورد قبل المرتجع' : 'No supplier — choose one to return it')}
+                  </span>
+                </td>
                 <td className="px-2.5 xl:px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
                 <td className="px-2.5 xl:px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
                 <td className="px-2.5 xl:px-4 py-3 text-xs whitespace-nowrap">
@@ -212,15 +248,29 @@ export const ExpirationsPage: React.FC = () => {
                 {canAct && (
                   <td className="px-2.5 xl:px-4 py-3 text-end sticky end-0 z-10 bg-white border-s border-slate-100">
                     <div className="inline-flex items-center justify-end gap-1.5">
+                      {!b.supplier_name && (
+                        <select
+                          aria-label={lang === 'ar' ? 'المورد اللي التشغيلة جت منه' : 'Supplier this batch came from'}
+                          data-testid={`supplier-pick-${b.id}`}
+                          value={pickedSupplier[b.id] ?? ''}
+                          onChange={(e) => setPickedSupplier((p) => ({ ...p, [b.id]: e.target.value === '' ? '' : Number(e.target.value) }))}
+                          className="px-1.5 py-1 rounded-lg border border-slate-200 text-[11px] max-w-[9rem]"
+                        >
+                          <option value="">{lang === 'ar' ? 'اختر المورد' : 'Choose supplier'}</option>
+                          {suppliers.map((s: any) => (
+                            <option key={s.id} value={s.id}>{pick(s.name_en, s.name_ar)}</option>
+                          ))}
+                        </select>
+                      )}
                       <button
-                        onClick={() => handleAction(b.id, 'return_supplier')}
+                        onClick={() => handleAction(b, 'return_supplier')}
                         className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <Undo2 className="w-3.5 h-3.5 shrink-0" />
                         {lang === 'ar' ? 'مرتجع للمورد' : 'Return'}
                       </button>
                       <button
-                        onClick={() => handleAction(b.id, 'dispose')}
+                        onClick={() => handleAction(b, 'dispose')}
                         className="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />

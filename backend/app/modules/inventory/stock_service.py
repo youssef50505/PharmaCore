@@ -671,6 +671,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
         db.query(
             MedicineBatch.id, MedicineBatch.medicine_id, MedicineBatch.batch_number, MedicineBatch.expiry_date,
             MedicineBatch.quantity, MedicineBatch.loose_units, MedicineBatch.purchase_price, MedicineBatch.status,
+            MedicineBatch.supplier_id,
             Medicine.name_en, Medicine.name_ar, Medicine.barcode, Medicine.strips_per_box, Medicine.tablets_per_strip,
             Branch.name_en, Branch.name_ar, Supplier.name_en,
         )
@@ -687,7 +688,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     rows = q.all()
 
     buckets = {"expired": [], "critical_30": [], "warning_90": [], "safe": [], "disposed_or_returned": []}
-    for (bid, med_id, batch_no, expiry, qty, loose, price, status,
+    for (bid, med_id, batch_no, expiry, qty, loose, price, status, sup_id,
          med_en, med_ar, barcode, spb, tps, br_en, br_ar, sup_en) in rows:
         days_left = (expiry - today).days
         tpb = max(1, spb or 1) * max(1, tps or 1)
@@ -700,6 +701,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "branch_name_en": br_en or "",
             "branch_name_ar": br_ar or "",
             "supplier_name": sup_en or "",
+            "supplier_id": sup_id,  # the page needs it to know whether the row has anyone to go back to
             "batch_number": batch_no,
             "expiry_date": expiry.isoformat(),
             "days_left": days_left,
@@ -728,7 +730,46 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     return {"counts": result_counts, "buckets": buckets}
 
 
-def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, current_user: User):
+def supplier_options(db: Session) -> list:
+    """The suppliers a return can be booked against, for the expirations page's picker (#1922).
+
+    Kept to what the picker needs: an id and the two names. The full supplier record, its balance and its terms
+    stay behind the suppliers page, which this page's roles do not always hold.
+    """
+    rows = db.query(Supplier).filter(Supplier.is_active.is_(True)).order_by(Supplier.name_en).all()
+    return [{"id": s.id, "name_en": s.name_en, "name_ar": s.name_ar} for s in rows]
+
+
+def _expired_return_supplier(db: Session, batch: MedicineBatch, supplier_id: Optional[int]) -> Supplier:
+    """The supplier an expired lot goes back to, or a refusal that says what is missing (#1922).
+
+    Everything a supplier return books hangs off the supplier: the credit note, the payable it settles and the
+    reference on the movement. A lot with no supplier cleared the shelf and booked nothing at all - no note, no
+    expense, no entry - so the value left the reports with the stock. The action now asks which supplier the lot
+    came from instead of emptying the row in silence, and the answer is written on the lot: a batch that came from
+    someone should say who, or the next return starts from the same blank.
+    """
+    if batch.supplier_id is not None:
+        if supplier_id is not None and supplier_id != batch.supplier_id:
+            raise ApiError(400, "batch_wrong_supplier", "This batch was not supplied by this supplier.")
+        chosen = batch.supplier_id
+    elif supplier_id is None:
+        raise ApiError(
+            400,
+            "supplier_required",
+            "This batch has no supplier on record. Choose the supplier it came from; the return is booked against "
+            "their account.",
+        )
+    else:
+        chosen = supplier_id
+    sup = db.query(Supplier).filter(Supplier.id == chosen).with_for_update().populate_existing().first()
+    if not sup:
+        raise ApiError(404, "supplier_not_found", "Supplier not found.")
+    return sup
+
+
+def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, current_user: User,
+                         supplier_id: Optional[int] = None):
     with WRITE_LOCK:
         batch = db.query(MedicineBatch).filter(MedicineBatch.id == batch_id).first()
         if not batch:
@@ -744,6 +785,9 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
         if qty <= 0 and loose <= 0:
             raise ApiError(400, "batch_empty", "Batch already has zero stock.")
 
+        # the supplier is resolved BEFORE the stock leaves the shelf: a refusal here has to leave the lot untouched
+        sup = _expired_return_supplier(db, batch, supplier_id) if action == "return_supplier" else None
+
         loss_val = money_round(_batch_cost(batch))
         new_status = "disposed" if action == "dispose" else "returned"
         # Conditional UPDATE: clear exactly the stock read above. Without the process-wide
@@ -757,11 +801,10 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
             db.rollback()
             raise ApiError(409, "batch_changed", "Batch stock changed while handling it; refresh and retry.")
         db.refresh(batch)
-
-        sup = None
-        if action == "return_supplier" and batch.supplier_id:
-            # same lock + fresh read as the other balance writers: an unlocked cached balance races them
-            sup = db.query(Supplier).filter(Supplier.id == batch.supplier_id).with_for_update().populate_existing().first()
+        if sup is not None and batch.supplier_id is None:
+            # written after the conditional UPDATE refreshed the row, which would have dropped a pending change:
+            # the lot now says where it came from, and the note and movement reference follow it (#1922)
+            batch.supplier_id = sup.id
 
         db.add(
             StockMovement(

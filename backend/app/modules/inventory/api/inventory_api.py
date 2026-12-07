@@ -160,12 +160,27 @@ def list_expirations(
     return stock_service.list_expirations(response=response, branch_id=branch_id, limit=limit, offset=offset, days=days, db=db, current_user=current_user)
 
 
+@router.get("/api/expirations/suppliers")
+def expiration_supplier_options(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page_roles("expirations", ["admin", "pharmacist", "inventory_manager"])),
+):
+    """The suppliers this page may name when a lot has none (#1922).
+
+    Its own route, on the expirations page's own roles: the purchasing supplier list needs the suppliers page, and
+    the pharmacist handling expired stock does not always have it.
+    """
+    return stock_service.supplier_options(db=db)
+
+
 @router.post("/api/expirations/{batch_id}/action")
 def handle_expired_batch(
     batch_id: int,
     action: str = Query(pattern="^(dispose|return_supplier)$"),
     reason: str = Query(default=""),
+    supplier_id: Optional[int] = Query(default=None),  # required when the lot has no supplier of its own
     db: Session = Depends(get_db),
     current_user: User = Depends(require_page_roles("expirations", ["admin", "pharmacist", "inventory_manager"])),
 ):
-    return stock_service.handle_expired_batch(batch_id=batch_id, action=action, reason=reason, db=db, current_user=current_user)
+    return stock_service.handle_expired_batch(batch_id=batch_id, action=action, reason=reason, supplier_id=supplier_id,
+                                              db=db, current_user=current_user)
