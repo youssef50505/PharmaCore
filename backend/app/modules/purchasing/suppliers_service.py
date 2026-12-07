@@ -27,8 +27,8 @@ from app.core.permissions import has_role
 from app.schemas import SupplierCreate, SupplierPaymentIn, SupplierReturnIn, SupplierUpdate
 from app.core.security import log_audit
 from app.shared.services import (
-    D, build_pdf_report, count_en, ledger_row, money_float, money_round, movement_cost, next_sequence_number,
-    tablets_per_box, unit_qty,
+    D, build_pdf_report, count_en, get_settings_dict, ledger_row, money_float, money_round, movement_cost,
+    next_sequence_number, shop_identity_extra, tablets_per_box, unit_qty,
 )
 from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
@@ -476,11 +476,21 @@ def credit_note_document_rows(note, lang: str = "en"):
         qty_cell = unit_qty(quantity, unit)
     applied = D(note.applied_amount or 0)
     # 0 applied is not the same statement as "nothing was deducted": a note against a supplier with no balance due
-    # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled
-    applied_cell = _cn_text(applied, lang) if applied > 0 else ("لسه ما اتخصمش" if lang == "ar" else "not applied yet")
+    # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled. The sentence says what
+    # happens to the money in the words a supplier reads; a state name from the database ("not applied yet") left the
+    # supplier with a word they cannot act on (#2109).
+    applied_cell = (_cn_text(applied, lang) if applied > 0
+                    else ("هيتخصم في كشف الحساب الجاي" if lang == "ar" else "deducted on your next statement"))
     # the tax is its own column: "credit 500, applied 570" with nothing between them reads as 570 of goods, and the
-    # supplier cannot see what was given back for VAT (#1878)
-    tax_cell = _cn_text(D(getattr(note, "tax_amount", 0) or 0), lang)
+    # supplier cannot see what was given back for VAT (#1878). A note that carries no VAT says so instead of printing
+    # 0.00: a zero in a tax column reads as a tax figure the supplier can file, and this one is the absence of tax.
+    tax_value = D(getattr(note, "tax_amount", 0) or 0)
+    if tax_value > 0:
+        tax_cell = _cn_text(tax_value, lang)
+    elif getattr(note, "purchase_order_id", None):
+        tax_cell = "مفيش ضريبة على أمر الشراء ده" if lang == "ar" else "no VAT on this order"
+    else:
+        tax_cell = "مفيش ضريبة" if lang == "ar" else "no VAT"
     return [[
         name,
         (getattr(note, "batch", None).batch_number if getattr(note, "batch", None) is not None else "-"),
@@ -518,12 +528,15 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     created = document_date(note.created_at, lang)
     subtitle = " · ".join([x for x in (sup_name, note.reason or "", created) if x])
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
+    # the supplier has to see which pharmacy issued the note and its tax registration: without them the paper names
+    # the goods and the money but not the company asking to be paid (#2109)
     pdf_bytes = build_pdf_report(
         title,
         subtitle,
         credit_note_document_headers(lang),
         credit_note_document_rows(note, lang),
         lang=lang,
+        extra=shop_identity_extra(get_settings_dict(db), lang),
     )
     return Response(
         content=pdf_bytes,

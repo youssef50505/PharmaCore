@@ -8,7 +8,7 @@ import sys
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 import arabic_reshaper
 from bidi.algorithm import get_display
@@ -737,6 +737,38 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
     return [outer]
 
 
+def shop_tax_number(settings: Mapping[str, str]) -> str:
+    """The pharmacy's tax registration number, read in one place.
+
+    It is the live setting today. When the purchase side carries a frozen identity of its own, this is the one line
+    that changes, and every document follows it instead of each caller picking its own source.
+    """
+    return (settings.get("tax_number") or "").strip()
+
+
+def shop_identity_extra(settings: dict, lang: str = "en") -> List:
+    """Who issued the paper, and its tax registration, for documents that are not receipts.
+
+    A credit note handed to a supplier carried neither the pharmacy's name nor its tax registration, and a document
+    that moves money between two companies has to say which company issued it (#2109). A value the settings do not
+    hold is left out rather than printed as an empty label: a page that says "Tax registration:" with nothing after
+    it looks complete and is not.
+    """
+    ar = lang == "ar"
+    fonts = _register_fonts()
+    ar_fonts = ar and _register_arabic_fonts()
+    base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
+    bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
+    align = TA_RIGHT if ar else TA_LEFT
+    name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if ar
+            else (settings.get("pharmacy_name_en") or settings.get("pharmacy_name_ar") or "")).strip()
+    out = []
+    if name:
+        style = ParagraphStyle("shopname", fontName=bold, fontSize=10.5, leading=13, alignment=align)
+        out.append(_identity_paragraph(name, style, fonts))
+    return out + _shop_line(settings, ar, base, bold, align, fonts)
+
+
 def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, use_font: bool = False) -> List:
     """The shop's tax registration and phone, printed when the settings hold them and omitted when they do not.
 
@@ -745,7 +777,7 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
     There is no pharmacy address setting in this product: the only addresses stored are the branches' own.
     """
     parts = []
-    tax = (settings.get("tax_number") or "").strip()
+    tax = shop_tax_number(settings)
     phone = (settings.get("phone") or "").strip()
     if tax:
         parts.append(("الرقم الضريبي: " if ar else "Tax registration: ") + tax)
