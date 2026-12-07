@@ -44,6 +44,33 @@ _AR_STATUS_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    # The framework's own sentences. FastAPI and Starlette raise these themselves - a path that does not exist, a
+    # method that is not allowed, a bare 500 - and no router wrote them, so the catalog missed them and an Arabic
+    # screen answered "Not Found" in English on every wrong link. Every status default the handlers can produce
+    # has a line here.
+    "Not Found": "الصفحة أو الطلب ده مش موجود.",
+    "Method Not Allowed": "الطلب ده مش مسموح بالطريقة دي.",
+    "Unauthorized": "لازم تسجّل الدخول الأول.",
+    "Forbidden": "مالكش صلاحية تعمل العملية دي.",
+    "Bad Request": "الطلب غير صالح.",
+    "Internal Server Error": "حصل خطأ في السيرفر. جرّب تاني.",
+    "Conflict": "حصل تعارض مع طلب تاني. حدّث الصفحة وجرّب تاني.",
+    "Unprocessable Entity": "البيانات المرسلة غير صالحة.",
+    "Too Many Requests": "حاولت كتير في وقت قصير. استنى شوية وجرّب تاني.",
+    "Service Unavailable": "السيرفر مش متاح دلوقتي. جرّب تاني بعد شوية.",
+    "Request Timeout": "الطلب خد وقت أطول من المسموح. جرّب تاني.",
+    "Gateway Timeout": "السيرفر مش رد في الوقت. جرّب تاني.",
+    "Bad Gateway": "حصلت مشكلة في الاتصال بالسيرفر. جرّب تاني.",
+    "Gone": "الحاجة دي مبقاش ليها وجود.",
+    "Precondition Failed": "البيانات اتغيرت من ساعتها. حدّث الصفحة وجرّب تاني.",
+    "Precondition Required": "الطلب ناقص شرط لازم.",
+    "Payload Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Request Entity Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Unsupported Media Type": "نوع الملف المرسل غير مدعوم.",
+    "Not Acceptable": "صيغة الطلب غير مقبولة.",
+    "Not Implemented": "الخاصية دي مش متاحة دلوقتي.",
+    "Payment Required": "العملية دي محتاجة دفع.",
+    "Locked": "السجل مقفول.",
     "No image.": "مفيش صورة للصنف ده.",
     "Invalid image data.": "بيانات الصورة غير صالحة.",
     "Medicine not found.": "الدواء غير موجود.",
