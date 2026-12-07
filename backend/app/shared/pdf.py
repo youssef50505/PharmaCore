@@ -384,6 +384,27 @@ _RECEIPT_LABELS_AR = {
     "Debt cancelled": "دين ملغي",
 }
 
+# A paper that is Arabic has to be Arabic in its values too, not only in its labels: `CASH` and `COMPLETED` inside
+# an Arabic line read as a half-translated paper. A value the map does not know stays as it was written.
+_SALE_PAYMENT_AR = {"cash": "نقدي", "card": "بطاقة", "wallet": "محفظة", "credit": "آجل", "insurance": "تأمين"}
+_SALE_STATUS_AR = {"completed": "مكتمل", "refunded": "مرتجع", "hold": "معلّق", "voided": "ملغي",
+                   "pending": "معلّق", "cancelled": "ملغي"}
+_UNIT_AR = {"box": "علبة", "boxes": "علبة", "pack": "علبة", "packs": "علبة", "strip": "شريط",
+            "strips": "شريط", "bottle": "زجاجة", "bottles": "زجاجة", "tablet": "قرص", "tablets": "قرص",
+            "tube": "أنبوب", "tubes": "أنبوب", "sachet": "كيس", "sachets": "كيس", "piece": "قطعة",
+            "pieces": "قطعة"}
+
+
+def _word_ar(value: str, table: dict) -> str:
+    """The Arabic word for a stored value, or the value itself when the table does not know it."""
+    return table.get(str(value or "").strip().lower(), value)
+
+
+def _qty_ar(text: str) -> str:
+    """`1 box` said in Arabic; a unit the map does not know is left exactly as it was written."""
+    number, _, unit = str(text).partition(" ")
+    return f"{number} {_UNIT_AR[unit.lower()]}" if unit.lower() in _UNIT_AR else str(text)
+
 
 def _receipt_label(text: str, ar: bool) -> str:
     """A totals label in the paper's language. The item rows carry no label, so they are left alone."""
@@ -414,7 +435,7 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
             (f"{name(it)} (معفى)" if ar else f"{name(it)} (exempt)")
             if getattr(it, "tax_treatment", None) == "exempt" else name(it),
             it.batch_number or "-",
-            sold_unit_qty(it),
+            sold_unit_qty(it) if not ar else _qty_ar(sold_unit_qty(it)),
             sold_unit_price_text(it),
             f"{it.line_total:.2f}",
         ]
@@ -425,7 +446,8 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
         rows.append(["", "", "", label("Discount"), f"-{sale.discount_amount:.2f}"])
     if sale.tax_amount > 0:
         rows.append(["", "", "", label("Tax"), f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", label("TOTAL"), f"{sale.total_amount:.2f} EGP"])
+    rows.append(["", "", "", label("TOTAL"),
+                 f"{sale.total_amount:.2f} {'ج.م' if ar else 'EGP'}"])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
@@ -435,7 +457,16 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
     if claim is not None:
         rows.append(["", "", "", label(f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)"), f"{claim.company_share:.2f}"])
         rows.append(["", "", "", label("Customer share"), f"{claim.customer_share:.2f}"])
-        rows.append(["", "", "", label("Customer paid / Change"), f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+        if ar:
+            # paid and change on separate rows: the label reads paid-then-change, and one cell holding two figures
+            # reads the other way round once the line is laid out right to left
+            rows.append(["", "", "", "المدفوع", f"{sale.amount_paid - claim.company_share:.2f}"])
+            rows.append(["", "", "", "الباقي", f"{sale.change_amount:.2f}"])
+        else:
+            rows.append(["", "", "", label("Customer paid / Change"), f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+    elif ar:
+        rows.append(["", "", "", "المدفوع", f"{sale.amount_paid:.2f}"])
+        rows.append(["", "", "", "الباقي", f"{sale.change_amount:.2f}"])
     else:
         rows.append(["", "", "", label("Paid / Change"), f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
     # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
@@ -646,13 +677,18 @@ def _identity_paragraph(text: str, style, use_font: bool):
 
 
 def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
-                    notice_eta: Optional[dict[str, str]] = None) -> List:
+                    notice_eta: Optional[dict[str, str]] = None, lang: str = "en") -> List:
     """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
     style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
     ar_style = ParagraphStyle("etana", parent=style)
-    lines = [_identity_paragraph(notice[0], style, use_font)]
-    if notice[1]:
-        lines.append(_identity_paragraph(notice[1], ar_style, use_font))
+    english, arabic = notice[0], notice[1]
+    if lang == "ar" and arabic:
+        # the Arabic paper leads with its own warning; the English line stays under it
+        lines = [_identity_paragraph(arabic, style, use_font), _identity_paragraph(english, style, use_font)]
+    else:
+        lines = [_identity_paragraph(english, style, use_font)]
+        if arabic:
+            lines.append(_identity_paragraph(arabic, ar_style, use_font))
     detail = receipt_eta_detail(notice_eta) if notice_eta is not None else ""
     if detail:
         detail_style = ParagraphStyle("etand", fontName=base_font, fontSize=7.4, leading=9.4, alignment=0)
@@ -667,11 +703,12 @@ def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, ali
     return [box]
 
 
-def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
+               lang: str = "en") -> List:
     """Identity table plus the QR, above the item table on a receipt - or a boxed notice when it is not an e-receipt."""
     notice = receipt_eta_notice(eta)
     if notice[0]:
-        return _eta_notice_box(notice, base_font, bold_font, align, use_font, eta)
+        return _eta_notice_box(notice, base_font, bold_font, align, use_font, eta, lang)
     rows = receipt_identity_rows(eta)
     qr = receipt_qr_drawing(eta.get("qr", ""))
     if not rows and qr is None:
@@ -708,7 +745,8 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     rows = _sale_receipt_rows(sale, lang)
     subtitle = (
         (f"فاتورة: {sale.invoice_number} | التاريخ: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
-         f"الدفع: {payment_label(sale)} | الحالة: {sale.status.upper()}") if ar else
+         f"الدفع: {_word_ar(payment_label(sale), _SALE_PAYMENT_AR)} | "
+         f"الحالة: {_word_ar(sale.status, _SALE_STATUS_AR)}") if ar else
         (f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
          f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}")
     )
@@ -720,6 +758,6 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     ar_fonts = ar and _register_arabic_fonts()
     base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
     bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
-    extra = _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts) if eta else []
+    extra = _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
     return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra)

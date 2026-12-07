@@ -118,6 +118,27 @@ class ReceiptLanguageTests(unittest.TestCase):
         # a glyph with no character used to be written as a NUL and disappeared from the text
         self.assertNotIn("\x00", text)
 
+    def test_the_arabic_receipt_has_no_english_values_left_in_it(self):
+        text = self.paper("?lang=ar")
+        # the payment rail and the status are words on the paper, not the codes stored behind them
+        self.assertIn("نقدي", text)
+        self.assertIn("مكتمل", text)
+        self.assertNotIn("CASH", text)
+        self.assertNotIn("COMPLETED", text)
+        # the unit is Arabic, and the amount keeps one currency for the whole paper
+        self.assertIn("علبة", text)
+        self.assertNotIn("box", text)
+        self.assertNotIn("EGP", text)
+        # the currency is ج.م, which bidi marks split in the extracted text, so compare without them
+        flat = "".join(c for c in text if c not in "\u202a\u202b\u202c\u200e\u200f")
+        self.assertIn("ج.م", flat)
+        # paid and change sit on their own rows: a label that reads paid-then-change cannot contradict its figures
+        self.assertIn("المدفوع", text)
+        self.assertIn("الباقي", text)
+        self.assertNotIn("10000.00 / 9900.00", text)
+        # the e-invoice warning leads with Arabic on an Arabic paper
+        self.assertLess(text.index("مقفول من الإعدادات"), text.index("NOT an e-receipt"))
+
     def test_the_english_receipt_is_unchanged(self):
         text = self.paper("?lang=en")
         self.assertIn("Sales Receipt", text)
