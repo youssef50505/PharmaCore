@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import MedicineBatch  # noqa: E402
 from app.models import Medicine, SaleReturn, StockMovement  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
@@ -100,8 +101,15 @@ class ReturnIdempotencyTests(unittest.TestCase):
             before = db.query(StockMovement).filter(StockMovement.movement_type == "refund").count()
         finally:
             db.close()
+        db = SessionLocal()
+        try:
+            batch_id = (db.query(MedicineBatch)
+                        .filter(MedicineBatch.medicine_id == self.med_id, MedicineBatch.status == "active")
+                        .order_by(MedicineBatch.expiry_date.asc()).first().id)
+        finally:
+            db.close()
         body = {"branch_id": 1, "refund_method": "cash", "idempotency_key": "ret-3",
-                "items": [{"medicine_id": self.med_id, "quantity": 1}]}
+                "items": [{"medicine_id": self.med_id, "quantity": 1, "batch_id": batch_id}]}
         first = self.c.post("/api/returns", headers=self.h["admin"], json=body)
         self.assertEqual(200, first.status_code, first.text)
         again = self.c.post("/api/returns", headers=self.h["admin"], json=body)

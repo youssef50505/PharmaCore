@@ -1019,38 +1019,56 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     # a batch written off or sent back to the supplier stays closed; reactivating it would put destroyed stock on the shelf
                     raise ApiError(400, "batch_unavailable", f"Batch {batch.batch_number} of {med.name_en} was disposed or returned to the supplier. Choose another batch.")
             elif (line.batch_number or "").strip() and line.expiry_date:  # a blank number is no number
-                if line.expiry_date <= clock.today():
-                    raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
+                # An expired box still has to come back: the customer is standing there with it. Refusing the return
+                # is what pushed the unit onto a live lot instead (#2054). It goes back into its own batch, and that
+                # batch is never sellable - the status below and the date both keep it off the shelf.
                 lot_recall = _quarantining_recall(db, med.id, line.batch_number)
                 if lot_recall is not None:
-                    # a recalled lot comes back quarantined, never as sellable stock (join the lot's quarantine row)
-                    batch = (
-                        db.query(MedicineBatch)
-                        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
-                                MedicineBatch.batch_number == line.batch_number.strip(),
-                                MedicineBatch.expiry_date == line.expiry_date, MedicineBatch.status == "recalled")
-                        .with_for_update().populate_existing().first()
-                    )
                     quarantine[id(line)] = lot_recall
+                # resolved by (number, expiry) whatever its status: a lot that has since expired is the same lot
+                batch = (
+                    db.query(MedicineBatch)
+                    .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                            MedicineBatch.batch_number == line.batch_number.strip(),
+                            MedicineBatch.expiry_date == line.expiry_date)
+                    .with_for_update().populate_existing().first()
+                )
                 if batch is None:
                     batch = MedicineBatch(
                         medicine_id=med.id, branch_id=branch_id, batch_number=line.batch_number.strip(),
                         expiry_date=line.expiry_date, quantity=0, loose_units=0, initial_quantity=0,
-                        purchase_price=med.purchase_price or 0.0, status="recalled" if lot_recall is not None else "active",
+                        purchase_price=med.purchase_price or 0.0,
+                        status="recalled" if lot_recall is not None else ("expired" if line.expiry_date <= clock.today() else "active"),
                     )
             else:
-                batch = (
+                # No usable batch number. The old fallback took the batch with the LATEST expiry in the branch,
+                # which put the returned unit on a lot it never left (#2045) and, worse, laundered an expired box
+                # into a live lot (#2054): it skipped the expired batch and booked the unit into the next live one,
+                # which then sold as new stock. A printed expiry may attribute the box only when the branch holds
+                # exactly one lot with that expiry; anything else is a question for the counter, not a guess.
+                candidates = (
                     db.query(MedicineBatch)
-                    .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id, MedicineBatch.status == "active")
-                    .order_by(MedicineBatch.expiry_date.desc())
-                    .with_for_update()
-                    .populate_existing()  # the write below restores absolute quantity/loose_units from this read
-                    .first()
+                    .filter(
+                        MedicineBatch.medicine_id == med.id,
+                        MedicineBatch.branch_id == branch_id,
+                        MedicineBatch.expiry_date == line.expiry_date,
+                    )
+                    .all()
+                    if line.expiry_date
+                    else []
                 )
-                if not batch:
-                    raise ApiError(400, "return_batch_required", f"{med.name_en} has no batch here. Give a batch number and expiry date.")
-            if batch.expiry_date and batch.expiry_date <= clock.today():
-                raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
+                if len(candidates) != 1:
+                    raise ApiError(
+                        409,
+                        "return_batch_required",
+                        f"{med.name_en}: choose the batch printed on the box. A return with no batch cannot be "
+                        f"booked onto the right lot, and guessing one puts stock on a lot it never left.",
+                    )
+                batch = candidates[0]
+            if quarantine.get(id(line)) is not None:
+                batch.status = "recalled"  # a recalled lot comes back quarantined, never as sellable stock
+            elif batch.expiry_date and batch.expiry_date <= clock.today():
+                batch.status = "expired"  # an expired box comes back expired: reported, never sold
             # The refund the till computed stays as it is; what the sale line adds is the split - the customer paid
             # their share of that line and the insurer paid the rest, and only the line knows the two apart (#1979).
             tablets = _quantity_in_tablets(line.quantity, unit, med)
@@ -1199,7 +1217,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     db.execute(update(MedicineBatch).where(MedicineBatch.id == batch.id)
                                .values(quantity=MedicineBatch.quantity + qty))
                     db.expire(batch, ["quantity", "loose_units"])
-            if batch.status not in ("active", "recalled"):  # a recalled lot stays quarantined, the returned units go back into it
+            if batch.status not in ("active", "recalled", "expired"):  # a recalled or expired lot stays out of the sellable pool
                 batch.status = "active"
             line_amount = money_round(price * qty) if amount is None else money_round(D(amount))
             # the price of the unit that came back, not the pack's: what the voucher prints next to the quantity

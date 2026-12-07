@@ -312,11 +312,45 @@ class PosEdgeCaseTests(unittest.TestCase):
             self.assertEqual(db.query(MedicineBatch).filter(MedicineBatch.medicine_id == m).count(), 1)
         finally:
             db.close()
-        # expiring today is already not sellable, so it cannot go back to the shelf
+        # a box that expired since the sale still comes back, and the lot it lands in stays expired (#2054):
+        # refusing the return pushed the box onto a live lot, where it sold as new stock
         r = post(batch_number="NEW-1", expiry_date=str(clock.today()))
-        self.assertEqual(r.status_code, 400, r.text)
-        self.assertEqual(r.json()["code"], "batch_expired")
-        self.assertEqual(self.stock(m), 6)
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            lot = (db.query(MedicineBatch)
+                   .filter(MedicineBatch.medicine_id == m, MedicineBatch.batch_number == "NEW-1").one())
+            self.assertEqual("expired", lot.status, "the returned expired lot must not be reactivated")
+            self.assertEqual(1, lot.quantity)
+        finally:
+            db.close()
+        self.assertEqual(self.stock(m), 7, "the box is physically back on the shelf")
+
+    def test_a_return_with_no_batch_is_refused_rather_than_landing_on_the_latest_lot(self):
+        # two live lots with different expiries; a return that names no batch used to land on the LATEST one (#2045)
+        m = self.make_med([(10, self.FUTURE, "active")])
+        db = SessionLocal()
+        try:
+            db.add(MedicineBatch(medicine_id=m, branch_id=1, batch_number="LATE", quantity=10,
+                                 purchase_price=5, selling_price=10,
+                                 expiry_date=self.FUTURE + timedelta(days=200), status="active"))
+            db.commit()
+            late = (db.query(MedicineBatch)
+                    .filter(MedicineBatch.medicine_id == m, MedicineBatch.batch_number == "LATE").one())
+            late_id, late_qty = late.id, late.quantity
+        finally:
+            db.close()
+        self.assertEqual(self.sell(m, 1).status_code, 200)
+        r = self.c.post("/api/returns", headers=self.h,
+                        json={"branch_id": 1, "items": [{"medicine_id": m, "quantity": 1}]})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "return_batch_required")
+        db = SessionLocal()
+        try:
+            self.assertEqual(db.query(MedicineBatch).filter(MedicineBatch.id == late_id).one().quantity, late_qty,
+                             "nothing may land on a lot the box never left")
+        finally:
+            db.close()
 
     def test_e25_pooled_unit_stock_boundary(self):
         m = self.make_med([(2, self.FUTURE, "active")], strips_per_box=2, tablets_per_strip=5)  # 20 tablets
