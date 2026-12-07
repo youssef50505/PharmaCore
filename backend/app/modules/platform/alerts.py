@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from app.core.permissions import effective_roles
-from app.shared.services import D, get_settings_dict, money_float, stock_qty_label
+from app.shared.services import D, get_settings_dict, money_ar, money_float, stock_qty_label
 from app.core import clock
 
 RULE_KEYS = {
@@ -191,7 +191,7 @@ def _expiry_alerts(db: Session, bid: int, br, expired: dict, near: dict, near_da
             db, category="expiry", branch_id=bid, severity="critical",
             title_en=f"Expired stock: {bn_en}", title_ar=f"مخزون منتهي الصلاحية: {bn_ar}",
             message_en=f"{len(exp)} batches are expired and still in stock, cost value {money_float(value):,.2f} EGP. Remove them from sale and dispose or return.",
-            message_ar=f"{len(exp)} تشغيلة منتهية الصلاحية ولسه في المخزون، قيمتها بالتكلفة {money_float(value):,.2f} ج.م. اسحبها من البيع وتخلص منها أو رجّعها.",
+            message_ar=f"{len(exp)} تشغيلة منتهية الصلاحية ولسه في المخزون، قيمتها بالتكلفة {money_ar(value)} ج.م. اسحبها من البيع وتخلص منها أو رجّعها.",
         )
     nr = near.get(bid, [])
     if nr:
@@ -200,7 +200,7 @@ def _expiry_alerts(db: Session, bid: int, br, expired: dict, near: dict, near_da
             db, category="expiry", branch_id=bid, severity="warning",
             title_en=f"Expiring within {near_days} days: {bn_en}", title_ar=f"قرب انتهاء الصلاحية خلال {near_days} يوم: {bn_ar}",
             message_en=f"{len(nr)} batches expire within {near_days} days, cost value {money_float(value):,.2f} EGP.",
-            message_ar=f"{len(nr)} تشغيلة تنتهي خلال {near_days} يوم، قيمتها بالتكلفة {money_float(value):,.2f} ج.م.",
+            message_ar=f"{len(nr)} تشغيلة تنتهي خلال {near_days} يوم، قيمتها بالتكلفة {money_ar(value)} ج.م.",
         )
     return created
 
@@ -244,7 +244,7 @@ def _payables(db: Session) -> int:
         db, category="payables_overdue", branch_id=None, severity="warning",
         title_en="Overdue supplier payables", title_ar="مستحقات موردين متأخرة",
         message_en=f"{len(overdue)} suppliers are overdue, total {money_float(total):,.2f} EGP. Longest: {worst['name_en']} ({worst['max_days_overdue']} days).",
-        message_ar=f"{len(overdue)} مورد متأخر سداده، الإجمالي {money_float(total):,.2f} ج.م. الأطول تأخيرا: {worst['name_ar']} ({worst['max_days_overdue']} يوم).",
+        message_ar=f"{len(overdue)} مورد متأخر سداده، الإجمالي {money_ar(total)} ج.م. الأطول تأخيرا: {worst['name_ar']} ({worst['max_days_overdue']} يوم).",
     )
 
 
@@ -266,14 +266,15 @@ def _shift_differences(db: Session, settings: dict) -> int:
         bn_en = sh.branch.name_en if sh.branch else ""
         bn_ar = (sh.branch.name_ar if sh.branch else "") or bn_en
         amt = f"{abs(money_float(diff)):,.2f}"
+        amt_ar = money_ar(abs(diff))
         reason = (sh.difference_reason or "").strip()
         created += _upsert(
             db, category="shift_difference", branch_id=sh.branch_id, once=True,
             severity="critical" if short else "warning",
             title_en=f"Shift #{sh.id} cash {'shortage' if short else 'overage'}: {amt} EGP",
-            title_ar=f"{'عجز' if short else 'زيادة'} في درج الشيفت #{sh.id}: {amt} ج.م",
+            title_ar=f"{'عجز' if short else 'زيادة'} في درج الشيفت #{sh.id}: {amt_ar} ج.م",
             message_en=f"{bn_en}: counted cash differs from expected by {amt} EGP ({'short' if short else 'over'})." + (f" Reason given: {reason}" if reason else " No reason recorded."),
-            message_ar=f"{bn_ar}: الكاش المعدود مختلف عن المتوقع بمقدار {amt} ج.م ({'عجز' if short else 'زيادة'})." + (f" السبب المسجل: {reason}" if reason else " مفيش سبب مسجل."),
+            message_ar=f"{bn_ar}: الكاش المعدود مختلف عن المتوقع بمقدار {amt_ar} ج.م ({'عجز' if short else 'زيادة'})." + (f" السبب المسجل: {reason}" if reason else " مفيش سبب مسجل."),
         )
     return created
 
