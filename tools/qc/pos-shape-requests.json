@@ -1,0 +1,130 @@
+[
+ {
+  "method": "GET",
+  "path": "/api/auth/me",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/branches",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/customers",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/customers/recent",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/drivers",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/expirations",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/finance/daily-closing",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/held-invoices",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/insurance/companies",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/inventory/expiry-discounts",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/medicines",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/notifications",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/return-approval-requests",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/returns",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/sales",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/sales/line-price",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/settings",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/shifts",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/shifts/current",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/shortages/refills-due",
+  "token": "admin"
+ },
+ {
+  "method": "GET",
+  "path": "/api/users",
+  "token": "admin"
+ },
+ {
+  "method": "POST",
+  "path": "/api/shifts/open",
+  "body": {
+   "branch_id": 1,
+   "opening_cash": 100.0
+  },
+  "token": "pharmacist"
+ },
+ {
+  "method": "GET",
+  "path": "/api/shifts/current?branch_id=1",
+  "token": "admin"
+ },
+ {
+  "method": "POST",
+  "path": "/api/clinical/check",
+  "body": {
+   "medicine_ids": [],
+   "customer_id": null
+  },
+  "token": "admin"
+ }
+]

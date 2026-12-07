@@ -22,7 +22,7 @@
 **١) اعترض `Response` مش `fetch`.**
 كل تست بيعمل `vi.stubGlobal('fetch', ...)` وبيغطي على أي wrapper لـ`fetch`. لكن كل تست كمان بيبني ردّه بـ`new Response(...)`. اعتراض الـconstructor بيمسك كل body من غير ما يتأثر بالـstub.
 
-`frontend/qc-capture.ts` (بيتحمّل كـsetup file إضافي):
+`tools/qc/qc-capture.ts` (بيتحمّل كـsetup file إضافي، جنب باقي أدوات QC — مش جوه شجرة الفرونت):
 
 ```ts
 const Orig = globalThis.Response;
