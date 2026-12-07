@@ -90,6 +90,71 @@ class BatchExpiryLockedAfterStockMovedTests(_Base):
         self.assertEqual((r.status_code, r.json().get("code")), (400, "batch_not_editable"), r.text)
         self.assertEqual(self.expiry(bid), before)
 
+    def order(self, med, qty=10, cost=10):
+        sup = self.mk_supplier()
+        po = self.call("admin", "POST", "/api/purchases", {"supplier_id": sup, "branch_id": self.branch_id,
+                                                           "items": [{"medicine_id": med, "quantity_ordered": qty, "unit_cost": cost}]}).json()
+        item = next(p for p in self.call("admin", "GET", "/api/purchases?limit=200").json() if p["id"] == po["id"])["items"][0]
+        return po["id"], item["id"]
+
+    def receive(self, po_id, item_id, qty, lot, expiry):
+        return self.call("admin", "POST", f"/api/purchases/{po_id}/receive",
+                         {"items": [{"item_id": item_id, "quantity_received": qty, "batch_number": lot, "expiry_date": expiry}]})
+
+    def lot_batch_id(self, med, lot):
+        db = SessionLocal()
+        try:
+            rows = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med, MedicineBatch.batch_number == lot).all()
+            self.assertEqual(len(rows), 1, "the two receipts must land in one batch")
+            return rows[0].id
+        finally:
+            db.close()
+
+    def test_two_receipts_of_the_same_lot_do_not_lock_the_date(self):
+        """#1468: a supplier ships 10, 4 arrive now and 6 later under the same printed number.
+
+        Both rows are incoming, so nothing has left the batch and its date is still only a label: correcting a
+        typo must stay possible. Counting ledger rows instead of outgoing stock refused this and left the operator
+        no way to fix a wrong year except writing off stock that had not expired.
+        """
+        type(self).n += 1
+        med = self.call("admin", "POST", "/api/medicines", {"name_en": f"Lock Merge {self.n}", "name_ar": f"دمج {self.n}",
+                        "barcode": f"LOCKMRG{self.n:04d}", "purchase_price": 10, "selling_price": 15}).json()["id"]
+        expiry = (clock.today() + timedelta(days=300)).isoformat()
+        po1, item1 = self.order(med, qty=10)
+        self.assertEqual(self.receive(po1, item1, 4, "LOCK-MERGE-1", expiry).status_code, 200)
+        po2, item2 = self.order(med, qty=6)
+        r2 = self.receive(po2, item2, 6, "LOCK-MERGE-1", expiry)
+        self.assertEqual(r2.status_code, 200, r2.text)
+
+        bid = self.lot_batch_id(med, "LOCK-MERGE-1")
+        before = self.expiry(bid)
+        r = self.correct(bid, 500)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["changed"], r.text)
+        self.assertNotEqual(self.expiry(bid), before)
+
+    def test_a_lot_that_arrived_twice_and_then_sold_is_still_locked(self):
+        """The other direction: two receipts plus one sale must refuse the correction."""
+        type(self).n += 1
+        med = self.call("admin", "POST", "/api/medicines", {"name_en": f"Lock Merge Sold {self.n}", "name_ar": f"دمج بيع {self.n}",
+                        "barcode": f"LOCKMRGS{self.n:04d}", "purchase_price": 10, "selling_price": 15}).json()["id"]
+        expiry = (clock.today() + timedelta(days=300)).isoformat()
+        po1, item1 = self.order(med, qty=10)
+        self.assertEqual(self.receive(po1, item1, 4, "LOCK-MERGE-2", expiry).status_code, 200)
+        po2, item2 = self.order(med, qty=6)
+        self.assertEqual(self.receive(po2, item2, 6, "LOCK-MERGE-2", expiry).status_code, 200)
+        self.call("admin", "POST", "/api/shifts/open", {"branch_id": self.branch_id, "opening_cash": 0})
+        sale = self.call("admin", "POST", "/api/sales", {"branch_id": self.branch_id,
+                         "items": [{"medicine_id": med, "quantity": 1}], "payment_method": "cash", "amount_paid": 100000})
+        self.assertEqual(sale.status_code, 200, sale.text)
+
+        bid = self.lot_batch_id(med, "LOCK-MERGE-2")
+        before = self.expiry(bid)
+        r = self.correct(bid)
+        self.assertEqual((r.status_code, r.json().get("code")), (400, "batch_not_editable"), r.text)
+        self.assertEqual(self.expiry(bid), before)
+
     def test_the_refusal_tells_the_operator_what_to_do_instead(self):
         med, bid = self.mk()
         self.call("admin", "POST", "/api/inventory/adjust", {"medicine_id": med, "branch_id": self.branch_id, "batch_id": bid,
