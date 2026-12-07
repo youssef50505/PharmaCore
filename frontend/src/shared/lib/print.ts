@@ -38,3 +38,19 @@ export function printFailureNotice(reason: string | undefined, lang: Lang): stri
   }
   return ar ? 'تعذرت الطباعة الصامتة، جاري فتح نافذة الطباعة' : 'Silent print failed, opening the print dialog';
 }
+
+
+/** The most copies a till may send to the printer in one job: a ream, not a mistake. */
+export const MAX_PRINT_COPIES = 10;
+
+/**
+ * How many copies a document prints: a whole number from 1 to 10, whatever the input holds.
+ *
+ * The receipt and the return voucher print the same number of copies from the same control, so a pharmacy that prints
+ * two copies of every sale gets two copies of every return instead of one (#1827). A shop that types ٣ on an Arabic
+ * keyboard, or nothing at all, still gets a printable number.
+ */
+export function clampCopies(raw: number | string): number {
+  const value = Math.floor(Number(String(raw).replace(/[^0-9]/g, '')) || 1);
+  return Math.min(MAX_PRINT_COPIES, Math.max(1, value));
+}

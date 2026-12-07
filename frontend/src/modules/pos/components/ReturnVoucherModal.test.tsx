@@ -149,6 +149,21 @@ describe('ReturnVoucherModal', () => {
     expect((bridge.printReceiptHtml as ReturnType<typeof vi.fn>).mock.calls[0][1].openDrawer).toBe(true);
   });
 
+  it('prints the copies the cashier asks for, from the same control the receipt has (#1827)', async () => {
+    const bridge = makeBridge();
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+    setup();
+    // the voucher had copies: 1 pinned in code, so a shop printing two copies of every sale got one of every return
+    const copies = screen.getByLabelText(/Copies/i);
+    fireEvent.change(copies, { target: { value: '3' } });
+    expect((copies as HTMLInputElement).value).toBe('3');
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1));
+    const options = (bridge.printReceiptHtml as unknown as { mock: { calls: [string, { copies: number }][] } }).mock.calls[0][1];
+    expect(options.copies).toBe(3);
+  });
+
   it('renders nothing when there is no return to show', () => {
     const { container } = render(<AppProvider><ReturnVoucherModal ret={null} shop={{}} onClose={() => {}} /></AppProvider>);
     expect(container.querySelector('[role="dialog"]')).toBeNull();

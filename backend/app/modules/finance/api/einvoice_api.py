@@ -62,6 +62,20 @@ def run_now(
     return svc.run_now(db, request, current_user)
 
 
+@router.get("/api/einvoice/returns/{return_id}/payload")
+def get_return_einvoice_payload(
+    return_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(TILL_ETA_ROLES)),
+):
+    """The return voucher's e-invoice block: the return's own UUID, its QR, the seller identity and the caption.
+
+    A return is a document of its own at ETA (#1774), so the paper the customer takes home has to carry the return's
+    UUID. Same roles as the sale's payload: the cashier who hands over the voucher prints it (#1827).
+    """
+    return svc.return_payload(db, return_id, current_user)
+
+
 @router.get("/api/einvoice/sales/{sale_id}/payload")
 def get_sale_einvoice_payload(
     sale_id: int,

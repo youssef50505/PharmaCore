@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { clampCopies, printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
@@ -8,6 +8,7 @@ import { na } from '@/shared/i18n/na';
 import { formatTime } from '@/shared/i18n/dateFormat';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
+import ReceiptEtaBlock from '@/modules/pos/components/ReceiptEtaBlock';
 import { digitsToAscii } from '@/shared/lib/countInput';
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
@@ -345,49 +346,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{money(sale.change_amount)}</span>
                 </div>
               </div>
-              {etaIdentity && (
-                <div
-                  className="pt-2 border-t border-dashed border-slate-300 text-[10px] text-slate-600 space-y-0.5"
-                  dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                  data-testid="eta-identity"
-                >
-                  {etaIdentity.address && <div>{etaIdentity.address}</div>}
-                  {etaIdentity.rin && (
-                    <div>
-                      {L('رقم التسجيل الضريبي', 'Tax registration')}: <bdi dir="ltr">{etaIdentity.rin}</bdi>
-                    </div>
-                  )}
-                  {etaIdentity.branch_code && (
-                    <div>
-                      {L('كود الفرع', 'Branch code')}: <bdi dir="ltr">{etaIdentity.branch_code}</bdi>
-                    </div>
-                  )}
-                  {etaIdentity.pos_serial && (
-                    <div>
-                      {L('سيريال الكاشير', 'POS serial')}: <bdi dir="ltr">{etaIdentity.pos_serial}</bdi>
-                    </div>
-                  )}
-                </div>
-              )}
-              {(qrSlot || etaUuid) && (
-                <div className="pt-2 border-t border-dashed border-slate-200 flex flex-col items-center gap-1">
-                  {/* The UUID is the reference an inspector and the pharmacy both use to find this sale at ETA, so
-                      it prints as soon as the receipt has one - a QR alone is not something anyone can type in. */}
-                  {etaUuid ? (
-                    <div className="text-center" data-testid="eta-uuid" dir="ltr">
-                      <div className="text-[9px] font-semibold text-slate-500">
-                        {L('رقم الإيصال الإلكتروني', 'E-invoice UUID')}
-                      </div>
-                      {/* split where it is meant to be split (36 + 28), not wherever the 80mm line happens to end:
-                          the same two lines on every printer, and the reader can read the number out in halves */}
-                      <div className="text-[8.5px] font-mono text-slate-600 break-all">
-                        {etaUuid.length > 36 ? `${etaUuid.slice(0, 36)} ${etaUuid.slice(36)}` : etaUuid}
-                      </div>
-                    </div>
-                  ) : null}
-                  {qrSlot}
-                </div>
-              )}
+              <ReceiptEtaBlock etaIdentity={etaIdentity} etaUuid={etaUuid} qrSlot={qrSlot} />
               <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-200">
                 {L(
                   'نتمنى لكم دوام الصحة والعافية!',
@@ -408,9 +367,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               value={copies}
               onFocus={(e) => e.target.select()}
               onChange={(e) => {
-                // text so an Arabic keyboard works (٣); keep it a whole number 1-10
+                // text so an Arabic keyboard works (٣); clampCopies keeps it a whole number 1-10, shared with the voucher
                 const raw = digitsToAscii(e.target.value).replace(/[^0-9]/g, '');
-                if (raw !== '') setCopies(Math.min(10, Math.max(1, Math.floor(Number(raw) || 1))));
+                if (raw !== '') setCopies(clampCopies(raw));
               }}
               className="w-14 text-center py-1.5 rounded-lg border border-slate-300 font-bold"
             />

@@ -242,6 +242,18 @@ export const POSPage: React.FC = () => {
     branch_code?: string;
     pos_serial?: string;
   } | null>(null);
+  // The return voucher prints the return's own e-receipt block (#1827): a return is a document of its own at ETA, so
+  // the UUID and the QR on the voucher are the return's, from the endpoint that builds the same document the A4 PDF
+  // prints. It printed none of it while the PDF printed all of it.
+  const [voucherEta, setVoucherEta] = useState<{
+    state: string;
+    detail: string;
+    etaStatus: string;
+    uuid: string;
+    caption: string;
+    identity: { seller_name?: string; address?: string; rin?: string; branch_code?: string; pos_serial?: string } | null;
+    qrDataUrl: string;
+  } | null>(null);
   const snapshot = () => ({ cart, customerId, invoiceDiscount, notes, walkName, walkPhone, addr, orderType, driverId, redeemPoints, paymentMethod, amountPaid, legs, collectAtDoor });
   // Draft tabs and snapshots restore the medicine object from when the line was added. Prices and
   // stock move on (another till, an owner edit): swap in the latest snapshot so the screen shows
@@ -473,6 +485,47 @@ export const POSPage: React.FC = () => {
       });
     return () => ctl.abort();
   }, [receiptSale?.id, user?.role]);
+
+  useEffect(() => {
+    const id = savedReturn?.id;
+    if (!id) {
+      setVoucherEta(null);
+      return;
+    }
+    const ctl = new AbortController();
+    apiRequest<{
+      qr_tlv?: string;
+      state?: string;
+      state_detail?: string;
+      eta_status?: string;
+      eta_uuid?: string;
+      caption_ar?: string;
+      caption_en?: string;
+      identity?: { seller_name?: string; address?: string; rin?: string; branch_code?: string; pos_serial?: string } | null;
+    }>(`/api/einvoice/returns/${id}/payload`, { signal: ctl.signal })
+      .then(async (res) => {
+        if (ctl.signal.aborted) return;
+        const url = res?.qr_tlv ? await qrToDataURL(res.qr_tlv, { width: 112, margin: 1 }) : '';
+        if (ctl.signal.aborted) return;
+        setVoucherEta({
+          state: res?.state || (res?.qr_tlv ? 'ok' : 'pending'),
+          detail: res?.state_detail || '',
+          etaStatus: res?.eta_status || '',
+          uuid: res?.eta_uuid || '',
+          // the caption is the server's own string, the one the PDF prints under the same code
+          caption: (lang === 'ar' ? res?.caption_ar : res?.caption_en) || '',
+          identity: res?.identity ?? null,
+          qrDataUrl: url,
+        });
+      })
+      .catch(() => {
+        // the voucher must not claim an e-receipt the till could not prove
+        if (!ctl.signal.aborted) {
+          setVoucherEta({ state: 'pending', detail: '', etaStatus: 'unknown', uuid: '', caption: '', identity: null, qrDataUrl: '' });
+        }
+      });
+    return () => ctl.abort();
+  }, [savedReturn?.id, lang]);
 
   const handleSelectAlternative = (alt: AlternativeMedicine) => {
     const med = medicines.find((m) => m.id === alt.id);
@@ -1647,7 +1700,24 @@ export const POSPage: React.FC = () => {
       <POSReturnModal sale={returnSale} onClose={() => setReturnSale(null)} onDone={(ret) => { if (ret) setSavedReturn(ret); loadData(); }} />
 
       {/* Printable Receipt Modal */}
-      <ReturnVoucherModal ret={savedReturn} shop={shop} onClose={() => setSavedReturn(null)} />
+      <ReturnVoucherModal
+        ret={savedReturn}
+        shop={shop}
+        onClose={() => setSavedReturn(null)}
+        etaNotice={voucherEta && etaNoticeText(voucherEta) ? <ReceiptEtaNotice eta={voucherEta} /> : undefined}
+        etaUuid={voucherEta?.uuid || ''}
+        etaIdentity={voucherEta?.identity ?? null}
+        qrSlot={
+          voucherEta?.qrDataUrl ? (
+            <div className="text-center">
+              <img src={voucherEta.qrDataUrl} alt={pick('ETA E-Receipt QR', 'QR الإيصال الإلكتروني')} className="w-24 h-24 mx-auto rounded" />
+              <div className="text-[9px] text-slate-400 mt-0.5 whitespace-nowrap">
+                {voucherEta.caption || pick('E-invoice — ETA', 'إيصال إلكتروني — ETA')}
+              </div>
+            </div>
+          ) : undefined
+        }
+      />
       <POSReceiptModal
         sale={receiptSale}
         shop={shop}

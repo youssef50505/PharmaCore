@@ -26,6 +26,7 @@ from app.modules.finance.einvoice_validation import validate_receipt
 from app.models import Sale, SaleItem, User
 from app.core.permissions import is_owner
 from app.core.security import in_own_branch, log_denied
+from app.shared.pdf import receipt_qr_caption
 from app.shared.services import get_settings_dict
 
 ETA_STATUS_BUCKETS = ("pending_config", "queued", "submitted", "valid", "failed")
@@ -250,6 +251,46 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     return eta
 
 
+def return_payload(db: Session, return_id: int, current_user: User) -> dict:
+    """What the till prints on a return voucher: the return's own UUID, its QR, the seller identity and the caption.
+
+    A return is its own document at ETA (#1774), so the paper the customer is handed has to carry the return's UUID
+    and not the sale's. The sale payload answers the same shape for a sale, and both read the UUID, the QR and the
+    caption from the one place that builds the document the PDF prints (#1827).
+    """
+    from app.models.sales_pos import SaleReturn
+
+    ret = (db.query(SaleReturn)
+           .options(joinedload(SaleReturn.sale), joinedload(SaleReturn.items))
+           .filter(SaleReturn.id == return_id).first())
+    if ret is None:
+        raise ApiError(404, "return_not_found", "Return not found.")
+    if not in_own_branch(current_user, ret.branch_id):
+        raise ApiError(404, "return_not_found", "Return not found.")
+    settings = get_settings_dict(db)
+    eta = return_receipt_eta(db, ret, settings) or {}
+    branch = getattr(ret, "branch", None) or getattr(ret.sale, "branch", None) if ret.sale else None
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        cfg = None
+    state = str(eta.get("state", "") or "ok").strip().lower()
+    return {
+        "return_id": ret.id,
+        "return_number": f"RET-{ret.id:05d}",
+        "invoice_number": ret.sale.invoice_number if ret.sale else "",
+        "eta_status": (getattr(ret, "eta_status", "") or "").strip(),
+        "state": state,
+        "state_detail": str(eta.get("state_detail", "") or ""),
+        "eta_uuid": str(eta.get("uuid", "") or ""),
+        # the POS page renders this as the voucher QR; it is the same string the PDF draws
+        "qr_tlv": str(eta.get("qr", "") or "") if state in ("", "ok") else "",
+        "identity": _slip_identity(cfg, settings) if cfg is not None else None,
+        "caption_ar": receipt_qr_caption("ar"),
+        "caption_en": receipt_qr_caption("en"),
+    }
+
+
 def _slip_identity(cfg, settings: dict) -> dict:
     """The seller block a printed e-receipt carries (Law 206/2020 art. 37, exec regs art. 42): who sold it, where,
     under which registration and from which till. The address is the same one the document sent to ETA carries, in the
@@ -339,4 +380,7 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         "qr_tlv": stored["qr"],
         # the seller block the till prints under the totals (#1773)
         "identity": _slip_identity(cfg, settings),
+        # the words under the QR: the slip, the voucher and the PDF print this one string (#1826/#1827)
+        "caption_ar": receipt_qr_caption("ar"),
+        "caption_en": receipt_qr_caption("en"),
     }
