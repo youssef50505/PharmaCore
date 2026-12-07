@@ -444,10 +444,20 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if pair in seen_pairs:
                 raise ApiError(400, "sale_duplicate_line", "Each medicine can appear once per unit on the invoice. Add the quantities together.")
             seen_pairs.add(pair)
-        active_meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_({i.medicine_id for i in payload.items}), Medicine.is_active == True).all()}
+        cart_meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_({i.medicine_id for i in payload.items})).all()}
+        active_meds = {mid: m for mid, m in cart_meds.items() if m.is_active}
         for item in payload.items:
             med_chk = active_meds.get(item.medicine_id)
             if not med_chk:
+                stopped = cart_meds.get(item.medicine_id)
+                if stopped is not None:
+                    # A medicine stopped while it sat in the cart used to come back as "not found", which reads as a
+                    # barcode that never existed: the pharmacist goes hunting for a typo in a line they can see.
+                    # Name the item and both ways out (#1471).
+                    raise ApiError(409, "medicine_inactive",
+                                   f"{stopped.name_en} متوقف عن البيع: شيله من الفاتورة أو رجّعه للبيع من شاشة الأدوية "
+                                   f"ثم أعد المحاولة. ({stopped.name_en} is stopped: take it off the invoice, or put it "
+                                   f"back on sale from the medicines screen, then try again.)")
                 raise ApiError(404, "medicine_not_found", f"Medicine #{item.medicine_id} not found.")
             u_chk = (item.unit or "box").lower()
             try:

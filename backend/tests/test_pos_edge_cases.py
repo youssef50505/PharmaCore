@@ -9,7 +9,8 @@ Test plan (ID, case, expected):
   E05 batch expiring today                  -> refused (sellable only while expiry is after today)
   E06 batch expiring tomorrow               -> sold
   E07 quarantined batch / zero-quantity     -> refused
-  E08 inactive medicine, unknown medicine   -> 404 medicine_not_found
+  E08 inactive medicine                     -> 409 medicine_inactive, naming the item (#1471)
+  E08b unknown medicine                      -> 404 medicine_not_found
   E09 same medicine and unit twice          -> 400 sale_duplicate_line
   E10 unknown unit                          -> 4xx, never 500
   E11 second line out of stock              -> whole sale refused, first line's stock untouched
@@ -164,7 +165,8 @@ class PosEdgeCaseTests(unittest.TestCase):
         self.assertEqual(self.stock(m), 5)
 
     def test_e08_unknown_and_inactive_medicine(self):
-        self.assertEqual(self.sell(99999999).status_code, 404)
+        unknown = self.sell(99999999)
+        self.assertEqual((unknown.status_code, unknown.json()["code"]), (404, "medicine_not_found"), unknown.text)
         m = self.make_med([(5, self.FUTURE, "active")])
         db = SessionLocal()
         try:
@@ -173,7 +175,9 @@ class PosEdgeCaseTests(unittest.TestCase):
         finally:
             db.close()
         r = self.sell(m)
-        self.assertEqual(r.status_code, 404, r.text)
+        # #1471: a stopped medicine is its own refusal, not "not found" - it names the item and the way out
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "medicine_inactive"), r.text)
+        self.assertIn("شيله من الفاتورة", r.json()["detail"])
 
     def test_e09_duplicate_line(self):
         m = self.make_med([(5, self.FUTURE, "active")])

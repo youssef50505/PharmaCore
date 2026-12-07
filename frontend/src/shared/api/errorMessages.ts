@@ -32,6 +32,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   medicine_not_controlled: { ar: 'الصنف ده مش مخدر، مينفعش تتسجل له روشتة.', en: 'This medicine is not controlled, so it has no prescription entry.' },
   medicine_not_found: { ar: 'الصنف مش موجود في الكتالوج.', en: 'That medicine is not in the catalogue.' },
   medicine_not_in_sale: { ar: 'الصنف ده مش في الفاتورة.', en: 'That medicine is not on this sale.' },
+  medicine_inactive: { ar: 'الصنف ده متوقف عن البيع: شيله من الفاتورة أو رجّعه للبيع من شاشة الأدوية.', en: 'That medicine is stopped: take it off the invoice, or put it back on sale from the medicines screen.' },
   payment_insufficient: { ar: 'المبلغ المدفوع أقل من المطلوب.', en: 'The amount paid is less than the total.' },
   payment_method_invalid: { ar: 'طريقة الدفع مش صالحة.', en: 'That payment method is not valid.' },
   quantity_invalid: { ar: 'الكمية مش صالحة.', en: 'That quantity is not valid.' },
