@@ -2,27 +2,36 @@ name: CodeQL
 # GitHub code scanning (free on public repos): static analysis for Python and JS/TS.
 #
 # What runs where:
-#   pull_request  both languages, but each one only when the paths it analyses changed: python for
-#                 backend/, js/ts for frontend/ or desktop/. A docs-only pull request scans neither.
-#                 The job still reports success either way, so a pull request is never left waiting on a
-#                 check that will not run.
+#   push (main)   every merged commit, scoped to the language whose paths that merge touched: python for
+#                 backend/, js/ts for frontend/ or desktop/. A merge that touches neither scans neither, and
+#                 the run costs no runner minutes. This is the scan that covers the merged tree.
+#                 Scoping fails open. A changed path that no language glob recognises (scripts/, .github/,
+#                 deploy/, tooling) scans every language, because a workflow or a helper script is exactly
+#                 where a supply-chain change hides. Scanning nothing is allowed only when every changed path
+#                 is positively identified as documentation.
 #   schedule      02:00 Cairo (00:00 UTC) nightly, and Monday 06:00 UTC: the whole tree, both languages,
-#                 whatever changed. This is the scan that covers a merged tree.
-# Deliberately NOT on a push to main: the pull request that introduced the change already scanned it, and
-# the nightly scan covers what the merge produced. Rescanning every merge cost 164 runs a day and, over the
-# 20 alerts this tool has raised so far, found nothing the pull request scan had not already reported.
+#                 whatever changed. This is the backstop for anything a merge scan did not cover.
+# Deliberately NOT on a pull request (2026-12-07): it ran on 334 pull requests a day and is not one of the five
+# required contexts, so it never held a merge; it only ever reported after the decision was taken. With 80 open
+# pull requests and 1,504 runs a day, the run count was the cost. Analysing the merge instead keeps every merged
+# change scanned, at the merged tip, for a fraction of the runs. A change that must be analysed before it merges
+# belongs in a required check; this workflow is not one and does not pretend to be.
+#
+# History, so this is not re-litigated blind: it once ran on every push to main and was moved to pull requests
+# when the merge scan cost 164 runs a day and, over 20 alerts, reported nothing the pull request scan had not.
+# The trade went the other way when the pull request count reached 80: 334 runs a day that gate nothing.
 on:
-  pull_request:
+  push:
     branches: [main]
   schedule:
     - cron: "0 0 * * *" # 02:00 Cairo (EET), nightly whole-tree scan
     - cron: "0 6 * * 1" # Monday 06:00 UTC, the weekly scan
 
-# One run per PR branch: a new push cancels the CodeQL run it supersedes (same
-# pattern as ci.yml). Scheduled runs always run to completion.
+# One run per ref. A merge never cancels another merge's scan: a cancelled run leaves the alert set incomplete
+# for that commit. The queue stays bounded because a push run analyses only the language the merge touched.
 concurrency:
   group: codeql-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -47,28 +56,55 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # What this run has to look at. A scheduled run scans everything. A pull request scans only the
-      # language whose paths it touched, and a docs-only pull request scans neither.
+      # What this run has to look at. A scheduled run scans everything. A push to main scans only the language
+      # whose paths the merge touched.
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
           PATHS: ${{ matrix.paths }}
+          # Every language glob in the matrix below, so a path that belongs to another language is recognised
+          # as code we already analyse rather than as something unknown. A test keeps the two in step.
+          UNION: '^backend/|^(frontend|desktop)/'
+          # Positively identified as having nothing to analyse. Only a diff made entirely of these may skip.
+          BENIGN: '^(docs/|.*[.]mdx?$|LICENSE$)'
         run: |
           set -euo pipefail
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "scan=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          case "$EVENT" in
+            push)
+              # BEFORE is the tip the merge landed on, AFTER is the merge commit. A first push, a force-push or
+              # a commit this clone does not have gives zeros or an unknown object: scan the whole tree rather
+              # than guess at a diff.
+              if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+                || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+                echo "scan=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              changed=$(git diff --name-only "$BEFORE" "$AFTER")
+              ;;
+            *)
+              echo "scan=true" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          matched_self=false
           if printf '%s\n' "$changed" | grep -qE "$PATHS"; then
+            matched_self=true
+          fi
+          # Paths this run's globs do not claim, minus the ones positively known to hold no code. Anything left
+          # is a path no glob recognises: a workflow, a helper script, a tool directory.
+          unrecognised=$(printf '%s\n' "$changed" | grep -vE "$UNION" | grep -vE "$BENIGN" || true)
+          if [ "$matched_self" = true ] || [ -n "$unrecognised" ]; then
             echo "scan=true" >> "$GITHUB_OUTPUT"
           else
+            # Every changed path is documentation, or belongs to a language this run does not analyse.
             echo "scan=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Say what this run is not scanning
         if: steps.scope.outputs.scan != 'true'
-        run: echo "No ${{ matrix.language }} path changed in this pull request, so there is nothing to analyse."
+        run: |
+          echo "Nothing this merge touched is ${{ matrix.language }} code: documentation, or another language's paths."
       - uses: github/codeql-action/init@v4
         if: steps.scope.outputs.scan == 'true'
         with:

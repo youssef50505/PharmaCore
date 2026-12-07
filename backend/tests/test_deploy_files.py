@@ -458,16 +458,38 @@ class CiWorkflow(unittest.TestCase):
 
 
 class CodeQlWorkflow(unittest.TestCase):
-    """Code scanning is narrowed to the paths that changed, and the merge no longer rescans the tree."""
+    """Code scanning follows the merge, scoped to the paths it changed; a pull request no longer pays for it."""
 
-    def test_codeql_does_not_run_on_a_merge(self):
+    def test_codeql_runs_on_a_merge(self):
+        """Not a required context, so on a pull request it only reported after the merge was decided."""
         on_block = CODEQL.split("\njobs:", 1)[0]
-        self.assertNotRegex(on_block, r"(?m)^  push:")
+        self.assertRegex(on_block, r"(?m)^  push:\n\s+branches: \[main\]$")
+
+    def test_codeql_does_not_run_on_a_pull_request(self):
+        """334 pull-request runs a day for a check that never held a merge; the merge scan replaces them."""
+        on_block = CODEQL.split("\njobs:", 1)[0]
+        self.assertNotRegex(on_block, r"(?m)^  pull_request:")
 
     def test_codeql_scans_the_whole_tree_on_a_schedule(self):
         on_block = CODEQL.split("\njobs:", 1)[0]
         self.assertIn('"0 0 * * *"', on_block, "the nightly whole-tree scan is missing")
         self.assertIn('"0 6 * * 1"', on_block, "the weekly scan is missing")
+
+    def test_a_path_no_glob_recognises_scans_every_language(self):
+        """Fail open: a workflow or a helper script is exactly where a supply-chain change hides.
+
+        A run may only skip when every changed path is documentation or belongs to a language another run
+        analyses. Anything else scans every language.
+        """
+        self.assertIn('BENIGN:', CODEQL)
+        self.assertIn('unrecognised=$(printf', CODEQL)
+
+    def test_the_fail_open_union_covers_every_language_glob(self):
+        union = re.search(r"(?m)^\s+UNION: '(.+)'$", CODEQL).group(1)
+        globs = re.findall(r"(?m)^\s+paths: (\S+)$", CODEQL)
+        self.assertTrue(globs, "the matrix declares no language globs")
+        for glob in globs:
+            self.assertIn(glob, union, "a language glob the union does not list would be read as unknown")
 
     def test_each_language_is_scoped_to_the_paths_it_analyses(self):
         self.assertIn("^backend/", CODEQL)

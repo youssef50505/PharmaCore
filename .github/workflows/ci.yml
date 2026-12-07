@@ -51,7 +51,10 @@ on:
 # a required context and its three shards report their own results, so it is gone. The py3.12 fan-in stays
 # because branch protection knows the name "backend (py3.12)".
 # Deliberately NOT on a push to main (they run on the PR that introduced the change, and the merge is those same
-# commits): codeql.yml's analyze jobs (CodeQL scans the PR diff, nightly and weekly) and image-scan.yml.
+# commits): image-scan.yml.
+# codeql.yml goes the other way since 2026-12-07: it analyses the merged tree on a push to main, scoped to the
+# language that merge touched, plus the nightly and weekly whole-tree scans, and no longer runs on a pull
+# request. It is not a required context, so on a pull request it only ever reported after the merge was decided.
 # stuck-run-watchdog.yml runs on its own 15-minute schedule instead: it cancels runs whose jobs have gone quiet,
 # because a job whose runner disappeared holds the queue and timeout-minutes cannot fire without a runner.
 #
