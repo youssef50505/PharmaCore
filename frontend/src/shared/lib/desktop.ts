@@ -122,6 +122,8 @@ export interface DesktopScannerScanEvent {
 export interface SaveConfigResult {
   ok: boolean;
   config?: DesktopConfig;
+  /** True when the save restarted the bundled engine, so the till pauses for a few seconds. */
+  restarted?: boolean;
   code?: string;
   params?: Record<string, string | number>;
   message?: string;
