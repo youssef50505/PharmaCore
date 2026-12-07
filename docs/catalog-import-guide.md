@@ -14,8 +14,12 @@ The system finds the columns by their names. These are the names to use (others 
 | `Dosage form` | Tablet, Capsule, Syrup, Injection... | no | Arabic forms (`قرص`, `شراب`) are understood |
 | `Concentration` | `500 mg`, `125 mg/5 ml` | no | `التركيز` also works |
 | `Unit` | the pack: `Box of 20 tablets`, `Bottle 100 ml` | no | `العبوة` also works |
+| `Strips per box` | how many strips are inside one box, e.g. `2` | no | `عدد الشرائط` also works. See below |
+| `Tablets per strip` | how many tablets (or capsules) are on one strip, e.g. `12` | no | `اقراص في الشريط` also works. See below |
 | `Price` | the public price | yes, more than 0 | `12.50`, `12,50` and Arabic digits are all read |
 | `Barcode` | the number under the barcode | yes, unless you choose "generate in-store barcodes" | see below |
+
+**`Strips per box` and `Tablets per strip` are what let you sell by the strip.** A box of 2 strips of 12 tablets is `Strips per box` = 2 and `Tablets per strip` = 12, so the box holds 24. Leave both columns out and the product comes in as a single unit: the till has no شريط or قرص to offer for it, and there is no price per strip to work out. If you fill only one of the two, the other is taken as 1, which describes a box of one strip, so fill both or neither.
 
 A ready file with the exact headers and three placeholder rows is `backend/scripts/sample_data/catalog_FORMAT_EXAMPLE.csv`.
 The example also carries opening stock (`Quantity`, `Expiry date`, `Batch number`), so it previews as a valid stocked row instead of
