@@ -52,7 +52,10 @@ function rememberEtags(path: string, data: any) {
   }
 }
 
-const IDEMPOTENT_PATHS = /^\/api\/(suppliers\/payments|suppliers\/\d+\/returns|purchases|purchases\/\d+\/receive|advances|advances\/settle|finance\/expenses|shifts\/\d+\/cash-out)$/;
+/** Is this header already set, whatever casing the caller spelled it in? */
+function hasHeader(headers: Record<string, string>, name: string): boolean {
+  return Object.keys(headers).some((k) => k.toLowerCase() === name.toLowerCase());
+}
 
 export function newIdempotencyKey(): string {
   const c: any = globalThis.crypto;
@@ -87,7 +90,7 @@ export async function apiRequest<T = any>(
   };
   const method = (options.method || 'GET').toUpperCase();
   const cleanPath = path.split('?')[0];
-  if (['PUT', 'PATCH', 'DELETE'].includes(method) && !Object.keys(headers).some((k) => k.toLowerCase() === 'if-match')) {
+  if (['PUT', 'PATCH', 'DELETE'].includes(method) && !hasHeader(headers, 'If-Match')) {
     const tag = etags.get(cleanPath);
     if (tag) headers['If-Match'] = tag;
   }
@@ -96,10 +99,13 @@ export async function apiRequest<T = any>(
     if (activeUserId != null) headers['X-Active-User-Id'] = String(activeUserId);
   }
 
-  // Money-moving writes carry one Idempotency-Key per submit, so if the same request is ever sent again
-  // (double click, a retry after a dropped connection) the server replays the first answer instead of
-  // recording it twice. Callers that retry must reuse the headers (same key); a caller may also pass its own key.
-  if ((options.method || 'GET').toUpperCase() === 'POST' && IDEMPOTENT_PATHS.test(path) && !headers['Idempotency-Key']) {
+  // Every POST leaves with one Idempotency-Key, so a double tap or a retry after a dropped connection is replayed
+  // by the server instead of recorded twice. The list of paths that use it lives on the server alone: it ignores
+  // the header everywhere else, and a second copy here had already drifted.
+  // A screen that derives a stable key from what it is sending (the till's basket, the open return form, the open
+  // payment form) passes its own header or body key and is left exactly as it is - that key is what makes the
+  // second tap a replay rather than a second record.
+  if (method === 'POST' && !hasHeader(headers, 'Idempotency-Key')) {
     headers['Idempotency-Key'] = newIdempotencyKey();
   }
 

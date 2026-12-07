@@ -166,7 +166,7 @@ describe('stale 401 after a user switch', () => {
     await expect(apiRequest('/api/x')).rejects.toThrow('الكمية غير كافية');
   });
 
-  it('adds one Idempotency-Key to money-moving POSTs only, and keeps a caller-supplied key', async () => {
+  it('gives every POST a fresh Idempotency-Key, and keeps a caller-supplied key as it is', async () => {
     (fetch as any).mockImplementation(async () => jsonResponse(200, { ok: true }));
     await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
     await apiRequest('/api/finance/expenses', { method: 'POST', body: '{}' });
@@ -179,8 +179,8 @@ describe('stale 401 after a user switch', () => {
     expect(keys[1]).toBeTruthy();
     expect(keys[0]).not.toBe(keys[1]);
     expect(keys[2]).toBe('mine');
-    expect(keys[3]).toBeUndefined();
-    expect(keys[4]).toBeUndefined();
+    expect(keys[3]).toBeTruthy(); // the server ignores it where it does not use one: one list, not two
+    expect(keys[4]).toBeUndefined(); // reads are never keyed
     expect(keys[5]).toBeTruthy(); // returns to a supplier carry a key too
   });
 });
