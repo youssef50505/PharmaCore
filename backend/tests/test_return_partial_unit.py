@@ -64,6 +64,21 @@ class ReturnPartialUnit(unittest.TestCase):
         engine.dispose()
 
     # -- helpers -------------------------------------------------------------------------------------------------
+    def _classify(self, med_id, treatment):
+        """This test's own VAT classification: the fixture decides it, not the catalogue default."""
+        db = SessionLocal()
+        try:
+            med = db.get(Medicine, med_id)
+            med.tax_treatment = treatment
+            med.tax_reason_code = "shop_default" if treatment == "shop" else "vat_exempt_medicine"
+            db.commit()
+        finally:
+            db.close()
+
+    def _rate(self, value):
+        r = self.c.put("/api/settings", headers=self.h, json={"settings": {"tax_rate": str(value)}})
+        self.assertEqual(r.status_code, 200, r.text)
+
     def _sell(self, items, **kw):
         body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000, "items": items}
         body.update(kw)
@@ -120,6 +135,13 @@ class ReturnPartialUnit(unittest.TestCase):
         """A 10.00 invoice discount and 14% tax on a 100.00 basket: the 30.00 line is 30.78 of the 102.60 paid,
         and two of its three strips are 20.52 back, not the undiscounted 20.00 and not 20.53."""
         med_id, _batch_id = self._new_med("PART-B", 30, 10)
+        # This is the one test here that measures VAT, so it says so: both lines taxable, the shop at 14, and the
+        # other tests keep their exempt lines when this one is done.
+        self._classify(med_id, "shop")
+        self._classify(self.other_id, "shop")
+        self.addCleanup(self._classify, med_id, "exempt")
+        self.addCleanup(self._classify, self.other_id, "exempt")
+        self._rate(14)
         sale = self._sell([
             {"medicine_id": med_id, "unit": "box", "quantity": 1},
             {"medicine_id": self.other_id, "unit": "box", "quantity": 1},

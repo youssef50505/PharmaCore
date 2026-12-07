@@ -23,7 +23,10 @@ from app.modules.platform.seed import seed_database  # noqa: E402
 
 
 def _med(db, name, price, **kw):
-    m = Medicine(name_en=name, name_ar=name, barcode=f"PM-{name}", purchase_price=price / 2, selling_price=price, min_stock=0, **kw)
+    m = Medicine(name_en=name, name_ar=name, barcode=f"PM-{name}", purchase_price=price / 2, selling_price=price, min_stock=0,
+                  # A taxable item, said out loud: the catalogue default is exempt, and this file prices at
+                  # whatever rate each test sets, so its medicine has to follow that rate.
+                  tax_treatment="shop", tax_reason_code="shop_default", **kw)
     db.add(m)
     db.flush()
     return m
@@ -80,6 +83,11 @@ class PosCheckoutMatrix(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         engine.dispose()
+
+    def rate(self, value):
+        """The shop's recorded rate, set by the test that needs it: no test inherits the one before it."""
+        r = self.c.put("/api/settings", headers=self.h, json={"settings": {"tax_rate": str(value)}})
+        self.assertEqual(r.status_code, 200, r.text)
 
     def sale(self, items=None, h=None, headers=None, **over):
         body = {"branch_id": 1, "items": items if items is not None else [{"medicine_id": self.a, "quantity": 1}],
@@ -153,6 +161,8 @@ class PosCheckoutMatrix(unittest.TestCase):
 
     # TC-POS-05 tax, change and rounding
     def test_tc_pos_05_tax_and_change(self):
+        self.rate(14)
+        self.addCleanup(self.rate, 0)
         r = self.sale(tax_rate=14, amount_paid=150)
         self.assertEqual(r.status_code, 200, r.text)
         j = r.json()
@@ -177,18 +187,23 @@ class PosCheckoutMatrix(unittest.TestCase):
 
     # TC-POS-07 wallet fee on top, paid in full required
     def test_tc_pos_07_wallet_fee(self):
-        self.assertEqual(self.sale(payment_method="wallet", amount_paid=114).status_code, 400)
-        r = self.sale(payment_method="wallet", amount_paid=115.14)
+        self.rate(14)
+        self.addCleanup(self.rate, 0)
+        self.assertEqual(self.sale(payment_method="wallet", amount_paid=114, tax_rate=14).status_code, 400)
+        r = self.sale(payment_method="wallet", amount_paid=115.14, tax_rate=14)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["wallet_fee"], 1.14)
         self.assertEqual(r.json()["change_amount"], 0.0)
 
     # TC-POS-08 split tender must cover the bill; unknown legs refused
     def test_tc_pos_08_split_payment(self):
-        self.assertEqual(self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 39}]).status_code, 400)
-        self.assertEqual(self.sale(payments=[{"method": "bitcoin", "amount": 100}]).status_code, 400)
-        self.assertEqual(self.sale(payments=[{"method": "credit", "amount": 100}]).status_code, 400)
-        r = self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 54}])
+        self.rate(14)
+        self.addCleanup(self.rate, 0)
+        self.assertEqual(self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 39}],
+                                   tax_rate=14).status_code, 400)
+        self.assertEqual(self.sale(payments=[{"method": "bitcoin", "amount": 100}], tax_rate=14).status_code, 400)
+        self.assertEqual(self.sale(payments=[{"method": "credit", "amount": 100}], tax_rate=14).status_code, 400)
+        r = self.sale(payments=[{"method": "cash", "amount": 60}, {"method": "card", "amount": 54}], tax_rate=14)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["change_amount"], 0.0)
 
@@ -200,9 +215,12 @@ class PosCheckoutMatrix(unittest.TestCase):
                 return db.get(Customer, self.cust).loyalty_points
             finally:
                 db.close()
+        self.rate(14)
+        self.addCleanup(self.rate, 0)
         start = pts()
-        self.assertEqual(self.sale(customer_id=self.cust, redeem_loyalty_points=start + 1).status_code, 400)
-        r = self.sale(customer_id=self.cust, redeem_loyalty_points=10)
+        self.assertEqual(self.sale(customer_id=self.cust, redeem_loyalty_points=start + 1,
+                                   tax_rate=14).status_code, 400)
+        r = self.sale(customer_id=self.cust, redeem_loyalty_points=10, tax_rate=14)
         self.assertEqual(r.status_code, 200, r.text)
         j = r.json()
         self.assertEqual(j["total_amount"], 108.30)
