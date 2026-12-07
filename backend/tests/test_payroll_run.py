@@ -43,14 +43,23 @@ class PayrollRunTests(unittest.TestCase):
         tok = lambda n, p: {"Authorization": "Bearer " + cls.c.post("/api/auth/login", json={"username": n, "password": p}).json()["access_token"]}
         cls.h, cls.cashier = tok("admin", "admin123"), tok("cashier", "cash123")
 
-    def test_a_needs_a_locked_month(self):
-        self.assertEqual(self.c.get(f"/api/payroll/run?month={self.month}", headers=self.h).status_code, 409)
-        self.assertEqual(self.c.post("/api/payroll/run", headers=self.h, json={"month": self.month}).status_code, 409)
+    def test_a_an_open_month_is_read_from_live_figures(self):
+        """An open month can be read before its last day. It used to answer 409 payroll_month_not_locked, so the owner
+        could not see what the month would pay, and the only way to move salary money inside the month was a general
+        expense, which distorts the profit and loss and never accrues the withheld insurance and tax (#1319)."""
+        st = self.c.get(f"/api/payroll/run?month={self.month}", headers=self.h)
+        self.assertEqual(st.status_code, 200, st.text)
+        self.assertFalse(st.json()["locked"], "an open month returns live figures, and says so")
+        self.assertIn(self.uid, {e["user_id"] for e in st.json()["employees"]})
 
     def test_b_run_pays_once_and_is_safe_to_repeat(self):
         self.assertEqual(self.c.post("/api/payroll/lock", headers=self.h, json={"month": self.month, "note": ""}).status_code, 200)
         st = self.c.get(f"/api/payroll/run?month={self.month}", headers=self.h).json()
         due = {e["user_id"]: e["net_pay"] for e in st["employees"] if e["net_pay"] > 0}
+        # a locked month names what it still owes beside what it paid: the liability never vanishes from the report (#1319)
+        self.assertTrue(st["locked"])
+        self.assertGreater(st["unpaid_after_lock"], 0)
+        self.assertEqual(float(st["unpaid_after_lock"]), float(st["unpaid_total"]))
         self.assertIn(self.uid, due)
         r = self.c.post("/api/payroll/run", headers=self.h, json={"month": self.month, "payment_method": "bank_transfer"})
         self.assertEqual(r.status_code, 200, r.text)

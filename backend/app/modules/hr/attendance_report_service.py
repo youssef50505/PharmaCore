@@ -524,7 +524,7 @@ def list_payroll_locks(db: Session, current_user: User):
 def lock_payroll_month(payload: PayrollLockIn, db: Session, current_user: User):
     month_ok(payload.month)
     if payload.month >= clock.today().strftime("%Y-%m"):
-        raise ApiError(409, "month_not_finished", "month_not_finished")
+        raise ApiError(409, "month_not_finished", "This month is not over yet. Close it after its last day.")
     with WRITE_LOCK:
         if db.get(PayrollMonthLock, payload.month):
             raise ApiError(409, "payroll_month_locked", "payroll_month_locked")
