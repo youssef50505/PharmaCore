@@ -576,7 +576,11 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
             existing.purchase_price = p_price
             # This path had no limit and wrote no price-history row at all: measured, a file moving 100.00 to 320.00
             # left `medicine_price_history` empty and only an audit string behind (#1969 follow-up).
-            price_change_guard.apply(db, existing, D(s_price), approved=False, source="csv_import", user=current_user)
+            # A price file uploaded by the owner is its own approval: they chose the prices and can see them. A pharmacist
+            # uploading the same jump is refused (403) and the whole file fails - a silently skipped row in a
+            # money path is worse than a failed import, because the screen looks like it worked.
+            price_change_guard.apply(db, existing, D(s_price), approved=has_role(current_user, "admin"),
+                                     source="csv_import", user=current_user)
             if (existing.strips_per_box, existing.tablets_per_strip) != (strips, tablets):
                 if _pack_locked_by_stock(db, existing.id):
                     # the same rule the edit form applies (#1477): changing the pack under stock re-counts the shelf
