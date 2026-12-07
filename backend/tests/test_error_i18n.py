@@ -44,7 +44,7 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "notifications.py", "attendance.py", "reports.py",
                    # the rules of those routers moved into services; the English details moved with them
                    "branch_service.py", "finance_service.py", "shift_lifecycle.py", "cash_out.py", "shift_read_model.py", "attendance_service.py", "reports_service.py",
-                   "advance_service.py", "rota_service.py", "session_hours_router.py", "audit_service.py", "leave_service.py", "clinical_service.py", "clinical_alternatives.py", "report_extras_service.py", "owner_kpi_service.py", "einvoice_service.py",
+                   "advance_service.py", "rota_service.py", "session_hours_router.py", "audit_service.py", "leave_service.py", "clinical_service.py", "clinical_alternatives.py", "report_extras_service.py", "owner_kpi_service.py", "owner_periods.py", "einvoice_service.py",
                    # customers and patients: list, debt account, insurance policies, drivers
                    "customers_service.py", "account_service.py", "customers_api.py",
                    # stock transfers that travel: ship / receive / cancel
