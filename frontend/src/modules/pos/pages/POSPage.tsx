@@ -882,7 +882,7 @@ export const POSPage: React.FC = () => {
   const policyTotal = computeTotals(cartPriced, totalsInput).totalDue;
   const insuranceShare = policy ? estimateShare(policyTotal, policy) : 0;
   const {
-    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, overCap, overSubtotal, taxAmount,
+    grossSubtotal, lineDiscounts, loyaltyDiscount, discountPct, maxDiscount, overCap, overSubtotal, taxAmount,
     hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid,
   } = computeTotals(cartPriced, {
     invoiceDiscount, redeemPoints, cap, insuranceShare, taxRatePct, walletFeePct,
@@ -1559,6 +1559,7 @@ export const POSPage: React.FC = () => {
           {/* Totals and payment */}
           <POSTotalsCards
             cap={cap}
+            maxDiscount={maxDiscount}
             invoiceDiscount={invoiceDiscount}
             setInvoiceDiscount={setInvoiceDiscount}
             overCap={overCap}
@@ -1597,6 +1598,7 @@ export const POSPage: React.FC = () => {
 
           <POSTenderBar
             cap={cap}
+            maxDiscount={maxDiscount}
             invoiceDiscount={invoiceDiscount}
             setInvoiceDiscount={setInvoiceDiscount}
             overCap={overCap}

@@ -29,6 +29,18 @@ const fixed2 = (v: number) => Number(v.toFixed(2));
  * Multiplying the whole piasters keeps a half piaster exact (net*pct is an integer there), so the two agree. */
 const pctOfCents = (amount: number, pct: number) => Math.round(Math.round(amount * 100) * pct / 100) / 100;
 
+/** The most a role may take off an invoice, floored to the piastre.
+ *
+ * The server compares the combined discount against exactly cap% of the invoice before tax and allows no
+ * tolerance: on a 5.76 line it takes 0.57 (9.8958%) and refuses 0.58 (10.0694%). The till used to compare
+ * percentages with a +0.0001 tolerance instead, so on a large invoice it let a piastre through that the server
+ * refuses - a 10,000.00 invoice accepted 1,000.01 (10.0001%). Flooring the cap to the piastre gives the server's
+ * own answer on every line, so the figure the till offers is always one the server accepts. */
+export const maxManualDiscount = (grossSubtotal: number, capPct: number): number => {
+  const grossCents = Math.round(Math.max(0, grossSubtotal) * 100);
+  return Math.max(0, Math.floor((grossCents * Math.max(0, capPct)) / 100 + 1e-9)) / 100;
+};
+
 export const tabsPerBox = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1) * Math.max(1, m.tablets_per_strip || 1);
 export const unitSize = (m: MedicineItem, u: Unit) => (u === 'box' ? tabsPerBox(m) : u === 'strip' ? Math.max(1, m.tablets_per_strip || 1) : 1);
 export const unitPrice = (m: MedicineItem, u: Unit) => round2((m.selling_price * unitSize(m, u)) / tabsPerBox(m));
@@ -81,7 +93,9 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const loyaltyDiscount = i.redeemPoints * 0.5;
   const manualDiscount = lineDiscounts + i.invoiceDiscount;
   const discountPct = grossSubtotal > 0 ? (manualDiscount / grossSubtotal) * 100 : 0;
-  const overCap = discountPct > i.cap + 0.0001;
+  // the cap as an amount, floored to the piastre: what the till offers is what the server takes, never a piastre more
+  const maxDiscount = maxManualDiscount(grossSubtotal, i.cap);
+  const overCap = Math.round(manualDiscount * 100) > Math.round(maxDiscount * 100);
   const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
   // Same order as the server: tax on the discounted net, then the wallet fee on the customer's share of the taxed total.
   const taxable = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
@@ -98,7 +112,7 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const diff = fixed2(paidNum - amountDue);
   const changeDue = hasCart ? Math.max(0, diff) : 0;
   const underpaid = hasCart && diff < 0;
-  return { grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, overCap, overSubtotal, taxable, taxAmount, totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid };
+  return { grossSubtotal, lineDiscounts, netLines, loyaltyDiscount, manualDiscount, discountPct, maxDiscount, overCap, overSubtotal, taxable, taxAmount, totalDue, hasCart, walletFee, amountDue, paidNum, diff, changeDue, underpaid };
 }
 
 export interface BlockInput {
