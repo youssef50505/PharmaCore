@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_linetax_"))
@@ -24,6 +25,7 @@ from app.main import app  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.shared.values import D  # noqa: E402
 
 
 def login(c, u, p):
@@ -98,6 +100,78 @@ class PerLineTaxTreatment(unittest.TestCase):
         self.assertEqual(float(sale["tax_amount"]), 56.0, "400.00 at 14%")
         self.assertEqual(float(sale["total_amount"]), 456.0)
 
+
+    def test_an_all_shop_basket_with_a_discount_keeps_todays_figure_to_the_piastre(self):
+        """The old way, computed here from the inputs: net subtotal less the discount, times the rate, half-up."""
+        r = self._sell([{"medicine_id": self.plain_id, "quantity": 3}])
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json(); sale = sale.get("sale", sale)
+        net = Decimal(str(sale["subtotal"]))
+        disc = Decimal("7.77")
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 10000, "discount_amount": float(disc),
+            "items": [{"medicine_id": self.plain_id, "quantity": 3}],
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json(); sale = sale.get("sale", sale)
+        taxable = max(Decimal("0"), net - disc)
+        old_tax = (taxable * Decimal("14") / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.assertEqual(Decimal(str(sale["tax_amount"])), old_tax, "the invoice tax moved off today's formula")
+        self.assertEqual(Decimal(str(sale["total_amount"])), taxable + old_tax)
+        rows = self._rows(sale["id"])
+        self.assertEqual(sum((D(row["tax_amount"]) for row in rows), Decimal("0")), old_tax,
+                         "the line taxes no longer add up to the invoice tax")
+
+    def test_a_line_discounted_to_nothing_takes_no_tax(self):
+        """A zero taxable line must never be handed a piastre of the remainder, or an exempt line would get a tax row."""
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 10000,
+            "items": [{"medicine_id": self.plain_id, "quantity": 1, "discount_amount": 100.0},
+                      {"medicine_id": self.exempt_id, "quantity": 1}],
+        })
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json(); sale = sale.get("sale", sale)
+        self.assertEqual(Decimal(str(sale["tax_amount"])), Decimal("0.00"))
+        rows = {row["medicine_id"]: row for row in self._rows(sale["id"])}
+        self.assertEqual(D(rows[self.plain_id]["tax_amount"]), Decimal("0"), "a line discounted to nothing was taxed")
+
+    def test_a_sale_sold_before_the_rate_changed_does_not_move(self):
+        r = self._sell([{"medicine_id": self.plain_id, "quantity": 2}])
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json(); sale = sale.get("sale", sale)
+        before = (Decimal(str(sale["tax_amount"])), Decimal(str(sale["total_amount"])))
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+            row.value = "30"
+            db.commit()
+        finally:
+            db.close()
+        try:
+            from app.models import Sale
+            db = SessionLocal()
+            try:
+                row = db.query(Sale).filter(Sale.id == sale["id"]).first()
+                got = (Decimal(str(row.tax_amount)), Decimal(str(row.total_amount)))
+            finally:
+                db.close()
+            self.assertEqual(got, before, "a past sale moved when the shop rate changed")
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first().value = "14"
+                db.commit()
+            finally:
+                db.close()
+
+    def _rows(self, sale_id):
+        from app.models import SaleItem
+        db = SessionLocal()
+        try:
+            return [{"medicine_id": i.medicine_id, "tax_amount": i.tax_amount, "tax_treatment": i.tax_treatment}
+                    for i in db.query(SaleItem).filter(SaleItem.sale_id == sale_id).all()]
+        finally:
+            db.close()
 
 if __name__ == "__main__":
     unittest.main()
