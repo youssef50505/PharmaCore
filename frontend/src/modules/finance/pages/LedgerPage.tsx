@@ -355,7 +355,7 @@ export const LedgerPage: React.FC = () => {
                   </tbody></table>
                 </div>
               )}
-              <div className="text-xs font-bold text-slate-700">{bs.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</div>
+              <div className={`bg-white rounded-2xl border border-slate-200 px-3 py-2 text-xs font-bold text-start ${bs.balanced ? 'text-emerald-700' : 'text-rose-700'}`}>{bs.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</div>
             </div>
           )}
           {tab === 'opening' && opening && (
