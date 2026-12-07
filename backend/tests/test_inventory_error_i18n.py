@@ -42,6 +42,8 @@ CASES = {
     "Cannot deduct 12; batch only has 5.": ("12", "5"),
     "Batch #41 not found.": ("41",),
     "This count differs by 1520.50 (over the owner's limit). Send it as a stock count for the owner to approve.": ("1520.50",),
+    "This write-off is worth 3000.00 at cost, over the owner's limit (500 EGP or 10%). Record it as a stock count for the owner to approve.": ("3000.00", "500", "10"),
+    "This gain is worth 3000.00 at cost, over the owner's limit (500 EGP or 10%). Record it as a stock count for the owner to approve.": ("3000.00", "500", "10"),
     "Stock count #7 is awaiting_approval.": ("7", "مستني الموافقة"),
     "Stock count #7 is applied.": ("7", "اتطبق"),
     "Stock count #7 is cancelled.": ("7", "ملغي"),

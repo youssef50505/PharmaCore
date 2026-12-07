@@ -433,6 +433,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Cannot deduct (\d+); batch only has (\d+)\.$"), "مينفعش تخصم {0}؛ التشغيلة فيها {1} بس."),
     (re.compile(r"^Batch #(\d+) not found\.$"), "التشغيلة رقم {0} مش موجودة."),
     (re.compile(r"^This count differs by ([\d.]+) \(over the owner's limit\)\. Send it as a stock count for the owner to approve\.$"), "فرق الجرد ده {0} (أعلى من حد المالك). ابعته كجرد مخزون عشان المالك يوافق عليه."),
+    (re.compile(r"^This write-off is worth ([\d.]+) at cost, over the owner's limit \((\d+) EGP or (\d+)%\)\. Record it as a stock count for the owner to approve\.$"), "الشطب ده بقيمة {0} بسعر التكلفة، أعلى من حد المالك ({1} جنيه أو {2}%). سجّله كجرد مخزون عشان المالك يوافق عليه."),
+    (re.compile(r"^This gain is worth ([\d.]+) at cost, over the owner's limit \((\d+) EGP or (\d+)%\)\. Record it as a stock count for the owner to approve\.$"), "الزيادة دي مسجّلة بقيمة {0} بسعر التكلفة، أكبر من حد المالك ({1} جنيه أو {2}%). سجّلها كجرد مخزون عشان المالك يوافق عليه."),
     (re.compile(r"^Stock count #(\d+) is (\w+)\.$"), "الجرد رقم {0} حالته {st1}."),
     (re.compile(r"^Stock count #(\d+) is no longer waiting to be applied\.$"), "الجرد رقم {0} مبقاش مستني الاعتماد."),
     (re.compile(r"^Stock count #(\d+) is not waiting for approval\.$"), "الجرد رقم {0} مش مستني موافقة."),

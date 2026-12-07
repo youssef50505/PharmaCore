@@ -371,6 +371,34 @@ def _pick_batch(db: Session, payload: StockAdjustmentIn, today: date) -> Optiona
     )
 
 
+def _refuse_over_owner_limit(db: Session, current_user: User, batch, new_boxes: int, wording: str) -> None:
+    """Hold a shelf correction over the owner's limits, exactly as a stock count of the same size would be held.
+
+    `wording` is "write-off" (stock leaving) or "gain" (stock typed back on): the same code, but the sentence says
+    which way the shelf moved, because a 3,000 shortage typed in as a gain and a 3,000 lot zeroed are different acts.
+    """
+    approval = stocktake_approval.requires_owner(
+        db, current_user, [stocktake_approval.boxes_equivalent(batch, max(0, new_boxes), batch.loose_units or 0, None, None)]
+    )
+    if not approval["needs_approval"]:
+        return
+    if wording == "gain":
+        raise ApiError(
+            400,
+            "adjustment_needs_approval",
+            f"This gain is worth {approval['gross_value']:.2f} at cost, over the owner's limit "
+            f"({approval['value_limit']:.0f} EGP or {approval['pct_limit']:.0f}%). "
+            "Record it as a stock count for the owner to approve.",
+        )
+    raise ApiError(
+        400,
+        "adjustment_needs_approval",
+        f"This write-off is worth {approval['gross_value']:.2f} at cost, over the owner's limit "
+        f"({approval['value_limit']:.0f} EGP or {approval['pct_limit']:.0f}%). "
+        "Record it as a stock count for the owner to approve.",
+    )
+
+
 def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User):
     today = clock.today()
     if payload.movement_type == "return_supplier":
@@ -395,9 +423,18 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
         if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
             raise ApiError(400, "batch_mismatch", "This batch does not belong to that medicine and branch.")
 
+        # The stock count already holds a variance over the owner's limits for approval; this screen did not, so a
+        # pharmacist could zero a 3,000 lot here and book the loss alone - the same amount typed as a count waited
+        # for the owner (#1803). A gain is held for the same reason: the shelf is short 150 boxes and a typed-in
+        # adjustment_in makes it match, which hides that they left. Same limits, same gross-at-cost reading, checked
+        # before the shelf moves either way.
+        if payload.movement_type in ("adjustment_out", "damage"):
+            _refuse_over_owner_limit(db, current_user, batch, max(0, batch.quantity - payload.quantity), "write-off")
+
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
+            _refuse_over_owner_limit(db, current_user, batch, batch.quantity + payload.quantity, "gain")
             delta = payload.quantity
             db.execute(
                 update(MedicineBatch)
