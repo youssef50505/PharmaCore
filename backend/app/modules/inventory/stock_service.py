@@ -20,7 +20,7 @@ from app.shared.services import (
     next_sequence_number, sellable_tablets, tablets_per_box, tablets_per_box_expr,
 )
 from app.core.errors import ApiError
-from app.modules.inventory import stocktake_approval
+from app.modules.inventory import increase_approval, stocktake_approval
 
 
 def batch_sell_price(b: MedicineBatch):
@@ -400,9 +400,15 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
         if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
             raise ApiError(400, "batch_mismatch", "This batch does not belong to that medicine and branch.")
 
+        assessment = None
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
+            # A manual increase is stock with no document behind it: over the owner's limit it waits for him, and when
+            # he does it himself it goes through and leaves a review line (#1972). Checked before any write, so a
+            # refusal leaves the balance exactly as it was.
+            assessment = increase_approval.refuse_if_needed(db, current_user, batch, payload.quantity,
+                                                            allow_large=payload.allow_large_stock_increase)
             delta = payload.quantity
             db.execute(
                 update(MedicineBatch)
@@ -457,6 +463,21 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
             f"{payload.movement_type}: {delta:+d} units on batch {batch.batch_number}",
             user=current_user,
         )
+        if assessment and assessment["over_limit"]:
+            # who, when, from -> to, and the reason when one was given: the line an owner reads when the shelf moved
+            # without a document (#1972)
+            log_audit(
+                db,
+                "STOCK_INCREASE_OVER_LIMIT",
+                "batch",
+                str(batch.id),
+                f"manual increase on batch {batch.batch_number}: {assessment['current_quantity']:.0f} -> "
+                f"{assessment['new_quantity']:.0f} units (+{assessment['increase']:.0f}, over the "
+                f"{assessment['limit_pct']:.0f}% limit, approved above it)"
+                + (f" - reason: {payload.reason}" if payload.reason else ""),
+                user=current_user,
+                severity="warning",
+            )
         db.commit()
         db.refresh(batch)
         return {"status": "ok", "batch_id": batch.id, "new_quantity": batch.quantity}
