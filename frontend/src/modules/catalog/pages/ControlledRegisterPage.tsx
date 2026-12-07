@@ -73,8 +73,8 @@ export const ControlledRegisterPage: React.FC = () => {
 
   const shown = rows;
   const missingHere = rows.filter((r) => r.missing_prescription).length;
-  const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
-  const td = 'px-3 py-2.5 text-xs';
+  const th = 'px-2 xl:px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
+  const td = 'px-2 xl:px-3 py-2.5 text-xs';
   return (
     <div className="space-y-4" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Controlled drugs register', 'سجل المواد المخدرة والخاضعة للرقابة')}</h1>

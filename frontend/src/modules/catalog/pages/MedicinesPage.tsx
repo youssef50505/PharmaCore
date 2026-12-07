@@ -421,19 +421,19 @@ export const MedicinesPage: React.FC = () => {
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-xs text-slate-500 uppercase border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الدواء / المادة الفعالة' : 'Medicine / Active Ingredient'}</th>
-                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الباركود والفئة' : 'Barcode & Category'}</th>
-                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'الشكل والتركيز' : 'Form & Strength'}</th>
-                <th className="px-4 py-3 text-end">{lang === 'ar' ? 'الشراء / البيع' : 'Buy / Sell (EGP)'}</th>
-                <th className="px-4 py-3 text-center">{lang === 'ar' ? 'الرصيد المتاح' : 'Available Stock'}</th>
-                <th className="px-4 py-3 text-start">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'Next Expiry (FEFO)'}</th>
-                <th className="px-4 py-3 text-end">{t('actions')}</th>
+                <th className="px-2 xl:px-4 py-3 text-start">{lang === 'ar' ? 'الدواء / المادة الفعالة' : 'Medicine / Active Ingredient'}</th>
+                <th className="px-2 xl:px-4 py-3 text-start">{lang === 'ar' ? 'الباركود والفئة' : 'Barcode & Category'}</th>
+                <th className="px-2 xl:px-4 py-3 text-start">{lang === 'ar' ? 'الشكل والتركيز' : 'Form & Strength'}</th>
+                <th className="px-2 xl:px-4 py-3 text-end">{lang === 'ar' ? 'الشراء / البيع' : 'Buy / Sell (EGP)'}</th>
+                <th className="px-2 xl:px-4 py-3 text-center">{lang === 'ar' ? 'الرصيد المتاح' : 'Available Stock'}</th>
+                <th className="px-2 xl:px-4 py-3 text-start">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'Next Expiry (FEFO)'}</th>
+                <th className="px-2 xl:px-4 py-3 text-end">{t('actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {medicines.map((m) => (
                 <tr key={m.id} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-3">
+                  <td className="px-2 xl:px-4 py-3">
                     <div className="flex items-center gap-2">
                       <MedImage src={m.image_url} name={m.name_en} size={40} />
                       <span className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</span>
@@ -444,17 +444,17 @@ export const MedicinesPage: React.FC = () => {
                     <div className="text-xs text-slate-500">{na(m.active_ingredient)} • {na(m.manufacturer)}</div>
                     <div className="text-[11px] text-slate-400">{na(lang === 'ar' ? m.name_en : m.name_ar)}</div>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-2 xl:px-4 py-3">
                     <div className="font-mono text-xs text-slate-700">{na(m.barcode)}</div>
                     <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
                       {na(m.category)}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-xs text-slate-700">
+                  <td className="px-2 xl:px-4 py-3 text-xs text-slate-700">
                     <div className="font-semibold">{na(m.dosage_form)} • {na(m.strength)}</div>
                     <div className="text-slate-400">{na(m.package_size)}</div>
                   </td>
-                  <td className="px-4 py-3 text-end">
+                  <td className="px-2 xl:px-4 py-3 text-end">
                     <div className="font-bold text-teal-700">{money(m.selling_price)}</div>
                     <div className="text-[11px] text-slate-500" title={pick('Official public price', 'سعر الجمهور الرسمي')}>
                       {pick('Official', 'جمهور')}: {m.official_price == null ? na(null) : money(m.official_price)}
@@ -465,7 +465,7 @@ export const MedicinesPage: React.FC = () => {
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-center">
+                  <td className="px-2 xl:px-4 py-3 text-center">
                     <span
                       data-testid={`availability-${m.id}`}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
@@ -484,19 +484,19 @@ export const MedicinesPage: React.FC = () => {
                       </div>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-xs">
+                  <td className="px-2 xl:px-4 py-3 text-xs">
                     {m.nearest_expiry ? (
                       <div>
                         <div className={`font-semibold ${m.is_near_expiry ? 'text-amber-700' : 'text-slate-700'}`}>
                           {formatDate(m.nearest_expiry, lang)}
                         </div>
-                        <div className="text-[11px] text-slate-400 font-mono">{m.nearest_batch_number}</div>
+                        <div className="text-[11px] text-slate-400 font-mono break-all">{m.nearest_batch_number}</div>
                       </div>
                     ) : (
                       <span className="text-rose-600 font-semibold">{lang === 'ar' ? 'نفد المخزون' : 'No active batch'}</span>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-end">
+                  <td className="px-1 xl:px-4 py-3 text-end">
                     <div className="inline-flex items-center gap-1">
                       <button
                         onClick={() => openHistory(m)}
