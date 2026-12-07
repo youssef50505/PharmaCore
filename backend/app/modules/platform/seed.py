@@ -299,6 +299,10 @@ def seed_database(db: Session) -> dict:
                 min_stock=spec[12],
                 storage_requirements=spec[13],
                 requires_prescription=spec[14],
+                # Medicines are VAT-exempt in Egypt (Law 67 of 2016, and ETA's statement of 18 November 2019), and the
+                # e-invoice declares them T1 / V003 "Exempted good or service". A seeded catalogue that left them at
+                # the shop rate charged VAT on exempt medicine.
+                tax_treatment="exempt", tax_reason_code="vat_exempt_medicine",
                 strips_per_box=spec[15],
                 tablets_per_strip=spec[16],
                 # the VAT treatment of the item itself: a drug is exempt, a shelf product carries the shop rate
@@ -309,6 +313,17 @@ def seed_database(db: Session) -> dict:
                 tax_reason_code=("vat_exempt_medicine" if spec[17] == "exempt" else "shop_default"),
             )
         )
+    # One non-medicine line, so the taxable path has a subject in a fresh install: the medicines above are exempt,
+    # a cosmetic is not, and it is charged at the shop's recorded rate.
+    medicines.append(
+        Medicine(
+            name_en="Sunscreen SPF50", name_ar="واقي شمس", brand_name="SunShield", active_ingredient="Zinc Oxide",
+            barcode="6221001000999", category="Cosmetics", manufacturer="SunShield", dosage_form="Cream",
+            strength="SPF50", package_size="50ml Tube", purchase_price=120.0, selling_price=180.0, min_stock=5,
+            storage_requirements="Room temp (<25°C)", requires_prescription=False, strips_per_box=1,
+            tablets_per_strip=1, tax_treatment="shop", tax_reason_code="shop_default",
+        )
+    )
     db.add_all(medicines)
     db.flush()
 

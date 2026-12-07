@@ -65,8 +65,10 @@ class TaxRateMustBeRecorded(unittest.TestCase):
             seed_database(db)
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
-            taxable = Medicine(name_en="TAXABLE-LINE", name_ar="صنف خاضع", barcode="TAXR-01",
-                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+            # a non-medicine line: medicines are exempt in Egypt, so a medicine is the wrong subject for the taxable case
+            taxable = Medicine(name_en="COSMETIC-LINE", name_ar="مستحضر خاضع", barcode="TAXR-01",
+                               purchase_price=40, selling_price=100, min_stock=0, category="Cosmetics",
+                               egs_tax_code="EG-200002-02", tax_treatment="shop", tax_reason_code="shop_default")
             exempt = Medicine(name_en="EXEMPT-LINE", name_ar="صنف معفى", barcode="TAXR-02",
                               purchase_price=40, selling_price=100, min_stock=0, egs_tax_code="EG-100001-01",
                               tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")

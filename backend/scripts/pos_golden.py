@@ -324,11 +324,13 @@ def build_fixture() -> dict:
         for ci, case in enumerate(CASES):
             ids: list[int] = []
             for mi, spec in enumerate(case["medicines"]):
+                # the fixture is about the VAT maths, so its lines are taxable on purpose: a medicine is exempt by default
                 med = Medicine(name_en=f"Golden {ci}-{mi}", name_ar="دواء جولدن",
                                barcode=f"GOLDEN-{ci}-{mi}", purchase_price=spec["selling_price"] / 2,
                                selling_price=spec["selling_price"], min_stock=0,
                                strips_per_box=spec["strips_per_box"],
-                               tablets_per_strip=spec["tablets_per_strip"])
+                               tablets_per_strip=spec["tablets_per_strip"],
+                               tax_treatment="shop", tax_reason_code="shop_default")
                 db.add(med)
                 db.flush()
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number=f"G{ci}-{mi}",
