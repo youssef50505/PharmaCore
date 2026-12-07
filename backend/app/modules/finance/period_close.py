@@ -47,6 +47,11 @@ def _summary(db: Session, first: date, next_first: date) -> dict:
     vat = vat_figures(db, f"{first.year:04d}-{first.month:02d}")
     # the trial balance itself, not only its totals: the ledger report prints one row per account, so a closed month
     # that kept only the totals could still show different rows for the same month a year later
+    # the profit and loss is what the accountant files, so its figures are frozen with the rest (issue 1889). Imported
+    # here, not at the top: the analytics module reads the ledger, and the ledger reads this one.
+    from app.modules.analytics.report_extras_service import pl_figures
+
+    pl = pl_figures(db, f"{first.year:04d}-{first.month:02d}")
     receivables = sum((D(c.debt_balance) for c in db.query(Customer).all()), Decimal("0"))
     payables = sum((D(s.balance_due) for s in db.query(Supplier).all()), Decimal("0"))
     return {"revenue": money_float(t["revenue"]), "tax_net": money_float(t["tax"]), "cogs": money_float(t["cogs"]),
@@ -54,7 +59,8 @@ def _summary(db: Session, first: date, next_first: date) -> dict:
             "vat": {k: vat[k] for k in SNAPSHOT_KEYS if k in vat},
             "ledger": tb,
             # what the company is owed and owes at the month's end: the balances a closed month's statements start from
-            "balances": {"receivables": money_float(receivables), "payables": money_float(payables)}}
+            "balances": {"receivables": money_float(receivables), "payables": money_float(payables)},
+            "pl": pl}
 
 
 def _correction(db: Session, month: str, summary: dict) -> Optional[dict]:
