@@ -38,7 +38,7 @@ class InputVatTests(unittest.TestCase):
             cls.ids = {}
             specs = [
                 ("IV-PO-1", "received", date(2019, 5, 10), 20, 20, 8, 16),   # 160 owed, 16 input VAT
-                ("IV-PO-2", "received", date(2019, 5, 11), 30, 10, 5, 80),   # 50 of 150 received: the 80 tax lands in full
+                ("IV-PO-2", "received", date(2019, 5, 11), 30, 10, 5, 80),   # 10 of 30 received: a third of the 80 tax lands
                 ("IV-PO-3", "received", date(2019, 5, 12), 5, 5, 9, None),   # no tax: exactly like before
                 ("IV-PO-4", "received", date(2019, 6, 2), 7, 7, 10, 14),     # June: outside the May report
                 ("IV-PO-5", "pending", date(2019, 5, 3), 5, 0, 9, 9),        # not received: nothing booked
@@ -77,11 +77,11 @@ class InputVatTests(unittest.TestCase):
         self.assertEqual({a: (float(d), float(c)) for a, d, c in e["lines"]},
                          {"1200": (160.0, 0.0), "2100": (16.0, 0.0), "2000": (0.0, 176.0)})
 
-    def test_tax_lands_in_full_on_the_first_receipt_day(self):
-        # only 50 of 150 received, but the whole 80 of tax is owed from the first delivery
+    def test_tax_follows_the_goods_that_arrived(self):
+        # 10 of 30 boxes received: a third of the 80 of tax (26.67) is input VAT, not the whole invoice's (#1878)
         e = self._purchases()["Goods received IV-PO-2"]
         self.assertEqual({a: (float(d), float(c)) for a, d, c in e["lines"]},
-                         {"1200": (50.0, 0.0), "2100": (80.0, 0.0), "2000": (0.0, 130.0)})
+                         {"1200": (50.0, 0.0), "2100": (26.67, 0.0), "2000": (0.0, 76.67)})
 
     def test_order_without_tax_books_exactly_like_before(self):
         e = self._purchases()["Goods received IV-PO-3"]
@@ -93,10 +93,10 @@ class InputVatTests(unittest.TestCase):
         r = self.c.get("/api/reports/vat?month=2019-05", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
         v = r.json()
-        self.assertEqual(v["input_vat"], 96.0)  # 16 + 80; June's 14 is outside
+        self.assertEqual(v["input_vat"], 42.67)  # 16 + 26.67 (a third of 80); June's 14 is outside
         self.assertTrue(v["input_vat_recorded"])
         self.assertEqual(v["net_tax_due"], 0.0)  # no May sales in this database: unchanged, output-only
-        self.assertEqual(v["net_vat_payable"], -96.0)
+        self.assertEqual(v["net_vat_payable"], -42.67)
         r = self.c.get("/api/reports/vat?month=2019-04", headers=self.h)
         v = r.json()
         self.assertEqual((v["input_vat"], v["input_vat_recorded"], v["net_vat_payable"]), (0.0, False, 0.0))

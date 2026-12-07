@@ -1,5 +1,6 @@
 """Suppliers: master data, statements, payments against balances and purchase orders, returns to supplier."""
 
+import logging
 from decimal import Decimal
 from typing import Optional
 from sqlalchemy import case, func, or_
@@ -34,6 +35,8 @@ from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_v
 from app.core.errors import ApiError
 from app.shared.print_format import document_date, document_money
 from fastapi import Response
+
+logger = logging.getLogger(__name__)
 
 
 SUPPLIER_EDITABLE = ("name_en", "name_ar", "contact_person", "phone", "email", "address", "tax_id", "payment_terms")
@@ -295,7 +298,9 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
             "credit_number": cn.credit_number,
             "amount": money_float(amount),
             "applied_to_balance": money_float(applied),
-            "unapplied_credit": money_float(amount - applied),
+            # what is left of the note is its goods AND their tax, less what was deducted: 500 of goods with 70 of
+            # tax that were both deducted leaves nothing, not -70 (#1878)
+            "unapplied_credit": money_float(D(amount) + tax_share - applied),
             "new_balance_due": sup.balance_due,
             "credit_available": money_float(unapplied_credit(db, sup.id)),
         }
@@ -347,28 +352,40 @@ def _take_from_batch(batch: MedicineBatch, payload: SupplierReturnIn, pack: int)
 
 
 def _tax_share_of_return(db: Session, batch: MedicineBatch, amount) -> Decimal:
-    """The VAT that comes off when part of an order goes back to the supplier.
+    """The VAT that comes off when part of an order goes back to the supplier (issue 242, #1878).
 
-    The order carries one tax figure for the whole invoice (`po.tax_amount`), and the receipt books it in full as a
-    2100 debit against the payable. A return gives back the same proportion of that tax as of the goods, rounded to
-    the piaster the way the rest of the money here is, and never more tax than the order still has uncredited.
+    The order carries one tax figure for the whole invoice (`po.tax_amount`) and the receipts load it as the goods
+    arrive, so a return gives back the tax of the goods that went back at the same proportion: the base is the whole
+    order, never what has arrived so far. Dividing by what arrived made the same box carry a different tax depending
+    on when the rest of the order landed, and it charged the pharmacy for VAT it never claimed.
+
+    The share is the tax's proportion of the returned value out of the order's value - the same proportion as the
+    quantity, measured in money so a return of loose tablets is priced exactly. `left` is a safety barrier, not the
+    rule: the rule keeps the total at or under the order's tax by itself, so reaching the barrier means the returned
+    quantities and the money disagree upstream. It speaks instead of quietly trimming the figure.
     """
     if not batch.purchase_order_id:
         return Decimal("0")
     po = db.query(PurchaseOrder).filter(PurchaseOrder.id == batch.purchase_order_id).first()
     if not po or not po.tax_amount:
         return Decimal("0")
-    received_value = sum((D(i.quantity_received or 0) * D(i.unit_cost or 0)) for i in (po.items or []))
-    if received_value <= 0:
+    order_value = sum((D(i.quantity_ordered or 0) * D(i.unit_cost or 0)) for i in (po.items or []))
+    if order_value <= 0:
         return Decimal("0")
+    share = money_round(D(po.tax_amount) * D(amount) / order_value)
     already = sum(
         (D(n.tax_amount or 0) for n in db.query(SupplierCreditNote)
          .filter(SupplierCreditNote.purchase_order_id == po.id).all()),
         Decimal("0"),
     )
-    share = (D(po.tax_amount) * D(amount) / received_value).quantize(Decimal("0.01"))
     left = D(po.tax_amount) - already
-    return money_round(max(Decimal("0"), min(share, left)))
+    if share > left:
+        logger.warning(
+            "credit note tax %s exceeds the %s left on order %s: the returned value is more than the order's goods",
+            share, left, po.po_number,
+        )
+        return money_round(max(Decimal("0"), left))
+    return share
 
 
 def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn, amount, applied, seq_val: int,
@@ -445,19 +462,23 @@ def credit_note_document_rows(note, lang: str = "en"):
     # 0 applied is not the same statement as "nothing was deducted": a note against a supplier with no balance due
     # stays whole as unapplied credit, and printing 0.00 reads as if it had been settled
     applied_cell = _cn_text(applied, lang) if applied > 0 else ("لسه ما اتخصمش" if lang == "ar" else "not applied yet")
+    # the tax is its own column: "credit 500, applied 570" with nothing between them reads as 570 of goods, and the
+    # supplier cannot see what was given back for VAT (#1878)
+    tax_cell = _cn_text(D(getattr(note, "tax_amount", 0) or 0), lang)
     return [[
         name,
         (getattr(note, "batch", None).batch_number if getattr(note, "batch", None) is not None else "-"),
         qty_cell,
         _cn_text(D(note.amount), lang),
+        tax_cell,
         applied_cell,
     ]]
 
 
 def credit_note_document_headers(lang: str = "en"):
     if lang == "ar":
-        return ["الدواء", "التشغيلة", "الكمية", "قيمة الإشعار", "المخصوم من الرصيد"]
-    return ["Medicine", "Batch", "Quantity", "Credit", "Applied to balance"]
+        return ["الدواء", "التشغيلة", "الكمية", "قيمة الإشعار", "الضريبة", "المخصوم من الرصيد"]
+    return ["Medicine", "Batch", "Quantity", "Credit", "VAT", "Applied to balance"]
 
 
 def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Session, current_user: User):
@@ -547,8 +568,11 @@ def list_credit_notes(supplier_id: int, db: Session, current_user: User):
             "quantity": n.quantity,
             "unit": n.unit or "box",
             "amount": money_float(D(n.amount)),
+            "tax_amount": money_float(D(getattr(n, "tax_amount", 0) or 0)),
+            "total_amount": money_float(D(n.amount) + D(getattr(n, "tax_amount", 0) or 0)),
             "applied_amount": money_float(D(n.applied_amount)),
-            "unapplied_credit": money_float(D(n.amount) - D(n.applied_amount)),
+            # the note is goods plus tax; what is unapplied is that total less what was deducted (#1878)
+            "unapplied_credit": money_float(D(n.amount) + D(getattr(n, "tax_amount", 0) or 0) - D(n.applied_amount)),
             "reason": n.reason,
             "medicine_name_en": med.name_en if med else "",
             "medicine_name_ar": med.name_ar if med else "",

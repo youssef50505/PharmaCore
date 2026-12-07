@@ -112,9 +112,11 @@ class PrintedCreditNoteTests(unittest.TestCase):
         """No balance due means the whole credit stays unapplied: 0.00 would read as settled."""
         cn = self.note(quantity=3)
         rows = credit_note_document_rows(cn, "ar")
-        self.assertEqual(rows[0][4], "لسه ما اتخصمش", rows)
+        # the applied figure is the last column: the VAT line sits between it and the credit (#1878)
+        self.assertEqual(rows[0][-1], "لسه ما اتخصمش", rows)
+        self.assertEqual(rows[0][4], "٠٫٠٠", f"a note with no order behind it carries no VAT: {rows}")
         rows_en = credit_note_document_rows(cn, "en")
-        self.assertEqual(rows_en[0][4], "not applied yet", rows_en)
+        self.assertEqual(rows_en[0][-1], "not applied yet", rows_en)
 
     def test_a_note_that_was_deducted_prints_the_amount(self):
         from app.models import Supplier
@@ -127,7 +129,7 @@ class PrintedCreditNoteTests(unittest.TestCase):
             db.close()
         cn = self.note(quantity=3)  # 120.00 off a 500.00 balance
         rows = credit_note_document_rows(cn, "en")
-        self.assertEqual(rows[0][4], "120.00", rows)
+        self.assertEqual(rows[0][-1], "120.00", rows)
         db = SessionLocal()
         try:
             sup = db.get(Supplier, self.sup["id"])

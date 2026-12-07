@@ -147,12 +147,40 @@ def po_received_value(po, items=None) -> Decimal:
     return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in items), Decimal("0"))
 
 
+def po_tax_share(po, items=None, received=None) -> Decimal:
+    """The supplier invoice's VAT that belongs to the goods received so far (issue 242, #1878).
+
+    The tax follows the goods, at the proportion the supplier invoiced: `tax x received / ordered`. A third of the
+    order carries a third of its tax, and the receipts together carry exactly the order's tax once it completes. The
+    base is the quantity ordered - the one on the invoice - never the quantity that has arrived: dividing by what
+    arrived makes the same box carry a different amount of tax depending on when the rest of the order landed, and
+    charges VAT on goods that never came.
+    """
+    if items is None:
+        items = po.items
+    ordered = sum((D(i.quantity_ordered or 0) for i in items), Decimal("0"))
+    got = D(received) if received is not None else sum((D(i.quantity_received or 0) for i in items), Decimal("0"))
+    return tax_proportion(po.tax_amount, got, ordered)
+
+
+def tax_proportion(tax_amount, part, whole) -> Decimal:
+    """`tax x part / whole`, to the piaster: the one place the order's VAT is split by quantity (#1878).
+
+    A receipt, a return, the payable and the ledger all ask the same question - how much of this order's tax belongs
+    to this much of it - so they ask it here. A zero or missing order quantity carries no tax rather than dividing
+    by it.
+    """
+    tax = D(tax_amount) if tax_amount else Decimal("0")
+    whole = D(whole)
+    if tax <= Decimal("0") or whole <= Decimal("0"):
+        return Decimal("0")
+    return money_round(tax * D(part) / whole)
+
+
 def po_owed_value(po, items=None) -> Decimal:
-    """What the pharmacy owes on a PO whose goods have been received: the received value PLUS the
-    supplier invoice's VAT (issue 242: unit costs are net of tax, and the tax lands in full on the
-    first receipt - every caller only handles received/partial POs, so the first receipt has happened)."""
-    tax = D(po.tax_amount) if po.tax_amount else Decimal("0")
-    return po_received_value(po, items) + tax
+    """What the pharmacy owes on a PO whose goods have been received: the received value PLUS the tax that belongs
+    to the goods that arrived (issue 242, #1878: unit costs are net of tax, and the tax follows the goods)."""
+    return po_received_value(po, items) + po_tax_share(po, items)
 
 
 def compute_payables_aging(db: Session) -> list:
@@ -177,13 +205,18 @@ def compute_payables_aging(db: Session) -> list:
     # received quantity x unit cost, and a pharmacy with a few thousand orders carries tens of thousands of
     # lines, which is what made this page crawl. Same per-line rounding as po_received_value.
     received_value: dict[int, Decimal] = {}
+    ordered_qty: dict[int, Decimal] = {}
+    received_qty: dict[int, Decimal] = {}
     if all_po_ids:
-        for po_id, qty, cost in (
-            db.query(PurchaseOrderItem.purchase_order_id, PurchaseOrderItem.quantity_received, PurchaseOrderItem.unit_cost)
+        for po_id, qty, cost, ordered in (
+            db.query(PurchaseOrderItem.purchase_order_id, PurchaseOrderItem.quantity_received,
+                     PurchaseOrderItem.unit_cost, PurchaseOrderItem.quantity_ordered)
             .filter(PurchaseOrderItem.purchase_order_id.in_(all_po_ids))
             .all()
         ):
             received_value[po_id] = received_value.get(po_id, Decimal("0")) + money_round(D(qty) * D(cost))
+            ordered_qty[po_id] = ordered_qty.get(po_id, Decimal("0")) + D(ordered or 0)
+            received_qty[po_id] = received_qty.get(po_id, Decimal("0")) + D(qty or 0)
     first_receipt_all = {}
     if all_po_ids:
         # a partly received PO has no received_date yet: its payment term runs from the first receipt, not from the order date
@@ -207,7 +240,9 @@ def compute_payables_aging(db: Session) -> list:
         owed_by_po = {}
         remaining = bal
         for p in sorted(pos, key=lambda x: (x.order_date or today, x.id), reverse=True):
-            po_tax = D(p.tax_amount) if p.tax_amount else Decimal("0")
+            # the same rule the balance and the ledger use, read from the aggregate above so the aging still
+            # does not hydrate a line object per item
+            po_tax = tax_proportion(p.tax_amount, received_qty.get(p.id, Decimal("0")), ordered_qty.get(p.id, Decimal("0")))
             po_outstanding = max(received_value.get(p.id, Decimal("0")) + po_tax - D(p.paid_amount), Decimal("0"))
             owed = min(po_outstanding, remaining) if remaining > Decimal("0") else Decimal("0")
             owed_by_po[p.id] = owed
@@ -501,6 +536,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         may_set_default_price = has_role(current_user, "admin", "pharmacist")  # others cannot change selling prices
         items_map = {it.id: it for it in items}
         received_total_value = Decimal("0")
+        # what had arrived before this receipt, so the tax it loads is the difference the new quantity makes
+        received_before = sum((D(it.quantity_received or 0) for it in items), Decimal("0"))
         price_changes = []
 
         for rec in payload.items:
@@ -644,9 +681,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         # the one read under the lock, or a payment/return on another worker is silently overwritten
         sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
         if sup:
-            # the supplier is owed the goods PLUS the invoice's VAT; the tax lands with the first receipt,
-            # the same day the ledger books it (issue 242)
-            tax_due = D(po.tax_amount) if first_receipt and po.tax_amount else Decimal("0")
+            # the supplier is owed the goods PLUS the VAT that belongs to them (issue 242): this receipt loads the
+            # tax of what it brought, and the receipts together load exactly the order's tax when it completes
+            received_after = sum((D(it.quantity_received or 0) for it in items), Decimal("0"))
+            tax_due = po_tax_share(po, items, received_after) - po_tax_share(po, items, received_before)
             sup.balance_due = money_float(D(sup.balance_due) + received_total_value + tax_due)
             credit_used = use_credit_for_balance(db, sup)
 
@@ -751,7 +789,7 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
                 )
         # the supplier invoice's VAT landed on the payable with the first receipt (receive_purchase_order), so a
         # cancelled order must take it off too, or the pharmacy keeps owing VAT on goods it no longer has
-        tax_back = D(po.tax_amount) if po.received_date is not None and po.tax_amount else Decimal("0")
+        tax_back = po_tax_share(po)
         if reversed_val > Decimal("0") or tax_back > Decimal("0"):
             sup = db.query(Supplier).filter(Supplier.id == po.supplier_id).with_for_update().populate_existing().first()
             if sup:
