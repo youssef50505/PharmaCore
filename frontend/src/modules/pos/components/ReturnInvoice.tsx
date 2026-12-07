@@ -78,13 +78,19 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   const priceText = (m: MedicineItem, unit: string) => String(Math.round(priceFor(m, unit) * 10000) / 10000);
   const lineTotal = (l: Line) =>
     Math.round(l.qty * (l.priceEdited ? (parseMoney(l.price) ?? 0) : priceFor(l.med, l.unit)) * 100) / 100;
+  /** Every lot of this branch the box could have come from, nearest expiry first. An expired lot stays on the list:
+   *  a customer can hand back a box that expired since the sale, and that return has to name the lot it belongs to,
+   *  or the box lands on a live lot it never left (#2054). It is never the preselected one, because the lot a till
+   *  sold from was live when it sold (#2045). */
   const batchesOf = (m: MedicineItem) =>
-    (m.batches || []).filter((b) => b.branch_id === branchId && b.status === 'active' && b.days_left > 0);
+    (m.batches || [])
+      .filter((b) => b.branch_id === branchId && (b.status === 'active' || b.status === 'expired'))
+      .sort((a, b) => (a.expiry_date < b.expiry_date ? -1 : 1));
 
   const addMed = (m: MedicineItem) => {
     const bs = batchesOf(m);
-    // newest expiry first is the usual batch a returned box came from
-    const pick = [...bs].sort((a, b) => (a.expiry_date < b.expiry_date ? 1 : -1))[0];
+    // nearest expiry first: that is the lot the till sold the box from, so it is the one a return starts on
+    const pick = bs.find((b) => b.days_left > 0);
     setLines((ls) => [
       ...ls,
       { med: m, unit: 'box', qty: 1, price: String(m.selling_price), priceEdited: false, batchId: pick ? String(pick.id) : 'new', batchNumber: '', expiry: '' },
@@ -216,7 +222,9 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
                 <td className="px-3 py-2">
                   <select value={l.batchId} onChange={(e) => change(i, { batchId: e.target.value })} className="border border-slate-300 rounded-lg px-2 py-1 text-xs max-w-[180px]">
                     {batchesOf(l.med).map((b) => (
-                      <option key={b.id} value={b.id}>{b.batch_number} - {formatDate(b.expiry_date, lang)}</option>
+                      <option key={b.id} value={b.id}>
+                        {b.batch_number} - {formatDate(b.expiry_date, lang)}{b.days_left <= 0 ? L(' (منتهي)', ' (expired)') : ''}
+                      </option>
                     ))}
                     <option value="new">{L('باتش جديد...', 'New batch...')}</option>
                   </select>

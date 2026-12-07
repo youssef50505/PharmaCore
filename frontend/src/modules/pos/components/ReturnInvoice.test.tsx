@@ -39,19 +39,21 @@ async function addPanadol() {
 }
 
 describe('ReturnInvoice (money out of the drawer)', () => {
-  it('offers only this branch\'s unexpired batches, newest expiry first, and sends the exact payload', async () => {
+  it('offers this branch\'s lots nearest expiry first, preselects the nearest live one, and sends the exact payload', async () => {
     const posts = setup('admin');
     await addPanadol();
     const batch = (await screen.findAllByRole('combobox'))[1] as HTMLSelectElement;
-    expect(batch.value).toBe('12'); // newest expiry in this branch
+    // the lot a till sold from is the nearest live expiry, not the newest one (#2045)
+    expect(batch.value).toBe('11');
     const labels = Array.from(batch.options).map((o) => o.textContent);
     expect(labels.some((t) => /OTHER-BRANCH/.test(t || ''))).toBe(false);
-    expect(labels.some((t) => /EXPIRED/.test(t || ''))).toBe(false);
+    // a box that expired since the sale still comes back, so its lot is offered - marked, never preselected (#2054)
+    expect(labels.some((t) => /EXPIRED.*\((expired|منتهي)\)/.test(t || ''))).toBe(true);
     const qty = screen.getByDisplayValue('1'); // qty field (text input now, Arabic keyboards type ٣)
     fireEvent.change(qty, { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirm return|تأكيد المرتجع/ }));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]).toMatchObject({ branch_id: 1, refund_method: 'cash', items: [{ medicine_id: 7, quantity: 2, unit: 'box', batch_id: 12 }] });
+    expect(posts[0]).toMatchObject({ branch_id: 1, refund_method: 'cash', items: [{ medicine_id: 7, quantity: 2, unit: 'box', batch_id: 11 }] });
     // nobody typed a price, so the line carries none: the server derives it and cannot be told a guess
     expect(posts[0].items[0].unit_price).toBeUndefined();
   });

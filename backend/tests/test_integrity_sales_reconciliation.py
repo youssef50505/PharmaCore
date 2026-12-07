@@ -51,10 +51,12 @@ class SalesReconciliationTests(unittest.TestCase):
                            min_stock=0, strips_per_box=2, tablets_per_strip=5)
             db.add(med)
             db.flush()
-            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="R-1", quantity=30, purchase_price=5.0,
-                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
+            recon_batch = MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="R-1", quantity=30, purchase_price=5.0,
+                                 expiry_date=clock.today() + timedelta(days=300), status="active")
+            db.add(recon_batch)
             db.commit()
             cls.mid = med.id
+            cls.batch_id = recon_batch.id  # a standalone return names the batch the box came from
         finally:
             db.close()
         cls.c = TestClient(app)
@@ -94,7 +96,7 @@ class SalesReconciliationTests(unittest.TestCase):
         b = self.sell([{"medicine_id": m, "quantity": 1, "unit": "box"}, {"medicine_id": m, "quantity": 2, "unit": "strip"},
                        {"medicine_id": m, "quantity": 3, "unit": "tablet"}])
         c2 = self.sell([{"medicine_id": m, "quantity": 2}])
-        r = self.c.post("/api/returns", headers=self.h, json={"branch_id": 1, "items": [{"medicine_id": m, "quantity": 1, "unit_price": 10.0}]})
+        r = self.c.post("/api/returns", headers=self.h, json={"branch_id": 1, "items": [{"medicine_id": m, "quantity": 1, "unit_price": 10.0, "batch_id": self.batch_id}]})
         self.assertEqual(r.status_code, 200, r.text)
         ids = [x.get("id") or x.get("sale_id") for x in (a, b, c2)]
         db = SessionLocal()

@@ -44,11 +44,13 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
                            purchase_price=10, selling_price=30, min_stock=0, strips_per_box=3, tablets_per_strip=10)
             db.add(med)
             db.flush()
-            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="REPRICE-600-B", quantity=60,
+            batch = MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="REPRICE-600-B", quantity=60,
                                  purchase_price=10, selling_price=30,
-                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
+                                 expiry_date=clock.today() + timedelta(days=300), status="active")
+            db.add(batch)
             db.commit()
             cls.med_id = med.id
+            cls.batch_id = batch.id  # a standalone return has to name the batch the box came from
             cls.branch_id = 1
         finally:
             db.close()
@@ -91,7 +93,7 @@ class ReturnApprovalRepricingTests(unittest.TestCase):
         self._sell_600_tablets()
         r = self.c.post("/api/returns", headers=self.h["pharmacist"], json={
             "branch_id": self.branch_id, "refund_method": "cash", "reason": "customer brought the box back",
-            "items": [{"medicine_id": self.med_id, "quantity": 600, "unit": "tablet"}],
+            "items": [{"medicine_id": self.med_id, "quantity": 600, "unit": "tablet", "batch_id": self.batch_id}],
         })
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()

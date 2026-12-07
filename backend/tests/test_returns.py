@@ -248,9 +248,29 @@ class ReturnTests(unittest.TestCase):
         r = self.call("pharmacist", "POST", "/api/returns", cheap)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertAlmostEqual(r.json()["refund_amount"], 0.5, places=2)
-        # Expired batches are refused; a new batch needs an expiry date.
+        # A customer can hand back a box that has since expired: the return is accepted, and the lot it lands in
+        # stays expired so the shelf never sells it (#2054). Refusing it pushed the box onto a sellable lot.
         old = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "OLD1", "expiry_date": "2020-01-01"}]}
-        self.assertEqual(self.call("admin", "POST", "/api/returns", old).status_code, 400)
+        r = self.call("admin", "POST", "/api/returns", old)
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            lot = (db.query(MedicineBatch)
+                   .filter(MedicineBatch.medicine_id == med_id, MedicineBatch.batch_number == "OLD1")
+                   .one())
+            self.assertEqual("expired", lot.status, "the returned expired lot must not be reactivated")
+            self.assertEqual(1, lot.quantity)
+            old_id = lot.id
+        finally:
+            db.close()
+        # and the shelf does not sell out of it
+        sold = self.call("assistant", "POST", "/api/sales", {
+            "branch_id": self.branch,
+            "items": [{"medicine_id": med_id, "quantity": 1, "unit": "box"}],
+            "payment_method": "cash", "amount_paid": 1000,
+        })
+        self.assertEqual(sold.status_code, 200, sold.text)
+        self.assertEqual(self.batch_qty(old_id), 1, "an expired lot is not sold from")
         new = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "RET-NEW", "expiry_date": "2030-01-01"}], "refund_method": "card"}
         self.assertEqual(self.call("shift_manager", "POST", "/api/returns", new).status_code, 200)
         remaining_over = self.call("assistant", "POST", "/api/returns", {

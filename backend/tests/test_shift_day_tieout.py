@@ -53,11 +53,13 @@ class ShiftDayTieOutTests(unittest.TestCase):
                            min_stock=0, strips_per_box=2, tablets_per_strip=5)
             db.add(med)
             db.flush()
-            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="TIE-B", quantity=100,
+            tie_batch = MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="TIE-B", quantity=100,
                                  purchase_price=5, selling_price=50,
-                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
+                                 expiry_date=clock.today() + timedelta(days=300), status="active")
+            db.add(tie_batch)
             db.commit()
             cls.med_id = med.id
+            cls.batch_id = tie_batch.id  # a standalone return names the batch the box came from
             from app.models import Supplier
             cls.supplier_id = db.query(Supplier.id).first()[0]
         finally:
@@ -150,7 +152,7 @@ class ShiftDayTieOutTests(unittest.TestCase):
 
         ret = self.c.post("/api/returns", headers=self.h["pharmacist"], json={
             "branch_id": 1, "refund_method": "cash", "reason": "customer changed their mind",
-            "items": [{"medicine_id": self.med_id, "quantity": 2, "unit": "tablet"}]})
+            "items": [{"medicine_id": self.med_id, "quantity": 2, "unit": "tablet", "batch_id": self.batch_id}]})
         self.assertEqual(ret.status_code, 200, ret.text)
         self._agrees(shift_id, 930.00, "a return paid from this drawer")
 

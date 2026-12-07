@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, Shift, ShiftMember  # noqa: E402
+from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -46,6 +46,10 @@ class RefundRailTests(unittest.TestCase):
             med.strips_per_box, med.tablets_per_strip = 2, 5
             db.commit()
             self.med_id = med.id
+            # a standalone return names the batch the box came from (#2045); seed data has one live lot here
+            self.batch_id = (db.query(MedicineBatch)
+                             .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.status == "active")
+                             .order_by(MedicineBatch.expiry_date.asc()).first().id)
         finally:
             db.close()
         self.h = login_headers(self.c, {"admin": ("admin", "admin123")})["admin"]
@@ -104,7 +108,7 @@ class RefundRailTests(unittest.TestCase):
     def test_a_return_without_an_invoice_may_name_cash_and_then_it_leaves_the_drawer(self):
         back = self.c.post("/api/returns", headers=self.h, json={
             "branch_id": 1, "refund_method": "cash", "reason": "bought elsewhere, brought back",
-            "items": [{"medicine_id": self.med_id, "quantity": 1, "unit": "tablet"}]})
+            "items": [{"medicine_id": self.med_id, "quantity": 1, "unit": "tablet", "batch_id": self.batch_id}]})
         self.assertEqual(200, back.status_code, back.text)
         amount = back.json()["refund_amount"]
         self.assertAlmostEqual(amount, 6.80, places=2, msg="one tablet at today's price, no invoice to price from")
