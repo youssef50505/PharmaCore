@@ -668,6 +668,12 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
     return _with_price_warning(med, serialize_medicine(med))
 
 
+def _egs(code) -> str:
+    """The EGS tax code as ETA wants it: upper case, no spaces. Empty stays empty - an in-store pack has none, and the
+    receipt refuses it at issue time rather than the catalogue guessing a code."""
+    return (code or "").strip().upper().replace(" ", "")
+
+
 def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) -> None:
     """Everything that can refuse the create before a row is written."""
     if _barcode_taken(db, barcode):
@@ -690,6 +696,7 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
+        egs_tax_code=_egs(payload.egs_tax_code),
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
         dosage_form=payload.dosage_form.strip(),
@@ -761,6 +768,8 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             raise ApiError(412, "medicine_changed_elsewhere", PRECONDITION_DETAIL)
 
         update_data = payload.model_dump(exclude_unset=True)
+        if update_data.get("egs_tax_code") is not None:
+            update_data["egs_tax_code"] = _egs(update_data["egs_tax_code"])
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):

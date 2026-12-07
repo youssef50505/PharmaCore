@@ -198,6 +198,7 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "brand_name": med.brand_name,
         "active_ingredient": med.active_ingredient,
         "barcode": med.barcode,
+        "egs_tax_code": getattr(med, "egs_tax_code", "") or "",
         "category": med.category,
         "manufacturer": med.manufacturer,
         "dosage_form": med.dosage_form,
