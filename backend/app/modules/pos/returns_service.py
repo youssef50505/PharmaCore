@@ -581,6 +581,16 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         refund_shift = (_refund_drawer(db, sale.branch_id, approved_by, current_user) if approved_by is not None
                         else require_open_shift(db, sale.branch_id, current_user))
 
+        # The money moves today, so today's month is the one that has to be open. A return recorded into a closed
+        # month used to change that month's ledger silently, while every other money path refuses with 409
+        # `period_closed` (purchases, the drawer, payroll, advances, expenses, opening balances). The guard is on the
+        # day of the movement, not on the invoice's day: a sale from a closed month can still be returned today.
+        from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+        today = clock.today()
+        assert_expense_day_open(db, today,
+                                f"The accounting month {today.year:04d}-{today.month:02d} of this return is closed. "
+                                f"The owner can reopen it to record the return.")
+
         plan = _plan_sale_refund(db, sale, _wanted_lines(payload))
 
         refund_total = sum((a for *_, a in plan), Decimal("0"))
