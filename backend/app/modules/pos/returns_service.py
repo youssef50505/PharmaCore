@@ -215,6 +215,7 @@ def _serialize_return(r: SaleReturn) -> dict:
         "rails": ({m: money_float(v) for m, v in rails.items()} if (rails := return_rails(r)) is not None else None),
         "refund_amount": r.refund_amount,
         "tax_amount": money_float(refund_tax),
+        "price_difference": money_float(r.price_difference or 0),
         "net_amount": money_float(D(r.refund_amount) - refund_tax),
         "debt_part": r.debt_part,
         "company_part": r.company_part or 0,
@@ -258,6 +259,25 @@ def _paid_share_of_line(sale: Sale, it, lines_sum: Optional[Decimal] = None) -> 
     if lines_sum <= 0:
         return Decimal("0")
     return money_round(total * _line_gross(it) / lines_sum)
+
+
+def _paid_for_return(ret: SaleReturn, db: Session) -> Decimal:
+    """What the customer paid for the goods one return hands back: each line's share of its invoice, pro-rated.
+
+    Read from the sale line the return came off, so a pack returned for less than it was paid for has a figure to
+    state rather than a difference nobody records (#2159). A line with no sale behind it contributes nothing: this
+    never invents a price."""
+    total = Decimal("0")
+    for it in (ret.items or []):
+        if not it.sale_item_id:
+            continue
+        si = db.query(SaleItem).filter(SaleItem.id == it.sale_item_id).first()
+        if si is None or si.sale is None:
+            continue
+        med = getattr(it, "medicine", None) or db.query(Medicine).filter(Medicine.id == si.medicine_id).first()
+        size = 1 if med is None else _unit_tablets(med, it.unit or "box", si)
+        total += _paid_share_for_quantity(si.sale, si, int(it.quantity) * size)
+    return total
 
 
 def _paid_share_for_quantity(sale: Sale, it, tablets: int) -> Decimal:
@@ -1358,6 +1378,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         # recomputing a figure nobody can reconstruct (#2074). One place computes it, everything else reads it.
         db.flush()
         ret.tax_amount = money_float(refund_tax_of(ret, None))
+        # what was paid for the goods coming back, less what the return hands over: the shop states the difference
+        # rather than letting it vanish when a damaged box comes back for less (#2159)
+        ret.price_difference = money_float(max(Decimal("0"), _paid_for_return(ret, db) - D(ret.refund_amount)))
         log_audit(
             db, "SALE_RETURN", "return", str(ret.id),
             f"Return invoice RET-{ret.id:05d}: {money_float(total):.2f} EGP back by {method}", user=current_user, severity="warning",

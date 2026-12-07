@@ -1,4 +1,4 @@
-"""sale_returns.tax_amount: the VAT a return invoice hands back (#2074)
+"""sale_returns.tax_amount and price_difference: what a return invoice hands back (#2074, #2159)
 
 A stand-alone return invoice has no sale to read a line tax from, so the ledger had nothing to book and the VAT on
 returned goods stayed in the shop's books. The column stores the figure the return itself hands back, nullable with a
@@ -15,7 +15,11 @@ depends_on = None
 
 def upgrade():
     op.add_column("sale_returns", sa.Column("tax_amount", sa.Numeric(12, 2), nullable=True, server_default="0"))
+    # what the customer paid for the goods coming back, less the money handed over: a damaged box returned for less
+    # states the difference instead of losing it. Zero on every existing row - nothing is guessed for the past (#2159)
+    op.add_column("sale_returns", sa.Column("price_difference", sa.Numeric(12, 2), nullable=True, server_default="0"))
 
 
 def downgrade():
+    op.drop_column("sale_returns", "price_difference")
     op.drop_column("sale_returns", "tax_amount")

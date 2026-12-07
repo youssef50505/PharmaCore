@@ -264,6 +264,9 @@ class SaleReturn(Base):
     refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
     refund_amount = Column(Money, default=0.0)
     tax_amount = Column(Money, nullable=True, default=0.0, server_default="0")  # of refund_amount, the VAT handed back
+    # of refund_amount, what the customer paid for the goods coming back less what the return handed over: a damaged
+    # box returned for less states the difference instead of losing it (#2159)
+    price_difference = Column(Money, nullable=True, default=0.0, server_default="0")
     company_part = Column(Money, nullable=False, default=0.0, server_default="0")  # of refund_amount, the insurer's share (not drawer cash)
     rails = Column(Text, nullable=True)  # JSON {rail: amount}: how a split-tender sale's refund went back per tender (NULL: one rail, refund_method)
     debt_part = Column(Money, nullable=True)  # of refund_amount, the part that cancelled debt (credit unpaid / door shortfall; NULL on older rows)
