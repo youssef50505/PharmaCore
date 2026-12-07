@@ -63,6 +63,12 @@ def delete_medicine_image(
     return medicines_service.delete_medicine_image(db, current_user, medicine_id)
 
 
+@router.get("/api/medicines/barcode-review")
+def barcode_review(db: Session = Depends(get_db), current_user: User = Depends(require_page_roles("medicines", _READ_ROLES))):
+    """Barcodes that fail the GS1 check digit: a review list for the owner, never an automatic rewrite (#1737)."""
+    return medicines_service.barcodes_failing_check_digit(db)
+
+
 @router.get("/api/medicines/barcode/{barcode}")
 def lookup_medicine_by_barcode(
     barcode: str,

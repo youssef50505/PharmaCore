@@ -71,6 +71,7 @@ export const MedicinesPage: React.FC = () => {
     brand_name: '',
     active_ingredient: '',
     barcode: '',
+    no_barcode_on_pack: false,
     category: 'General',
     manufacturer: '',
     dosage_form: 'Tablet',
@@ -164,6 +165,8 @@ export const MedicinesPage: React.FC = () => {
       // empty, not invented: the barcode is the number printed on the pack, and a made-up one is a number no
       // scanner at the till and no recall lookup will ever find (#1737)
       barcode: '',
+      // ...unless the pack carries none, which the owner says out loud and the server then mints for him (#1737)
+      no_barcode_on_pack: false,
       category: 'General',
       manufacturer: '',
       dosage_form: 'Tablet',
@@ -194,6 +197,7 @@ export const MedicinesPage: React.FC = () => {
       brand_name: m.brand_name,
       active_ingredient: m.active_ingredient,
       barcode: m.barcode,
+      no_barcode_on_pack: (m as any).barcode_kind === 'in_store',
       category: m.category,
       manufacturer: m.manufacturer,
       dosage_form: m.dosage_form,
@@ -275,10 +279,13 @@ export const MedicinesPage: React.FC = () => {
           notify(pick('Warning: the selling price is below the purchase cost.', 'تنبيه: سعر البيع أقل من تكلفة الشراء.'), 'info');
         }
       } else {
+        // no_barcode_on_pack is the form's own switch, not a column: it becomes barcode_kind (#1737)
+        const { no_barcode_on_pack, ...createForm } = form;
         const created = await apiRequest<MedicineItem>('/api/medicines', {
           method: 'POST',
           body: JSON.stringify({
-            ...form,
+            ...createForm,
+            barcode_kind: no_barcode_on_pack ? 'in_store' : 'printed',
             strips_per_box: stripsPerBox,
             tablets_per_strip: tabletsPerStrip,
             purchase_price: pp,
@@ -771,15 +778,23 @@ export const MedicinesPage: React.FC = () => {
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Barcode *', 'الباركود *')}</label>
                 <div className="flex items-start gap-2">
-                  <input required data-testid="medicine-barcode" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                  <input required={!form.no_barcode_on_pack} disabled={form.no_barcode_on_pack} data-testid="medicine-barcode"
+                    value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })}
+                    placeholder={form.no_barcode_on_pack ? pick('Generated in-store code', 'هيتولّد كود داخلي') : ''}
+                    className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono disabled:bg-slate-100" />
                   <button type="button" data-testid="mint-in-store-barcode" onClick={() => setForm({ ...form, barcode: internalEan13() })}
                     className="mt-1 shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">
                     {pick('In-store code', 'كود داخلي')}
                   </button>
                 </div>
+                <label className="mt-1 flex items-center gap-2 text-xs text-slate-600">
+                  <input type="checkbox" data-testid="no-barcode-on-pack" checked={form.no_barcode_on_pack}
+                    onChange={(e) => setForm({ ...form, no_barcode_on_pack: e.target.checked, barcode: e.target.checked ? '' : form.barcode })} />
+                  {pick('No barcode on the pack (generate an in-store one)', 'مفيش باركود على العلبة (يتولّد كود داخلي)')}
+                </label>
                 <p className="mt-1 text-[11px] text-slate-500">
-                  {pick("Scan the barcode printed on the pack. Only a product with none takes a shop code from the button, and that code is not the pack's number: no supplier and no recall will know it.",
-                    'امسح الباركود اللي على العلبة. الزرار بيدي كود المتجر للمنتج اللي ملوش باركود، والكود ده مش رقم العلبة: لا المورد ولا أي استدعاء هيعرفه.')}
+                  {pick("Scan the barcode printed on the pack. Only a product with none takes a shop code, and that code is not the pack's number: no supplier and no recall will know it.",
+                    'امسح الباركود اللي على العلبة. المنتج اللي ملوش باركود بياخد كود المتجر، والكود ده مش رقم العلبة: لا المورد ولا أي استدعاء هيعرفه.')}
                 </p>
               </div>
               <div>

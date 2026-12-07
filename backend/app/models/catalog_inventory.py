@@ -36,6 +36,10 @@ class Medicine(Base):
     brand_name = Column(String(120), default="")
     active_ingredient = Column(String(180), default="", index=True)
     barcode = Column(String(80), unique=True, nullable=False, index=True)
+    # Where the barcode came from: "printed" is the GTIN on the pack, "in_store" is one this app generated for a pack
+    # that carries none (EAN-13 prefix 2, GS1 restricted circulation). Stored, not inferred from the prefix, because a
+    # generated code must never be indistinguishable from a printed one when a recall looks a barcode up (#1737).
+    barcode_kind = Column(String(16), nullable=False, default="printed", server_default="printed")
     category = Column(String(80), default="General", index=True)
     manufacturer = Column(String(120), default="")
     dosage_form = Column(String(60), default="Tablet")
