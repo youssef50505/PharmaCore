@@ -99,7 +99,9 @@ export const EmployeesPage: React.FC = () => {
     phone: '',
     role: 'pharmacist',
     branch_id: branches[0]?.id || 1,
-    salary: '10000',
+    // A salary is money someone is paid, so the form must not open holding one (#1868): a blank
+    // field is the only honest default, and the owner types the number (or 0 for an unpaid account).
+    salary: '',
     shift_schedule: 'Morning (09:00 - 17:00)',
     weekly_off: 'Friday',
   });
@@ -148,6 +150,10 @@ export const EmployeesPage: React.FC = () => {
     e.preventDefault();
     return guard(async () => {
       // the API refuses a salary from a non-owner manager, so the field is not sent at all in that case
+      if (isOwner && String(form.salary).trim() === '') {
+        notify(ar ? 'اكتب مرتب الموظف. لو الحساب من غير مرتب اكتب 0.' : 'Enter the employee\'s salary. Type 0 if the account is unpaid.', 'error');
+        return;
+      }
       const salary = isOwner ? parseMoney(String(form.salary)) : 0;
       if (isOwner && (salary == null || salary < 0)) { notify(countErrorText('invalid', pick), 'error'); return; }
       const { salary: _salaryField, ...rest } = form;
@@ -863,7 +869,7 @@ export const EmployeesPage: React.FC = () => {
                 {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
               </select>
               {isOwner ? (
-                <input max={100000000} inputMode="decimal" type="text" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
+                <input max={100000000} inputMode="decimal" type="text" required aria-required="true" aria-label={ar ? 'المرتب الشهري (ج.م)' : 'Monthly Salary (EGP)'} placeholder={ar ? 'المرتب الشهري (ج.م)': 'Monthly Salary (EGP)'} value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} dir="ltr" className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200" />
               ) : (
                 <p className="text-[11px] text-slate-500 px-1 py-2">{ar ? 'المرتب بيحدده المالك بعد إنشاء الحساب.' : 'The owner sets the salary after the account is created.'}</p>
               )}

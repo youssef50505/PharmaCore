@@ -63,7 +63,9 @@ describe('EmployeesPage creating an account', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /add employee/i }));
     const salary = screen.getByLabelText('Monthly Salary (EGP)');
-    expect(salary).toHaveValue('10000');
+    // #1868: the field used to open holding 10000, so an account nobody priced was paid 10000.
+    expect(salary).toHaveValue('');
+    expect(salary).toBeRequired();
     await user.clear(salary);
     await user.type(salary, '7500');
     await user.type(screen.getByLabelText('Username'), 'newbie');
@@ -73,5 +75,20 @@ describe('EmployeesPage creating an account', () => {
     await user.click(screen.getByRole('button', { name: /create account/i }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].salary).toBe(7500);
+  });
+
+  it('the owner cannot create an account without stating a salary', async () => {
+    const posts: any[] = [];
+    setup('admin', posts);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /add employee/i }));
+    await user.type(screen.getByLabelText('Username'), 'newbie');
+    await user.type(screen.getByLabelText('Password'), 'secret123');
+    await user.type(screen.getByLabelText('Full Name (EN)'), 'Newbie');
+    await user.type(screen.getByLabelText('Full Name (AR)'), 'نيوبي');
+    await user.click(screen.getByRole('button', { name: /create account/i }));
+    // nothing is sent, so no account exists to be paid a number nobody typed
+    await waitFor(() => expect(screen.getByLabelText('Username')).toBeInTheDocument());
+    expect(posts).toHaveLength(0);
   });
 });
