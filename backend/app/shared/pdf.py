@@ -2,6 +2,7 @@
 Moved out of shared/services.py so the ORM helpers and the PDF stack do not share a module; services.py
 re-exports every name here, so existing imports keep working."""
 import io
+import logging
 import re
 import sys
 import unicodedata
@@ -33,6 +34,9 @@ def _resolve_font_dir() -> Path:
 
 _FONT_DIR = _resolve_font_dir()
 _FONT_READY: Optional[bool] = None
+_AR_READY: Optional[bool] = None
+# Faces whose ToUnicode map fell back to the subset order, so the warning is said once per face.
+_CMAP_FALLBACKS: List[str] = []
 
 
 def _register_fonts() -> bool:
@@ -51,20 +55,108 @@ def _register_fonts() -> bool:
     return _FONT_READY
 
 
+def _register_arabic_fonts() -> bool:
+    """Register the Arabic-capable family (Amiri, OFL: Arabic and Latin in one file).
+
+    DejaVuSans, the Latin family above, carries no Arabic glyph at all, so an Arabic slip printed with it came out
+    with the letters missing whatever the string said: the font was the defect, not the translation (#1497)."""
+    global _AR_READY
+    if _AR_READY is None:
+        font_dir = _resolve_font_dir() if (getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")) else _FONT_DIR
+        try:
+            pdfmetrics.registerFont(TTFont("PCAr", str(font_dir / "Amiri-Regular.ttf")))
+            pdfmetrics.registerFont(TTFont("PCAr-Bold", str(font_dir / "Amiri-Bold.ttf")))
+            pdfmetrics.registerFontFamily("PCAr", normal="PCAr", bold="PCAr-Bold")
+            _install_logical_tounicode()  # the new faces need the same logical map, or the text comes back shaped
+            _AR_READY = True
+        except Exception:
+            _AR_READY = False
+    return _AR_READY
+
+
 def _install_logical_tounicode() -> None:
-    """Point the PDF's ToUnicode map at the Arabic letters, not the shaped forms.
+    """Point the PDF's ToUnicode map at the letters, not at the shaped forms reportlab is handed.
 
     The shaper hands reportlab Arabic Presentation Forms-B (U+FE70..U+FEFF) and the lam-alef ligatures. reportlab
     writes its ToUnicode CMap straight from those codes, so anything that reads the text back out of the PDF - a
     copy from the receipt, a screen reader, or a test that extracts the page - gets U+FEFB and friends instead of
     "لا", and plain Arabic never appears. NFKC takes every presentation form back to the letters it stands for, so
     the CMap points at the logical characters. The glyphs on the page are untouched: this only changes the map from
-    the drawn code back to text."""
+    the drawn code back to text.
+
+    The map is built from the font's own `cmap` table, not from the order reportlab hands us its subset in: that
+    order is reportlab's business and it moves between versions and interpreters, and a map built on it came out
+    shifted on the CI runner (python 3.12, reportlab 5.1.3) while it read correctly locally (3.10, 5.1.0)."""
     if getattr(ttfonts, "_pc_logical_tounicode", False):
         return
     def _utf16(text: str) -> str:
         return text.encode("utf-16-be").hex().upper()
+
+    face_maps: dict = {}
+    registered_names = ("PCSans", "PCSans-Bold", "PCAr", "PCAr-Bold")
+
+    def _maps_for_face(face_name: str):
+        """(character -> glyph id, glyph id -> character) as the font file itself declares them.
+
+        reportlab hands the CMap builder the face name it embedded (`AAAAAA+Amiri-Regular`), not the name the font
+        was registered under, so the registered names are searched for the face that matches."""
+        if face_name not in face_maps:
+            face_maps[face_name] = None
+            for registered in registered_names:
+                try:
+                    name = pdfmetrics.getFont(registered).face.name
+                except Exception:
+                    continue
+                if (name.decode() if isinstance(name, bytes) else name) != face_name:
+                    continue
+                char_to_glyph = dict(getattr(pdfmetrics.getFont(registered).face, "charToGlyph", {}) or {})
+                glyph_to_char: dict = {}
+                for code, glyph in char_to_glyph.items():
+                    # the lowest code wins where two share a glyph, so the map is the same whatever order it is in
+                    if glyph not in glyph_to_char or code < glyph_to_char[glyph]:
+                        glyph_to_char[glyph] = code
+                face_maps[face_name] = (char_to_glyph, glyph_to_char)
+                break
+        return face_maps[face_name]
+
+    def _logical(char: str) -> str:
+        """The characters a glyph stands for, in the order the page draws them.
+
+        The text this map is built from is already in visual order: the shaper hands reportlab the presentation
+        forms, right to left. A lam-alef ligature stands for two letters, so it has to hand them over in that same
+        visual order. Written the other way round, a reader that reverses the run - pdftotext does - prints the two
+        letters swapped and the word loses a letter (الإيصال came back as اإليصال). Latin ligatures keep their
+        order, because Latin runs are not reversed.
+        """
+        text = unicodedata.normalize("NFKC", char)
+        if len(text) > 1 and all("\u0600" <= c <= "\u06FF" for c in text):
+            return text[::-1]
+        return text
+
     def make(fontname: str, subset) -> str:
+        maps = _maps_for_face(fontname.split("+")[-1])
+        if maps is None:
+            # No registered face matches the name reportlab embedded. Do not ship an empty map: fall back to exactly
+            # what this function did before it read the font's own cmap, the subset in reportlab's order with NFKC
+            # applied. That is main's behaviour byte for byte, so a face whose name changes prints and extracts the
+            # same paper it always did, and the warning names it once so the gap is visible instead of silent.
+            if fontname not in _CMAP_FALLBACKS:
+                _CMAP_FALLBACKS.append(fontname)
+                logging.getLogger(__name__).warning(
+                    "ToUnicode: no registered face matches %s, using the subset order", fontname)
+            pairs = [(i, _logical(chr(int(v)))) for i, v in enumerate(subset)]
+        else:
+            char_to_glyph, glyph_to_char = maps
+            pairs = []
+            for code, value in enumerate(subset):
+                value = int(value)
+                char = chr(value) if value in char_to_glyph else (
+                    chr(glyph_to_char[value]) if value in glyph_to_char else None)
+                if char is None:
+                    continue  # a glyph that stands for no character: leave it out, never a NUL
+                pairs.append((code, _logical(char)))
+            if not pairs:
+                pairs = [(i, _logical(chr(int(v)))) for i, v in enumerate(subset)]
         cmap = [
             "/CIDInit /ProcSet findresource begin",
             "12 dict begin",
@@ -77,12 +169,11 @@ def _install_logical_tounicode() -> None:
             "/CMapName /%s def" % fontname,
             "/CMapType 2 def",
             "1 begincodespacerange",
-            "<00> <%02X>" % (len(subset) - 1),
+            "<00> <%02X>" % max(code for code, _char in pairs),
             "endcodespacerange",
-            "%d beginbfchar" % len(subset),
+            "%d beginbfchar" % len(pairs),
         ] + [
-            "<%02X> <%s>" % (i, _utf16(unicodedata.normalize("NFKC", chr(v))))
-            for i, v in enumerate(subset)
+            "<%02X> <%s>" % (code, _utf16(char)) for code, char in pairs
         ] + [
             "endbfchar",
             "endcmap",
@@ -91,6 +182,7 @@ def _install_logical_tounicode() -> None:
             "end",
         ]
         return "\n".join(cmap)
+
     ttfonts.makeToUnicodeCMap = make
     ttfonts._pc_logical_tounicode = True
 
@@ -154,10 +246,15 @@ def _is_figure(cell) -> bool:
 
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
                      extra: Optional[List] = None) -> bytes:
-    use_font = _register_fonts()
+    latin_font = _register_fonts()
+    ar_font = lang == "ar" and _register_arabic_fonts()
+    use_font = latin_font or ar_font
     rtl = lang == "ar" and use_font
-    base_font = "PCSans" if use_font else "Helvetica"
-    bold_font = "PCSans-Bold" if use_font else "Helvetica-Bold"
+    if ar_font:
+        base_font, bold_font = "PCAr", "PCAr-Bold"
+    else:
+        base_font = "PCSans" if latin_font else "Helvetica"
+        bold_font = "PCSans-Bold" if latin_font else "Helvetica-Bold"
     buf = io.BytesIO()
     wide = len(headers) >= 9  # payroll/attendance sheets: landscape and smaller type so headers do not wrap
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4) if wide else A4, leftMargin=28, rightMargin=28, topMargin=32, bottomMargin=28)
@@ -279,13 +376,43 @@ def sold_unit_price_text(it) -> str:
     return f"{two:.2f}"
 
 
-def _sale_receipt_rows(sale) -> List[List[str]]:
-    """The receipt's table rows (the PDF builder and the tests share them)."""
+_RECEIPT_LABELS_AR = {
+    "Subtotal": "الإجمالي الفرعي", "Discount": "الخصم", "Tax": "الضريبة", "TOTAL": "الإجمالي",
+    "Wallet fee": "رسوم المحفظة", "Customer share": "على العميل", "Paid / Change": "المدفوع / الباقي",
+    "On account": "على الحساب", "Collected at the door": "المحصّل عند الباب",
+    "To collect at the door": "يُحصَّل عند الباب", "Refunded cash": "المرتجع نقدًا",
+    "Debt cancelled": "دين ملغي",
+}
+
+
+def _receipt_label(text: str, ar: bool) -> str:
+    """A totals label in the paper's language. The item rows carry no label, so they are left alone."""
+    if not ar:
+        return text
+    if text in _RECEIPT_LABELS_AR:
+        return _RECEIPT_LABELS_AR[text]
+    for english, arabic in (("Insurer share (", "حصة التأمين ("), ("Customer paid / Change", "المدفوع / الباقي")):
+        if text.startswith(english):
+            return arabic + text[len(english):]
+    return text
+
+
+def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
+    """The receipt's table rows (the PDF builder and the tests share them), in the caller's language."""
+    ar = lang == "ar"
+
+    def label(text: str) -> str:
+        return _receipt_label(text, ar)
+
+    def name(it) -> str:
+        return (getattr(it, "medicine_name_ar", "") or it.medicine_name_en) if ar else it.medicine_name_en
+
     rows = [
         [
             # an exempt line says so on its own row: on a mixed bill the customer has to be able to see which item
             # carried the VAT and which did not (the totals below only show the invoice's tax)
-            f"{it.medicine_name_en} (exempt)" if getattr(it, "tax_treatment", None) == "exempt" else it.medicine_name_en,
+            (f"{name(it)} (معفى)" if ar else f"{name(it)} (exempt)")
+            if getattr(it, "tax_treatment", None) == "exempt" else name(it),
             it.batch_number or "-",
             sold_unit_qty(it),
             sold_unit_price_text(it),
@@ -293,24 +420,24 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
         ]
         for it in sale.items
     ]
-    rows.append(["", "", "", "Subtotal", f"{sale.subtotal:.2f}"])
+    rows.append(["", "", "", label("Subtotal"), f"{sale.subtotal:.2f}"])
     if sale.discount_amount > 0:
-        rows.append(["", "", "", "Discount", f"-{sale.discount_amount:.2f}"])
+        rows.append(["", "", "", label("Discount"), f"-{sale.discount_amount:.2f}"])
     if sale.tax_amount > 0:
-        rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
+        rows.append(["", "", "", label("Tax"), f"{sale.tax_amount:.2f}"])
+    rows.append(["", "", "", label("TOTAL"), f"{sale.total_amount:.2f} EGP"])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
         # line the receipt shows the customer handing over more than the total with nothing explaining the extra
-        rows.append(["", "", "", "Wallet fee", f"{wallet_fee:.2f}"])
+        rows.append(["", "", "", label("Wallet fee"), f"{wallet_fee:.2f}"])
     claim = getattr(sale, "claim", None)
     if claim is not None:
-        rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
-        rows.append(["", "", "", "Customer share", f"{claim.customer_share:.2f}"])
-        rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+        rows.append(["", "", "", label(f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)"), f"{claim.company_share:.2f}"])
+        rows.append(["", "", "", label("Customer share"), f"{claim.customer_share:.2f}"])
+        rows.append(["", "", "", label("Customer paid / Change"), f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
     else:
-        rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+        rows.append(["", "", "", label("Paid / Change"), f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
     # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
     # rail the sale is stored under (its largest leg) and the customer's card payment appears nowhere
     legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
@@ -323,25 +450,25 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
         # leaving him to subtract what he paid from the total
         owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
         if owed > 0:
-            rows.append(["", "", "", "On account", f"{owed:.2f}"])
+            rows.append(["", "", "", label("On account"), f"{owed:.2f}"])
     if getattr(sale, "cash_at_door", False) and (sale.delivery_status or "") not in ("failed", "cancelled"):
         # the driver collects this invoice at the door: the paper has to say how much he must bring back, and once
         # it is delivered, what he actually collected and the shortfall the customer now owes
         total = D(sale.total_amount)
         collected = max(Decimal("0"), D(sale.delivery_collected or 0))
         if sale.delivery_status == "delivered":
-            rows.append(["", "", "", "Collected at the door", f"{collected:.2f}"])
+            rows.append(["", "", "", label("Collected at the door"), f"{collected:.2f}"])
             if total - collected > 0 and sale.payment_method != "credit":  # a credit sale already shows its debt above
                 rows.append(["", "", "", "On account", f"{total - collected:.2f}"])
         else:
-            rows.append(["", "", "", "To collect at the door", f"{max(Decimal('0'), total - collected):.2f}"])
+            rows.append(["", "", "", label("To collect at the door"), f"{max(Decimal('0'), total - collected):.2f}"])
     if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
         # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
         # and the receipt shows both (NULL on older rows: their split is not known)
         cancelled = D(sale.refund_debt_cancelled)
         rows.append(["", "", "", "Refunded in cash", f"{D(sale.total_amount) - cancelled:.2f}"])
         if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+            rows.append(["", "", "", label("Debt cancelled"), f"{cancelled:.2f}"])
     return rows
 
 
@@ -568,15 +695,31 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
     return [outer]
 
 
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
-    rows = _sale_receipt_rows(sale)
+def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
+                           lang: str = "en") -> bytes:
+    """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
+    font that has Arabic glyphs and with a ToUnicode map that gives the letters back to anything reading the text out
+    of the PDF (#1497). The English paper is unchanged word for word."""
+    ar = lang == "ar"
+    pharmacy_name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if ar
+                     else settings.get("pharmacy_name_en", "PharmaCore Pharmacy"))
+    headers = (["الصنف", "التشغيلة", "الكمية", "السعر (ج.م)", "الإجمالي (ج.م)"] if ar
+               else ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"])
+    rows = _sale_receipt_rows(sale, lang)
     subtitle = (
-        f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
+        (f"فاتورة: {sale.invoice_number} | التاريخ: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
+         f"الدفع: {payment_label(sale)} | الحالة: {sale.status.upper()}") if ar else
+        (f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
+         f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}")
     )
+    customer = getattr(sale, "customer", None)
+    if customer is not None:
+        customer_name = (getattr(customer, "name_ar", "") or customer.name_en) if ar else customer.name_en
+        rows.insert(0, ["", "", "", "العميل" if ar else "Customer", customer_name])
     fonts = _register_fonts()
-    extra = _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
-                       TA_LEFT, fonts) if eta else []
-    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows, extra=extra)
+    ar_fonts = ar and _register_arabic_fonts()
+    base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
+    bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
+    extra = _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts) if eta else []
+    title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
+    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra)
