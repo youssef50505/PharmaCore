@@ -772,7 +772,13 @@ def seed_database(db: Session) -> dict:
         "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
         "currency": "EGP",
         "currency_symbol_ar": "ج.م",
-        "tax_rate": "0",
+        # The general VAT rate, read from the Tax Authority, not from memory: Law 149 of 2026 (Official Gazette,
+        # 28 July 2026), Article 3 first paragraph - "يكون السعر العام للضريبة على السلع والخدمات (٪١٣) عن العام
+        # المالى ٢٠١٦/٢٠١٧، و(٪١٤) بدءا من العام المالى ٢٠١٧/٢٠١٨".
+        # https://portal.eta.gov.eg/sites/default/files/2026-08/law.no_.149.of_.2026.pdf
+        # Seeding zero told every new pharmacy its tax was nothing, so every bill and every monthly return went in at
+        # 0% without a word. The shop still records its own rate; this is only what a fresh install starts from.
+        "tax_rate": "14",
         "near_expiry_days": "60",
         "default_min_stock": "15",
         "auto_logout_minutes": "60",
