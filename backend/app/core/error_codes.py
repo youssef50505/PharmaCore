@@ -172,6 +172,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "settlement_amount_too_small": "A remittance to the insurance and tax authority is below 0.01 EGP (400).",
     "no_statutory_dues": "Nothing is left to remit: the insurance, tax and employer share payables are already settled (400).",
     "settlement_exceeds_balance": "The remittance is more than what is still owed to the authority (400).",
+    "settlement_split_required": "One remittance covers more than one office and no per-office split was given (409).",
+    "settlement_split_mismatch": "The per-office shares do not add up to the remittance amount (409).",
     "payment_exceeds_po_balance": "Payment is more than what is still owed on the order (400).",
     # stock
     "movement_type_invalid": "Unsupported stock movement type (400).",

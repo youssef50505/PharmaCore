@@ -9,8 +9,9 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PartyOpeningPanel } from '@/modules/finance/components/PartyOpeningPanel';
+import { StatutoryDuesPanel } from '@/modules/finance/components/StatutoryDuesPanel';
 
-type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'accounts';
+type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'dues' | 'accounts';
 
 interface TbRow { code: string; name_en: string; name_ar: string; type: string; debit: number; credit: number; balance: number }
 interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean }
@@ -194,8 +195,10 @@ export const LedgerPage: React.FC = () => {
           {tabBtn('balance', 'Balance sheet', 'الميزانية')}
           {tabBtn('opening', 'Opening balances', 'الأرصدة الافتتاحية')}
           {tabBtn('periods', 'Month close', 'قفل الشهور')}
+          {tabBtn('dues', 'Dues', 'المستحقات')}
           {tabBtn('accounts', 'Chart of accounts', 'دليل الحسابات')}
         </div>
+        {tab === 'dues' && <StatutoryDuesPanel />}
         {tab === 'balance' && (
           <label className="text-xs text-slate-600">{pick('As of', 'حتى تاريخ')}
             <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
