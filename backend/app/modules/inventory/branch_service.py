@@ -285,7 +285,11 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
             if dest_batch:
                 # add in SQL, not on the object: a sale or receipt at the destination committed between this
                 # transaction's read and its write would otherwise be overwritten with an absolute number
-                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(quantity=MedicineBatch.quantity + take_qty))
+                # initial_quantity is what the batch ever held: the purchase path raises it on every receipt, and a
+                # lot that arrives twice with it left alone reads as if it had sold, so its expiry can never be fixed
+                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(
+                    quantity=MedicineBatch.quantity + take_qty,
+                    initial_quantity=MedicineBatch.initial_quantity + take_qty))
             else:
                 dest_batch = MedicineBatch(
                     medicine_id=payload.medicine_id,
@@ -309,7 +313,9 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
                     # The block means their transaction committed, so the row is visible to a fresh read now.
                     db.expunge(dest_batch)  # the pending insert stays queued otherwise and re-fails at commit
                     dest_batch = db.query(MedicineBatch).filter(*same_lot).one()
-                    db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(quantity=MedicineBatch.quantity + take_qty))
+                    db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(
+                        quantity=MedicineBatch.quantity + take_qty,
+                        initial_quantity=MedicineBatch.initial_quantity + take_qty))
 
             db.add(
                 StockMovement(
