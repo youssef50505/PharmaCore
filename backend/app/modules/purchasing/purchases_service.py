@@ -147,20 +147,26 @@ def po_received_value(po, items=None) -> Decimal:
     return sum((money_round(D(i.quantity_received) * D(i.unit_cost)) for i in items), Decimal("0"))
 
 
+def po_order_value(po, items=None) -> Decimal:
+    """The order's own net value: ordered quantity x unit cost, the base the invoice's VAT is spread over."""
+    if items is None:
+        items = po.items
+    return sum((money_round(D(i.quantity_ordered or 0) * D(i.unit_cost or 0)) for i in items), Decimal("0"))
+
+
 def po_tax_share(po, items=None, received=None) -> Decimal:
     """The supplier invoice's VAT that belongs to the goods received so far (issue 242, #1878).
 
-    The tax follows the goods, at the proportion the supplier invoiced: `tax x received / ordered`. A third of the
-    order carries a third of its tax, and the receipts together carry exactly the order's tax once it completes. The
-    base is the quantity ordered - the one on the invoice - never the quantity that has arrived: dividing by what
-    arrived makes the same box carry a different amount of tax depending on when the rest of the order landed, and
-    charges VAT on goods that never came.
+    The tax follows the goods, at the proportion the supplier invoiced: `tax x received value / ordered value`. A
+    third of the order by value carries a third of its tax, and the receipts together carry exactly the order's tax
+    once it completes. The base is the order's own net value - the one on the invoice - never the quantity and never
+    what has arrived: dividing by quantity gives a 100.00 line the same tax as a 900.00 line, and dividing by what
+    arrived makes the same box carry a different amount of tax depending on when the rest of the order landed.
     """
     if items is None:
         items = po.items
-    ordered = sum((D(i.quantity_ordered or 0) for i in items), Decimal("0"))
-    got = D(received) if received is not None else sum((D(i.quantity_received or 0) for i in items), Decimal("0"))
-    return tax_proportion(po.tax_amount, got, ordered)
+    got = D(received) if received is not None else po_received_value(po, items)
+    return tax_proportion(po.tax_amount, got, po_order_value(po, items))
 
 
 def tax_proportion(tax_amount, part, whole) -> Decimal:
@@ -201,12 +207,11 @@ def compute_payables_aging(db: Session) -> list:
         ):
             pos_by_supplier.setdefault(po.supplier_id, []).append(po)
     all_po_ids = [p.id for lst in pos_by_supplier.values() for p in lst]
-    # What each order is worth, line by line, without hydrating a line object per item: the aging only needs
-    # received quantity x unit cost, and a pharmacy with a few thousand orders carries tens of thousands of
-    # lines, which is what made this page crawl. Same per-line rounding as po_received_value.
+    # What each order is worth and what arrived, line by line, without hydrating a line object per item: a pharmacy
+    # with a few thousand orders carries tens of thousands of lines, which is what made this page crawl. Same
+    # per-line rounding as po_received_value and po_order_value, so the tax split here is the one the receipt booked.
     received_value: dict[int, Decimal] = {}
-    ordered_qty: dict[int, Decimal] = {}
-    received_qty: dict[int, Decimal] = {}
+    ordered_value: dict[int, Decimal] = {}
     if all_po_ids:
         for po_id, qty, cost, ordered in (
             db.query(PurchaseOrderItem.purchase_order_id, PurchaseOrderItem.quantity_received,
@@ -214,9 +219,8 @@ def compute_payables_aging(db: Session) -> list:
             .filter(PurchaseOrderItem.purchase_order_id.in_(all_po_ids))
             .all()
         ):
-            received_value[po_id] = received_value.get(po_id, Decimal("0")) + money_round(D(qty) * D(cost))
-            ordered_qty[po_id] = ordered_qty.get(po_id, Decimal("0")) + D(ordered or 0)
-            received_qty[po_id] = received_qty.get(po_id, Decimal("0")) + D(qty or 0)
+            received_value[po_id] = received_value.get(po_id, Decimal("0")) + money_round(D(qty or 0) * D(cost or 0))
+            ordered_value[po_id] = ordered_value.get(po_id, Decimal("0")) + money_round(D(ordered or 0) * D(cost or 0))
     first_receipt_all = {}
     if all_po_ids:
         # a partly received PO has no received_date yet: its payment term runs from the first receipt, not from the order date
@@ -242,7 +246,7 @@ def compute_payables_aging(db: Session) -> list:
         for p in sorted(pos, key=lambda x: (x.order_date or today, x.id), reverse=True):
             # the same rule the balance and the ledger use, read from the aggregate above so the aging still
             # does not hydrate a line object per item
-            po_tax = tax_proportion(p.tax_amount, received_qty.get(p.id, Decimal("0")), ordered_qty.get(p.id, Decimal("0")))
+            po_tax = tax_proportion(p.tax_amount, received_value.get(p.id, Decimal("0")), ordered_value.get(p.id, Decimal("0")))
             po_outstanding = max(received_value.get(p.id, Decimal("0")) + po_tax - D(p.paid_amount), Decimal("0"))
             owed = min(po_outstanding, remaining) if remaining > Decimal("0") else Decimal("0")
             owed_by_po[p.id] = owed
@@ -683,8 +687,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         if sup:
             # the supplier is owed the goods PLUS the VAT that belongs to them (issue 242): this receipt loads the
             # tax of what it brought, and the receipts together load exactly the order's tax when it completes
-            received_after = sum((D(it.quantity_received or 0) for it in items), Decimal("0"))
-            tax_due = po_tax_share(po, items, received_after) - po_tax_share(po, items, received_before)
+            # values, not quantities: this receipt loads the tax of the goods it brought, measured on the same base
+            # the return gives it back on (#1878) - a 100.00 line and a 900.00 line do not carry the same tax
+            value_after = po_received_value(po, items)
+            tax_due = po_tax_share(po, items, value_after) - po_tax_share(po, items, value_after - received_total_value)
             sup.balance_due = money_float(D(sup.balance_due) + received_total_value + tax_due)
             credit_used = use_credit_for_balance(db, sup)
 
