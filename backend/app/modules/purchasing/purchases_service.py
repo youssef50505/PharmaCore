@@ -1,6 +1,6 @@
 """Purchase orders: creation, receiving into FEFO batches, cancelling, and the payables-aging read model."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 from fastapi import Response
@@ -181,6 +181,62 @@ def tax_proportion(tax_amount, part, whole) -> Decimal:
     if tax <= Decimal("0") or whole <= Decimal("0"):
         return Decimal("0")
     return money_round(tax * D(part) / whole)
+
+
+def po_receipt_value_by_day(db: Session, po) -> Optional[dict]:
+    """The value of the goods that arrived on this order, per receipt day, read from the receipt rows themselves.
+
+    Every receipt writes a `stock_movements` row that carries the day, the batch cost it was priced at and the pack
+    size it was posted under, so when a box arrived and what it was worth survive without a second record (#1967).
+    `None` when the order has no receipt rows at all - received before they were written, or imported - so the caller
+    keeps the older rule (the whole received value on `received_date`) instead of inventing a receipt day."""
+    rows = (db.query(StockMovement)
+            .filter(StockMovement.reference_type == "PO", StockMovement.reference_id == po.id,
+                    StockMovement.movement_type == "purchase")
+            .order_by(StockMovement.created_at, StockMovement.id)
+            .all())
+    if not rows:
+        return None
+    by_day: dict = {}
+    for r in rows:
+        per_box = D(r.units_per_box) if r.units_per_box else Decimal("1")
+        value = money_round(D(r.quantity_change) * D(r.unit_cost or 0) / per_box)
+        day = r.created_at.date() if r.created_at else (po.received_date or po.order_date)
+        by_day[day] = by_day.get(day, Decimal("0")) + value
+    return by_day
+
+
+def _share_until(po, by_day: dict, upto) -> Decimal:
+    """The order's tax share of everything received up to and including `upto`, rounded to the piaster."""
+    got = sum((v for d, v in by_day.items() if d <= upto), Decimal("0"))
+    return po_tax_share(po, received=got) if got > Decimal("0") else Decimal("0")
+
+
+def po_tax_received_between(db: Session, po, first: date, last: date) -> Decimal:
+    """The order's input VAT that belongs to the receipts of `first..last`: the share received by the end of the month
+    minus the share received by its start. Each share is rounded to the piaster once, so the months telescope exactly
+    to the order's own tax when the last box arrives, and no month can claim tax another month already took (#1967).
+    An order with no receipt rows keeps the old rule: the whole received value on its receipt date."""
+    by_day = po_receipt_value_by_day(db, po)
+    if by_day is None:
+        day = po.received_date or po.order_date
+        return po_tax_share(po) if day and first <= day <= last else Decimal("0")
+    return _share_until(po, by_day, last) - _share_until(po, by_day, first - timedelta(days=1))
+
+
+def po_receipts_between(db: Session, po, first: date, last: date):
+    """The receipts of `first..last` as `(day, value, tax)`, the way the ledger books them: one entry per day the
+    goods arrived, carrying the tax that day added. `None` when the order has no receipt rows at all, so the caller
+    keeps the single entry it used to write on `received_date`."""
+    by_day = po_receipt_value_by_day(db, po)
+    if by_day is None:
+        return None
+    out = []
+    for day in sorted(by_day):
+        tax = _share_until(po, by_day, day) - _share_until(po, by_day, day - timedelta(days=1))
+        if first <= day <= last:
+            out.append((day, by_day[day], tax))
+    return out
 
 
 def po_owed_value(po, items=None) -> Decimal:

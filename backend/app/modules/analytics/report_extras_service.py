@@ -16,7 +16,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.modules.analytics.report_export import pct_of
-from app.modules.purchasing.purchases_service import po_tax_share
+from app.modules.purchasing.purchases_service import po_tax_received_between, po_tax_share
 from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
                                                   withheld_parts, withheld_total)
@@ -199,6 +199,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # against 14.00 of tax - 7% on a 14% sale.
     book = vat_book(db, lo, hi, branch_id)
     split = {t: Decimal("0") for t in TREATMENTS}
+    refund_gap = Decimal("0")
     days = []
     for d in sorted(by_day):
         dt = totals(by_day[d])
@@ -213,12 +214,11 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             sold["shop"] += unaccounted
         back = book["refunds"].get(d.isoformat(), {})
         part = {k: sold[k] - back.get(k, Decimal("0")) for k in split}
-        # A refund the ledger counts but no return row explains - a sale marked refunded without a return, or one
-        # recorded by a stock movement alone - has no lines to read a treatment from. It comes off the taxable part,
-        # the way every refund did before the split, and the day still nets to the ledger's own refund figure.
-        unexplained = (dt["refund_total"] - dt["refund_tax"]) - sum(back.values(), Decimal("0"))
-        if unexplained:
-            part["shop"] -= unexplained
+        # A refund the book could not place in a bucket - no return row and no sale lines to read, or one recorded by
+        # a stock movement alone - is reported as `refund_gap` for the paper to warn about, never moved into a bucket
+        # of its own (#2077). Guessing a treatment is how a mixed bill came out as 100.00 taxable against 28.00 of
+        # tax; an empty bucket is the honest answer, and the figure stays visible as a gap instead of disappearing.
+        refund_gap += (dt["refund_total"] - dt["refund_tax"]) - sum(back.values(), Decimal("0"))
         for k, v in part.items():
             split[k] += v
         days.append({"date": d.isoformat(),
@@ -227,16 +227,17 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                      "zero_rated_sales": money_float(part["zero"]),
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
                      "net_tax": money_float(dt["tax"])})
-    # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
+    # input VAT: the receipts of the month, read from the receipt rows the way the ledger reads them (#1967). The month
+    # used to come from the order's first receipt date while the amount was the share of everything received so far,
+    # so a box that arrived in December rewrote a November return that had already been filed.
     input_vat = Decimal("0")
     pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     for po in pq.all():
-        day = po.received_date or po.order_date
-        if day and first <= day <= last and po.tax_amount:
-            # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
-            input_vat += po_tax_share(po)
+        if po.tax_amount:
+            # the tax of the goods that arrived in this month, the rule the ledger and the payable use (#1878, #1967)
+            input_vat += po_tax_received_between(db, po, first, last)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
@@ -272,6 +273,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
         "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
         # entered, and saying otherwise would read as "nobody filled this in"
+        # the part of the month's refunds the book could not place in a bucket; it is a warning on the paper, not a
+        # figure that reduces a base, so a month whose refunds all have a line behind them reports 0.00 (#2077)
+        "refund_gap": money_float(refund_gap),
         "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
         "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
     }

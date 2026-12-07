@@ -20,7 +20,8 @@ from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, Em
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
-from app.modules.purchasing.purchases_service import po_received_value, po_tax_share
+from app.modules.purchasing.purchases_service import (po_receipts_between, po_received_value,
+                                                                           po_tax_share)
 from app.shared.services import D, money_float, money_round
 
 ACCOUNTS = {
@@ -248,6 +249,17 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     for po in pq.all():
+        # One entry per day the goods arrived, carrying the tax that day added (#1967): a second delivery must not
+        # rewrite the entry of the month that already closed, and the entries together carry the order's whole tax.
+        receipts = po_receipts_between(db, po, first, last)
+        if receipts is not None:
+            for day, value, tax in receipts:
+                v = _dec(value)
+                tax = _dec(tax)
+                out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
+                                  [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
+                                  [("1200", v, ZERO), ("2000", ZERO, v)]))
+            continue
         day = po.received_date or po.order_date
         if day and first <= day <= last:
             v = _dec(po_received_value(po))

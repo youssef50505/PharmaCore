@@ -11,9 +11,10 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Sale, SaleReturn
+from app.models import Medicine, Sale, SaleReturn, StockMovement
 from app.shared.services import D
 from app.shared.values import line_net_after_discount, refund_net_by_treatment, refund_tax
 
@@ -71,13 +72,57 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
     if branch_id:
         rq = rq.filter(SaleReturn.branch_id == branch_id)
     for ret in rq.all():
-        if ret.sale is None:  # a stand-alone return invoice: there are no sale lines to read a treatment from
+        if ret.sale is None:
+            # A return invoice raised on its own names no sale line, but the medicines it gives back still say which
+            # treatment they were sold under, so the refund leaves those buckets (#2077). Taking it off the taxable
+            # base is how a bill of 200.00 taxable and 100.00 exempt, with the exempt line given back, came out as
+            # 100.00 taxable against 28.00 of tax - 28% on a 14% sale.
+            bucket = refunds.setdefault(_day(ret.created_at), {t: Decimal("0") for t in TREATMENTS})
+            for ri in ret.items:
+                med = db.query(Medicine).filter(Medicine.id == ri.medicine_id).first() if ri.medicine_id else None
+                treatment = getattr(med, "tax_treatment", None) if med is not None else None
+                bucket[treatment if treatment in bucket else "shop"] += D(str(ri.amount or 0))
+            refund_vat[_day(ret.created_at)] = (refund_vat.get(_day(ret.created_at), Decimal("0"))
+                                                + D(str(getattr(ret, "tax_amount", 0) or 0)))  # temporary until #2135
             continue
         day = _day(ret.created_at)
         bucket = refunds.setdefault(day, {t: Decimal("0") for t in TREATMENTS})
         for treatment, value in refund_net_by_treatment(ret, ret.sale).items():
             bucket[treatment] += value
         refund_vat[day] = refund_vat.get(day, Decimal("0")) + refund_tax(ret, ret.sale)
+
+    # A whole-invoice refund writes no return row: the invoice is marked refunded and every line comes back. Its lines
+    # still carry the treatments they were sold under, so the refund leaves those buckets instead of landing on the
+    # taxable one - which is what turned a mixed bill into 100.00 of taxable against 28.00 of tax (#2077). The day is
+    # the refund day, the same day the ledger and the report date the refund by (accounting.sale_effects).
+    refund_day = (db.query(StockMovement.reference_id.label("sale_id"),
+                           func.min(StockMovement.created_at).label("at"))
+                  .filter(StockMovement.reference_type == "REFUND")
+                  .group_by(StockMovement.reference_id).subquery())
+    wq = (db.query(Sale, refund_day.c.at).outerjoin(refund_day, refund_day.c.sale_id == Sale.id)
+          .options(joinedload(Sale.items)).filter(Sale.status == "refunded"))
+    if branch_id:
+        wq = wq.filter(Sale.branch_id == branch_id)
+    for sale, refunded_at in wq.all():
+        if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale.id).first():
+            continue  # its return rows already placed it, bucket by bucket
+        at = refunded_at or sale.created_at
+        if not at or not (lo <= at < hi):
+            continue
+        nets = line_net_after_discount(sale)
+        if not nets:
+            continue
+        day = _day(at)
+        bucket = refunds.setdefault(day, {t: Decimal("0") for t in TREATMENTS})
+        line_tax = Decimal("0")
+        for it in sale.items:
+            net = nets.get(it.id)
+            if net is None:
+                continue
+            bucket[it.tax_treatment if it.tax_treatment in bucket else "shop"] += net
+            line_tax += D(str(it.tax_amount or 0))
+        refund_vat[day] = refund_vat.get(day, Decimal("0")) + (line_tax if line_tax > 0
+                                                               else D(str(sale.tax_amount or 0)))
 
     return {"sales": sales, "refunds": refunds, "sales_vat": sales_vat, "refund_vat": refund_vat,
             "lines": lines, "manual": {"lines": manual_lines, "turnover": manual_turnover}}
