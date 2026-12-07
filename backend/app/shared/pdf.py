@@ -60,12 +60,55 @@ def _install_logical_tounicode() -> None:
     copy from the receipt, a screen reader, or a test that extracts the page - gets U+FEFB and friends instead of
     "لا", and plain Arabic never appears. NFKC takes every presentation form back to the letters it stands for, so
     the CMap points at the logical characters. The glyphs on the page are untouched: this only changes the map from
-    the drawn code back to text."""
+    the drawn code back to text.
+
+    The map is built from the font's own `cmap` table, not from the order reportlab hands us its subset in: that
+    order is reportlab's business and it moves between versions and interpreters, and a map built on it came out
+    shifted on the CI runner (python 3.12, reportlab 5.1.3) while it read correctly locally (3.10, 5.1.0). A code
+    the font cannot place, and a glyph that stands for no character - a ligature, an alternate form - is left out
+    of the map rather than pointed at U+0000, which is what turned the extracted text into NULs."""
     if getattr(ttfonts, "_pc_logical_tounicode", False):
         return
+
+    maps: dict = {}
+
+    def _font_maps(fontname: str):
+        """(character -> glyph id, glyph id -> character) as the font file itself declares them."""
+        char_to_glyph = dict(getattr(pdfmetrics.getFont(fontname).face, "charToGlyph", {}) or {})
+        glyph_to_char: dict = {}
+        for code, glyph in char_to_glyph.items():
+            # the lowest code wins where two share a glyph, so the map is the same whatever order the table is in
+            if glyph not in glyph_to_char or code < glyph_to_char[glyph]:
+                glyph_to_char[glyph] = code
+        return char_to_glyph, glyph_to_char
+
+    # reportlab hands the CMap builder the face name it embedded (`AAAAAA+DejaVuSans-Bold`), not the name the font
+    # was registered under, so the maps are keyed by the face's own name and built once, here
+    for _registered in ("PCSans", "PCSans-Bold"):
+        try:
+            face_name = pdfmetrics.getFont(_registered).face.name
+            maps[face_name.decode() if isinstance(face_name, bytes) else face_name] = _font_maps(_registered)
+        except Exception:
+            continue
+
     def _utf16(text: str) -> str:
         return text.encode("utf-16-be").hex().upper()
+
     def make(fontname: str, subset) -> str:
+        base = fontname.split("+")[-1]
+        if base not in maps:
+            return ""
+        char_to_glyph, glyph_to_char = maps[base]
+        pairs = []
+        for code, value in enumerate(subset):
+            value = int(value)
+            char = chr(value) if value in char_to_glyph else (
+                chr(glyph_to_char[value]) if value in glyph_to_char else None)
+            if char is None:
+                continue  # a glyph that stands for no character: leave it out, never a NUL
+            pairs.append((code, unicodedata.normalize("NFKC", char)))
+        if not pairs:
+            pairs = [(i, unicodedata.normalize("NFKC", chr(int(v)))) for i, v in enumerate(subset)]
         cmap = [
             "/CIDInit /ProcSet findresource begin",
             "12 dict begin",
@@ -78,12 +121,11 @@ def _install_logical_tounicode() -> None:
             "/CMapName /%s def" % fontname,
             "/CMapType 2 def",
             "1 begincodespacerange",
-            "<00> <%02X>" % (len(subset) - 1),
+            "<00> <%02X>" % max(code for code, _char in pairs),
             "endcodespacerange",
-            "%d beginbfchar" % len(subset),
+            "%d beginbfchar" % len(pairs),
         ] + [
-            "<%02X> <%s>" % (i, _utf16(unicodedata.normalize("NFKC", chr(v))))
-            for i, v in enumerate(subset)
+            "<%02X> <%s>" % (code, _utf16(char)) for code, char in pairs
         ] + [
             "endbfchar",
             "endcmap",
@@ -92,6 +134,7 @@ def _install_logical_tounicode() -> None:
             "end",
         ]
         return "\n".join(cmap)
+
     ttfonts.makeToUnicodeCMap = make
     ttfonts._pc_logical_tounicode = True
 
