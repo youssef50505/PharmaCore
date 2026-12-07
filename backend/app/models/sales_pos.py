@@ -197,6 +197,14 @@ class SaleItem(Base):
     sold_unit = Column(String(10), nullable=True)
     sold_quantity = Column(Numeric(10, 3), nullable=True)
     sold_unit_price = Column(Price, nullable=True)
+    # The VAT treatment this line was sold under, snapshotted with the rate and the tax it was charged (#1683): a
+    # past invoice explains itself from its own row, never from a medicine that may have been reclassified since.
+    # NULL on a line sold before this was recorded - every read path then uses the sale's own stored tax figure.
+    tax_treatment = Column(String(8), nullable=True)
+    tax_reason_code = Column(String(32), nullable=True)
+    tax_note = Column(String(200), nullable=True)
+    tax_rate_pct = Column(Numeric(6, 3), nullable=True)
+    tax_amount = Column(Money, nullable=True)
     unit_price = Column(Price, nullable=False)
     unit_cost = Column(Price, default=0.0)
     discount_amount = Column(Money, default=0.0)
