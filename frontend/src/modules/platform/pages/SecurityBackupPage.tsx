@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, FileSpreadsheet, X, Archive, BadgeCheck } from 'lucide-react';
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { backupFailureText } from '@/modules/platform/backupFailureText';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatSize, formatDate, formatNum } from '@/shared/i18n/i18n';
 import SystemHealthPanel from '@/modules/platform/components/SystemHealthPanel';
@@ -300,7 +301,7 @@ export const SecurityBackupPage: React.FC = () => {
         setCheckedCount((n) => n + 1);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(backupFailureText(err, lang, 'check'), 'error');
       } finally {
         setChecking(null);
       }
@@ -332,7 +333,7 @@ export const SecurityBackupPage: React.FC = () => {
         notify(lang === 'ar' ? `تمت الاستعادة من \u2066${filename}\u2069${upgraded}. جارٍ التحديث...` : `Restored ${filename}${upgraded}. Refreshing...`, 'info');
         setTimeout(() => window.location.reload(), 1000);
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(backupFailureText(err, lang, 'restore'), 'error');
       }
     });
   };
