@@ -23,11 +23,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 _REFUND_MOVEMENT = re.compile(r"reference_type\s*==\s*[\"']REFUND[\"']")
 _FIRST_REFUND = re.compile(r"func\.min\(\s*StockMovement\.created_at\s*\)")
 
-# Measured on 32b0b8eb, after #2179 moved reports_refunds and reports_customer_books onto the home: 5 sites in 4
-# files. Issue #2176 carries them with a lane each. #2175 removes the owner's card from the list - when it merges the
-# warning below asks for that entry to be dropped.
+# Measured on 29536ce2, after #2179 moved reports_refunds and reports_customer_books onto the home and #2175 moved the
+# owner's card: 4 sites in 3 files. Issue #2176 carries them with a lane each, and the warning below asks for an entry
+# to be dropped as soon as its file stops writing the rule.
 KNOWN_REFUND_DAY_COPIES = {
-    "app/modules/analytics/owner_kpi_service.py",  # the owner's card, fixed in #2175
     "app/modules/analytics/reports_employee.py",  # busy under #2090
     "app/modules/finance/accounting.py",  # 2 sites: sale_effects and cashier_effects
     "app/modules/finance/ledger.py",
