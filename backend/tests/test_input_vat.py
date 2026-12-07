@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, PurchaseOrder, PurchaseOrderItem, Supplier, SupplierPayment, User  # noqa: E402
+from app.models import Branch, Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Supplier, SupplierPayment, User  # noqa: E402
 from app.modules.finance.ledger import journal  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -30,6 +30,10 @@ class InputVatTests(unittest.TestCase):
         try:
             seed_database(db)
             db.query(SupplierPayment).delete()
+            # the seeded lots name the order that brought them in (#1871), so release that reference first
+            db.query(MedicineBatch).filter(MedicineBatch.purchase_order_id.isnot(None)).update(
+                {"purchase_order_id": None}, synchronize_session=False
+            )
             db.query(PurchaseOrderItem).delete(); db.query(PurchaseOrder).delete()
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()

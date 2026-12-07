@@ -97,20 +97,22 @@ class StockLossLedgerTests(unittest.TestCase):
                               "quantity": 1, "reason": "dropped"})
         self.assertEqual(r.status_code, 200, r.text)
         accounts, _tb = self.books()
-        # 500.00 received, 52.00 written off at the batch's own cost: inventory holds 448.00, as the shelf does
-        self.assertEqual(Decimal(str(accounts["1200"]["balance"])), Decimal("448.00"))
-        self.assertEqual(Decimal(str(accounts["6900"]["debit"])), Decimal("52.00"))
+        # 500.00 received, 50.00 written off at the batch's own cost: inventory holds 450.00, as the shelf does.
+        # The damaged box comes out of LOSS-B1 by FEFO: the seeded lot of this medicine now carries the expiry of
+        # the purchase order that brought it in (#1871), so it expires after this test's lot, not before it.
+        self.assertEqual(Decimal(str(accounts["1200"]["balance"])), Decimal("450.00"))
+        self.assertEqual(Decimal(str(accounts["6900"]["debit"])), Decimal("50.00"))
         self.assertEqual(Decimal(str(accounts["1010"]["debit"])), Decimal("0.00"))  # no money moved
         entry = self.journal_lines("stock loss")
         self.assertEqual(len(entry), 1)
-        self.assertEqual(entry[0], [("6900", Decimal("52.00"), Decimal("0")), ("1200", Decimal("0"), Decimal("52.00"))])
+        self.assertEqual(entry[0], [("6900", Decimal("50.00"), Decimal("0")), ("1200", Decimal("0"), Decimal("50.00"))])
 
     def test_a_disposed_expired_batch_credits_inventory_too(self):
         batch_id = self.receive(4, 25.0, "LOSS-B2")
         r = self.c.post(f"/api/expirations/{batch_id}/action?action=dispose&reason=expired", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
         accounts, _tb = self.books()
-        self.assertEqual(Decimal(str(accounts["1200"]["balance"])), Decimal("448.00"))  # 100 in, 100 out
+        self.assertEqual(Decimal(str(accounts["1200"]["balance"])), Decimal("450.00"))  # 100 in, 100 out
         entry = self.journal_lines("stock loss")
         self.assertTrue(any(lines == [("6900", Decimal("100.00"), Decimal("0")),
                                       ("1200", Decimal("0"), Decimal("100.00"))] for lines in entry), entry)

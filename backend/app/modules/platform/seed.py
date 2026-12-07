@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 import os
 import random
 from sqlalchemy.orm import Session
@@ -381,7 +381,7 @@ def seed_database(db: Session) -> dict:
                     manufacture_date=today - timedelta(days=340),
                     expiry_date=today + timedelta(days=14 + (idx % 3) * 14),
                     quantity=12,
-                    initial_quantity=30,
+                    initial_quantity=12,
                     purchase_price=med.purchase_price,
                     selling_price=med.selling_price,
                     status="active",
@@ -399,7 +399,7 @@ def seed_database(db: Session) -> dict:
                     manufacture_date=today - timedelta(days=750),
                     expiry_date=today - timedelta(days=12 + idx),
                     quantity=7,
-                    initial_quantity=25,
+                    initial_quantity=7,
                     purchase_price=med.purchase_price,
                     selling_price=med.selling_price,
                     status="expired",
@@ -420,7 +420,7 @@ def seed_database(db: Session) -> dict:
                 manufacture_date=today - timedelta(days=120),
                 expiry_date=today + timedelta(days=exp_days),
                 quantity=qty_main,
-                initial_quantity=qty_main + 15,
+                initial_quantity=qty_main,
                 purchase_price=med.purchase_price,
                 selling_price=med.selling_price,
                 status="active",
@@ -428,6 +428,7 @@ def seed_database(db: Session) -> dict:
         )
 
         if idx < 14:
+            qty_maadi = 18 + (idx * 3) % 25
             batches.append(
                 MedicineBatch(
                     medicine_id=med.id,
@@ -436,14 +437,15 @@ def seed_database(db: Session) -> dict:
                     batch_number=f"B{2610 + idx}-M2",
                     manufacture_date=today - timedelta(days=100),
                     expiry_date=today + timedelta(days=exp_days + 30),
-                    quantity=18 + (idx * 3) % 25,
-                    initial_quantity=35,
+                    quantity=qty_maadi,
+                    initial_quantity=qty_maadi,
                     purchase_price=med.purchase_price,
                     selling_price=med.selling_price,
                     status="active",
                 )
             )
         if idx < 10:
+            qty_zayed = 14 + (idx * 5) % 20
             batches.append(
                 MedicineBatch(
                     medicine_id=med.id,
@@ -452,8 +454,8 @@ def seed_database(db: Session) -> dict:
                     batch_number=f"B{2610 + idx}-M3",
                     manufacture_date=today - timedelta(days=90),
                     expiry_date=today + timedelta(days=exp_days + 45),
-                    quantity=14 + (idx * 5) % 20,
-                    initial_quantity=30,
+                    quantity=qty_zayed,
+                    initial_quantity=qty_zayed,
                     purchase_price=med.purchase_price,
                     selling_price=med.selling_price,
                     status="active",
@@ -660,6 +662,60 @@ def seed_database(db: Session) -> dict:
     )
     db.add_all([po1, po2])
     db.flush()
+    # The order took the stock in, so the receipt is recorded the way the receive screen records it: the lot it
+    # arrived in and the purchase movement that put it on the shelf (#1871). Typing quantity_received alone left
+    # PO-2026-0101 claiming 100 + 73 boxes that the ledger never saw, and the order could not name the lots it
+    # said it took in. The lot is the one that already carries the order's batch number at this branch - the same
+    # number is the same lot - so the receipt adds to it and its expiry follows the document that received it.
+    for item in po1.items:
+        if not item.quantity_received:
+            continue
+        med = next(m for m in medicines if m.id == item.medicine_id)
+        lot = next(
+            (
+                b
+                for b in batches
+                if b.medicine_id == item.medicine_id
+                and b.branch_id == po1.branch_id
+                and b.batch_number == item.batch_number
+            ),
+            None,
+        )
+        if lot is None:
+            lot = MedicineBatch(
+                medicine_id=item.medicine_id,
+                branch_id=po1.branch_id,
+                supplier_id=po1.supplier_id,
+                purchase_order_id=po1.id,
+                batch_number=item.batch_number,
+                expiry_date=item.expiry_date,
+                quantity=item.quantity_received,
+                initial_quantity=item.quantity_received,
+                purchase_price=item.unit_cost,
+                selling_price=med.selling_price,
+                status="active",
+            )
+            batches.append(lot)
+            db.add(lot)
+            db.flush()
+        lot.quantity += item.quantity_received
+        lot.expiry_date = item.expiry_date
+        lot.purchase_order_id = po1.id
+        db.add(
+            StockMovement(
+                medicine_id=item.medicine_id,
+                batch_id=lot.id,
+                branch_id=po1.branch_id,
+                movement_type="purchase",
+                **ledger_row(med, item.quantity_received),
+                **movement_cost(item.unit_cost, med),
+                reference_type="PO",
+                reference_id=po1.id,
+                reason=f"Received {po1.po_number} (Batch {lot.batch_number})",
+                user_id=u_admin.id,
+                created_at=datetime.combine(po1.received_date, time(9, 0)),
+            )
+        )
     db.add(
         SupplierPayment(
             supplier_id=s_ibn.id,
@@ -695,23 +751,26 @@ def seed_database(db: Session) -> dict:
         )
 
     # 11. Initial Stock Movements
-    for med in medicines[:6]:
-        pool = stock_pools.get((b_main.id, med.id))
-        b = pool[0] if pool else None
-        if b:
-            db.add(
-                StockMovement(
-                    medicine_id=med.id,
-                    batch_id=b.id,
-                    branch_id=b_main.id,
-                    movement_type="purchase",
-                    **ledger_row(med, b.initial_quantity),
-                    **movement_cost(med.purchase_price, med),
-                    reference_type="PO",
-                    reason="Initial opening stock",
-                    user_id=u_admin.id,
-                )
+    # Every lot the demo opens with is on the shelf, so the ledger has to say where it came from: one opening
+    # movement per lot, dated before the first sale. Only the main branch's first six medicines used to have one,
+    # so the rest were stock the ledger had never received - the same contradiction as a purchase order that
+    # claims a receipt with no movement behind it (#1871).
+    opening_at = datetime.combine(today - timedelta(days=45), time(9, 0))
+    for b in batches:
+        db.add(
+            StockMovement(
+                medicine_id=b.medicine_id,
+                batch_id=b.id,
+                branch_id=b.branch_id,
+                movement_type="purchase",
+                **ledger_row(b.medicine, b.initial_quantity),
+                **movement_cost(b.purchase_price, b.medicine),
+                reference_type="PO",
+                reason="Initial opening stock",
+                user_id=u_admin.id,
+                created_at=opening_at,
             )
+        )
 
     # 12. Notifications
     db.add_all(
