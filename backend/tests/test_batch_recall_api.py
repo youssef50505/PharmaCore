@@ -75,7 +75,9 @@ class BatchRecallApiTests(_B):
         self.assertEqual(self.call("admin", "POST", f"/api/expirations/{ids[1]}/action?action=dispose").status_code, 200)
         self.assertEqual(self.call("admin", "GET", f"/api/recalls/{rid}").json()["units_held_now"], 9)
         closed = self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "keep"}).json()
-        self.assertEqual((closed["units_held_now"], closed["units_quarantined"]), (None, 10))  # a closed recall has no live number
+        # #1798: a recall closed with "keep" left its batches `recalled` and unsellable, so it still has a live
+        # number - the old expectation (None, 10) is what let the lookup screen call that lot simply "closed".
+        self.assertEqual((closed["units_held_now"], closed["units_quarantined"]), (9, 10))
 
     def test_lookup_unknown_barcode_is_404_and_params_are_validated(self):
         r = self.call("admin", "GET", "/api/recalls/lookup?barcode=NOPE123&batch_number=X")
@@ -119,3 +121,48 @@ class BatchRecallApiTests(_B):
         self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "release"})
         self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "release"})  # refused, must not log twice
         self.assertEqual(self.audit("BATCH_RECALL_CLOSED", rid), 1)
+
+
+class RecallLookupAnswersTests(BatchRecallApiTests):
+    """The lookup is the screen a pharmacist uses with a pack in hand (#1798), and the sheet must add up (#1797)."""
+    locals().update(_INH)
+
+    def test_lookup_reports_how_much_is_still_held_after_keep(self):
+        med, ids, br, sup = self.lot("RC-KEEP")
+        rid = self.open_recall(med).json()["id"]
+        self.call("admin", "POST", "/api/inventory/stocktake", [{"batch_id": ids[0], "physical_quantity": 3}])
+        live = self.call("admin", "GET", "/api/recalls/lookup?barcode=RC-KEEP&batch_number=LOT-A").json()
+        self.assertEqual(live["recall"]["units_held_now"], 3 + 4, "an open recall says what is still in quarantine")
+        self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "keep"})
+        kept = self.call("admin", "GET", "/api/recalls/lookup?barcode=RC-KEEP&batch_number=LOT-A").json()
+        # kept in quarantine: the units are still on `recalled` batches and the till refuses the sale, so the answer
+        # carries the live figure - this is the number the screen said nothing about before #1798
+        self.assertEqual((kept["recall"]["status"], kept["recall"]["close_action"]), ("closed", "keep"))
+        self.assertEqual(kept["recall"]["units_held_now"], 3 + 4)
+        self.assertEqual({b["status"] for b in kept["batches"]}, {"recalled"})
+
+    def test_lookup_of_a_released_lot_has_no_live_figure(self):
+        med, ids, br, sup = self.lot("RC-FREE")
+        rid = self.open_recall(med).json()["id"]
+        self.call("admin", "POST", f"/api/recalls/{rid}/close", {"action": "release"})
+        rel = self.call("admin", "GET", "/api/recalls/lookup?barcode=RC-FREE&batch_number=LOT-A").json()
+        self.assertEqual((rel["recall"]["status"], rel["recall"]["close_action"]), ("closed", "release"))
+        self.assertIsNone(rel["recall"]["units_held_now"], "released stock is on sale again; nothing of it is held")
+        self.assertEqual({b["status"] for b in rel["batches"]}, {"active"})
+
+    def test_a_branch_sheet_adds_up_to_its_own_lines_and_names_the_chain_total(self):
+        med, ids, br, sup = self.lot("RC-SCOPE")
+        rid = self.open_recall(med).json()["id"]
+        # the Maadi pharmacist sees one branch: the header must equal the single line under it
+        d = self.c.get(f"/api/recalls/{rid}", headers=self.inv_headers()).json()
+        self.assertEqual(len(d["batches"]), 1, d)
+        self.assertEqual(d["units_quarantined"], d["batches"][0]["quantity_at_recall"])
+        self.assertEqual(d["units_held_now"], d["batches"][0]["quantity_now"])
+        # the chain-wide figure travels beside it instead of replacing it
+        self.assertIn("chain", d)
+        self.assertEqual(d["chain"]["units_quarantined"], 10)
+        self.assertEqual(d["chain"]["units_held_now"], 10)
+        # the owner sees the whole lot, so there is no second number to explain
+        own = self.call("admin", "GET", f"/api/recalls/{rid}").json()
+        self.assertEqual(own["units_quarantined"], 10)
+        self.assertNotIn("chain", own)

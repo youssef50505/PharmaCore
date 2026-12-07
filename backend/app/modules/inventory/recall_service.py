@@ -48,25 +48,45 @@ def is_recalled(db: Session, medicine_id: int, batch_number: str) -> bool:
     ).first() is not None
 
 
-def _units_now(db: Session, recalls: list) -> dict:
-    """Units still in quarantine per open recall as (whole units, loose tablets): what sits on its batches now (counts,
+def _still_held(r: BatchRecall) -> bool:
+    """Whether this recall's units may still be in quarantine: an open recall, or one closed with "keep".
+
+    A recall closed with "release" put its batches back on sale, so nothing of it is held. A recall closed with
+    "keep" left them `recalled` and unsellable - the till refuses the sale - so a sheet that calls that lot
+    "closed" and says nothing else is telling the pharmacist the pack can be handed over (#1798).
+    """
+    if r.status == "open":
+        return True
+    return r.status == "closed" and (r.close_action or "").strip().lower() == "keep"
+
+
+def _units_now(db: Session, recalls: list, branch_id: int | None = None) -> dict:
+    """Units still in quarantine per held recall as (whole units, loose tablets): what sits on its batches now (counts,
     adjustments and disposals change it after the recall opens). `units_quarantined` stays the quantity at the time of
-    the recall. Loose tablets are counted apart, so a returned strip is never added to a box count."""
-    open_ids = [r.id for r in recalls if r.status == "open"]
+    the recall. Loose tablets are counted apart, so a returned strip is never added to a box count.
+
+    `branch_id` narrows it to one branch's batches, so a branch pharmacist's sheet adds up to the lines under it
+    (#1797); the owner gets the chain-wide figure.
+    """
+    held_ids = [r.id for r in recalls if _still_held(r)]
     live = {}
-    if open_ids:
-        live = {
-            rid: (int(boxes or 0), int(loose or 0))
-            for rid, boxes, loose in db.query(
+    if held_ids:
+        q = (
+            db.query(
                 BatchRecallItem.recall_id,
                 func.coalesce(func.sum(MedicineBatch.quantity), 0),
                 func.coalesce(func.sum(MedicineBatch.loose_units), 0),
             )
             .join(MedicineBatch, MedicineBatch.id == BatchRecallItem.batch_id)
-            .filter(BatchRecallItem.recall_id.in_(open_ids), MedicineBatch.status == "recalled")
-            .group_by(BatchRecallItem.recall_id).all()
+            .filter(BatchRecallItem.recall_id.in_(held_ids), MedicineBatch.status == "recalled")
+        )
+        if branch_id is not None:
+            q = q.filter(MedicineBatch.branch_id == branch_id)
+        live = {
+            rid: (int(boxes or 0), int(loose or 0))
+            for rid, boxes, loose in q.group_by(BatchRecallItem.recall_id).all()
         }
-    return {r.id: live.get(r.id, (0, 0)) for r in recalls if r.status == "open"}
+    return {r.id: live.get(r.id, (0, 0)) for r in recalls if _still_held(r)}
 
 
 def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None,
@@ -78,8 +98,10 @@ def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None,
         "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
         "units_quarantined": units if units is not None else sum(i.quantity for i in r.items),
         "loose_quarantined": loose if loose is not None else sum(i.loose_units or 0 for i in r.items),
-        "units_held_now": held_now if r.status == "open" else None,  # open recalls only: what is still in quarantine today
-        "loose_held_now": (loose_now or 0) if r.status == "open" else None,  # open recalls only: the loose tablets of it
+        # None when the caller had no live figure to give; otherwise what is still in quarantine today, which is
+        # a real answer for a recall closed with "keep" too - its batches are still `recalled` (#1798)
+        "units_held_now": held_now,
+        "loose_held_now": (loose_now or 0) if held_now is not None else None,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "closed_at": r.closed_at.isoformat() if r.closed_at else None,
     }
@@ -114,8 +136,8 @@ def create_recall(db: Session, current_user: User, payload) -> dict:
                   f"{med.name_en} lot {number}: {len(batches)} batches, {_units_text(sum(b.quantity for b in batches), sum(b.loose_units or 0 for b in batches))} quarantined", user=current_user)
         db.commit()
         db.refresh(recall)
-        boxes_now, loose_now = _units_now(db, [recall]).get(recall.id, (0, 0))
-        return _head(recall, held_now=boxes_now, loose_now=loose_now)
+        boxes_now, loose_now = _units_now(db, [recall]).get(recall.id, (None, None))
+        return _head(recall, held_now=boxes_now, loose_now=loose_now or 0)
 
 
 def list_recalls(db: Session, status: str, limit: int, offset: int) -> tuple:
@@ -131,7 +153,8 @@ def list_recalls(db: Session, status: str, limit: int, offset: int) -> tuple:
     total = q.count()
     rows = q.order_by(BatchRecall.created_at.desc(), BatchRecall.id.desc()).offset(offset).limit(limit).all()
     now = _units_now(db, [r for r, _u, _l in rows])
-    return [_head(r, int(u or 0), now.get(r.id, (0, 0))[0], int(lu or 0), now.get(r.id, (0, 0))[1]) for r, u, lu in rows], total
+    return [_head(r, int(u or 0), now.get(r.id, (None, None))[0], int(lu or 0), now.get(r.id, (None, None))[1] or 0)
+            for r, u, lu in rows], total
 
 
 def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
@@ -139,8 +162,23 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     if not r:
         raise ApiError(404, "recall_not_found", "Recall not found.")
     branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in r.items} or {0})).all()}
-    boxes_now, loose_now = _units_now(db, [r]).get(r.id, (0, 0))
-    out = _head(r, held_now=boxes_now, loose_now=loose_now)
+    # The lines under the header are the reader's branches, so the header is counted the same way (#1797). The
+    # chain-wide figures travel beside it: a branch pharmacist is not told about stock they cannot act on, and the
+    # owner still sees the whole lot.
+    scope = None if is_owner(current_user) else (current_user.branch_id if current_user.branch_id is not None else -1)
+    visible = [i for i in r.items if in_own_branch(current_user, i.branch_id)]
+    boxes_now, loose_now = _units_now(db, [r], branch_id=scope).get(r.id, (None, None))
+    out = _head(r, units=sum(i.quantity for i in visible), held_now=boxes_now,
+                loose=sum(i.loose_units or 0 for i in visible), loose_now=loose_now or 0)
+    chain_boxes, chain_loose = _units_now(db, [r]).get(r.id, (None, None))
+    chain = {
+        "units_quarantined": sum(i.quantity for i in r.items),
+        "loose_quarantined": sum(i.loose_units or 0 for i in r.items),
+        "units_held_now": chain_boxes if chain_boxes is not None else 0,
+        "loose_held_now": chain_loose or 0,
+    }
+    if (chain["units_quarantined"], chain["units_held_now"]) != (out["units_quarantined"], out["units_held_now"] or 0):
+        out["chain"] = chain
     out["batches"] = [
         {"batch_id": i.batch_id, "branch_id": i.branch_id,
          "branch_name_en": branches[i.branch_id].name_en if i.branch_id in branches else "",
@@ -243,10 +281,13 @@ def recall_lookup(db: Session, current_user: User, barcode: str, batch_number: s
         .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
         .all()
     )
+    # the live figure belongs on this answer: "how much of this lot is still held" is the question the pharmacist
+    # with a pack in hand is asking, and the recall block answered it with nothing (#1798)
+    boxes_now, loose_now = _units_now(db, [recall]).get(recall.id, (None, None)) if recall else (None, None)
     return {
         "medicine_id": med.id, "medicine_name_en": med.name_en, "medicine_name_ar": med.name_ar,
         "barcode": code, "batch_number": (batch_number or "").strip(),
-        "recall": _head(recall) if recall else None,
+        "recall": _head(recall, held_now=boxes_now, loose_now=loose_now or 0) if recall else None,
         "batches": [
             {"batch_id": b.id, "branch_id": br.id, "branch_name_en": br.name_en, "branch_name_ar": br.name_ar,
              "quantity": b.quantity, "loose_units": b.loose_units or 0, "status": b.status,

@@ -8,12 +8,13 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 
 interface Recall { id: number; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; batch_number: string; reason: string; status: string; close_action: string | null; units_quarantined: number; units_held_now?: number | null; loose_quarantined?: number; loose_held_now?: number | null; created_at: string | null; closed_at: string | null }
-interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
+interface Lookup { medicine_name_en: string; medicine_name_ar: string; recall: { id: number; status: string; reason: string; close_action?: string | null; units_quarantined?: number; loose_quarantined?: number; units_held_now?: number | null; loose_held_now?: number | null; created_at: string | null } | null; batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity: number; loose_units: number; status: string }[] }
 interface Qty { boxes: number; loose: number; tablets: number }
 interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; loose_at_recall?: number; loose_now?: number; batch_status: string }[];
   sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; returned?: Qty; still_out?: Qty; customer_name?: string; customer_phone?: string }[];
   lot_totals?: { sold: Qty; returned: Qty; still_out: Qty; returned_without_invoice?: Qty };
+  chain?: { units_quarantined: number; loose_quarantined: number; units_held_now: number; loose_held_now: number };
 }
 
 /** Lot recalls: stop selling a lot in every branch, see who bought it, then release or keep it quarantined. */
@@ -102,6 +103,54 @@ export const RecallsPage: React.FC = () => {
                      (live ? r.loose_held_now : r.loose_quarantined) || 0);
   };
 
+  // How much of the lot is still in quarantine right now, when the API knows: the question the pharmacist with the
+  // pack in hand is actually asking.
+  const heldNow = (r: { units_held_now?: number | null; loose_held_now?: number | null }) =>
+    r.units_held_now == null ? '' : ` · ${pick('still held', 'لسه محجوز')}: ${unitsText(r.units_held_now, r.loose_held_now || 0)}`;
+  const recalledCount = (bs: { status: string }[]) => bs.filter((b) => b.status === 'recalled').length;
+
+  // The answer a pharmacist reads with the pack in hand. Three states, because "closed" is two different papers:
+  // closed with the units kept in quarantine (still unsellable - the till refuses the sale) and closed released.
+  const lookupAnswer = (res: Lookup) => {
+    if (!res.recall) {
+      return <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'مفيش سحب على التشغيلة دي.')}</span>;
+    }
+    const r = res.recall;
+    if (r.status === 'open') {
+      return (
+        <span className="font-bold text-rose-700">
+          {pick(`Under an OPEN recall: ${r.reason}`, `تحت سحب مفتوح: \u2066${r.reason}\u2069`)}
+          {heldNow(r)}
+        </span>
+      );
+    }
+    const stillRecalled = r.close_action === 'keep' || recalledCount(res.batches) > 0;
+    return stillRecalled ? (
+      <span className="font-bold text-amber-700">
+        {pick('Recall closed, but the units are STILL in quarantine and cannot be sold.',
+              'السحب مقفول، بس الوحدات لسه في الحجر ومينفعش تتباع.')}
+        {heldNow(r)}
+      </span>
+    ) : (
+      <span className="text-emerald-700">{pick('Recall closed, released back to sale.', 'السحب مقفول ورجعت للبيع.')}</span>
+    );
+  };
+
+  // What the reader's own branch holds: how many batches, how many of them are still recalled, and the quantities.
+  const lookupStock = (res: Lookup) => {
+    if (!res.batches.length) return pick('no stock of it in your branch', 'مفيش مخزون منها في فرعك');
+    const recalled = recalledCount(res.batches);
+    const units = res.batches.filter((b) => b.quantity || b.loose_units)
+      .map((b) => unitsText(b.quantity, b.loose_units || 0)).join(' · ');
+    return (
+      <>
+        {pick(`${formatNum(res.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(res.batches.length, lang)} تشغيلة في فرعك`)}
+        {recalled > 0 ? pick(` (${formatNum(recalled, lang)} still recalled)`, ` (${formatNum(recalled, lang)} منها لسه مسحوبة)`) : ''}
+        {units ? `: ${units}` : ''}
+      </>
+    );
+  };
+
   // sale-item units arrive as raw English codes ("box" default); label them in the UI language
   const unitLabel = (u: string) => pick(({ box: 'box', strip: 'strip', tablet: 'tablet' } as Record<string, string>)[u] || u, ({ box: 'علبة', strip: 'شريط', tablet: 'قرص' } as Record<string, string>)[u] || u);
   const tab = (id: 'open' | 'closed', en: string, ar: string) => (
@@ -133,15 +182,9 @@ export const RecallsPage: React.FC = () => {
           <p className="text-xs md:col-span-4">
             <b>{pick(lkRes.medicine_name_en, lkRes.medicine_name_ar)}</b>
             {' - '}
-            {lkRes.recall
-              ? lkRes.recall.status === 'open'
-                ? <span className="font-bold text-rose-700">{pick(`Under an OPEN recall: ${lkRes.recall.reason}`, `تحت سحب مفتوح: \u2066${lkRes.recall.reason}\u2069`)}</span>
-                : <span className="text-slate-600">{pick('Its recall is closed.', 'السحب على التشغيلة دي مقفول.')}</span>
-              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'مفيش سحب على التشغيلة دي.')}</span>}
+            {lookupAnswer(lkRes)}
             {' - '}
-            {lkRes.batches.length
-              ? pick(`${formatNum(lkRes.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(lkRes.batches.length, lang)} تشغيلة في فرعك`)
-              : pick('no stock of it in your branch', 'مفيش مخزون منها في فرعك')}
+            {lookupStock(lkRes)}
           </p>
         )}
       </form>
@@ -174,6 +217,16 @@ export const RecallsPage: React.FC = () => {
       {detail && (
         <section aria-label={pick('Recall details', 'تفاصيل السحب')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
           <h2 className="text-sm font-bold text-slate-800">{pick(detail.medicine_name_en, detail.medicine_name_ar)} · <bdi dir="ltr" className="font-mono">{detail.batch_number}</bdi> {badge(detail)}</h2>
+          {detail.chain && (
+            // The lines below are the reader's branches only; the chain-wide figure travels beside them so the two
+            // numbers cannot read as a contradiction (#1797).
+            <p className="text-xs text-slate-500">
+              {pick(
+                `Chain-wide: ${unitsText(detail.chain.units_quarantined, detail.chain.loose_quarantined || 0)} at recall, ${unitsText(detail.chain.units_held_now, detail.chain.loose_held_now || 0)} still held. This sheet counts your branch only.`,
+                `على مستوى السلسلة: \u2066${unitsText(detail.chain.units_quarantined, detail.chain.loose_quarantined || 0)}\u2069 وقت السحب، \u2066${unitsText(detail.chain.units_held_now, detail.chain.loose_held_now || 0)}\u2069 لسه محجوز. الورقة دي بتحسب فرعك بس.`,
+              )}
+            </p>
+          )}
           {detail.status === 'closed' && (
             <p className="text-xs text-slate-500">
               {detail.close_action === 'release' ? pick('Released back to sale', 'رجعت للبيع') : pick('Kept quarantined for return or disposal', 'اتحتفظ بيها في الحجر للإرجاع أو الإتلاف')}
