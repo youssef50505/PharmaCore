@@ -1,7 +1,7 @@
 """The paper says what the system is doing, and the three not-submitted states look different (#1780, #1781)."""
 from app.modules.finance.einvoice_service import receipt_eta
 from app.shared.pdf import receipt_eta_notice, receipt_identity_rows
-from tests.test_receipt_eta_identity_1772 import _sale, db  # noqa: F401
+from tests.test_receipt_eta_identity_1772 import _sale
 from tests.test_einvoice_queue import NOW, SETTINGS, db, make_sale  # noqa: F401
 
 OFF = {**SETTINGS, "eta_enabled": "false"}
@@ -75,14 +75,14 @@ def test_a_submitted_receipt_carries_the_full_seller_address(db):  # noqa: F811
 # The till prints the HTML slip; /api/einvoice/sales/{id}/payload is what feeds it. It answers the same question as
 # the paper, from the same outbox row, so the two cannot disagree (#1780).
 
-def _payload(db, sale_id):
+def _payload(session, sale_id):
     from types import SimpleNamespace
 
     from app.models import User
     from app.modules.finance.einvoice_service import sale_payload
 
-    user = db.get(User, 1)
-    return sale_payload(db, sale_id, SimpleNamespace(client=None, url=""), user)
+    user = session.get(User, 1)
+    return sale_payload(session, sale_id, SimpleNamespace(client=None, url=""), user)
 
 
 def test_the_slip_is_told_sending_is_off_and_gets_no_qr(db, monkeypatch):  # noqa: F811

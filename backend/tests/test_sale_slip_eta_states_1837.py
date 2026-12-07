@@ -16,25 +16,25 @@ from app.modules.finance.einvoice_service import receipt_eta, sale_payload
 from app.models import EtaOutbox, User
 from app.shared.pdf import receipt_eta_notice
 from tests.test_einvoice_queue import SETTINGS, db, make_sale  # noqa: F401
-from tests.test_receipt_eta_identity_1772 import _sale, db  # noqa: F401
+from tests.test_receipt_eta_identity_1772 import _sale
 
 COMPLETE = {k: v for k, v in SETTINGS.items()}
 
 
-def _slip(db, sale_id):  # noqa: F811
+def _slip(session, sale_id):
     """What the till prints: /api/einvoice/sales/{id}/payload feeds the HTML slip."""
-    user = db.get(User, 1)
-    return sale_payload(db, sale_id, SimpleNamespace(client=None, url=""), user)
+    user = session.get(User, 1)
+    return sale_payload(session, sale_id, SimpleNamespace(client=None, url=""), user)
 
 
-def _outbox(db, sale):  # noqa: F811
-    return db.query(EtaOutbox).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").one()
+def _outbox(session, sale):
+    return session.query(EtaOutbox).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").one()
 
 
-def _queued_sale(db, n):  # noqa: F811
-    sale = _sale(db, n)
-    q.enqueue_sale_receipt(db, sale)
-    return sale, _outbox(db, sale)
+def _queued_sale(session, n):
+    sale = _sale(session, n)
+    q.enqueue_sale_receipt(session, sale)
+    return sale, _outbox(session, sale)
 
 
 def test_a_sale_waiting_in_the_queue_prints_the_invoice_number_and_no_identity(db):  # noqa: F811
