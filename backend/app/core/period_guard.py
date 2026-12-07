@@ -121,13 +121,19 @@ def _booked_day(obj, column: str) -> date | None:
     return day
 
 
-def closed_months(session: Session) -> set[str]:
-    """Closed months, read once per session. A close or reopen in this session drops the cache."""
+def closed_months(session: Session, cache: bool = True) -> set[str]:
+    """Closed months, read once per session. A close or reopen in this session drops the cache.
+
+    `cache=False` is for the flush that carries the close or reopen itself: the row is still pending in the session,
+    so the query cannot see it, and storing that answer would leave the month that was just closed missing from the
+    set for the rest of the session - a write dated inside it then passed the guard (measured: close, then an opening
+    balance dated in that month, same session, allowed; a fresh session refused it)."""
     cached = session.info.get("closed_months")
     if cached is None:
         from app.models import AccountingPeriodClose
         cached = {month for (month,) in session.query(AccountingPeriodClose.month).all()}
-        session.info["closed_months"] = cached
+        if cache:
+            session.info["closed_months"] = cached
     return cached
 
 
@@ -181,7 +187,7 @@ def _refuse_writes_into_a_closed_month(session, flush_context, instances):
                if getattr(o, "__tablename__", "") == "accounting_period_closes"]
     if closing:  # a close or a reopen in this flush: the next flush must read the months again
         session.info.pop("closed_months", None)
-    months = closed_months(session)
+    months = closed_months(session, cache=not closing)
     if not months:
         return
     for obj in session.new:

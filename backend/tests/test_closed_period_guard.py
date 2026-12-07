@@ -43,10 +43,10 @@ from sqlalchemy import Date, DateTime, Numeric  # noqa: E402
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.core.period_guard import MONEY_ROWS  # noqa: E402
+from app.core.period_guard import MONEY_ROWS, ClosedPeriodWrite  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
-    AccountingPeriodClose, Branch, CashOutRequest, ClaimSettlement, CustomerPolicy, InsuranceCompany, SaleClaim,
+    AccountingPeriodClose, Branch, CashOutRequest, OpeningBalance, ClaimSettlement, CustomerPolicy, InsuranceCompany, SaleClaim,
     Customer, CustomerPayment, DeliveryRemittance, Driver,
     Expense, Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Sale, SaleItem, SaleReturn, Shift, ShiftHandover, StockMovement,
     Supplier,
@@ -546,6 +546,29 @@ class ClosedPeriodGuard(unittest.TestCase):
         response = self.c.delete(f"/api/shifts/{self.drawer}/cash-out/{row_id}", headers=self.h)
         self.assertEqual(400, response.status_code, response.text)
         self.assertEqual("cash_out_not_in_shift", response.json().get("code"), response.text)
+
+    def test_a_write_in_the_same_session_that_closed_the_month_is_refused(self):
+        """The close row is still pending in the flush that closes the month, so the months must not be cached then.
+
+        Before this, closing and writing in one session slipped through: the flush carrying the close cached the months
+        the query could see, which did not include the month it was closing, and the next write in that session read
+        the stale set (measured: cache after close = set(), the write passed; a fresh session refused it).
+        """
+        db = SessionLocal()
+        try:
+            admin = db.query(User).filter(User.username == "admin").first()
+            close_month(db, admin, "2018-05", "closed and written in one session")
+            db.commit()
+            with self.assertRaises(ClosedPeriodWrite) as caught:
+                db.add(OpeningBalance(version=1, account="1000", as_of=date(2018, 5, 1), amount=500,
+                                      created_by=admin.id))
+                db.commit()
+            db.rollback()
+            written = db.query(OpeningBalance).filter(OpeningBalance.as_of == date(2018, 5, 1)).count()
+        finally:
+            db.close()
+        self.assertIn("2018-05", str(caught.exception))
+        self.assertEqual(0, written, "a write in the closing session reached the closed month")
 
 
 if __name__ == "__main__":
