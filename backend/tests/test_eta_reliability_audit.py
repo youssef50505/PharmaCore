@@ -12,6 +12,7 @@ import pytest
 
 from app.core.database import SessionLocal
 from app.models import EtaOutbox
+from app.modules.finance import einvoice_codes as codes
 from app.modules.finance import einvoice_queue as q
 from app.modules.finance.einvoice_client import EtaRetryableError, SubmitResult
 from tests.test_einvoice_queue import NOW, db, make_sale  # noqa: F401  (fixture re-exported for pytest)
@@ -174,3 +175,49 @@ def test_two_overlapping_cycles_do_not_send_the_same_receipt_twice(db):  # noqa:
         release.set()
         t.join(15)
     assert submitted.count(uuid0) == 1, f"the same receipt was submitted {submitted.count(uuid0)} times"
+
+
+def test_stuck_is_a_reading_of_the_queue_not_a_status(db):  # noqa: F811
+    """The owner's one list: ten tries and still queued is stuck, nine is not, and the row stays queued in the DB."""
+    make_sale(db, 1)
+    q.ingest(db, NOW)
+    assert q.queue_summary(db, now=NOW)["stuck"] == 0  # fresh, nothing wrong
+
+    row = db.query(EtaOutbox).one()
+    row.attempts = q.STUCK_ATTEMPTS - 1
+    db.commit()
+    assert q.queue_summary(db, now=NOW)["stuck"] == 0  # nine tries is slow, not stuck
+
+    row.attempts = q.STUCK_ATTEMPTS
+    db.commit()
+    summary = q.queue_summary(db, now=NOW)
+    assert summary["stuck"] == 1
+    assert summary["stuck_rows"][0]["id"] == row.id
+    assert summary["stuck_rows"][0]["attempts"] == q.STUCK_ATTEMPTS
+    assert summary["stuck_rows"][0]["receipt_number"] == row.receipt_number
+    assert summary["counts"]["queued"] == 1  # stuck did not create a new bucket
+    assert row.status == "queued"  # stuck is not a status in the database
+
+
+def test_a_receipt_past_the_deadline_is_stuck_even_with_no_failures(db):  # noqa: F811
+    """A blocked receipt that never even got a try still runs out of time, and that has to show up too."""
+    make_sale(db, 1)
+    q.ingest(db, NOW)
+    assert q.queue_summary(db, now=NOW + timedelta(hours=23))["stuck"] == 0
+    late = q.queue_summary(db, now=NOW + timedelta(hours=codes.SUBMIT_DEADLINE_HOURS + 1))
+    assert late["stuck"] == 1
+    assert late["stuck_rows"][0]["attempts"] == 0
+    assert late["stuck_rows"][0]["age_hours"] >= codes.SUBMIT_DEADLINE_HOURS
+
+
+def test_a_sent_receipt_is_never_listed_as_stuck(db):  # noqa: F811
+    """Whatever its age or attempts, an accepted receipt is done: it must not clutter the owner's stuck list."""
+    make_sale(db, 1)
+    q.ingest(db, NOW)
+    row = db.query(EtaOutbox).one()
+    q.process_due(db, lambda cfg: Ok([], row.uuid), lambda cfg: None, NOW)
+    db.refresh(row)
+    assert row.status == "submitted"
+    row.attempts = 40
+    db.commit()
+    assert q.queue_summary(db, now=NOW + timedelta(hours=48))["stuck"] == 0

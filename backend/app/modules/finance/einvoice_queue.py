@@ -45,6 +45,9 @@ from app.shared.services import D, money_round
 
 log = logging.getLogger("pharmacore.eta")
 
+STUCK_ATTEMPTS = 10    # tried this many times and still unsent: the owner has to see it
+STUCK_ROWS_LIMIT = 50  # how many of them the screen lists, next to the count
+
 AT_RISK_HOURS = 20
 BACKOFF_SECONDS = (60, 300, 900, 3600, 3600 * 3)
 CLAIM_SECONDS = 900  # how long a cycle owns the rows it took, before another cycle may take them again
@@ -623,6 +626,7 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
     counts = {s: 0 for s in ("blocked", "queued", "submitted", "valid", "invalid", "superseded")}
     at_risk = 0
     oldest = None
+    stuck: list[dict[str, Any]] = []
     for r in q.all():
         counts[r.status] = counts.get(r.status, 0) + 1
         if r.status in ("blocked", "queued", "invalid"):
@@ -631,7 +635,23 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
                 at_risk += 1
             if oldest is None or (r.created_at and r.created_at < oldest):
                 oldest = r.created_at
-    return {"counts": counts, "at_risk": at_risk, "oldest_unsent": oldest.isoformat() if oldest else None,
+            # Stuck is a reading of the queue, not a state in the database: a receipt that has been tried ten times
+            # or that is past ETA's 24-hour window is not going to send itself, and the owner needs to see it in one
+            # list instead of counting rows.
+            if r.status in ("blocked", "queued") and ((r.attempts or 0) >= STUCK_ATTEMPTS or age >= codes.SUBMIT_DEADLINE_HOURS):
+                stuck.append({
+                    "id": r.id,
+                    "receipt_number": r.receipt_number or "",
+                    "kind": r.doc_kind,
+                    "status": r.status,
+                    "attempts": r.attempts or 0,
+                    "age_hours": round(age, 1),
+                    "last_error": (r.last_error or "")[:300],
+                })
+    stuck.sort(key=lambda row: (-row["age_hours"], -row["attempts"]))
+    return {"counts": counts, "at_risk": at_risk, "stuck": len(stuck), "stuck_attempts": STUCK_ATTEMPTS,
+            "stuck_rows": stuck[:STUCK_ROWS_LIMIT],
+            "oldest_unsent": oldest.isoformat() if oldest else None,
             "deadline_hours": codes.SUBMIT_DEADLINE_HOURS}
 
 

@@ -14,6 +14,8 @@ export const AR_DAYS: ArabicCountForms = { one: 'يوم', two: 'يومين', few
 export const AR_HOURS: ArabicCountForms = { one: 'ساعة', two: 'ساعتين', few: 'ساعات', many: 'ساعة' };
 export const AR_BATCHES: ArabicCountForms = { one: 'تشغيلة', two: 'تشغيلتين', few: 'تشغيلات', many: 'تشغيلة' };
 export const AR_INVOICES: ArabicCountForms = { one: 'فاتورة', two: 'فاتورتين', few: 'فواتير', many: 'فاتورة' };
+export const AR_RECEIPTS_STUCK: ArabicCountForms = { one: 'إيصال عالق', two: 'إيصالين عالقين', few: 'إيصالات عالقة', many: 'إيصال عالق' };
+export const AR_TRIES: ArabicCountForms = { one: 'محاولة', two: 'محاولتين', few: 'محاولات', many: 'محاولة' };
 export const AR_SHIFTS_CLOSED: ArabicCountForms = { one: 'شفت مقفل', two: 'شفتين مقفلين', few: 'شفتات مقفلة', many: 'شفت مقفل' };
 
 export function arCounted(n: number, forms: ArabicCountForms): string {
