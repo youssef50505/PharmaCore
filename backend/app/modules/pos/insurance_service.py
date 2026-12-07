@@ -321,12 +321,29 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         if method not in SETTLEMENT_METHODS:
             raise ApiError(400, "settlement_method_invalid", "Method must be bank, cash or cheque.")
         branch_id, shift_id = _settlement_drawer(db, method, payload.branch_id, payload.shift_id)
-        claims = db.query(SaleClaim).filter(SaleClaim.company_id == company_id).order_by(SaleClaim.id).with_for_update().all()
+        # A settlement paid into a branch's drawer is booked there: that branch's cash account sees the money and the
+        # 1110 credit lands in that branch too. So the claims it clears must be that branch's claims, or the branch
+        # that took the money shows a negative receivable while the branch that made the sale still shows it owed, and
+        # the company's statement reads settled with nothing warning (issue #1724). A settlement with no drawer (bank,
+        # cheque, the safe) belongs to the shop, not a branch, and still nets the whole company.
+        claims_q = db.query(SaleClaim).filter(SaleClaim.company_id == company_id)
+        if branch_id is not None:
+            claims_q = claims_q.join(Sale, Sale.id == SaleClaim.sale_id).filter(Sale.branch_id == branch_id)
+        claims = claims_q.order_by(SaleClaim.id).with_for_update(of=SaleClaim).all()
         open_claims = [c for c in claims if claim_outstanding(c) > 0]
         # a claim the company already paid for and then took back leaves a credit on its line: that money is owed back
         # to the company and nets against what it still owes elsewhere, so a settlement can only collect the net.
         owed = max(Decimal("0"), sum((claim_outstanding(c) for c in claims), Decimal("0")))
         if amount > owed:
+            if branch_id is not None:
+                shop = db.query(SaleClaim).filter(SaleClaim.company_id == company_id).all()
+                shop_owed = max(Decimal("0"), sum((claim_outstanding(c) for c in shop), Decimal("0")))
+                if shop_owed > owed:
+                    raise ApiError(
+                        400, "settlement_branch_mismatch",
+                        f"Branch {branch_id} holds {money_float(owed):.2f} of this company's claims; the rest belongs to "
+                        "another branch. Settle that branch's claims in that branch, or record the transfer without a drawer.",
+                    )
             raise ApiError(400, "settlement_exceeds_outstanding", f"The company owes {money_float(owed):.2f}; cannot settle more.")
         s = ClaimSettlement(company_id=company_id, amount=money_float(amount), method=method,
                             reference=payload.reference.strip(), note=payload.note.strip(), user_id=user.id,
