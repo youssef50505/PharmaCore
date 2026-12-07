@@ -90,7 +90,8 @@ class RaceUniqueCreateTests(unittest.TestCase):
         self.assertNotIn("UNIQUE", r.text)  # no SQL text leaks to the client
 
     def test_same_username_burst_makes_one_user_and_no_500(self):
-        body = {"username": "racer.one", "password": "Passw0rd!x", "full_name_en": "Racer", "full_name_ar": "راسر", "role": "assistant", "branch_id": 1}
+        body = {"username": "racer.one", "password": "Passw0rd!x", "full_name_en": "Racer", "full_name_ar": "راسر",
+                "role": "assistant", "branch_id": 1, "salary": 0}
         res = burst(lambda: self.c.post("/api/users", headers=self.h, json=body))
         codes = sorted(r.status_code for r in res)
         self.assertNotIn(500, codes, codes)

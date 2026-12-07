@@ -106,7 +106,7 @@ class ManageStaffScopeTests(unittest.TestCase):
         self.assertEqual(r.status_code, 403, r.text)
 
     def test_admin_is_unrestricted(self):
-        body = {"username": "second_admin", "password": "secret99", "full_name_en": "A2", "full_name_ar": "A2", "role": "admin"}
+        body = {"username": "second_admin", "password": "secret99", "full_name_en": "A2", "full_name_ar": "A2", "role": "admin", "salary": 0}
         self.assertEqual(self.send("admin", "POST", "/api/users", body).status_code, 200)
 
 
@@ -149,7 +149,7 @@ class BranchRequirementTests(unittest.TestCase):
         self.assertIn("فرع", r.json()["detail"])
 
     def test_admin_can_still_create_admin_without_branch(self):
-        body = {"username": "third_admin", "password": "secret99", "full_name_en": "A3", "full_name_ar": "A3", "role": "admin"}
+        body = {"username": "third_admin", "password": "secret99", "full_name_en": "A3", "full_name_ar": "A3", "role": "admin", "salary": 0}
         self.assertEqual(self.client.post("/api/users", json=body, headers=self.admin).status_code, 200)
 
     def test_branchless_user_is_blocked_with_arabic_error(self):

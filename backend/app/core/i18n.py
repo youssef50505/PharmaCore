@@ -206,6 +206,7 @@ EXACT: dict[str, str] = {
     "Unknown group": "مجموعة غير معروفة.",
     "Unknown role.": "دور غير معروف.",
     "Username already exists.": "اسم المستخدم مستخدم بالفعل.",
+    "The employee's salary must be stated: the owner enters it, or enters 0 for an unpaid account.": "لازم تحدد مرتب الموظف: اكتب المرتب، أو اكتب 0 لو الحساب من غير مرتب.",
     "You cannot change your own permissions.": "مينفعش تغير صلاحيات نفسك.",
     "You cannot change your own role or deactivate yourself.": "مينفعش تغير دورك أو توقف نفسك.",
     "At least one active admin is required.": "لازم يكون في مدير نشط واحد على الأقل.",

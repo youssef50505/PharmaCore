@@ -36,7 +36,7 @@ class UsersHardeningTests(unittest.TestCase):
 
     def _create(self, username, **kw):
         body = {"username": username, "password": "password123", "full_name_en": username, "full_name_ar": username,
-                "role": "pharmacist", "branch_id": 1}
+                "role": "pharmacist", "branch_id": 1, "salary": 0}
         body.update(kw)
         return self.c.post("/api/users", json=body, headers=self.h)
 

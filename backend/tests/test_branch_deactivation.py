@@ -53,7 +53,7 @@ class BranchDeactivationTests(unittest.TestCase):
     def test_cannot_add_staff_to_inactive_branch(self):
         r = self.c.post("/api/users", headers=self.h, json={
             "username": "ghost1", "password": "ghostpass1", "full_name_en": "Ghost", "full_name_ar": "شبح",
-            "role": "pharmacist", "branch_id": self.bid})
+            "role": "pharmacist", "branch_id": self.bid, "salary": 0})
         self.refused(r, "create user")
         pid = self.c.get("/api/users", headers=self.h).json()
         pharm = next(u for u in pid if u["username"] == "pharmacist")

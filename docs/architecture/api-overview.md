@@ -76,7 +76,7 @@
 | `GET /api/users` | قائمة الموظفين | admin, shift_manager |
 | `PUT /api/users/{id}/permissions` | صلاحيات إضافية/ممنوعة لموظف | حق manage_staff |
 | `GET /api/reports/employee-sales` | تقرير مبيعات الموظفين | حق view_staff |
-| `POST /api/users` | إضافة موظف | admin |
+| `POST /api/users` | إضافة موظف. **`salary` مطلوب من المالك** (0 مسموح لحساب من غير مرتب): 422 `salary_required` لو الطلب من غير مرتب، 403 `owner_only` لو مدير مش مالك حاول يحدده | admin |
 | `PUT /api/users/{id}` | تعديل/تعطيل موظف | admin |
 | `GET /api/attendance` | سجل الحضور | أي مستخدم (المحتوى حسب الدور) |
 | `GET /api/attendance/me` | حضوري أنا | أي مستخدم |

@@ -257,6 +257,11 @@ def create_user(db: Session, payload, current_user: User) -> dict:
     elif payload.role not in ("admin", "owner") and branch_id is None:
         # Owner decision: a non-admin account must always belong to a branch.
         raise ApiError(400, "branch_required", "يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
+    if is_owner(current_user) and payload.salary is None:
+        # #1868: an account nobody priced was being paid a number the form supplied. The owner states
+        # the salary - zero for an unpaid account - and an absent field is refused rather than filled in.
+        raise ApiError(422, "salary_required",
+                       "The employee's salary must be stated: the owner enters it, or enters 0 for an unpaid account.")
     u = User(
         username=payload.username.strip(),
         password_hash=hash_password(payload.password),
@@ -266,7 +271,7 @@ def create_user(db: Session, payload, current_user: User) -> dict:
         phone=payload.phone.strip(),
         role=payload.role,
         branch_id=branch_id,
-        salary=money_float(D(payload.salary)),
+        salary=money_float(D(payload.salary)) if payload.salary is not None else 0.0,
         insured_salary=money_float(D(payload.insured_salary)) if payload.insured_salary is not None else None,
         insurance_employer_pct=money_float(D(payload.insurance_employer_pct)) if payload.insurance_employer_pct is not None else None,
         allowance=money_float(D(payload.allowance)),

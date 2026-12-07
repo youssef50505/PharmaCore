@@ -32,7 +32,7 @@ class UserCreate(_Base):
     phone: str = Field(default="", max_length=40)
     role: str = Field(default="pharmacist", max_length=30)
     branch_id: Optional[int] = None
-    salary: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     insured_salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     insurance_employer_pct: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     allowance: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
