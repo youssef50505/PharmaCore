@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement, SupplierCreditNote, SupplierPayment, StockMovement, User
+from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
+                        OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
+                        SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value
@@ -241,15 +243,40 @@ def _supplier_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
     return out
 
 
-def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Supplier credit notes, which carry no branch."""
-    out: list[dict] = []
-    if not branch_id:  # credit notes carry no branch
-        for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
-            a = _dec(n.amount)
-            out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
-                              [("2000", a, ZERO), ("1200", ZERO, a)]))
+def _note_branch(db: Session, n: SupplierCreditNote) -> Optional[int]:
+    """The branch a credit note belongs to: the batch it took stock from, or its order's branch when the row has none.
 
+    A return is one batch per request (`SupplierReturnIn.batch_id` is required), so a note never spans two branches.
+    Older rows can have no batch; falling back to the order's branch keeps a branch's books adding up to the shop's
+    instead of hiding those notes from every branch.
+    """
+    if n.batch_id:
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
+        if batch:
+            return batch.branch_id
+    if n.purchase_order_id:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
+        if po:
+            return po.branch_id
+    return None
+
+
+def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """Goods returned to a supplier: the mirror of the receipt, one entry per credit note.
+
+    The receipt debits 1200 with the goods and 2100 with the tax and credits 2000 with both, so a return gives each of
+    them back: 2000 debited with goods + tax, 1200 credited with the goods, 2100 credited with the tax. One entry per
+    credit-note row, so a retried request cannot book it twice. A note has no branch of its own; it belongs to the
+    branch of the batch it took the stock out of, which is what a branch's books need to match the shop's.
+    """
+    out: list[dict] = []
+    for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
+        if branch_id and _note_branch(db, n) != branch_id:
+            continue
+        a = _dec(n.amount)
+        tax = _dec(getattr(n, "tax_amount", 0) or 0)
+        out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
+                          [("2000", a + tax, ZERO), ("1200", ZERO, a), ("2100", ZERO, tax)]))
     return out
 
 

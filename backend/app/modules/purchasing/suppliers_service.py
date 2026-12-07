@@ -267,13 +267,16 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         pack = _check_returnable(sup, batch, payload)
         returned_tablets, amount = _take_from_batch(batch, payload, pack)
         bal = D(sup.balance_due)
-        applied = min(amount, bal) if bal > Decimal("0") else Decimal("0")
+        # what the return takes off the payable is the goods AND their tax: the receipt added both
+        tax_share = _tax_share_of_return(db, batch, amount)
+        total_back = D(amount) + tax_share
+        applied = min(total_back, bal) if bal > Decimal("0") else Decimal("0")
         # 'returned' only when NOTHING sellable is left: an opened box's loose tablets stay with the
         # pharmacy, and marking the batch returned would hide them from FEFO, sales and valuation
         if batch.quantity == 0 and (batch.loose_units or 0) == 0:
             batch.status = "returned"
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
-        cn = _credit_note(sup, batch, payload, amount, applied, seq_val, current_user)
+        cn = _credit_note(sup, batch, payload, amount, applied, seq_val, current_user, tax_share)
         db.add(cn)
         db.add(_return_movement(sup, batch, payload, returned_tablets, pack, current_user))
         sup.balance_due = money_float(bal - applied)
@@ -343,8 +346,33 @@ def _take_from_batch(batch: MedicineBatch, payload: SupplierReturnIn, pack: int)
     return returned_tablets, amount
 
 
+def _tax_share_of_return(db: Session, batch: MedicineBatch, amount) -> Decimal:
+    """The VAT that comes off when part of an order goes back to the supplier.
+
+    The order carries one tax figure for the whole invoice (`po.tax_amount`), and the receipt books it in full as a
+    2100 debit against the payable. A return gives back the same proportion of that tax as of the goods, rounded to
+    the piaster the way the rest of the money here is, and never more tax than the order still has uncredited.
+    """
+    if not batch.purchase_order_id:
+        return Decimal("0")
+    po = db.query(PurchaseOrder).filter(PurchaseOrder.id == batch.purchase_order_id).first()
+    if not po or not po.tax_amount:
+        return Decimal("0")
+    received_value = sum((D(i.quantity_received or 0) * D(i.unit_cost or 0)) for i in (po.items or []))
+    if received_value <= 0:
+        return Decimal("0")
+    already = sum(
+        (D(n.tax_amount or 0) for n in db.query(SupplierCreditNote)
+         .filter(SupplierCreditNote.purchase_order_id == po.id).all()),
+        Decimal("0"),
+    )
+    share = (D(po.tax_amount) * D(amount) / received_value).quantize(Decimal("0.01"))
+    left = D(po.tax_amount) - already
+    return money_round(max(Decimal("0"), min(share, left)))
+
+
 def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn, amount, applied, seq_val: int,
-                 current_user: User) -> SupplierCreditNote:
+                 current_user: User, tax_amount=Decimal("0")) -> SupplierCreditNote:
     """The credit note this return books against the supplier."""
     return SupplierCreditNote(
         credit_number=f"CN-{clock.today().year}-{seq_val:04d}",
@@ -355,6 +383,7 @@ def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn,
         quantity=payload.quantity,
         unit=payload.unit,
         amount=money_float(amount),
+        tax_amount=money_float(tax_amount),
         applied_amount=money_float(applied),
         reason=payload.reason.strip(),
         created_by=current_user.id,
