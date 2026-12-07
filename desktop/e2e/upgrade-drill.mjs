@@ -123,7 +123,17 @@ async function main() {
     await mgr.stop();
     // The app creates its tables on first start without tracking a revision. Bring the copy to head the way
     // an installed release would be, then forget the backup that step wrote.
-    execFileSync(PYTHON, ['-m', 'app.modules.platform.safe_upgrade'], { cwd: BACKEND, env: backendEnv, stdio: 'pipe' });
+    // stdio: 'pipe' captures the output, so a failure used to arrive as "Command failed" and nothing else: print
+    // what the process actually said and how it died (status / signal) before rethrowing.
+    try {
+      execFileSync(PYTHON, ['-m', 'app.modules.platform.safe_upgrade'], { cwd: BACKEND, env: backendEnv, stdio: 'pipe' });
+    } catch (err) {
+      const stdout = (err && err.stdout ? err.stdout.toString() : '') || '(no stdout)';
+      const stderr = (err && err.stderr ? err.stderr.toString() : '') || '(no stderr)';
+      console.error(`safe_upgrade failed: status=${err && err.status} signal=${err && err.signal}`);
+      console.error(`--- stdout ---\n${stdout}\n--- stderr ---\n${stderr}`);
+      throw err;
+    }
     for (const f of fs.readdirSync(dirs.backupDir)) fs.rmSync(path.join(dirs.backupDir, f), { force: true });
     const headSnapshot = sqliteSnapshot(dbFile);
     assert.ok(headSnapshot.revision, 'database was not stamped');

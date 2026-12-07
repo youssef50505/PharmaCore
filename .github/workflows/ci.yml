@@ -885,14 +885,14 @@ jobs:
         # what breaks an install.
         run: |
           set -e
-          first=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          first=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade) || { echo "$first"; exit 1; }
           echo "$first"
           head_rev=$(echo "$first" | sed -n 's/^Done\. Database revision: \(.*\)\.$/\1/p')
           [ -n "$head_rev" ] || {
             echo "the first safe_upgrade did not finish at a revision"
             exit 1
           }
-          second=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade)
+          second=$(docker compose exec -T api python -m app.modules.platform.safe_upgrade) || { echo "$second"; exit 1; }
           echo "$second"
           echo "$second" | grep -q "Already up to date" || {
             echo "the second safe_upgrade did not report the database as up to date: the next release would replay migrations"

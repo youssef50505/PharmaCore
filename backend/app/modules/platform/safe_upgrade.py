@@ -90,7 +90,7 @@ def run(check_only: bool = False, out=print) -> int:
                 command.upgrade(cfg, revision)
         else:
             command.upgrade(cfg, "head")  # PostgreSQL: the whole upgrade in one transaction
-    except Exception as e:
+    except BaseException as e:  # BaseException, not Exception: a SystemExit or a hard stop here must still be named
         after = migration_state()
         # The revision is read again after the stop, not reused from before it: the steps that ran before the
         # failing one are on disk (SQLite commits each step on its own), so reporting the starting revision would
@@ -98,7 +98,12 @@ def run(check_only: bool = False, out=print) -> int:
         stopped_at = after["current"] or "not tracked"
         out(f"STOP: the upgrade did not finish. Nothing was deleted. Database revision is now: {stopped_at}.")
         out("توقفت ترقية قاعدة البيانات ولم يُحذف أي شيء. أصلح الصف أو الإعداد المذكور بالأعلى، ثم شغّل الترقية مرة أخرى.")
-        out(str(e))
+        # the kind of failure, not only its text: an exception with an empty message printed nothing at all, and a
+        # SystemExit is not an Exception, so `except Exception` let it through unannounced
+        out(f"{type(e).__name__}: {e}")
+        if not isinstance(e, Exception):
+            import traceback
+            out(traceback.format_exc())
         if existing:
             out(f"The backup above is the way back. Fix the rows or settings named above, then run this again: "
                 f"the steps already applied are skipped or guarded, so re-running it is safe.")
