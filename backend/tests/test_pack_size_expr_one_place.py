@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import unittest
+import warnings
 from datetime import timedelta
 from pathlib import Path
 
@@ -36,6 +37,40 @@ class _Owner:
     id = 1
     branch_id = None
     permissions = {}
+
+
+# The pack rule in Python, in both shapes it was written by hand: the column names, and the same product on two
+# locals (`max(1, spb or 1) * max(1, tps or 1)`), which is how six of the twelve copies are written.
+_PACK_COLUMN_FORM = re.compile(r"strips_per_box[^\n]{0,60}\*[^\n]{0,60}tablets_per_strip"
+                               r"|tablets_per_strip[^\n]{0,60}\*[^\n]{0,60}strips_per_box")
+_PACK_LOCAL_FORM = re.compile(r"max\(\s*1\s*,\s*[\w.]+\s+or\s+1\s*\)\s*\*\s*max\(\s*1\s*,\s*[\w.]+\s+or\s+1\s*\)")
+
+# Debt, one entry per file with an owner, and it may only shrink. Issue #2108 carries the ten remaining sites.
+KNOWN_PY_PACK_COPIES = {
+    "app/modules/analytics/report_export.py",  # 3 sites, held by open PRs
+    "app/modules/inventory/stock_service.py",  # 4 sites, the inventory lane
+    "app/modules/inventory/branch_service.py",  # 1 site, SQL form, the inventory lane
+    "app/modules/inventory/expiry_discounts.py",  # 1 site, the inventory lane
+    "app/modules/platform/alerts.py",  # 1 site, the platform lane
+}
+
+
+def _pack_rule_offenders(app_dir: Path) -> tuple[set, int]:
+    """Files under `app/` that multiply the two pack columns themselves, and how many files were read."""
+    offenders, scanned = set(), 0
+    for path in app_dir.rglob("*.py"):
+        if path.parent.name == "shared" and path.name == "pack_cost.py":
+            continue  # the one place: pack_cost.tablets_per_box()
+        scanned += 1
+        text = path.read_text(encoding="utf-8")
+        if _PACK_COLUMN_FORM.search(text) or _PACK_LOCAL_FORM.search(text):
+            offenders.add(str(path.relative_to(app_dir.parent)))
+    return offenders, scanned
+
+
+def _guard_diff(found: set, known: set) -> tuple[set, set]:
+    """(new sites that must fail the build, known entries that are gone and only need a warning)."""
+    return found - known, known - found
 
 
 class PackSizeOnePlaceTests(unittest.TestCase):
@@ -164,34 +199,54 @@ class PackSizeOnePlaceTests(unittest.TestCase):
         self.assertEqual(offenders, [], "these modules build their own pack-size CASE instead of calling tablets_per_box_expr()")
 
     def test_no_surface_multiplies_the_two_pack_columns_itself(self):
-        """The same rule in Python: strips_per_box x tablets_per_strip is `pack_cost.tablets_per_box(med)`.
+        """The Python half of the rule: a box is `pack_cost.tablets_per_box(med)`, never a hand-written product.
 
-        The CASE scan above only sees the SQL half of the rule. The Python half was written by hand in nine places
-        (two of them in analytics: the category breakdown and the medicine report), so a change to what a box is worth
-        would have had to be made nine times. Those two call the helper now. What is left is listed below: each entry
-        is a debt with an owner, and the list may only shrink - nothing new may multiply the two columns itself.
+        The CASE scan above only sees the SQL half. The Python half was written by hand in twelve places, and six of
+        them name the columns only through local variables (`max(1, spb or 1) * max(1, tps or 1)`), so a scan for the
+        column names alone saw seven of the twelve. `_pack_rule_offenders` looks for both shapes.
+
+        This fails on a NEW copy and only warns when the known list has an entry that is gone: a guard that goes red
+        when someone pays a debt is a guard that gets deleted a week later.
         """
         root = Path(__file__).resolve().parent.parent
-        product = re.compile(r"strips_per_box[^\n]{0,60}\*[^\n]{0,60}tablets_per_strip"
-                             r"|tablets_per_strip[^\n]{0,60}\*[^\n]{0,60}strips_per_box")
-        offenders, scanned = set(), 0
-        for path in (root / "app").rglob("*.py"):
-            if path.parent.name == "shared" and path.name == "pack_cost.py":
-                continue  # the one place: pack_cost.tablets_per_box()
-            scanned += 1
-            if product.search(path.read_text(encoding="utf-8")):
-                offenders.add(str(path.relative_to(root)))
+        found, scanned = _pack_rule_offenders(root / "app")
         # a scan that walked nothing would pass this test and prove nothing
         self.assertGreater(scanned, 100, f"the scan only saw {scanned} files")
-        known = {
-            "app/modules/analytics/report_export.py",  # three sites, held by open PRs
-            "app/modules/analytics/reports_service.py",  # two sites, held by an open PR
-            "app/modules/inventory/branch_service.py",  # the inventory lane
-            "app/modules/inventory/stock_service.py",  # the inventory lane
-        }
-        self.assertEqual(offenders - known, set(),
+        new, stale = _guard_diff(found, KNOWN_PY_PACK_COPIES)
+        if stale:
+            warnings.warn(f"the pack-rule debt list has {len(stale)} entries that are gone, remove them: "
+                          + ", ".join(sorted(stale)), UserWarning, stacklevel=2)
+        self.assertEqual(new, set(),
                          "these modules multiply the pack columns themselves instead of calling tablets_per_box()")
 
+    def test_the_guard_fails_on_a_new_copy_and_not_on_a_fixed_one(self):
+        """The guard itself: a new site fails the build, a paid-off debt does not (issue #2108)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "app" / "modules"
+            app.mkdir(parents=True)
+            (Path(tmp) / "app" / "shared").mkdir()
+            (Path(tmp) / "app" / "shared" / "pack_cost.py").write_text(
+                "def tablets_per_box(med):\n    return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)\n")
+
+            (app / "clean.py").write_text(
+                "from app.shared.pack_cost import tablets_per_box\n\n\ndef f(m):\n    return tablets_per_box(m)\n")
+
+            found, scanned = _pack_rule_offenders(Path(tmp) / "app")
+            self.assertEqual((found, scanned), (set(), 1), "a clean tree has no offenders, and the home is not scanned")
+
+            # a new copy, written the way the six local-variable sites are written: the guard must see it
+            (app / "fresh.py").write_text("def f(m):\n    return max(1, m.spb or 1) * max(1, m.tps or 1)\n")
+            found, _ = _pack_rule_offenders(Path(tmp) / "app")
+            self.assertEqual(found, {"app/modules/fresh.py"})
+            new, stale = _guard_diff(found, set())
+            self.assertEqual(new, {"app/modules/fresh.py"}, "a new copy fails the guard")
+
+            # the same file, with the copy paid off, while the known list still names it: warning, not a failure
+            (app / "fresh.py").write_text("from app.shared.pack_cost import tablets_per_box\n\n\ndef f(m):\n    return tablets_per_box(m)\n")
+            found, _ = _pack_rule_offenders(Path(tmp) / "app")
+            new, stale = _guard_diff(found, {"app/modules/fresh.py"})
+            self.assertEqual(new, set(), "a paid-off debt does not fail the guard")
+            self.assertEqual(stale, {"app/modules/fresh.py"}, "and it is reported so the list can be cleaned")
 
 if __name__ == "__main__":
     unittest.main()
