@@ -112,7 +112,11 @@ class ExpenseCreate(_Base):
     branch_id: int
     category: str = Field(min_length=1, max_length=60)
     description: str = Field(min_length=1, max_length=255)
-    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)  # the total paid, VAT included
+    # the VAT inside `amount`, off the receipt. `tax_amount` is the number the books use; `tax_rate` is only a way to
+    # say it (a 14% rate on a 1,140.00 bill is 140.00 of tax inside it) and never overrides an explicit amount (#2075)
+    tax_amount: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    tax_rate: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     payment_method: str = Field(default="cash", max_length=40)
     shift_id: Optional[int] = None  # the drawer the cash came out of; left out, the open drawer of the branch is used
     expense_date: Optional[date] = None

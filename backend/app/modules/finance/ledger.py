@@ -383,6 +383,15 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
                               [(account, a, ZERO), (INVENTORY_ACCOUNT, ZERO, a)]))
             continue
         p = parts.get(e.id)
+        tax = _dec(e.tax_amount or 0)
+        if tax > ZERO and not p:
+            # The VAT inside the bill is not a cost of the month: it is money already paid against the VAT payable,
+            # so it debits 2100 the way a received order's input VAT does, and the cost line carries the net. Booking
+            # the whole bill to the expense account charged the tax to the profit and left it out of the return, so
+            # the owner paid it twice (#2075).
+            out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
+                              [(account, a - tax, ZERO), ("2100", tax, ZERO), (money_account(e.payment_method), ZERO, a)]))
+            continue
         if not p:
             out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category}",
                               [(account, a, ZERO), (money_account(e.payment_method), ZERO, a)]))

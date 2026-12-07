@@ -62,7 +62,10 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
     # aggregate in SQL instead of loading every sale row of the month
     t = totals(sale_effects(db, lo, hi, branch_id))
-    eq = db.query(Expense.category, func.coalesce(func.sum(Expense.amount), 0.0)).filter(
+    # net of the VAT inside the bill: that tax is input VAT the month already paid, booked by the ledger as a debit to
+    # 2100 and not as a cost, so the P&L line and the ledger's expense accounts read the same figure (#2075)
+    net_amount = func.coalesce(func.sum(Expense.amount - Expense.tax_amount), 0.0).label("net_amount")
+    eq = db.query(Expense.category, net_amount).filter(
         Expense.expense_date >= first, Expense.expense_date <= last
     )
     if branch_id:
@@ -240,6 +243,16 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
+    # The VAT inside the month's expenses is input VAT exactly like a received order's: it sits inside an amount that
+    # left the bank for a bill the pharmacy paid, and the ledger debits 2100 for it. Leaving it out of the return made
+    # the owner pay tax he had already paid at the meter (#2075).
+    eq = db.query(finance_ledger.Expense).filter(finance_ledger.Expense.expense_date >= first,
+                                                 finance_ledger.Expense.expense_date <= last,
+                                                 finance_ledger.Expense.tax_amount > 0)
+    if branch_id:
+        eq = eq.filter(finance_ledger.Expense.branch_id == branch_id)
+    for e in eq.all():
+        input_vat += D(e.tax_amount)
     input_vat_gross = input_vat
     for n in db.query(SupplierCreditNote).all():
         day = n.created_at.date() if n.created_at else None

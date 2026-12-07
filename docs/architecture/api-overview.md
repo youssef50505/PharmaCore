@@ -72,7 +72,7 @@
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
 | `GET /api/finance/summary` | P&L: إيراد، COGS، مصروفات، صافي ربح، مرتبات، حركة كاش | admin |
-| `POST/PUT/DELETE /api/finance/expenses...` | تسجيل/تعديل/حذف مصروف (مع audit) | admin |
+| `POST/PUT/DELETE /api/finance/expenses...` | تسجيل/تعديل/حذف مصروف (مع audit). الضريبة اللي جوه المصروف: `tax_amount` (اختياري) أو `tax_rate` (اختياري، بيتحسب على الإجمالي شامل الضريبة، و`tax_amount` هو الحاكم لو الاتنين متعطيين). القيد بيقسّم: الصافي على حساب المصروف، والضريبة **مدين على 2100**، والإجمالي على الخزنة/البنك، والضريبة بتتحسب ضريبة مدخلة في الإقرار. 400 `expense_tax_over_amount` لو الضريبة أكبر من المبلغ | admin |
 | `GET /api/users` | قائمة الموظفين | admin, shift_manager |
 | `PUT /api/users/{id}/permissions` | صلاحيات إضافية/ممنوعة لموظف | حق manage_staff |
 | `GET /api/reports/employee-sales` | تقرير مبيعات الموظفين | حق view_staff |
@@ -643,6 +643,7 @@
 | `expense_payment_method_invalid` | Unsupported expense payment method; names the methods an expense accepts (400). |
 | `payroll_payment_method_invalid` | Unsupported payroll payment method; names the methods a payroll run accepts (400). |
 | `expense_date_future` | Expense date is in the future (400). |
+| `expense_tax_over_amount` | The VAT inside an expense is more than the expense itself (400). |
 | `expense_not_found` | No such expense (404). |
 | `expense_changed_elsewhere` | The expense was edited by someone else (412, ETag mismatch). |
 | `expense_cash_over_limit` | Cash expense is above the approval limit, send it as a shift cash-out request (403). |

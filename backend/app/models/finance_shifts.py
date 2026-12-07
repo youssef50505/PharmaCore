@@ -34,6 +34,8 @@ class Expense(Base):
     category = Column(String(60), nullable=False)
     description = Column(String(255), nullable=False)
     amount = Column(Money, nullable=False)
+    # the VAT inside `amount`, entered off the receipt: it is input VAT, not a cost (#2075)
+    tax_amount = Column(Money, nullable=False, default=0.0, server_default="0")
     payment_method = Column(String(40), default="cash")
     expense_date = Column(Date, default=clock.today, index=True)
     reference_no = Column(String(80), default="")
