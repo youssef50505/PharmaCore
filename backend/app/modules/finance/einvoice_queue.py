@@ -47,6 +47,7 @@ log = logging.getLogger("pharmacore.eta")
 
 AT_RISK_HOURS = 20
 BACKOFF_SECONDS = (60, 300, 900, 3600, 3600 * 3)
+CLAIM_SECONDS = 900  # how long a cycle owns the rows it took, before another cycle may take them again
 CHAIN_LOCK = threading.Lock()
 LIVE_STATUSES = ("blocked", "queued", "submitted", "invalid")
 ERROR_TEXT_LIMIT = 2000
@@ -541,8 +542,18 @@ def process_due(db: Session, client_factory, signer_factory, now: Optional[datet
         db.query(EtaOutbox)
         .filter(EtaOutbox.status == "queued", EtaOutbox.next_attempt_at <= now)
         .order_by(EtaOutbox.pos_serial, EtaOutbox.id)
+        .with_for_update(skip_locked=True)
         .all()
     )
+    if due:
+        # Claim the rows before the network call. The worker loop and the owner's "run now" button are two cycles
+        # that can overlap, and without a claim both submit the same receipt: ETA then answers 422 duplicate
+        # submission, and the row sits in a retry loop for a document that already arrived. The claim is a short
+        # committed transaction that pushes next_attempt_at out; a cycle that dies mid-send leaves its rows to come
+        # back after CLAIM_SECONDS rather than staying claimed forever.
+        db.query(EtaOutbox).filter(EtaOutbox.id.in_([r.id for r in due])).update(
+            {EtaOutbox.next_attempt_at: now + timedelta(seconds=CLAIM_SECONDS)}, synchronize_session=False)
+        db.commit()
     by_branch: dict[int, list[EtaOutbox]] = {}
     for r in due:
         by_branch.setdefault(r.branch_id, []).append(r)
