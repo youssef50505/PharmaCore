@@ -3,6 +3,7 @@ import { Receipt, RefreshCw, AlertTriangle } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { arCountPhrase, AR_HOURS, AR_RECEIPTS_STUCK, AR_TRIES } from '@/shared/i18n/arabicCount';
 
 const STATUS_LABEL: Record<string, [string, string]> = {
   blocked: ['Blocked', 'متوقف'], queued: ['Queued', 'في الانتظار'], submitted: ['Sent, waiting for ETA', 'اتبعت وبنستنى ردّ المصلحة'],
@@ -79,6 +80,23 @@ export const EInvoicePanel: React.FC = () => {
       )}
       {status && status.configured && !status.enabled && (
         <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">{tr('Sending is switched off in settings.', 'الإرسال مقفول من الإعدادات.')}</div>
+      )}
+      {q?.stuck > 0 && (
+        <div className="rounded-lg bg-rose-50 border border-rose-300 px-3 py-2 text-xs text-rose-900 space-y-1" role="alert" data-testid="eta-stuck">
+          <div className="flex items-center gap-2 font-bold">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {tr(`${q.stuck} receipt(s) are stuck: tried ${q.stuck_attempts}+ times or past the ${q.deadline_hours} h limit.`,
+                `${arCountPhrase(q.stuck, AR_RECEIPTS_STUCK, String)}: اتحاول ${q.stuck_attempts}+ مرات أو عدّى حد ${q.deadline_hours} ساعة.`)}
+          </div>
+          {(q.stuck_rows || []).map((r: any) => (
+            <div key={r.id} className="flex flex-wrap gap-x-3 text-[11px] text-rose-800">
+              <span className="font-semibold" dir="ltr">{r.receipt_number || `#${r.id}`}</span>
+              <span>{tr(`tried ${r.attempts}`, arCountPhrase(r.attempts, AR_TRIES, String))}</span>
+              <span>{tr(`age ${r.age_hours} h`, `العمر ${arCountPhrase(r.age_hours, AR_HOURS, String)}`)}</span>
+              <span className="truncate max-w-[22rem]" title={r.last_error || ''}>{r.last_error || ''}</span>
+            </div>
+          ))}
+        </div>
       )}
       {q?.at_risk > 0 && (
         <div className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-800 flex items-center gap-2" role="alert">
