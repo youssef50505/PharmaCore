@@ -1,4 +1,5 @@
 {
+  "test_vat_gross_taxable_pg.py": 1,
   "tests/test_absence_priced.py": 3,
   "tests/test_accounting_rules.py": 9,
   "tests/test_add_batch_recalled_lot.py": 20,

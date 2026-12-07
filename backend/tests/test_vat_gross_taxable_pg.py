@@ -10,11 +10,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 PG = os.environ.get("PHARMACORE_TEST_PG")
-if not PG:
-    raise unittest.SkipTest("set PHARMACORE_TEST_PG to a scratch postgres URL")
-
-os.environ["PHARMACORE_DEMO_DATA"] = "1"
-os.environ["DATABASE_URL"] = PG
+# No `raise unittest.SkipTest` at import: a module that raises while being imported collects zero tests,
+# and the inventory ratchet (scripts/test_inventory.py) fails the run on a file that collects nothing.
+# The class below collects its test on every shard and skips it by name where PostgreSQL is absent.
+if PG:
+    os.environ["PHARMACORE_DEMO_DATA"] = "1"
+    os.environ["DATABASE_URL"] = PG
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -26,6 +27,7 @@ from app.models import Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shif
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+@unittest.skipUnless(PG, "set PHARMACORE_TEST_PG to a scratch postgres URL")
 class VatGrossTaxableOnPostgres(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
