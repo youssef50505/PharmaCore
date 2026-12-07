@@ -10,6 +10,7 @@
  */
 export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
+  batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
   batch_mismatch: { ar: 'الدفعة اللي اخترتها مش من نفس الصنف.', en: 'The batch you picked is not for this medicine.' },
   batch_unavailable: { ar: 'الدفعة دي مش متاحة في الفرع.', en: 'That batch is not available in this branch.' },
   branch_invalid: { ar: 'الفرع مش صالح أو مقفول.', en: 'That branch is invalid or closed.' },

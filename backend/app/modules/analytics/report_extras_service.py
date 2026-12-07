@@ -22,7 +22,8 @@ from app.modules.finance.payroll_paid import (employer_insurance_parts, employer
 from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
-from app.models import Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift, ShiftHandover, User
+from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift,
+                            ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
@@ -189,6 +190,12 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         day = po.received_date or po.order_date
         if day and first <= day <= last and po.tax_amount:
             input_vat += D(po.tax_amount)
+    # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
+    # payable drops by it, so it is no longer input VAT this pharmacy paid
+    for n in db.query(SupplierCreditNote).all():
+        day = n.created_at.date() if n.created_at else None
+        if day and first <= day <= last and n.tax_amount:
+            input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),

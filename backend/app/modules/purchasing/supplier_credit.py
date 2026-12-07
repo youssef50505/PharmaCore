@@ -24,7 +24,7 @@ def _notes(db: Session, supplier_id: int):
 def unapplied_credit(db: Session, supplier_id: int) -> Decimal:
     total = ZERO
     for n in _notes(db, supplier_id).all():
-        left = D(n.amount) - D(n.applied_amount)
+        left = D(n.amount) + D(getattr(n, "tax_amount", 0) or 0) - D(n.applied_amount)
         if left > ZERO:
             total += left
     return money_round(total)
@@ -34,7 +34,7 @@ def unapplied_credit_total(db: Session) -> Decimal:
     """Every supplier's unapplied credit added up, in one read (the sum of `unapplied_credit` over all suppliers)."""
     per_supplier: dict[int, Decimal] = {}
     for n in db.query(SupplierCreditNote).all():
-        left = D(n.amount) - D(n.applied_amount)
+        left = D(n.amount) + D(getattr(n, "tax_amount", 0) or 0) - D(n.applied_amount)
         if left > ZERO:
             per_supplier[n.supplier_id] = per_supplier.get(n.supplier_id, ZERO) + left
     return sum((money_round(v) for v in per_supplier.values()), ZERO)
@@ -49,7 +49,7 @@ def use_credit_for_balance(db: Session, sup: Supplier) -> Decimal:
     for n in _notes(db, sup.id).order_by(SupplierCreditNote.created_at.asc(), SupplierCreditNote.id.asc()).all():
         if used >= bal:
             break
-        left = D(n.amount) - D(n.applied_amount)
+        left = D(n.amount) + D(getattr(n, "tax_amount", 0) or 0) - D(n.applied_amount)
         if left <= ZERO:
             continue
         take = min(left, bal - used)
