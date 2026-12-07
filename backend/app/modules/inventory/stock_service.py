@@ -14,6 +14,7 @@ from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, 
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
+from app.shared.pack_cost import tablets_per_box_of
 from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
     D, has_batch_rows_expr, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
@@ -96,7 +97,7 @@ def _daily_sales(db: Session, branch_id: Optional[int], today: date) -> dict:
         # the pack the line was sold under wins (SaleItem.tablets_per_box, recorded by 0066), so correcting the
         # medicine's pack afterwards cannot rescale a past sale; a line from before 0066 has none and falls back to
         # the live pack, the only answer an old row leaves
-        per_box_pack = int(line_tpb or 0) or max(1, spb or 1) * max(1, tps or 1)
+        per_box_pack = int(line_tpb or 0) or tablets_per_box_of(spb, tps)
         per_box = D(total) if unit == "box" else D(total) / D(per_box_pack)
         boxes[mid] = boxes.get(mid, Decimal("0")) + per_box
     return {mid: total / D(VELOCITY_DAYS) for mid, total in boxes.items()}
@@ -163,7 +164,7 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
         on_q = on_q.filter(PurchaseOrder.branch_id == branch_id)
     on_order = {mid: max(0, int(q or 0)) for mid, q in on_q.group_by(PurchaseOrderItem.medicine_id).all()}
     for r in rows:
-        r_tpb = max(1, r.strips_per_box or 1) * max(1, r.tablets_per_strip or 1)
+        r_tpb = tablets_per_box_of(r.strips_per_box, r.tablets_per_strip)
         available = int(r.available_tablets or 0) // r_tpb  # box-equivalents, whole boxes down
         per_day = daily.get(r.id, Decimal("0"))
         # the shelf must last until the order ARRIVES (supplier lead days on the cheapest quote), then
@@ -660,7 +661,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
         MedicineBatch.purchase_price, Medicine.strips_per_box, Medicine.tablets_per_strip,
     ).outerjoin(Medicine, Medicine.id == MedicineBatch.medicine_id).filter(or_(expired_c, crit_c, warn_c)).all()
     for exp_date, b_status, qty, loose, price, spb, tps in value_rows:
-        tpb = max(1, spb or 1) * max(1, tps or 1)
+        tpb = tablets_per_box_of(spb, tps)
         row_value = D(money_float(_expiry_cost(qty, loose, tpb, price)))
         if _expiry_bucket_key(exp_date, b_status, today) == "expired":
             expired_value += row_value
@@ -690,7 +691,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     for (bid, med_id, batch_no, expiry, qty, loose, price, status,
          med_en, med_ar, barcode, spb, tps, br_en, br_ar, sup_en) in rows:
         days_left = (expiry - today).days
-        tpb = max(1, spb or 1) * max(1, tps or 1)
+        tpb = tablets_per_box_of(spb, tps)
         rec = {
             "id": bid,
             "medicine_id": med_id,

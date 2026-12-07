@@ -36,6 +36,7 @@ from app.shared.services import (
     ledger_row,
     money_float,
     next_sequence_number,
+    tablets_per_box_expr,
     movement_cost,
     tablets_per_box,
 )
@@ -49,7 +50,11 @@ def _tablets_sql():
 
     The same rule as tablets_per_box() + loose_units everywhere else, stated once so the branch's totals, its expiring
     total and its lowest list cannot drift apart from the valuation, the reorder rule and the low-stock alert."""
-    per_box = func.coalesce(Medicine.strips_per_box, 1) * func.coalesce(Medicine.tablets_per_strip, 1)
+    # case(...) and not coalesce(...): the schema refuses a pack of 0, but a row imported or written before it did
+    # still exists, and coalesce would make that medicine's stock 0 instead of one strip of tablets. Zero inside a
+    # stock total is the dangerous answer - it looks like an empty shelf, not like an error, and nobody checks a
+    # total that reads 0.
+    per_box = tablets_per_box_expr()
     return per_box, MedicineBatch.quantity * per_box + func.coalesce(MedicineBatch.loose_units, 0)
 
 

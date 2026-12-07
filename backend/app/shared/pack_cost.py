@@ -7,8 +7,16 @@ session and touch no ORM row. `app.shared.stock` re-exports all four, so every e
 from app.shared.values import D
 
 
+def tablets_per_box_of(strips_per_box, tablets_per_strip) -> int:
+    """The pack size of a box from the two columns, 1 when either is unknown, never 0.
+
+    Stated once so a query that selects the columns instead of loading the medicine cannot write the rule a second
+    time and drift from this one."""
+    return max(1, strips_per_box or 1) * max(1, tablets_per_strip or 1)
+
+
 def tablets_per_box(med) -> int:
-    return max(1, med.strips_per_box or 1) * max(1, med.tablets_per_strip or 1)
+    return tablets_per_box_of(med.strips_per_box, med.tablets_per_strip)
 
 
 def ledger_tablets(med, tablets: int) -> dict:

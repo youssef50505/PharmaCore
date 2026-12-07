@@ -13,6 +13,7 @@ from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch
 from app.models import Medicine, MedicineBatch, User
 from app.modules.inventory.stock_service import VELOCITY_DAYS, _daily_sales
+from app.shared.pack_cost import tablets_per_box_of
 from app.shared.services import D, money_float, money_round
 
 # (days left up to, discount % when most of the batch is at risk, discount % when some of it is)
@@ -66,7 +67,7 @@ def suggestions(db: Session, current_user: User, days: int, branch_id: Optional[
         for (bid, br, _mid, bno, expiry, qty, loose, purchase, batch_sell, med_en, med_ar, med_sell, spb, tps) in batches:
             days_left = (expiry - today).days
             # the batch's stock in boxes equivalent: whole boxes plus the opened box's tablets as their share of one
-            pack = max(1, spb or 1) * max(1, tps or 1)
+            pack = tablets_per_box_of(spb, tps)
             stock = D(qty) + D(loose or 0) / D(pack)
             clearable = per_day * D(days_left)
             overflow = D(ahead + stock) - clearable
