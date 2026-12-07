@@ -57,7 +57,8 @@ class CiWorkflow(unittest.TestCase):
     # shard that fails leaves its required name skipped instead of green. There is deliberately no py3.13
     # fan-in: it was never a required context, its three shards report their own results, and a summary job
     # created only after its shards finish enters the back of a deep queue (see the test below).
-    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop", "compose-smoke")
+    REQUIRED_CHECKS = ("backend (py3.12)", "frontend", "frontend-tests", "desktop", "compose-smoke",
+                       "installer-unsigned")
 
     # The one job-level condition allowed besides the allow-lists below: the tip guard. It never names an event,
     # so the matrix still expands and every required context still appears on the commit; what it skips is the

@@ -442,6 +442,75 @@ jobs:
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
 
+  installer-unsigned:
+    # The Windows installer is built here, unsigned, on every change to the desktop app or to the deploy files.
+    # What breaks on a first run is rarely the signature: it is that the installer does not build at all, and
+    # that used to surface only at the tag, when the release workflow ran. Signing stays on desktop-release.yml
+    # and needs a person at SignPath; this job proves the packaging on the pull request and uploads the .exe.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.run_all == 'true')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+        shell: bash
+      - uses: actions/checkout@v4
+      - name: Setup Python 3.12 (for the PyInstaller sidecar)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-build.txt
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      - name: Install backend and PyInstaller dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install -r backend/requirements-build.txt
+      - name: Build the frozen sidecar and health-check it
+        shell: bash
+        run: |
+          if [ -f desktop/scripts/build-sidecar.mjs ]; then
+            node desktop/scripts/build-sidecar.mjs
+          else
+            pyinstaller --noconfirm --clean backend/pharmacore_engine.spec --distpath desktop/sidecar-dist
+          fi
+          ./desktop/sidecar-dist/pharmacore-engine/pharmacore-engine.exe --health-check
+      - name: Build the frontend bundle within its budget
+        shell: bash
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          node ../scripts/check-bundle-budget.mjs
+      - name: Build the unsigned Windows installer
+        shell: bash
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run ensure:electron
+          npm run build
+          npm run dist:win
+      - name: Upload the unsigned installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-unsigned
+          path: desktop/release/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+
   desktop-resilience:
     # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
     # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
