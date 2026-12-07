@@ -8,7 +8,7 @@ import { RecallsPage } from '@/modules/inventory/pages/RecallsPage';
 const user = { id: 1, username: 'a', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: 'a@b.c' };
 const res = (s: number, b: unknown) => new Response(JSON.stringify(b), { status: s, headers: { 'content-type': 'application/json' } });
 const HEAD = { id: 4, medicine_id: 3, medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', batch_number: 'LOT9', reason: 'Supplier notice', status: 'open', close_action: null, units_quarantined: 12, created_at: '2026-11-30T10:00:00', closed_at: null };
-const DETAIL = { ...HEAD, batches: [{ batch_id: 1, branch_id: 1, branch_name_en: 'Maadi', branch_name_ar: 'المعادي', quantity_at_recall: 12, quantity_now: 12, batch_status: 'recalled' }], sold_from_lot: [{ sale_id: 7, invoice_number: 'INV-7', status: 'completed', sold_at: '2026-11-29T09:00:00', quantity: 2, unit: 'box', customer_name: 'Mona', customer_phone: '0100' }] };
+const DETAIL = { ...HEAD, batches: [{ batch_id: 1, branch_id: 1, branch_name_en: 'Maadi', branch_name_ar: 'المعادي', quantity_at_recall: 12, quantity_now: 12, batch_status: 'recalled' }], sold_from_lot: [{ sale_id: 7, invoice_number: 'INV-7', status: 'completed', sold_at: '2026-11-29T09:00:00', quantity: 8, unit: 'box', returned: { boxes: 3, loose: 0, tablets: 30 }, still_out: { boxes: 5, loose: 0, tablets: 50 }, customer_name: 'Mona', customer_phone: '0100' }], lot_totals: { sold: { boxes: 8, loose: 0, tablets: 80 }, returned: { boxes: 3, loose: 0, tablets: 30 }, still_out: { boxes: 5, loose: 0, tablets: 50 } } };
 
 const LOOKUP = { medicine_name_en: 'Panadol', medicine_name_ar: 'بنادول', recall: { id: 4, status: 'open', reason: 'Supplier notice', created_at: '2026-11-30T10:00:00' }, batches: [{ batch_id: 1, branch_name_en: 'Maadi', branch_name_ar: 'المعادي', quantity: 12, loose_units: 3, status: 'recalled' }] };
 const CLOSED = { ...HEAD, id: 5, status: 'closed', close_action: 'keep', closed_at: '2026-11-30T18:00:00' };
@@ -96,6 +96,18 @@ describe('RecallsPage', () => {
     expect(screen.queryByRole('button', { name: 'Release back to sale' })).not.toBeInTheDocument();
   });
 
+  it('reads the lot as sold, returned and still out, so packs handed back are not counted as with customers', async () => {
+    stub();
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const totals = (await screen.findByText(/Still out with customers/)).closest('p')!;
+    expect(totals.textContent).toContain('Sold: 8');
+    expect(totals.textContent).toContain('Returned: 3');
+    expect(totals.textContent).toContain('Still out with customers: 5');
+    const cells = Array.from(screen.getByText('INV-7').closest('tr')!.querySelectorAll('td')).map((c) => c.textContent);
+    expect(cells).toEqual(expect.arrayContaining(['8 box', '3', '5']));
+  });
+
   it('shows the empty state', async () => {
     stub([]);
     expect(await screen.findByText('No open recalls.')).toBeInTheDocument();
@@ -150,7 +162,7 @@ describe('RecallsPage', () => {
     expect(inv.tagName).toBe('BDI');
     const phone = screen.getByText('0100');
     expect(phone.tagName).toBe('BDI');
-    expect(screen.getByText('٢ علبة')).toBeInTheDocument(); // localized quantity + unit label
+    expect(screen.getByText('٨ علبة')).toBeInTheDocument(); // localized quantity + unit label
     expect(screen.getByText('وقت السحب')).toBeInTheDocument(); // header cell, not a concatenated label
   });
 
