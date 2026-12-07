@@ -162,6 +162,19 @@ class VerifiedPosRules(unittest.TestCase):
         finally:
             db.close()
 
+    def current_shift(self):
+        r = self.c.get(f"/api/shifts/current?branch_id={BRANCH}", headers=self.admin)
+        self.assertEqual(r.status_code, 200, f"reading the open shift failed: {r.status_code} {r.text}")
+        return r.json()["shift"]
+
+    def day_returns_by_method(self):
+        """What the day's books say came back, per rail."""
+        day = self.current_shift()["opened_at"][:10]
+        r = self.c.get(f"/api/finance/daily-closing?date={day}", headers=self.admin)
+        self.assertEqual(r.status_code, 200, f"reading the day report failed: {r.status_code} {r.text}")
+        rows = (r.json().get("returns") or {}).get("by_method") or []
+        return {row["method"]: money(row["amount"]) for row in rows}
+
     def close_shift(self, counted=None, shift_id=None):
         sid = shift_id or self.shift_id
         if counted is None:
@@ -380,6 +393,56 @@ class VerifiedPosRules(unittest.TestCase):
         self.assertEqual(got, money(OPENING + first_total + second_total),
                          f"expected cash after the handover: expected {money(OPENING + first_total + second_total):.2f} "
                          f"(opening {OPENING:.2f} + {first_total:.2f} + {second_total:.2f}), got {got:.2f}")
+
+    def test_a_mixed_refund_is_split_the_same_way_in_the_drawer_the_sheet_and_the_books(self):
+        """#2023 — a refund paid back on two rails must read the same in the drawer, the close sheet and the day report."""
+        unit = money(self.dear["selling_price"])
+        cash_leg, card_leg = 136.0, money(unit * 2 - 136.0)
+        r = self.c.post("/api/sales", headers=self.admin, json={
+            "branch_id": BRANCH, "items": [{"medicine_id": self.dear["id"], "quantity": 2}],
+            "payments": [{"method": "cash", "amount": cash_leg}, {"method": "instapay", "amount": card_leg}],
+            "amount_paid": money(cash_leg + card_leg)})
+        self.assertEqual(r.status_code, 200, f"the split sale failed: {r.status_code} {r.text}")
+        sale = r.json()
+        self.assertEqual(money(sale["total_amount"]), money(unit * 2),
+                         f"the split bill: expected {money(unit * 2):.2f}, got {money(sale['total_amount']):.2f}")
+
+        before_return = self.expected_cash()
+        day_before = self.day_returns_by_method()
+        r = self.give_back(sale, quantity=1)
+        self.assertEqual(r.status_code, 200, f"return refused: {r.status_code} {r.text}")
+        body = r.json()
+        rails = {k: money(v) for k, v in (body.get("rails") or {}).items()}
+        self.assertEqual(rails, {"cash": 68.0, "instapay": 200.0},
+                         f"the return's rails: expected {{'cash': 68.00, 'instapay': 200.00}}, got {rails}")
+
+        got = self.expected_cash()
+        self.assertEqual(got, money(before_return - 68.0),
+                         f"the drawer after the refund: expected {money(before_return - 68.0):.2f} "
+                         f"(only the cash leg comes back out), got {got:.2f}")
+
+        fig = self.figures()
+        self.assertEqual(money(fig["cash_refunds"]), 68.0,
+                         f"the drawer's cash refunds: expected 68.00, got {money(fig['cash_refunds']):.2f}")
+        live = {row["method"]: money(row["amount"]) for row in fig["by_method"]}
+        self.assertEqual(live, {"cash": 68.0, "instapay": 200.0},
+                         f"the shift's rails after the refund: expected {{'cash': 68.00, 'instapay': 200.00}}, got {live}")
+
+        day_after = self.day_returns_by_method()
+        delta = {m: money(day_after.get(m, 0) - day_before.get(m, 0))
+                 for m in set(day_before) | set(day_after)}
+        self.assertEqual(delta, {"cash": 68.0, "instapay": 200.0},
+                         f"the day's books on the refund: expected {{'cash': 68.00, 'instapay': 200.00}}, got {delta}")
+
+        shift_id = self.shift_id
+        r = self.close_shift()
+        self.assertEqual(r.status_code, 200, f"closing failed: {r.status_code} {r.text}")
+        self.shift_id = None
+        sheet = self.sheet(shift_id)
+        self.assertEqual(money(sheet["drawer"]["refunds_cash"]), 68.0,
+                         f"the close sheet's cash refunds: expected 68.00, got {money(sheet['drawer']['refunds_cash']):.2f}")
+        self.assertEqual(money(sheet["returns"]["cash"]), 68.0,
+                         f"the close sheet's returns cash: expected 68.00, got {money(sheet['returns']['cash']):.2f}")
 
     # ================= red today: rules written down, still broken =================
     @unittest.expectedFailure
