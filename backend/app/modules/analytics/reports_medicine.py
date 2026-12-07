@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.models import Medicine, Sale, SaleItem
 from app.modules.analytics.reports_refunds import _discount_share_by_line, _refund_adjustments
 from app.modules.analytics.reports_schemas import _Scope
+from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, money_float
 
 
@@ -89,7 +90,7 @@ def _tablets_per_box(db: Session, medicine_ids=None) -> dict:
         rows = []
         for i in range(0, len(ids), 500):  # stay under the SQL parameter limit
             rows.extend(q.filter(Medicine.id.in_(ids[i:i + 500])).all())
-    return {mid: max(1, spb or 1) * max(1, tps or 1) for mid, spb, tps in rows}
+    return {r.id: tablets_per_box(r) for r in rows}
 
 
 def medicine_rows(db: Session, scope: _Scope) -> list[dict]:

@@ -163,6 +163,35 @@ class PackSizeOnePlaceTests(unittest.TestCase):
         self.assertGreaterEqual(scanned, 200, "the scan found no modules to read")
         self.assertEqual(offenders, [], "these modules build their own pack-size CASE instead of calling tablets_per_box_expr()")
 
+    def test_no_surface_multiplies_the_two_pack_columns_itself(self):
+        """The same rule in Python: strips_per_box x tablets_per_strip is `pack_cost.tablets_per_box(med)`.
+
+        The CASE scan above only sees the SQL half of the rule. The Python half was written by hand in nine places
+        (two of them in analytics: the category breakdown and the medicine report), so a change to what a box is worth
+        would have had to be made nine times. Those two call the helper now. What is left is listed below: each entry
+        is a debt with an owner, and the list may only shrink - nothing new may multiply the two columns itself.
+        """
+        root = Path(__file__).resolve().parent.parent
+        product = re.compile(r"strips_per_box[^\n]{0,60}\*[^\n]{0,60}tablets_per_strip"
+                             r"|tablets_per_strip[^\n]{0,60}\*[^\n]{0,60}strips_per_box")
+        offenders, scanned = set(), 0
+        for path in (root / "app").rglob("*.py"):
+            if path.parent.name == "shared" and path.name == "pack_cost.py":
+                continue  # the one place: pack_cost.tablets_per_box()
+            scanned += 1
+            if product.search(path.read_text(encoding="utf-8")):
+                offenders.add(str(path.relative_to(root)))
+        # a scan that walked nothing would pass this test and prove nothing
+        self.assertGreater(scanned, 100, f"the scan only saw {scanned} files")
+        known = {
+            "app/modules/analytics/report_export.py",  # three sites, held by open PRs
+            "app/modules/analytics/reports_service.py",  # two sites, held by an open PR
+            "app/modules/inventory/branch_service.py",  # the inventory lane
+            "app/modules/inventory/stock_service.py",  # the inventory lane
+        }
+        self.assertEqual(offenders - known, set(),
+                         "these modules multiply the pack columns themselves instead of calling tablets_per_box()")
+
 
 if __name__ == "__main__":
     unittest.main()

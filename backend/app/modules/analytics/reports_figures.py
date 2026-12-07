@@ -15,6 +15,7 @@ from app.models import Medicine
 from app.modules.analytics.reports_medicine import _medicine_totals
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.finance.accounting import pct_change, sale_effects, totals as acct_totals
+from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, money_float
 
 
@@ -36,7 +37,7 @@ def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
     ids = sorted(i for i in totals if i is not None)
     for i in range(0, len(ids), 500):  # only medicines sold in the window
         for m in db.query(Medicine.id, Medicine.category, Medicine.strips_per_box, Medicine.tablets_per_strip).filter(Medicine.id.in_(ids[i:i + 500])):
-            cat[m.id] = (m.category, max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))
+            cat[m.id] = (m.category, tablets_per_box(m))
     out: dict = {}
     for mid, t in totals.items():
         if mid not in cat:
