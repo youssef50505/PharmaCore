@@ -4,6 +4,7 @@ Each test file still builds its own isolated database, because the database file
 at import time. Only the repeated login boilerplate lives here.
 """
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Mapping
 
 
@@ -70,3 +71,23 @@ def app_now() -> datetime:
     from app.core import clock
 
     return clock.now()
+
+# The shop's standard rate, for the tests that only need a bill to exist (Law 149 of 2026, art. 3: 14% from
+# FY2017/18). A test that measures tax, a total or a fee keeps its own figures written out: the helper is for tests
+# whose subject is something else, so that a rate change is one edit here instead of sixty edits there.
+SHOP_VAT_PCT = "14"
+
+
+def tender(net, pct: str = SHOP_VAT_PCT) -> Decimal:
+    """What the customer hands over for a net basket, in the server's own arithmetic.
+
+    The server rounds the tax to the piaster on the net and then adds it (`sales_service`), so a test that tenders
+    the net price is one shop rate away from `payment_insufficient`. Use it for a test whose subject is not the tax:
+
+        amount_paid=float(tender(total))
+
+    and keep the literal numbers in a test that asserts what the tax is.
+    """
+    net = Decimal(str(net)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    tax = (net * Decimal(str(pct)) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return net + tax
