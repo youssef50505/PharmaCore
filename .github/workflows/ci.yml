@@ -273,7 +273,7 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
-      # requirements-dev.txt is requirements.txt plus pytest and httpx: the same list a developer installs.
+      # requirements-dev.txt is requirements.txt plus pytest, httpx and the QR reader: the same list a developer installs.
       - run: pip install -r backend/requirements-dev.txt
       - name: Lint (ruff, rules selected in pyproject.toml)
         if: matrix.shard == 1
