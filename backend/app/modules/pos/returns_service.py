@@ -32,7 +32,8 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.services import D, money_float, money_round, movement_cost, restore_tablets, tablets_per_box, unit_size
+from app.shared.services import (D, money_float, money_round, movement_cost, refund_tax_share, restore_tablets,
+                                 tablets_per_box, unit_size)
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
@@ -195,6 +196,11 @@ def returned_so_far(db: Session, sale_item_id: int) -> tuple:
 
 
 def _serialize_return(r: SaleReturn) -> dict:
+    # the tax the return hands back, pro-rated to what the customer got back (accounting.refund_effects books the
+    # same figure): a 114.00 refund on a taxed bill is 100.00 net + 14.00 VAT, and the till has to be able to say so
+    refund_tax = (money_round(refund_tax_share(r.refund_amount, getattr(r.sale, "tax_amount", 0),
+                                               getattr(r.sale, "total_amount", 0)))
+                  if r.sale is not None else D(0))
     return {
         "id": r.id,
         "sale_id": r.sale_id,
@@ -207,6 +213,8 @@ def _serialize_return(r: SaleReturn) -> dict:
         "refund_method": r.refund_method,
         "rails": ({m: money_float(v) for m, v in rails.items()} if (rails := return_rails(r)) is not None else None),
         "refund_amount": r.refund_amount,
+        "tax_amount": money_float(refund_tax),
+        "net_amount": money_float(D(r.refund_amount) - refund_tax),
         "debt_part": r.debt_part,
         "company_part": r.company_part or 0,
         "reason": r.reason,
