@@ -199,8 +199,15 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         if not (day and first <= day <= last and n.tax_amount):
             continue
         if branch_id:
-            batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first() if n.batch_id else None
-            if not batch or batch.branch_id != branch_id:
+            # the batch's branch; an older note with no batch falls back to its order's branch (see ledger._note_branch)
+            branch_of_note = None
+            if n.batch_id:
+                b = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
+                branch_of_note = b.branch_id if b else None
+            if branch_of_note is None and n.purchase_order_id:
+                po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
+                branch_of_note = po.branch_id if po else None
+            if branch_of_note != branch_id:
                 continue
         input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)

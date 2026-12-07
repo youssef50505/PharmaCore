@@ -243,6 +243,24 @@ def _supplier_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
     return out
 
 
+def _note_branch(db: Session, n: SupplierCreditNote) -> Optional[int]:
+    """The branch a credit note belongs to: the batch it took stock from, or its order's branch when the row has none.
+
+    A return is one batch per request (`SupplierReturnIn.batch_id` is required), so a note never spans two branches.
+    Older rows can have no batch; falling back to the order's branch keeps a branch's books adding up to the shop's
+    instead of hiding those notes from every branch.
+    """
+    if n.batch_id:
+        batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
+        if batch:
+            return batch.branch_id
+    if n.purchase_order_id:
+        po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
+        if po:
+            return po.branch_id
+    return None
+
+
 def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """Goods returned to a supplier: the mirror of the receipt, one entry per credit note.
 
@@ -253,10 +271,8 @@ def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id:
     """
     out: list[dict] = []
     for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
-        if branch_id:
-            batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first() if n.batch_id else None
-            if not batch or batch.branch_id != branch_id:
-                continue
+        if branch_id and _note_branch(db, n) != branch_id:
+            continue
         a = _dec(n.amount)
         tax = _dec(getattr(n, "tax_amount", 0) or 0)
         out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
