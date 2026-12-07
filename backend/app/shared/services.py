@@ -13,6 +13,7 @@ from app.core.database import IS_SQLITE
 from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting
 
 from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep using app.shared.services
+    FontUnavailable,
     _resolve_font_dir,
     _register_fonts,
     shape_ar,

@@ -35,8 +35,18 @@ _FONT_DIR = _resolve_font_dir()
 _FONT_READY: Optional[bool] = None
 
 
+class FontUnavailable(RuntimeError):
+    """The bundled Arabic font did not load. Raised, never degraded to Helvetica."""
+
+
 def _register_fonts() -> bool:
-    """Register a font with Arabic and Latin glyphs. False when the files are missing."""
+    """Register the bundled Arabic/Latin font. True, or FontUnavailable - there is no third answer.
+
+    This used to return False and let every caller fall back to Helvetica. Helvetica has no Arabic glyphs, so an
+    install whose font files were missing did not fail: it printed an Arabic receipt as empty boxes, answered 200,
+    and said nothing in the log. A missing font is a broken install, not a degraded mode, so it is raised with the
+    directory that was searched and the error underneath it.
+    """
     global _FONT_READY
     if _FONT_READY is None:
         font_dir = _resolve_font_dir() if (getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")) else _FONT_DIR
@@ -46,9 +56,13 @@ def _register_fonts() -> bool:
             pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
             _install_logical_tounicode()
             _FONT_READY = True
-        except Exception:
-            _FONT_READY = False
-    return _FONT_READY
+        except Exception as exc:
+            _FONT_READY = None  # not False: a later call retries and raises again instead of remembering a quiet no
+            raise FontUnavailable(
+                f"the bundled PDF font did not load from {font_dir}: {type(exc).__name__}: {exc}. "
+                "Without it Arabic prints as empty boxes, so this refuses rather than falling back to Helvetica."
+            ) from exc
+    return True
 
 
 def _install_logical_tounicode() -> None:
