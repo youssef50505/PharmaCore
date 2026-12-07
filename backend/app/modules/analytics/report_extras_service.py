@@ -183,7 +183,12 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     The taxable base is read from the invoice's lines by their own `tax_treatment`, not from the invoice total
     (#1915): `taxable_sales + exempt_sales + zero_rated_sales` is the month's net sales, and the taxable part is the
     only part that carries the collected tax. Refunds are split the same way, each one coming off the treatment it
-    was sold under, so the three parts are the month's net base rather than its gross sales."""
+    was sold under, so the three parts are the month's net base rather than its gross sales.
+
+    Scope: the return is filed by the legal entity, so the sheet the owner files is the whole company and the screen
+    calls this endpoint with no `branch_id`. Passing one narrows the same figures to a single branch - a reading aid
+    for a branch manager, never a return of its own, because a branch has no tax registration to file against. The
+    figures stay reconcilable either way: a branch read is a subset of the company read for the same month."""
     _owner(current_user)
     check_branch(db, branch_id)
     first, last, label = _month_bounds(month)

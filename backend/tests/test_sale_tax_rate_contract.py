@@ -126,6 +126,24 @@ class SaleTaxRateContract(unittest.TestCase):
             self.assertIn(f"{stated}%", body["detail"], body["detail"])
         self.assertEqual(self.sales_count(), before, "a refused sale may not be recorded")
 
+    def test_3b_the_refusal_is_the_sentence_the_cashier_reads_in_arabic(self):
+        # The till sends Accept-Language: ar on every request (frontend/src/shared/api/api.ts), so what the cashier
+        # reads at the counter is detail_ar, not detail. The words matter: the sentence has to say both rates and what
+        # to do next, because the screen shows nothing else about the refusal and the cashier cannot look up a code.
+        self.set_rate(14)
+        before = self.sales_count()
+        r = self.c.post("/api/sales", headers={**self.h["till"], "Accept-Language": "ar"},
+                        json={"branch_id": 1, "items": [{"medicine_id": self.med, "quantity": 1}],
+                              "payment_method": "cash", "amount_paid": 100000, "tax_rate": 0})
+        self.assertEqual(r.status_code, 422, r.text)
+        body = r.json()
+        self.assertEqual(body["code"], "tax_rate_missing")
+        self.assertEqual(
+            body["detail"],
+            "المحل بيحسب ضريبة 14% والفاتورة جاية بنسبة 0%. سيب النسبة فاضية عشان تتحسب نسبة المحل.",
+        )
+        self.assertEqual(self.sales_count(), before, "a refused sale may not be recorded")
+
     def test_5_the_owner_may_give_a_shop_with_no_rate_one(self):
         # A shop with no rate has to be given one by someone, and that is the owner's call: the rate is stored on the
         # line, and the sale is charged it.

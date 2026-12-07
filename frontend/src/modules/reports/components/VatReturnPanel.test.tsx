@@ -339,4 +339,24 @@ describe('VatReturnPanel', () => {
     expect(urls.some((u) => u.includes('/api/reports/vat'))).toBe(false);
     expect(screen.queryByTestId('vat-return-panel')).toBeNull();
   });
+
+  it('prints one A4 sheet, and every figure filed on is inside it', async () => {
+    setup();
+    const sheet = await screen.findByTestId('vat-print-sheet');
+    // the three classes the print stylesheet keys off (index.css): the area the browser prints while hiding the rest
+    // of the app, the sheet that is laid out as paper, and the A4 page box. Losing one of them does not fail anything
+    // else - the screen still looks right and the printout is the whole app around the return, or a blank page.
+    for (const cls of ['print-area', 'print-sheet', 'a4-slip']) {
+      expect(sheet.className, `the printed sheet lost its ${cls} class`).toContain(cls);
+    }
+    // the toolbar is the one part of the screen that must not print
+    expect(screen.getByTestId('vat-print').closest('[class*="print:hidden"]'), 'the print button must sit in a print:hidden toolbar').not.toBeNull();
+    // the figures the return is filed on are on the paper, not floating outside it
+    for (const id of ['vat-taxable-sales', 'vat-tax-collected', 'vat-net-payable', 'vat-net-of-refunds']) {
+      expect(sheet.contains(screen.getByTestId(id)), `${id} is outside the printed sheet`).toBe(true);
+    }
+    // the day table names the side of the return it carries: its rows add up to output tax and never to the payable,
+    // and a heading that stops saying so lets an accountant add the column and expect the month's last line
+    expect(sheet.textContent).toContain('تفصيل يومي (ضريبة المخرجات)');
+  });
 });
