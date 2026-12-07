@@ -16,7 +16,7 @@ from app.core.permissions import can_see_profit, is_owner
 from app.core.security import log_audit
 from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
 from app.modules.finance import ledger, opening_parties, period_close, statutory_dues
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_ar, money_float, money_round
 
 
 def _check(db: Session, current_user: User, date_from: date, date_to: date, branch_id: Optional[int]) -> None:
@@ -77,7 +77,7 @@ def _opening_out(op: Optional[dict], db: Session) -> dict:
                 "records_before_opening": money_float(before),
                 # the owner has to know the next step, not only that the figure was accepted: the value is in the
                 # records and the item quantities are still zero until someone counts the shelf (#1516)
-                "next_step_ar": (f"رصيد الافتتاح {money_float(entered):,.2f} ج.م مسجل كقيمة. الكميات في الأصناف لسه "
+                "next_step_ar": (f"رصيد الافتتاح {money_ar(entered)} ج.م مسجل كقيمة. الكميات في الأصناف لسه "
                                  "صفر لحد ما تعمل جرد. اعمل جرد بالأصناف لتوزيع الرقم على الرف."),
                 "next_step_en": (f"The opening figure of {money_float(entered):,.2f} EGP is recorded as a value. The item "
                                  "quantities are still zero until a count is made. Count the shelf by item to spread the "

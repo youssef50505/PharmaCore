@@ -21,7 +21,7 @@ from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymen
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
-from app.shared.services import D, allocate_money, money_float, money_round
+from app.shared.services import D, allocate_money, money_ar, money_float, money_round
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
@@ -538,9 +538,9 @@ def inventory_opening_warning(db: Session) -> Optional[dict]:
                        f"{money_float(abs(diff)):,.2f} EGP, {'the figure above' if higher else 'the records above'}. "
                        "This difference does not settle itself: count the shelf by item and correct the quantities, or "
                        "correct the figure."),
-        "message_ar": (f"رقم المخزون الافتتاحي المسجل في {op['as_of'].isoformat()} هو {money_float(entered):,.2f} ج.م، "
-                       f"وسجلات المخزون كان فيها {money_float(before):,.2f} ج.م قبل التاريخ ده: "
-                       f"الفرق {money_float(abs(diff)):,.2f} ج.م، والفرق ده مش هيتصلح لوحده. اعمل جرد بالأصناف وصحح "
+        "message_ar": (f"رقم المخزون الافتتاحي المسجل في {op['as_of'].isoformat()} هو {money_ar(entered)} ج.م، "
+                       f"وسجلات المخزون كان فيها {money_ar(before)} ج.م قبل التاريخ ده: "
+                       f"الفرق {money_ar(abs(diff))} ج.م، والفرق ده مش هيتصلح لوحده. اعمل جرد بالأصناف وصحح "
                        "الكميات، أو صحح الرقم."),
         "next_step_ar": "اعمل جرد بالأصناف لتوزيع رقم الافتتاح على الرف، وبعدها الفرق بيقفل لوحده.",
         "next_step_en": "Count the shelf by item so the opening figure is spread over the stock; the difference closes "

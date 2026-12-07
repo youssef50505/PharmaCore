@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from app.core.permissions import effective_roles
-from app.shared.services import D, get_settings_dict, money_float, money_round, stock_qty_label
+from app.shared.services import D, get_settings_dict, money_ar, money_float, money_round, stock_qty_label
 from app.core import clock
 
 RULE_KEYS = {
@@ -293,7 +293,7 @@ def _opening_stock(db: Session) -> int:
     return 1 if _upsert(
         db, category="opening_stock", branch_id=None, once=False, severity="warning",
         title_en=f"Opening stock figure differs from the stock records by {warning['difference']:,.2f} EGP",
-        title_ar=f"رقم المخزون الافتتاحي مختلف عن سجلات المخزون بـ{abs(warning['difference']):,.2f} ج.م",
+        title_ar=f"رقم المخزون الافتتاحي مختلف عن سجلات المخزون بـ{money_ar(abs(warning['difference']))} ج.م",
         message_en=warning["message_en"],
         message_ar=warning["message_ar"],
     ) else 0
