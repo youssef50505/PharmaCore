@@ -40,11 +40,26 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
     manual_lines = 0
     manual_turnover = Decimal("0")
 
+    # only the invoices whose goods stayed sold. A sale refunded whole through the refund flow puts its goods back on
+    # the shelf (`_put_sale_item_back` plus a `refund` stock movement) and writes no SaleReturn row, so it contributes
+    # nothing to the base: adding it and subtracting it again would take it off twice (measured -100.00 on a 100.00
+    # invoice), and adding it alone reports turnover and VAT for goods the shop no longer sold (#2121, #2133). The
+    # return side below is what takes a partial return out of the bucket it was sold under.
     q = (db.query(Sale).options(joinedload(Sale.items))
          .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
     if branch_id:
         q = q.filter(Sale.branch_id == branch_id)
-    for sale in q.all():
+    sold = q.all()
+    # ...but only the refunded invoices that no return speaks for. A return made with the invoice writes a
+    # `SaleReturn` row and flips the sale to `refunded`, and that row already takes the goods out of the bucket they
+    # were sold under (the return side below). Skipping the sale as well takes the same line off twice: measured
+    # -200.00 turnover and -28.00 VAT on a 200.00 + 28.00 invoice returned whole (#2140).
+    refunded = {s.id for s in sold if s.status == "refunded"}
+    has_return = ({sid for (sid,) in db.query(SaleReturn.sale_id)
+                   .filter(SaleReturn.sale_id.in_(refunded)).distinct().all() if sid} if refunded else set())
+    for sale in sold:
+        if sale.status == "refunded" and sale.id not in has_return:
+            continue
         nets = line_net_after_discount(sale)
         if not nets:
             continue
