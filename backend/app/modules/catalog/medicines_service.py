@@ -682,6 +682,22 @@ def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) ->
         raise ApiError(400, "batch_number_required", "Batch number cannot be empty.")
 
 
+def _reason_for(treatment: str, reason_code: str) -> str:
+    """The reason that goes with the treatment: the caller's if it is one of that treatment's own, else refused.
+
+    Same closed set the classification screen writes, so an auditor reads one of four categories rather than free
+    text, and a reason that does not belong to the treatment never reaches a row.
+    """
+    from app.modules.catalog.vat_treatment_service import REASONS
+    reason_code = (reason_code or "").strip()
+    if not reason_code:
+        return REASONS[treatment][0]
+    if reason_code not in REASONS[treatment]:
+        raise ApiError(422, "tax_reason_code_invalid",
+                       f"{reason_code!r} is not a reason for {treatment}; use one of {', '.join(REASONS[treatment])}.")
+    return reason_code
+
+
 def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
     """The medicine row this payload describes, before it is added to the session."""
     return Medicine(
@@ -690,6 +706,8 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
+        tax_treatment=payload.tax_treatment,
+        tax_reason_code=_reason_for(payload.tax_treatment, payload.tax_reason_code),
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
         dosage_form=payload.dosage_form.strip(),
