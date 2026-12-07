@@ -41,6 +41,7 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     D,
     allocate_money,
     digits_ar,
+    money_ar,
     money_float,
     money_round,
     payment_terms_days,

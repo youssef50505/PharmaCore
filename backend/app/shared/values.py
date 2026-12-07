@@ -288,6 +288,16 @@ def digits_ar(value) -> str:
     return str(value).translate(_ARABIC_DIGITS)
 
 
+_ARABIC_INDIC_MONEY = str.maketrans("0123456789.,", "٠١٢٣٤٥٦٧٨٩٫٬")
+
+
+def money_ar(val) -> str:
+    """Money as the Arabic screen writes it: ٦٨٫٠٠ - Arabic-Indic digits, the Arabic decimal and thousands marks, two
+    decimals, grouped the way the front end groups it. A server-written Arabic sentence must not be the one place in
+    the product where money reads 68.00 (#1489, #1516)."""
+    return f"{D(val):,.2f}".translate(_ARABIC_INDIC_MONEY)
+
+
 def money_float(val: Decimal) -> float:
     f = float(money_round(val))
     return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)

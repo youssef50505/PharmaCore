@@ -130,7 +130,7 @@ class InventoryValueInvariantTests(unittest.TestCase):
         self.assertEqual(self.records(), Decimal("2000.00"))
         # the owner has to know the next step: the value is in the records, the item quantities are still zero
         step = out["inventory_review"]["next_step_ar"]
-        self.assertIn("2,000.00", step)
+        self.assertIn("٢٬٠٠٠٫٠٠", step)
         self.assertIn("الكميات في الأصناف لسه صفر", step)
         self.assertIn("اعمل جرد بالأصناف", step)
         bs, assets = self.balance_sheet()
@@ -166,7 +166,7 @@ class InventoryValueInvariantTests(unittest.TestCase):
         self.assertEqual(warning["stock_value"], -300.0)  # what the records already carried before the opening
         self.assertEqual(warning["difference"], 2300.0)
         self.assertIn("2,000.00", warning["message_en"])
-        self.assertIn("300.00", warning["message_ar"])
+        self.assertIn("٣٠٠٫٠٠", warning["message_ar"])
         self.assertIn("مش هيتصلح لوحده", warning["message_ar"])
         self.assertIn("اعمل جرد بالأصناف", warning["next_step_ar"])
         self.assertTrue(bs["balanced"])
