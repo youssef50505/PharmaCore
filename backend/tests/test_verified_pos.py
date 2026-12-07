@@ -438,6 +438,38 @@ class VerifiedPosRules(unittest.TestCase):
         self._open_shift()
 
     @unittest.expectedFailure
+    def test_a_reopened_shift_restarts_from_the_last_count(self):
+        """#2028 — after a reopen the drawer starts at the count it was closed on, so the money already counted and taken is not expected again."""
+        first = self.sell(self.dear)
+        counted = self.expected_cash()
+        self.assertEqual(counted, money(OPENING + money(first["total_amount"])),
+                         f"setup: the drawer before the first close: expected "
+                         f"{money(OPENING + money(first['total_amount'])):.2f}, got {counted:.2f}")
+        r = self.close_shift(counted=counted)
+        self.assertEqual(r.status_code, 200, f"the first close failed: {r.status_code} {r.text}")
+        shift_id = self.shift_id
+        self.shift_id = None
+
+        # the counted drawer went to the safe, then the owner opened the shift again to finish the paperwork
+        r = self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.admin, json={"reason": "verified rule"})
+        self.assertEqual(r.status_code, 200, f"reopening failed: {r.status_code} {r.text}")
+        self.shift_id = shift_id
+        second = self.sell(self.cheap)  # the only money physically in the drawer now
+        in_the_drawer = money(second["total_amount"])
+
+        r = self.close_shift(counted=in_the_drawer)
+        self.assertEqual(r.status_code, 200, f"the second close failed: {r.status_code} {r.text}")
+        self.shift_id = None
+        got = money(r.json()["difference"])
+        self.assertEqual(got, 0.0,
+                         f"#2028 the second close after a reopen: expected 0.00 "
+                         f"(the {counted:.2f} was counted and taken at the first close), got {got:.2f}")
+        drawer = self.sheet(shift_id)["drawer"]
+        self.assertEqual(money(drawer["opening"]), counted,
+                         f"#2028 the drawer's opening line after a reopen: expected {counted:.2f} "
+                         f"(the count it was closed on), got {money(drawer['opening']):.2f}")
+
+    @unittest.expectedFailure
     def test_a_pending_return_is_visible_on_the_close_sheet(self):
         """#2013 — a shift holding a return that still owes the customer must not close as if nothing is owed."""
         self._open_shift(as_pharmacist=True)  # above the limit only a non-owner's return waits for the owner
