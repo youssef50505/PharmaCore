@@ -190,8 +190,29 @@ export const POSTenderBar: React.FC<Props> = ({
 }) => {
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  // The bar publishes how far its top edge is from the screen bottom so the toast stack can sit above it instead of on it (#1851): the change due is
+  // read here, at the moment money changes hands, and a refusal toast is exactly when it must stay visible.
+  const barRef = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    const el = barRef.current;
+    if (!el) return undefined;
+    // the distance from the bottom of the screen to the bar's top edge, not the bar's own height: the bar is sticky
+    // inside a padded column, so the two differ and a stack lifted by the height alone would still sit on it
+    const apply = () => document.documentElement.style.setProperty('--tender-bar-h', `${Math.max(0, Math.ceil(window.innerHeight - el.getBoundingClientRect().top))}px`);
+    apply();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(apply) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', apply);
+    window.addEventListener('scroll', apply, true);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', apply);
+      window.removeEventListener('scroll', apply, true);
+      document.documentElement.style.removeProperty('--tender-bar-h');
+    };
+  }, []);
   return (
-<div className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+<div ref={barRef} className="sticky bottom-0 z-20 mt-3 shrink-0 rounded-2xl border border-slate-300 bg-white shadow-lg px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
       <div className="min-w-[86px]">
         <div className="text-[10px] font-semibold text-slate-500">{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</div>
         <div className="text-lg font-black text-teal-700 tabular-nums leading-tight">{money(amountDue)}</div>

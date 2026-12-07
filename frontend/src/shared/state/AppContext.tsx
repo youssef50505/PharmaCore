@@ -90,7 +90,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, message, type }]);
+    // One refusal is one toast (#1852): a validator that runs twice for the same event - a state updater React
+    // invokes more than once, a field and the cart both rejecting the same value - used to stack the same sentence
+    // twice, doubling the area the stack covers and reading as two separate problems. The same message already on
+    // screen is the same problem still being reported, so it is not added again.
+    setToasts((prev) => (prev.some((t) => t.message === message) ? prev : [...prev, { id, message, type }]));
     setTimeout(() => {
       setToasts((prev) => prev.filter((x) => x.id !== id));
     }, 3800);
@@ -363,7 +367,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           role="status"
           aria-live="polite"
           data-toast-layer="corner"
-          className={`fixed bottom-4 end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+          className={`fixed end-4 ${TOAST_LAYER} flex flex-col gap-2 max-w-sm`}
+          /* Clear of the till's tender bar, whose height it publishes as --tender-bar-h (#1851): the change due is the
+             figure the cashier reads while taking money, and a toast must never sit on it. Outside the till the
+             variable is unset and the stack keeps its usual corner. */
+          style={{ bottom: 'calc(var(--tender-bar-h, 0px) + 1rem)' }}
         >
           {toastItems}
         </div>
