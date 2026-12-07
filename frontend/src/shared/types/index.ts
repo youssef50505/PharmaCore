@@ -66,6 +66,8 @@ export interface MedicineItem {
   brand_name: string;
   active_ingredient: string;
   barcode: string;
+  // the ETA item code registered for this medicine (#1846); '' when it has none
+  egs_tax_code?: string;
   category: string;
   manufacturer: string;
   dosage_form: string;

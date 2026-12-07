@@ -62,7 +62,8 @@ describe('MedicinesPage (Arabic)', () => {
     await screen.findByText('بنادول');
     await userEvent.click(screen.getByRole('button', { name: /إضافة دواء/ }));
     expect(await screen.findByText('إضافة دواء جديد')).toBeInTheDocument();
-    for (const l of ['الاسم بالإنجليزية *', 'المادة الفعالة', 'الباركود *', 'الشركة المصنعة', 'التصنيف', 'الشكل الدوائي', 'التركيز', 'حجم العبوة', 'سعر الشراء (ج.م) *', 'سعر البيع (ج.م) *', 'حد المخزون الأدنى', 'ظروف التخزين']) {
+    // the barcode is optional now (#1737), and the ETA item code has its own field (#1846)
+    for (const l of ['الاسم بالإنجليزية *', 'المادة الفعالة', 'الباركود', 'كود EGS (كود الصنف عند الضريبة)', 'الشركة المصنعة', 'التصنيف', 'الشكل الدوائي', 'التركيز', 'حجم العبوة', 'سعر الشراء (ج.م) *', 'سعر البيع (ج.م) *', 'حد المخزون الأدنى', 'ظروف التخزين']) {
       expect(screen.getByText(l)).toBeInTheDocument();
     }
     expect(screen.getByRole('option', { name: 'مخدر' })).toBeInTheDocument();

@@ -13,7 +13,7 @@ def _barcode_printable_ascii(v):
     other non-ASCII symbols saved a code no scanner can type, so the medicine was unfindable and its twin with the
     real digits passed the unique index. Arabic-Indic digits are fine (the service stores them as ASCII)."""
     from app.shared.search import normalize_digits
-    if v is not None and not _BARCODE_OK.fullmatch(normalize_digits(v)):
+    if v and not _BARCODE_OK.fullmatch(normalize_digits(v)):
         raise ValueError("barcode must be visible ASCII characters without spaces")
     return v
 
@@ -37,7 +37,10 @@ class MedicineCreate(_Base):
     name_ar: str = Field(min_length=1, max_length=160)
     brand_name: str = Field(default="", max_length=120)
     active_ingredient: str = Field(default="", max_length=180)
-    barcode: str = Field(min_length=1, max_length=80)
+    # The barcode is optional (#1737). A pack with no manufacturer barcode used to be given a made-up number by the
+    # form, which then reached the shelf: the scanner looked for the number on the box and never found the medicine.
+    # Empty means "no barcode on the pack" and the service generates an in-store one, marked as generated.
+    barcode: str = Field(default="", max_length=80)
     category: str = Field(default="General", max_length=80)
     manufacturer: str = Field(default="", max_length=120)
     dosage_form: str = Field(default="Tablet", max_length=60)
@@ -63,8 +66,13 @@ class MedicineCreate(_Base):
     branch_id: Optional[int] = None
 
     _trim_names = field_validator("name_en", "name_ar", mode="after")(_strip_required_visible)
-    _trim_barcode = field_validator("barcode", mode="after")(_strip_required)
-    _barcode_ascii = field_validator("barcode", mode="after")(_barcode_printable_ascii)
+    @field_validator("barcode", mode="after")
+    @classmethod
+    def _barcode_optional(cls, v):
+        """Surrounding whitespace is not part of the code, and an empty code means the pack has none (#1737). The
+        charset check runs on what is left, so a pasted invisible character inside the code is still a refusal the
+        person has to see, not something stripped quietly into a made-up in-store number."""
+        return _barcode_printable_ascii(v.strip())
 
 
 class MedicineUpdate(_Base):

@@ -21,7 +21,12 @@ from app.models import Branch, Medicine, MedicineBatch, MedicineImage, MedicineP
 from app.models.base import local_now
 from app.core.permissions import can_see_cost
 from app.schemas import MAX_MONEY
-from app.modules.catalog.importing.normalize import normalize_header, parse_decimal
+from app.modules.catalog.importing.normalize import (
+    internal_barcode,
+    normalize_header,
+    parse_decimal,
+    product_key,
+)
 from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
@@ -650,16 +655,39 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
         return _create_medicine_locked(db, current_user, payload)
 
 
+def _in_store_barcode(db: Session, payload: MedicineCreate) -> str:
+    """An in-store barcode for a medicine whose pack carries none (#1737).
+
+    The same generator the CSV import uses, so a code made at the till and a code made by an import are the same kind
+    of number: an EAN-13 under the 2x prefix reserved for in-store use, which a manufacturer's GTIN cannot occupy.
+    Deterministic from the product, so the same medicine gets the same code twice rather than a new one each time.
+    """
+    seed = (product_key(payload.name_en, payload.name_ar, payload.strength, payload.dosage_form,
+                        payload.package_size, payload.manufacturer) or payload.name_en)
+    attempt = 0
+    while True:
+        code = internal_barcode(seed, attempt)
+        if not _barcode_taken(db, code):
+            return code
+        attempt += 1
+
+
 def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     # Store barcodes as ASCII digits: scanners send ASCII, so an Arabic-Indic barcode would never scan.
     barcode = normalize_digits(payload.barcode).strip()
+    generated = not barcode
+    if generated:
+        barcode = _in_store_barcode(db, payload)
     _check_create_payload(db, payload, barcode)
     med = _medicine_from_payload(payload, barcode)
     db.add(med)
     db.flush()
     if payload.initial_quantity > 0:
         _add_initial_batch(db, med, payload, current_user)
-    log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id), f"Added {med.name_en} ({med.barcode})", user=current_user)
+    # a generated barcode says so in the record: the number on the shelf was never on the pack, and the next person
+    # reading the history has to know that before they trust it (#1737)
+    log_audit(db, "MEDICINE_CREATED", "medicine", str(med.id),
+              f"Added {med.name_en} ({'in-store barcode ' if generated else ''}{med.barcode})", user=current_user)
     _commit_new_medicine(db)
     db.refresh(med)
     return _with_price_warning(med, serialize_medicine(med))

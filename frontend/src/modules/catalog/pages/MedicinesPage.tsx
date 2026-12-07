@@ -62,6 +62,8 @@ export const MedicinesPage: React.FC = () => {
     brand_name: '',
     active_ingredient: '',
     barcode: '',
+    // the ETA item code the receipt carries (#1846): empty is a valid answer, the receipt then uses the barcode
+    egs_tax_code: '',
     category: 'General',
     manufacturer: '',
     dosage_form: 'Tablet',
@@ -152,7 +154,10 @@ export const MedicinesPage: React.FC = () => {
       name_ar: '',
       brand_name: '',
       active_ingredient: '',
-      barcode: `6221001${Math.floor(100000 + Math.random() * 899999)}`,
+      // empty, not a made-up number (#1737): a barcode that is on no box is a number the scanner will never find,
+      // and the duplicate guard then refuses the save for a code the pharmacist never typed
+      barcode: '',
+      egs_tax_code: '',
       category: 'General',
       manufacturer: '',
       dosage_form: 'Tablet',
@@ -183,6 +188,7 @@ export const MedicinesPage: React.FC = () => {
       brand_name: m.brand_name,
       active_ingredient: m.active_ingredient,
       barcode: m.barcode,
+      egs_tax_code: m.egs_tax_code || '',
       category: m.category,
       manufacturer: m.manufacturer,
       dosage_form: m.dosage_form,
@@ -236,7 +242,9 @@ export const MedicinesPage: React.FC = () => {
             name_ar: form.name_ar,
             brand_name: form.brand_name,
             active_ingredient: form.active_ingredient,
-            barcode: form.barcode,
+            // a cleared field is left out: the medicine keeps the barcode it has, the API refuses an empty one
+            ...(form.barcode.trim() ? { barcode: form.barcode } : {}),
+            egs_tax_code: form.egs_tax_code,
             category: form.category,
             manufacturer: form.manufacturer,
             dosage_form: form.dosage_form,
@@ -707,8 +715,20 @@ export const MedicinesPage: React.FC = () => {
                 <input value={form.active_ingredient} onChange={(e) => setForm({ ...form, active_ingredient: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
-                <label className="text-xs font-semibold text-slate-600">{pick('Barcode *', 'الباركود *')}</label>
-                <input required value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                <label className="text-xs font-semibold text-slate-600">{pick('Barcode', 'الباركود')}</label>
+                <input value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} placeholder={pick('Leave empty if the pack has none', 'اتركه فاضي لو العلبة مفيهاش')} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {pick('Empty means the pack has none: an in-store barcode is made and marked as generated.',
+                        'لو سيبته فاضي معناها العلبة مفيهاش باركود: بيتولّد باركود داخلي ومكتوب إنه مولّد.')}
+                </p>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">{pick('EGS code (ETA item code)', 'كود EGS (كود الصنف عند الضريبة)')}</label>
+                <input value={form.egs_tax_code} onChange={(e) => setForm({ ...form, egs_tax_code: e.target.value })} placeholder="EG-674859545-123456784" className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" dir="ltr" />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {pick('Starts with EG-. Leave empty when the medicine has an international barcode (GS1).',
+                        'لازم يبدأ بـEG-. سيبه فاضي لو الصنف له باركود دولي (GS1).')}
+                </p>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Brand Name', 'الاسم التجاري')}</label>
