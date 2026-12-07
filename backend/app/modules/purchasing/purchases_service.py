@@ -24,6 +24,7 @@ from app.models.base import local_now
 from app.core.permissions import has_role
 from app.schemas import PurchaseOrderCreate, ReceivePORequest
 from app.core.security import log_audit
+from app.shared.pricing import set_selling_price
 from app.shared.services import (
     D,
     build_pdf_report,
@@ -694,7 +695,9 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             # The owner asked to update the default selling price: do it even when the cost did not change
             # (below, a cost change handles it together with the suggestion).
             if med and new_purchase_price == old_purchase_price and rec.update_default_selling_price and may_set_default_price and rec.new_default_selling_price is not None:
-                med.selling_price = money_float(D(rec.new_default_selling_price))
+                # the selling price moves through the one door, so receiving a delivery meets the same limit and
+                # leaves the same history row as editing the medicine by hand (#1973)
+                set_selling_price(db, med, rec.new_default_selling_price, user=current_user, rule="purchase")
 
             # Detect purchase price change and preserve audit/decision metadata
             if med and new_purchase_price != old_purchase_price:
@@ -702,7 +705,8 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 suggested_sell = money_round(new_purchase_price * margin_ratio)
                 updated_default = False
                 if rec.update_default_selling_price and may_set_default_price:
-                    med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
+                    set_selling_price(db, med, rec.new_default_selling_price if rec.new_default_selling_price is not None else suggested_sell,
+                                      user=current_user, rule="purchase")
                     updated_default = True
                 price_changes.append(
                     {

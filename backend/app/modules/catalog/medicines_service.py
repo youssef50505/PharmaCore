@@ -27,6 +27,7 @@ from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
 from app.core.security import log_audit
+from app.shared.pricing import set_selling_price
 from app.shared.services import (
     D,
     get_settings_dict,
@@ -574,7 +575,9 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(existing.id),
                           f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
             existing.purchase_price = p_price
-            existing.selling_price = s_price
+            # the import writes the selling price through the one door: a file that moves a shelf price past the
+            # shop's limit is refused like the form would refuse it, not waved through because it arrived as a file
+            set_selling_price(db, existing, s_price, user=current_user, rule="import")
             if (existing.strips_per_box, existing.tablets_per_strip) != (strips, tablets):
                 if _pack_locked_by_stock(db, existing.id):
                     # the same rule the edit form applies (#1477): changing the pack under stock re-counts the shelf
@@ -805,14 +808,14 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         class_before = (med.controlled_class or "").strip()
         if "controlled_class" in update_data and class_before != (update_data["controlled_class"] or "").strip():
             class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
-        old_selling = D(med.selling_price)
         for key, value in update_data.items():
-            setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
-        if "selling_price" in update_data and old_selling != money_round(D(update_data["selling_price"])):
-            # the price history on the medicine form lists every selling-price change, not only the ones an import made
-            db.add(MedicinePriceHistory(
-                medicine_id=med.id, field="selling_price", old_value=money_float(old_selling), new_value=med.selling_price,
-                rule="manual", run_id=None, effective_date=clock.today(), user_id=current_user.id))
+            if key == "selling_price":
+                continue  # moved through the one door below, which writes its own history row
+            setattr(med, key, money_float(D(value)) if key == "purchase_price" else value)
+        if "selling_price" in update_data:
+            # the same door the CSV import and receiving a delivery use, so the form cannot drift from them (#1973)
+            set_selling_price(db, med, money_round(D(update_data["selling_price"])), user=current_user,
+                              approved=approved_price_move, rule="manual")
         if price_changes:
             log_audit(
                 db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),
