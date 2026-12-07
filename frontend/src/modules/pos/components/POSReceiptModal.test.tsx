@@ -319,4 +319,38 @@ describe('a failed silent print on an Arabic till', () => {
     await waitFor(() => expect(document.body.textContent || '').toContain('أُلغيت الطباعة الصامتة'));
     expect(document.body.textContent || '').not.toContain('cancelled');
   });
+  it('prints every discount on the bill, not only the one put on the invoice (#2088)', async () => {
+    // The server's subtotal is the gross of the lines and discount_amount is the invoice's own discount. Printing
+    // that field alone gave 10.00 for a bill whose discounts were 13.60, while the backend PDF for the same invoice
+    // printed 13.60 - two copies of one invoice with different numbers.
+    const sale: SaleRecord = {
+      ...SAMPLE_SALE,
+      subtotal: 304,
+      discount_amount: 10,
+      total_amount: 290.4,
+      amount_paid: 290.4,
+      change_amount: 0,
+      items: [
+        { ...SAMPLE_SALE.items[0], quantity: 2, unit_price: 100, discount_amount: 3.6, line_total: 196.4 },
+        { ...SAMPLE_SALE.items[0], id: 2, medicine_id: 11, quantity: 1, unit_price: 104, discount_amount: 0, line_total: 104 },
+      ],
+    };
+    // the amount is read in English digits here: the Arabic till formats it as ١٣٫٦٠ and the point is the sum
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={sale} shop={{}} onClose={() => {}} onPrint={() => {}} />
+      </AppProvider>
+    );
+    await waitFor(() => expect(screen.getByTestId('receipt-discount-line')).toHaveTextContent('13.60'));
+  });
+
+  it('prints no discount row when the bill has no discount at all', async () => {
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} onPrint={() => {}} />
+      </AppProvider>
+    );
+    expect(screen.queryByTestId('receipt-discount-line')).toBeNull();
+  });
 });

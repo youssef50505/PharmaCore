@@ -153,6 +153,13 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     }
   };
 
+  // #2088: the server's `subtotal` is the gross of the lines and `discount_amount` is the invoice's own discount, so
+  // printing that field alone printed 10.00 for an invoice whose discounts were 13.60 - and the backend PDF for the
+  // same invoice printed 13.60. The slip prints every discount the customer was given, which is what the row under
+  // the subtotal is for: the line amounts above are already net of their own discounts, so the row explains the gap.
+  const lineDiscounts = (sale.items || []).reduce((sum, it) => sum + (it.discount_amount || 0), 0);
+  const totalDiscount = (sale.discount_amount || 0) + lineDiscounts;
+
   return (
     <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={L('إيصال البيع', 'Sale receipt')}>
       <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
@@ -284,12 +291,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{t('subtotal')}</span>
                   <span><span className="amount">{money(sale.subtotal)}</span></span>
                 </div>
-                {sale.discount_amount > 0 && (
-                  <div className="flex justify-between text-emerald-700">
+                {totalDiscount > 0 && (
+                  <div className="flex justify-between text-emerald-700" data-testid="receipt-discount-line">
                     <span>{t('discount')}</span>
                     {/* the discount reads as an accounting deduction, not as a minus glued to the currency: "-EGP
                         36.45" looked like a currency symbol with a dash in front of it */}
-                    <span className="whitespace-nowrap">(<span className="amount">{money(sale.discount_amount)}</span>)</span>
+                    <span className="whitespace-nowrap">(<span className="amount">{money(totalDiscount)}</span>)</span>
                   </div>
                 )}
                 {/* The tax the bill was charged, printed where the arithmetic reads top to bottom: subtotal, then
