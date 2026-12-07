@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from app.modules.finance import einvoice_codes as codes
 
@@ -113,14 +113,53 @@ BRANCH_KEYS = (
 )
 
 
-# The branch the unsuffixed ETA keys belong to. They were entered before a second branch existed, so they are the
-# first branch's identity; a shop whose first branch is not id 1 names it with `eta_primary_branch_id`.
+# Legacy only: kept so a caller with no branch list behaves as it did. Every path that decides a document's identity
+# passes `branch_ids`, and then an empty setting is resolved or refused, never assumed (#2025).
 DEFAULT_PRIMARY_BRANCH_ID = 1
 
 
-def primary_branch_id(settings: Mapping[str, str]) -> int:
+class PrimaryBranchUndetermined(ValueError):
+    """The unsuffixed ETA keys have no owner.
+
+    Guessing one puts a branch's identity on another branch's document, which is the defect #2025 exists to prevent:
+    absence is not an identity, and a refusal is not an inheritance. `message` is what the pharmacist is told; the
+    paper never carries it.
+    """
+
+    code = "eta_primary_branch_undetermined"
+
+    def __init__(self, message: str, branch_id: int | None = None):
+        super().__init__(message)
+        self.message = message
+        self.branch_id = branch_id
+
+
+def primary_branch_id(settings: Mapping[str, str], branch_ids: Sequence[int] | None = None) -> int:
+    """Which branch owns the unsuffixed ETA keys.
+
+    With `branch_ids` the setting is checked against the branches that exist: one branch is not ambiguous and is
+    used, an empty setting with more than one branch is refused, and a setting naming a branch that is not there is
+    refused by number. Without `branch_ids` the legacy default stands.
+    """
     raw = (settings.get("eta_primary_branch_id") or "").strip()
-    return int(raw) if raw.isdigit() else DEFAULT_PRIMARY_BRANCH_ID
+    if raw:
+        if not raw.isdigit():
+            raise PrimaryBranchUndetermined(
+                "الفرع الأساسي للفاتورة الإلكترونية لازم يكون رقم فرع. عدّله من إعدادات الفرع.")
+        chosen = int(raw)
+        if branch_ids is not None and chosen not in set(int(b) for b in branch_ids):
+            raise PrimaryBranchUndetermined(
+                f"الفرع الأساسي للفاتورة الإلكترونية رقم {chosen} مش موجود. عدّل الإعداد من إعدادات الفرع.",
+                branch_id=chosen)
+        return chosen
+    if branch_ids is None:
+        return DEFAULT_PRIMARY_BRANCH_ID
+    ids = sorted({int(b) for b in branch_ids})
+    if len(ids) == 1:
+        # One branch is not a guess: there is nothing to choose between.
+        return ids[0]
+    raise PrimaryBranchUndetermined(
+        "حدد الفرع الأساسي للفاتورة الإلكترونية من إعدادات الفرع: الصيدلية فيها أكتر من فرع والهوية مش متحددة.")
 
 
 def _setting(
@@ -147,12 +186,13 @@ def load_config(
     branch: Any = None,
     env: Mapping[str, str] | None = None,
     primary_branch: int | None = None,
+    branch_ids: Sequence[int] | None = None,
 ) -> EtaConfig:
     """Build the config for one branch. `branch` only needs `.id`, `.address`."""
     env = os.environ if env is None else env
     branch_id = getattr(branch, "id", None)
     if primary_branch is None:
-        primary_branch = primary_branch_id(settings)
+        primary_branch = primary_branch_id(settings, branch_ids)
     environment = (env.get("PHARMACORE_ETA_ENV") or "preprod").strip().lower()
     if environment not in ENVIRONMENTS:
         raise ValueError("PHARMACORE_ETA_ENV must be 'preprod' or 'prod'.")
@@ -181,14 +221,17 @@ def load_config(
     )
 
 
-def branch_identity(settings: Mapping[str, str], branch: Any) -> tuple[str, str, str]:
+def branch_identity(settings: Mapping[str, str], branch: Any,
+                    branch_ids: Sequence[int] | None = None) -> tuple[str, str, str]:
     """The (branch code, tax number, POS serial) an invoice is issued with, resolved for this branch right now.
 
     The sale stores these (#2025): a settings change tomorrow must not rewrite the identity on a document the
     customer already holds. A branch with no identity of its own resolves to empty strings and the paper refuses.
     """
     try:
-        cfg = load_config(settings, branch)
+        cfg = load_config(settings, branch, branch_ids=branch_ids)
     except ValueError:
+        # Covers PrimaryBranchUndetermined too: no owner for the unsuffixed keys means no identity to freeze, and
+        # the receipt refuses by name instead of printing another branch's code (#2025).
         return "", "", ""
     return cfg.branch_code, cfg.rin, cfg.pos_serial

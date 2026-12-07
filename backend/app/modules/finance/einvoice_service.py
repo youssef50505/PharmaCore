@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.errors import ApiError
 from app.modules.finance.einvoice import ReceiptBuildError, build_return_receipt, build_sale_receipt, qr_content
 from app.models import EtaOutbox
-from app.modules.finance.einvoice_config import load_config
+from app.modules.finance.einvoice_config import PrimaryBranchUndetermined, load_config
 from app.modules.finance.einvoice_queue import (
     previous_uuid_for,
     queue_summary,
@@ -23,7 +23,7 @@ from app.modules.finance.einvoice_queue import (
 )
 from app.modules.finance.einvoice_serialization import from_wire_json, to_wire_json
 from app.modules.finance.einvoice_validation import validate_receipt
-from app.models import Sale, SaleItem, User
+from app.models import Branch, Sale, SaleItem, User
 from app.core.permissions import is_owner
 from app.core.security import in_own_branch, log_denied
 from app.shared.services import get_settings_dict
@@ -177,6 +177,11 @@ def _seller_address(cfg) -> str:
     return ", ".join(str(p).strip() for p in parts if str(p or "").strip())
 
 
+def _branch_ids(db: Session) -> list[int]:
+    """Every branch id, so the primary-branch setting is checked against the branches that exist (#2025)."""
+    return [row[0] for row in db.query(Branch.id).order_by(Branch.id).all()]
+
+
 def _strip_eta_identity(eta: dict[str, str]) -> None:
     """Nothing on the paper may look like an e-receipt when the system is not sending one (#1780)."""
     for key in ("rin", "branch_code", "pos_serial", "uuid", "qr"):
@@ -192,8 +197,14 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
     always completes, only the e-invoice is refused (the rule the till already follows).
     """
     branch = getattr(sale, "branch", None)
+    undetermined = ""
     try:
-        cfg = load_config(settings, branch)
+        cfg = load_config(settings, branch, branch_ids=_branch_ids(db) if db is not None else None)
+    except PrimaryBranchUndetermined as exc:
+        # A named refusal, not "switched off": the pharmacy has to choose which branch owns the unsuffixed keys
+        # before any receipt can carry an identity (#2025).
+        cfg = None
+        undetermined = exc.message
     except ValueError:
         cfg = None
     eta: dict[str, str] = {
@@ -215,7 +226,10 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
     # The paper reflects what the system is doing, not what the settings say (#1780): off, not configured, and not
     # submitted yet are three different papers, and none of them may look like a submitted e-receipt.
     if cfg is None or not cfg.enabled:
-        eta.update(state="disabled")
+        if undetermined:
+            eta.update(state="missing", state_detail=undetermined)
+        else:
+            eta.update(state="disabled")
         _strip_eta_identity(eta)
         return eta
     missing = cfg.missing_for_submission()
@@ -306,7 +320,12 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         raise ApiError(403, "branch_forbidden", "You can only work in your own branch.")
 
     settings = get_settings_dict(db)
-    cfg = load_config(settings, sale.branch)
+    undetermined = ""
+    try:
+        cfg = load_config(settings, sale.branch, branch_ids=_branch_ids(db))
+    except PrimaryBranchUndetermined as exc:
+        cfg = None
+        undetermined = exc.message
     eta_status = (sale.eta_status or "").strip() or "pending_config"
     # The identity the invoice was issued with (#2025): the till prints this, not today's settings. It is read from
     # the sale directly, because a missing ETA credential must not blank the seller's own identity on the slip.
@@ -322,6 +341,11 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
     # What the till prints comes from here, so the screen answers the same question the paper does (#1780): a branch
     # whose sending is off, or whose credentials are incomplete, gets no QR to print - a code that resolves to
     # nothing on the portal is worse than a paper that says the invoice was not submitted.
+    if undetermined:
+        # The unsuffixed ETA keys have no owner: the screen says so by name instead of borrowing a branch (#2025).
+        return {**base, "state": "missing", "state_detail": undetermined, "ready": False,
+                "problems": [f"{PrimaryBranchUndetermined.code}: {undetermined}"],
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
     if cfg is None or not cfg.enabled:
         # Still names what is missing: an owner who switches sending on later should learn from the screen what is
         # left to fill, but the state stays "switched off" so nothing prints as an e-receipt meanwhile.

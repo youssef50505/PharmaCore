@@ -669,7 +669,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(400, "delivery_address_required", "العنوان مطلوب للتوصيل.")
         # The invoice freezes the ETA identity it is issued with (#2025). Settings govern new sales only: a document
         # already handed to a customer may not change its branch code or tax number when the settings are edited.
-        eta_branch_code, eta_tax_number, eta_pos_serial = branch_identity(settings, branch)
+        eta_branch_code, eta_tax_number, eta_pos_serial = branch_identity(
+            settings, branch, branch_ids=[row[0] for row in db.query(Branch.id).order_by(Branch.id).all()])
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idem_key,

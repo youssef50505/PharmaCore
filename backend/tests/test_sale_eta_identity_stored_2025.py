@@ -24,6 +24,8 @@ from app.models import Medicine, MedicineBatch, Sale, SystemSetting  # noqa: E40
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 ISSUED = {
+    # two branches exist in the seed, so the branch that owns the unsuffixed keys has to be named (#2025)
+    "eta_primary_branch_id": "1",
     "eta_rin": "774552901",
     "eta_pos_serial": "POS-ISSUED",
     "eta_branch_code": "BR-ISSUED",
@@ -33,6 +35,7 @@ ISSUED = {
     "eta_branch_building": "1",
 }
 LATER = {
+    "eta_primary_branch_id": "1",
     "eta_rin": "999999999",
     "eta_pos_serial": "POS-CHANGED",
     "eta_branch_code": "BR-CHANGED",
