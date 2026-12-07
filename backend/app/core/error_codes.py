@@ -221,6 +221,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "driver_not_found": "No such driver (404).",
     "loyalty_insufficient": "The customer has too few loyalty points (400).",
     "medicine_not_found": "No such medicine (404).",
+    "tax_treatment_invalid": "A VAT treatment that is not one of the known treatments (422).",
+    "tax_reason_code_invalid": "A reason code that is not a reason for that VAT treatment (422).",
     "medicine_not_controlled": "The medicine is not marked as a controlled drug (400).",
     "payment_exceeds_debt": "The payment is more than the customer owes (400).",
     "date_invalid": "A date is not in YYYY-MM-DD form (400).",

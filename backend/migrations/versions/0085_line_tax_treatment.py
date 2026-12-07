@@ -38,7 +38,7 @@ SALE_ITEM_COLUMNS = (
     sa.Column("tax_reason_code", sa.String(32), nullable=True),
     sa.Column("tax_note", sa.String(200), nullable=True),
     sa.Column("tax_rate_pct", sa.Numeric(6, 3), nullable=True),
-    sa.Column("tax_amount", sa.Numeric(12, 2), nullable=True),
+    sa.Column("tax_amount", sa.Numeric(14, 2), nullable=True),
 )
 
 

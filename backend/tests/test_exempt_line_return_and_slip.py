@@ -10,6 +10,7 @@ Hand-computed: two lines at 100.00, one at 14% and one exempt -> 214.00 to pay. 
 no VAT; the taxed line refunds 114.00 and gives back 14.00. Isolated temporary SQLite.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,7 @@ def login(c, u, p):
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
+@unittest.skipUnless(shutil.which("pdftotext"), "pdftotext is not installed in this image")
 class ExemptLineReturnTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
