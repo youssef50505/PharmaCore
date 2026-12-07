@@ -153,12 +153,12 @@ class ExemptLineReturnTests(unittest.TestCase):
         pdf = TMP / "mixed.pdf"
         pdf.write_bytes(r.content)
         text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True).stdout
-        # The item name stays exactly as the customer reads it on the box: no marker is appended to it. The
-        # exemption is said once, under the totals, and only because this bill is mixed (main agent decision,
-        # 7 Dec 2026). This test used to look for "(exempt)" on the line itself.
+        # On a mixed bill each line says which it is: there the mark is what separates the exempt line from the
+        # taxable one, and the sentence under the totals says what the tax figure covers. On a bill of one kind the
+        # line marks go away and the bill says it once (test_an_all_exempt_bill_carries_no_note).
         self.assertIn("EXEMPT-MED", text)
-        self.assertNotIn("EXEMPT-MED (exempt)", text, "the name is printed plain")
-        self.assertEqual(text.count("Exempt items carry no VAT"), 1, "said once for the bill, not once per line")
+        self.assertIn("(exempt)", text, "a mixed bill marks the line that differs")
+        self.assertEqual(text.count("VAT applies to taxable items only"), 1, "said once for the bill, not once per line")
         self.assertIn("TAXABLE-ITEM", text)
         self.assertIn("14.00", text)
         self.assertIn("214.00", text)
@@ -173,7 +173,7 @@ class ExemptLineReturnTests(unittest.TestCase):
         text = subprocess.run(["pdftotext", str(pdf), "-"], capture_output=True, text=True).stdout
         # nothing on this bill was taxed, so the sentence that separates the two kinds of line has nothing to
         # separate, and a note on a bill with no tax line only raises a question the receipt then does not answer
-        self.assertNotIn("Exempt items carry no VAT", text)
+        self.assertNotIn("VAT applies to taxable items only", text)
         # The bill says it once instead of on every line: an all-exempt bill is the ordinary bill in a pharmacy, and the
         # same word repeated under every item reads like a program's output. The line marks are for a mixed bill, where
         # they separate one line from another.

@@ -65,6 +65,24 @@ class ReceiptNamesTheTreatmentTests(unittest.TestCase):
         sale = _sale([_item("Old Line", None, 100, 100), _item("Panadol Extra", "exempt", 68, 68)])
         self.assertEqual(_names(sale), ["Old Line", "Panadol Extra (exempt)"])
 
+    def test_a_mixed_bill_names_what_the_tax_line_covers(self):
+        # The bill can hold exempt lines and zero-rated lines at once, so the sentence has to cover both: a note that
+        # names only the exempt ones leaves the zero-rated line on the same bill unexplained.
+        sale = _sale([_item("Panadol Extra", "exempt", 68, 68),
+                      _item("Sunscreen SPF50", "shop", 180, 180),
+                      _item("Zero Rated Item", "zero", 50, 50)])
+        note = _statement(sale)
+        self.assertEqual(len(note), 2)
+        self.assertEqual(note[1].text, "VAT applies to taxable items only")
+
+    def test_the_bill_line_states_the_treatment_and_not_the_kind_of_product(self):
+        # The bill line is about the tax treatment. "(medicines)" is a claim about what the goods are, and an exempt
+        # cosmetic would make it a false one; the reason behind an exemption belongs in the VAT return, not here.
+        sale = _sale([_item("Panadol Extra", "exempt", 68, 68)])
+        note = _statement(sale)
+        self.assertEqual(len(note), 2)
+        self.assertEqual(note[1].text, "Tax: exempt")
+
 
 if __name__ == "__main__":
     unittest.main()

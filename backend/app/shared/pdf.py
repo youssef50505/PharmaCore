@@ -822,9 +822,9 @@ def _tax_statement(sale, ar: bool, base: str, align, use_font: bool) -> List:
     """
     treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
     if len(treatments) > 1:
-        text = "الأصناف المعفاة غير خاضعة للضريبة" if ar else "Exempt items carry no VAT"
+        text = "الضريبة على الأصناف الخاضعة بس" if ar else "VAT applies to taxable items only"
     elif treatments == {"exempt"}:
-        text = "الضريبة: معفى (أدوية)" if ar else "Tax: exempt (medicines)"
+        text = "الضريبة: معفى" if ar else "Tax: exempt"
     elif treatments == {"zero"}:
         text = "الضريبة: صفر٪" if ar else "Tax: zero-rated"
     else:
