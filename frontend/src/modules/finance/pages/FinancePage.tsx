@@ -30,7 +30,11 @@ export const FinancePage: React.FC = () => {
     description: '',
     amount: '500',
     payment_method: 'cash',
+    // the drawer the cash came out of. Empty means the safe - but only when there is no open drawer to name, or the
+    // person says so on purpose; with more than one drawer open the form refuses to guess (#1990).
+    shift_id: '' as string,
   });
+  const [drawers, setDrawers] = useState<any[]>([]);
 
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
@@ -128,6 +132,26 @@ export const FinancePage: React.FC = () => {
   // The branch the expense form shows: the one picked, else the selected branch, else the first one in the list.
   const expBranchId = branches.some((b) => b.id === expForm.branch_id) ? expForm.branch_id : selectedBranchId || branches[0]?.id || 0;
 
+  // The drawers this branch has open right now. One open drawer is preselected because there is nothing to choose;
+  // two or more and the person has to name the one the cash left, or the expense is booked against no drawer at all.
+  useEffect(() => {
+    let alive = true;
+    const bid = expBranchId || selectedBranchId || user?.branch_id || 0;
+    (async () => {
+      if (!bid) return;
+      try {
+        const rows = await apiRequest<any[]>(`/api/shifts?branch_id=${bid}&limit=50`);
+        if (!alive) return;
+        const open = (rows || []).filter((s: any) => s.status === 'open');
+        setDrawers(open);
+        setExpForm((f) => (open.length === 1 && !f.shift_id ? { ...f, shift_id: String(open[0].id) } : f));
+      } catch {
+        if (alive) setDrawers([]);
+      }
+    })();
+    return () => { alive = false; };
+  }, [expBranchId, selectedBranchId, user?.branch_id, tick]);
+
   const expenseKeys = useRef<Record<string, string>>({});
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,12 +167,25 @@ export const FinancePage: React.FC = () => {
     await guard(async () => {
       setSaving(true);
       try {
-        const body = JSON.stringify({ ...expForm, branch_id: expBranchId, amount });
+        // A cash expense with more than one drawer open has to say which drawer it left: otherwise the day's books
+        // carry "cash expenses outside any shift" with no expense and no person behind the number (#1990).
+        if (expForm.payment_method === 'cash' && drawers.length > 1 && !expForm.shift_id) {
+          notify(tr('More than one drawer is open. Choose the drawer this cash came out of.',
+                    'في أكتر من درج مفتوح. اختار الدرج اللي اتدفع منه الكاش.'), 'error');
+          setSaving(false);
+          return;
+        }
+        const body = JSON.stringify({
+          ...expForm,
+          branch_id: expBranchId,
+          amount,
+          shift_id: expForm.payment_method === 'cash' && expForm.shift_id ? Number(expForm.shift_id) : null,
+        });
         // a retry after a dropped connection carries the same key, so the server never records the expense twice
         await apiRequest('/api/finance/expenses', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(expenseKeys.current, body) }, body });
         delete expenseKeys.current[body];
         notify(tr('Expense recorded', 'تم تسجيل المصروف'));
-        setExpForm({ ...expForm, description: '', amount: '500' });
+        setExpForm({ ...expForm, description: '', amount: '500', shift_id: drawers.length === 1 ? String(drawers[0].id) : '' });
         load();
       } catch (err: any) {
         notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
@@ -368,6 +405,14 @@ export const FinancePage: React.FC = () => {
                 <option value="instapay">InstaPay</option>
               </select>
             </div>
+            {expForm.payment_method === 'cash' && (
+              <select aria-label={tr('Drawer', 'الدرج')} value={expForm.shift_id} onChange={(e) => setExpForm({ ...expForm, shift_id: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
+                <option value="">{drawers.length > 1 ? tr('Choose the drawer the cash came from', 'اختار الدرج اللي اتدفع منه') : tr('No drawer (the safe)', 'بدون درج (الخزنة)')}</option>
+                {drawers.map((s) => (
+                  <option key={s.id} value={String(s.id)}>{`#${s.id} — ${s.responsible || s.opened_by || ''}`.trim()}</option>
+                ))}
+              </select>
+            )}
             <button type="submit" disabled={saving} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'حفظ المصروف' : 'Save Expense'}
             </button>
@@ -398,6 +443,7 @@ export const FinancePage: React.FC = () => {
               <th scope="col" className="px-4 py-3 text-start">{tr('Category', 'البند')}</th>
               <th scope="col" className="px-4 py-3 text-start">{tr('Description', 'الوصف')}</th>
               <th scope="col" className="px-4 py-3 text-start">{tr('Method', 'الدفع')}</th>
+              <th scope="col" className="px-4 py-3 text-start">{tr('Drawer', 'الدرج')}</th>
               <th scope="col" className="px-4 py-3 text-end">{tr('Amount', 'المبلغ')}</th>
               <th scope="col" className="px-4 py-3"></th>
             </tr>
@@ -420,6 +466,7 @@ export const FinancePage: React.FC = () => {
                 <td className="px-4 py-2.5"><span className="px-2 py-0.5 rounded-full bg-slate-100 text-[11px] font-bold uppercase">{lab(catLabel, e.category)}</span></td>
                 <td className="px-4 py-2.5 text-xs font-medium">{e.description}</td>
                 <td className="px-4 py-2.5 text-xs uppercase whitespace-nowrap">{lab(methodLabel, e.payment_method)}</td>
+                <td className="px-4 py-2.5 text-xs whitespace-nowrap tabular-nums">{e.shift_id ? `#${e.shift_id}` : tr('no drawer', 'بدون درج')}</td>
                 <td className="px-4 py-2.5 text-end font-bold text-rose-600 whitespace-nowrap">{M(e.amount)}</td>
                 <td className="px-4 py-2.5 text-end"><button onClick={() => handleDelete(e.id)} className="text-[11px] font-bold text-rose-600 cursor-pointer">{lang === 'ar' ? 'حذف' : 'Delete'}</button></td>
               </tr>
