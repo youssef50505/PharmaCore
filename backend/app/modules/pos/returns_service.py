@@ -512,14 +512,25 @@ def _points_share(points, before: Decimal, after: Decimal, total: Decimal) -> in
     return upto(after) - upto(before)
 
 
-def _replay(db: Session, key: Optional[str], sale_id: Optional[int]) -> Optional[dict]:
-    """The return already written under this idempotency key, so a retried submit answers the same instead of refunding twice."""
+def _requested_lines(payload) -> set:
+    """The lines the counter is asking for right now, in the shape a written return stores them."""
+    return {(line.medicine_id, line.unit or "box", line.quantity) for line in payload.items}
+
+
+def _replay(db: Session, key: Optional[str], sale_id: Optional[int], wanted: Optional[set] = None) -> Optional[dict]:
+    """The return already written under this idempotency key, so a retried submit answers the same instead of refunding twice.
+
+    The key is a promise about one request. When the body under it names another invoice or asks for other lines, the
+    answer is 422: a replay would hand the counter a document for a return it did not ask for.
+    """
     if not key:
         return None
     prior = db.query(SaleReturn).filter(SaleReturn.idempotency_key == key).first()
     if prior is None:
         return None
     if prior.sale_id != sale_id:
+        raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
+    if wanted is not None and {(item.medicine_id, item.unit, item.quantity) for item in prior.items} != wanted:
         raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
     return _serialize_return(prior)
 
@@ -1082,7 +1093,10 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
 
     key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
-        replay = _replay(db, key, None)
+        # Compare with the invoice this request names, not with None: the return written under the key carries the
+        # sale_id, so passing None made every retry of an invoice-linked return answer 422 "used for a different
+        # return" - the cashier saw an error on a return that had already gone through (#1969 follow-up).
+        replay = _replay(db, key, linked_sale_id, _requested_lines(payload))
         if replay is not None:
             if replay["branch_id"] != branch_id:
                 raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
@@ -1347,7 +1361,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             db.flush()
         except IntegrityError:
             db.rollback()
-            replay = _replay(db, key, None)
+            replay = _replay(db, key, linked_sale_id, _requested_lines(payload))
             if replay is None:
                 raise
             return replay
