@@ -997,8 +997,13 @@ export const POSPage: React.FC = () => {
     items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
     discount_amount: invoiceDiscount,
     tax_rate: 0,
-    payment_method: 'cash',
-    amount_paid: 0,
+    // the money the cashier chose goes with the cart. Parked as cash no matter what, a credit sale came back as a
+    // cash one and the customer who was told to pay later was asked for the money at the counter.
+    payment_method: atDoor ? 'cash' : splitOn ? largestLegMethod(legs) : paymentMethod,
+    // an untouched paid box means "exactly what is due" on the screen, but a parked cart has settled nothing: only
+    // money the cashier actually entered (a deposit, a split tender) goes to the server with the hold
+    amount_paid: atDoor ? 0 : splitOn || amountPaid.trim() !== '' ? paidNum : 0,
+    ...(atDoor ? { collect_at_door: true } : splitOn ? { payments: legsPayload(legs) } : {}),
     notes: notes.trim(),
     customer_name: customerId ? '' : walkName.trim(),
     customer_phone: customerId ? '' : walkPhone.trim(),
@@ -1044,7 +1049,7 @@ export const POSPage: React.FC = () => {
       notify(L('علّق أو أفرغ الفاتورة الحالية أولاً', 'Hold or clear the current invoice first'), 'error');
       return;
     }
-    apiRequest<{ sale_payload: any; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: HeldNotice[]; needs_ack?: boolean }>(
+    apiRequest<{ sale_payload: any; held_invoice?: { payment_method?: string; amount_paid?: number; payments?: { method: string; amount: number }[] }; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: HeldNotice[]; needs_ack?: boolean }>(
       `/api/held-invoices/${row.id}/resume`,
       { method: 'POST' }
     )
@@ -1081,6 +1086,15 @@ export const POSPage: React.FC = () => {
         setAddr(payload.customer_address || '');
         setRedeemPoints(Number(payload.redeem_loyalty_points) || 0);
         setPolicyId(payload.insurance_policy_id ?? '');
+        // The money the cart was parked with comes back too, from the held row and not from sale_payload: the server
+        // rewrites that payload's amount_paid to "fully paid" for everything but a credit sale, so reading it here
+        // would show a cash cart as already paid and let F9 book money nobody took.
+        const parked = res?.held_invoice || {};
+        setPaymentMethod((parked.payment_method || 'cash') as typeof paymentMethod);
+        setAmountPaid(parked.amount_paid ? String(parked.amount_paid) : '');
+        setLegs(Array.isArray(parked.payments)
+          ? parked.payments.map((l) => ({ method: l.method as typeof paymentMethod, amount: String(l.amount) }))
+          : []);
         setShowHeld(false);
         loadHeld();
         const moved = res?.price_changes || [];
