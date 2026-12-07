@@ -188,11 +188,11 @@ class SupplierReturnVatTests(unittest.TestCase):
     def test_a_full_return_leaves_no_input_vat_behind(self):
         """All ten boxes back: the tax the order booked is given back in full, so the month nets to zero - not below."""
         month = clock.today().isoformat()[:7]
-        # nothing has been entered this month yet, so the report states null rather than a zero nobody typed; the
-        # arithmetic below is about the movement the order and its return make (#2181)
+        # The demo seed's own purchases may already sit in this month, so the month is not assumed empty here: what
+        # this test is about is the movement the order and its return make. The empty-month answer - null and not
+        # 0.00 - is pinned in tests/test_vat_input_not_recorded_2181.py, on a month the seed does not touch (#2181)
         before_raw = self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"]
-        self.assertIsNone(before_raw, "no purchases entered yet: the report says so instead of 0.00")
-        before = 0.0
+        before = float(before_raw or 0.0)
         _sid, _po, _ret = self._order_receive_return(10)
         v = self.call("GET", f"/api/reports/vat?month={month}").json()
         self.assertAlmostEqual(float(v["input_vat"]) - before, 0.0, places=2,
