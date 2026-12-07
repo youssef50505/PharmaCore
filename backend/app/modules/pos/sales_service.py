@@ -693,12 +693,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
             # the paper and the books say what the customer was charged and what they were let off: the subtotal is
-            # the gross of the lines, and every discount - on the line or on the invoice - is a discount. Net was the
-            # subtotal and a line discount was nobody's figure: the till screen discounts per line, so the shop's own
-            # reports counted none of it and the receipt printed a net subtotal with no discount row (#2088)
-            # the subtotal is the gross of the lines, so the paper's discount row has something to add up to; every
-            # discount stays in the column it belongs to - the line's own on `SaleItem.discount_amount`, the invoice's
-            # on `Sale.discount_amount` - and whoever wants the total of them adds the two up explicitly (#2088)
+            # the gross of the lines, so the receipt's discount row has something to add up to, and every discount
+            # stays in the column it belongs to - the line's own on `SaleItem.discount_amount`, the invoice's on
+            # `Sale.discount_amount` - and whoever wants the total of them adds the two up explicitly. Net was the
+            # subtotal and a line discount was nobody's figure: the till discounts per line, so the shop's own reports
+            # counted none of it and the receipt printed a net subtotal with no discount row (#2088)
             subtotal=money_float(gross_subtotal),
             discount_amount=money_float(total_invoice_discount),
             tax_amount=money_float(tax_amount),
