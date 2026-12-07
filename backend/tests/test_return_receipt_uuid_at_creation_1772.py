@@ -1,8 +1,11 @@
-"""The return voucher's UUID is stored when the return is made, not when the queue runs (#1772, return path).
+"""The return voucher's UUID is stored when the return is made, not when the queue runs (#1772, return path, #1837).
 
 QC measured it on the paper: the voucher printed 82beccc6…, the outbox held e60b07f8…, and 82beccc6… was not in the
 database at all - a QR on the customer's voucher naming a document that does not exist, and a different UUID on every
 reprint. The row is now stored at creation, and printing only ever reads what is stored.
+
+The pending state is not silent: a return whose document could not be queued at creation is recorded in the log, so a
+document the shop still owes ETA can be followed up instead of disappearing (#1837).
 """
 import os
 import sys
@@ -91,10 +94,20 @@ class ReturnReceiptUuidTests(unittest.TestCase):
         finally:
             db.close()
 
+    def stored_row(self):
+        db = SessionLocal()
+        try:
+            return (db.query(EtaOutbox)
+                    .filter(EtaOutbox.doc_kind == "return", EtaOutbox.return_id == self.ret["id"]).first())
+        finally:
+            db.close()
+
     def test_the_uuid_is_stored_when_the_return_is_made_not_when_the_queue_runs(self):
         stored = self.stored()
         self.assertTrue(stored, "the return has its own receipt row the moment it is made, before any queue run")
         self.assertEqual(stored, self.payload()["eta_uuid"], "the paper and the outbox name the same document")
+        # nothing has run: this is the row the return created, not one a queue run made afterwards
+        self.assertEqual("queued", self.stored_row().status, "no submission has happened in this test")
 
     def test_after_submission_the_same_return_prints_the_stored_code_and_qr(self):
         # the paper the customer keeps must show the document that was actually submitted, code and QR together
@@ -111,6 +124,13 @@ class ReturnReceiptUuidTests(unittest.TestCase):
         self.assertEqual(stored, body["eta_uuid"])
         self.assertTrue(body["qr_tlv"], "a submitted return's voucher carries the QR of that document")
         self.assertIn(body["state"], ("ok", "submitted"))
+        db = SessionLocal()
+        try:  # back to the state the return was created in, so the tests after this one see an unsubmitted row
+            db.query(EtaOutbox).filter(EtaOutbox.doc_kind == "return",
+                                       EtaOutbox.return_id == self.ret["id"]).update({"status": "queued"})
+            db.commit()
+        finally:
+            db.close()
 
     def test_z_a_return_with_no_stored_receipt_prints_no_uuid_and_no_qr(self):
         # no row means no document at ETA: the voucher prints the notice, never a code nobody stored
@@ -126,6 +146,34 @@ class ReturnReceiptUuidTests(unittest.TestCase):
         self.assertFalse(body["eta_uuid"], "a return with no stored document prints no UUID")
         self.assertFalse(body["qr_tlv"], "and no QR: an empty or invented code is worse than none")
         # the voucher prints its notice from this state (ReturnVoucherModal), so the state is the guard here
+
+    def test_a_return_that_cannot_be_queued_is_recorded_as_pending(self):
+        # ETA switched off is the honest case: the return still stands, the paper says "not submitted", and the log
+        # keeps the document the shop still owes instead of letting it vanish
+        db = SessionLocal()
+        try:
+            db.query(SystemSetting).filter(SystemSetting.key == "eta_enabled").update({"value": "false"})
+            db.commit()
+        finally:
+            db.close()
+        try:
+            with self.assertLogs("app.modules.pos.returns_service", level="INFO") as logs:
+                sale = self.c.post("/api/sales", headers=self.h, json={
+                    "branch_id": 1, "payment_method": "cash", "amount_paid": 100000,
+                    "items": [{"medicine_id": self.med_id, "quantity": 1}]})
+                self.assertEqual(200, sale.status_code, sale.text)
+                body = sale.json()
+                ret = self.c.post(f"/api/sales/{body['id']}/returns", headers=self.h,
+                                  json={"items": [{"sale_item_id": body["items"][0]["id"], "quantity": 1}]})
+                self.assertEqual(200, ret.status_code, ret.text)
+            self.assertTrue(any("pending" in line for line in logs.output), logs.output)
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "eta_enabled").update({"value": "true"})
+                db.commit()
+            finally:
+                db.close()
 
     def test_reprinting_the_same_return_names_the_same_document(self):
         first = self.payload()["eta_uuid"]

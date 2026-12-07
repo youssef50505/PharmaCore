@@ -4,6 +4,7 @@ Every return puts the stock back, pays back the money (the same way the sale was
 and is counted in the shift figures and the employee report. Delivery cannot make returns.
 """
 import json
+import logging
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 from sqlalchemy import func, update
@@ -526,6 +527,8 @@ def _refuse_unhonoured_method(asked: Optional[str], used: str, rails: Optional[d
     )
 
 
+logger = logging.getLogger(__name__)
+
 def _queue_return_receipt(db: Session, ret) -> None:
     """Store the return's own e-receipt now, so its UUID exists before anyone prints it (#1772 on the return path).
 
@@ -536,10 +539,15 @@ def _queue_return_receipt(db: Session, ret) -> None:
     from app.shared.services import get_settings_dict
 
     try:
-        queue_return(db, ret, get_settings_dict(db))
+        row = queue_return(db, ret, get_settings_dict(db))
     except Exception:  # noqa: BLE001 - the return is already committed and must stand
         db.rollback()
-        logger.warning("could not queue the e-receipt for return %s", ret.id, exc_info=True)
+        logger.warning("ETA: the e-receipt for return %s could not be queued at creation", ret.id, exc_info=True)
+        return
+    if row is None or not getattr(row, "uuid", None):
+        # the voucher will print "not submitted" with no UUID and no QR. Recorded, so it can be followed up, and
+        # never silent: a return that never got a document is a document the shop still owes ETA (#1772, #1837).
+        logger.info("ETA: e-receipt pending for return %s - the voucher prints no UUID or QR until it is queued", ret.id)
 
 
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None,

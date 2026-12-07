@@ -1,6 +1,8 @@
 """ETA e-receipt queries and guards: readiness, queue status and the receipt preview behind the routes."""
 from __future__ import annotations
 
+import logging
+
 import json
 from decimal import Decimal
 from typing import Optional
@@ -31,6 +33,8 @@ from app.shared.services import get_settings_dict
 
 ETA_STATUS_BUCKETS = ("pending_config", "queued", "submitted", "valid", "failed")
 
+
+logger = logging.getLogger(__name__)
 
 def _resolve_branch(current_user: User, branch_id: Optional[int]) -> Optional[int]:
     if is_owner(current_user.role):
@@ -237,6 +241,8 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     # block says the return is not submitted. A temporary UUID is what put a QR naming a document nobody had on the
     # customer's voucher, with a different one on every reprint (#1772, on the return path).
     eta.update(state="pending")
+    logger.info("ETA: return %s has no stored e-receipt yet - the voucher prints no UUID or QR (#1772, #1837)",
+                getattr(ret, "id", "?"))
     return eta
 
 
