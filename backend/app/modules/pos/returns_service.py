@@ -818,6 +818,23 @@ def _quantity_in_tablets(quantity: int, unit: str, med: Medicine) -> int:
     return int(quantity)
 
 
+def _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax) -> Decimal:
+    """What one sale line took from the customer, tax included.
+
+    The allowance caps a no-invoice refund, and since #2074 that refund is the line's gross. Measured on a mixed
+    bill of 200.00 taxable + 100.00 exempt (14%): the taxable line's gross is 114.00, but its share of the invoice
+    total by net is 107.00, and a full return of that line was refused as 114.00 > 107.00. A per-line taxed invoice
+    knows each line's own tax, so the share is taken over the gross of the invoice; an older invoice carries the tax
+    on the header alone, and there the net share is the only honest split (its lines carry no tax to add)."""
+    net = D(item.line_total or 0)
+    tax = D(item.tax_amount or 0)
+    gross_total = D(invoice_lines_total or 0) + D(invoice_lines_tax or 0)
+    if gross_total <= 0:
+        return net + tax
+    # full Decimal precision while allocating invoice-level discounts/tax
+    return D(sale_total or 0) * (net + tax) / gross_total
+
+
 def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> tuple[int, Decimal]:
     """Return the unreturned quantity and unrefunded value sold for this medicine in this branch."""
     valid_statuses = ("completed", "refunded")
@@ -825,6 +842,7 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
         db.query(
             SaleItem.sale_id.label("sale_id"),
             func.sum(SaleItem.line_total).label("invoice_lines_total"),
+            func.sum(SaleItem.tax_amount).label("invoice_lines_tax"),
         )
         .join(Sale, Sale.id == SaleItem.sale_id)
         .filter(Sale.branch_id == branch_id, Sale.status.in_(valid_statuses))
@@ -832,7 +850,8 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
         .subquery()
     )
     sold_rows = (
-        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total)
+        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total,
+                 invoice_line_totals.c.invoice_lines_tax)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .join(invoice_line_totals, invoice_line_totals.c.sale_id == Sale.id)
         .filter(
@@ -845,12 +864,9 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
 
     sold_quantity = 0
     sold_value = Decimal("0")
-    for item, sale_total, invoice_lines_total in sold_rows:
+    for item, sale_total, invoice_lines_total, invoice_lines_tax in sold_rows:
         sold_quantity += _quantity_in_tablets(item.quantity, item.unit or "box", med)
-        invoice_lines_value = D(invoice_lines_total or 0)
-        if invoice_lines_value > 0:
-            # Keep full Decimal precision while allocating invoice-level discounts/tax.
-            sold_value += D(sale_total) * D(item.line_total) / invoice_lines_value
+        sold_value += _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax)
 
     prior_returns = (
         db.query(SaleReturnItem.unit, SaleReturnItem.quantity, SaleReturnItem.amount)
@@ -866,7 +882,8 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
     # misses it: those goods already came back and their money went out. Count them as returned too, or the
     # same items could be returned once more through the no-invoice flow (paid twice, restocked twice).
     refunded_rows = (
-        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total)
+        db.query(SaleItem, Sale.total_amount, invoice_line_totals.c.invoice_lines_total,
+                 invoice_line_totals.c.invoice_lines_tax)
         .join(Sale, Sale.id == SaleItem.sale_id)
         .join(invoice_line_totals, invoice_line_totals.c.sale_id == Sale.id)
         .filter(
@@ -877,12 +894,11 @@ def _no_invoice_return_allowance(db: Session, branch_id: int, med: Medicine) -> 
         )
         .all()
     )
-    refunded_quantity = sum(_quantity_in_tablets(item.quantity, item.unit or "box", med) for item, _t, _l in refunded_rows)
+    refunded_quantity = sum(_quantity_in_tablets(item.quantity, item.unit or "box", med)
+                            for item, _t, _l, _x in refunded_rows)
     refunded_value = Decimal("0")
-    for item, sale_total, invoice_lines_total in refunded_rows:
-        lines_value = D(invoice_lines_total or 0)
-        if lines_value > 0:
-            refunded_value += D(sale_total) * D(item.line_total) / lines_value
+    for item, sale_total, invoice_lines_total, invoice_lines_tax in refunded_rows:
+        refunded_value += _sold_line_gross(item, sale_total, invoice_lines_total, invoice_lines_tax)
     remaining_quantity = max(0, sold_quantity - returned_quantity - refunded_quantity)
     remaining_value = max(Decimal("0"), money_round(sold_value - returned_value - refunded_value))
     return remaining_quantity, remaining_value
