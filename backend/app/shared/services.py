@@ -293,6 +293,19 @@ def tablets_per_box_expr():
         (Medicine.tablets_per_strip > 1, Medicine.tablets_per_strip), else_=1)
 
 
+def inventory_cost_on_hand(db: Session) -> Decimal:
+    """What the stock still on the shelves cost: every box at its purchase price, plus the loose tablets of an
+    opened box pro rata. The books only let go of 1200 when goods are sold, returned or written off, so every unit
+    still on hand is still in 1200 - this is the number account 1200 has to equal. `D` keeps the sum exact."""
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tablets_per_box_expr()
+    total = (db.query(func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0))
+             .select_from(MedicineBatch)
+             .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+             .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
+             .scalar())
+    return D(str(total or 0))
+
+
 def sellable_tablets(db: Session, branch_id: Optional[int] = None, today=None):
     """Per-medicine sellable stock in whole tablets: boxes x pack PLUS the opened box's loose tablets.
 

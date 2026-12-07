@@ -85,6 +85,18 @@ def login_user(payload: LoginRequest, request: Request, db: Session) -> dict:
         )
         _notify_failed_login(db, uname)
         db.commit()
+        if user is None and db.query(User.id).first() is None:
+            # An empty database is not a wrong password. This is the first screen anyone opening a fresh install
+            # meets, so it says what is missing and how to make the account instead of guessing at credentials.
+            raise ApiError(
+                409, "no_accounts_yet",
+                "No accounts exist yet, so there is nothing to sign in with. Create the owner account: complete the "
+                "first-run setup in the app, or start the server with PHARMACORE_ADMIN_PASSWORD set to the owner's "
+                "password (PHARMACORE_DEV_ADMIN=1 creates a local development account).",
+                detail_ar="لسه مفيش حسابات، فمفيش حاجة تتسجل بيها. اعمل حساب المالك: كمّل معالج الإعداد الأول في "
+                          "التطبيق، أو شغّل السيرفر بـPHARMACORE_ADMIN_PASSWORD (أو PHARMACORE_DEV_ADMIN=1 لحساب "
+                          "تطوير محلي).",
+            )
         raise ApiError(401, "invalid_credentials", "Invalid username or password.")
 
     if not user.is_active:

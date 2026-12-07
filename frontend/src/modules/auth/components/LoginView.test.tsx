@@ -114,6 +114,12 @@ describe('loginErrorText', () => {
     expect(loginErrorText('Account is deactivated. Contact administrator.', true)).toContain('موقوف');
     expect(loginErrorText('Invalid username or password.', false)).toBe('Invalid username or password.');
   });
+
+  it('tells the first person on an empty database that there are no accounts yet', () => {
+    const sentence = 'لسه مفيش حسابات، فمفيش حاجة تتسجل بيها. اعمل حساب المالك.';
+    expect(loginErrorText({ code: 'no_accounts_yet', message: sentence }, true)).toBe(sentence);
+    expect(loginErrorText({ code: 'no_accounts_yet', message: '' }, true)).toContain('مفيش حسابات');
+  });
 });
 
 

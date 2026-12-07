@@ -23,6 +23,10 @@ else:
     os.environ.setdefault("DATABASE_URL", f"sqlite:///{(SESSION_TMP / 'suite.db').as_posix()}")
 # Demo data is off by default (known passwords); the suite logs in with the demo accounts.
 os.environ.setdefault("PHARMACORE_DEMO_DATA", "1")
+# A test that is about money, not about tax, has to pin the rate it assumes. The demo's own rate (14%) would move
+# every total in the suite by the VAT, so the suite pins 0 here and a test that is about tax sets
+# PHARMACORE_DEMO_TAX_RATE=14 in its own module - the only place that should depend on the real rate.
+os.environ.setdefault("PHARMACORE_DEMO_TAX_RATE", "0")
 
 _BACKEND = str(Path(__file__).resolve().parent.parent)
 if _BACKEND not in sys.path:
