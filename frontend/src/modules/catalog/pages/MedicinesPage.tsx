@@ -340,7 +340,7 @@ export const MedicinesPage: React.FC = () => {
       return `سعر البيع كان ${figure(oldPrice)}، والتغيير لـ ${figure(newPrice)} مفيش نسبة تتقاس بيه، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
     }
     const sign = pct > 0 ? '+' : '';
-    return `تغيير سعر البيع من ${figure(oldPrice)} لـ ${figure(newPrice)} نسبة ${sign}${pct.toFixed(1)}%، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
+    return `تغيير سعر البيع من ${figure(oldPrice)} إلى ${figure(newPrice)} نسبة ${sign}${pct.toFixed(1)}%، و${limitText}. أكّد السعر الجديد عشان يتم حفظه.`;
   };
 
   // the owner's yes to a price past the limit: the same edit, sent with the approval the server named
@@ -1007,7 +1007,7 @@ export const MedicinesPage: React.FC = () => {
             {!canApprovePriceChange && (
               <p className="w-full text-start rounded-lg bg-amber-50 px-3 py-2 mb-4 text-sm font-semibold leading-relaxed text-amber-800">
                 {pick("Approving a price above the limit is the owner's call. Ask the owner.",
-                  'الموافقة على تعديل سعر فوق الحد للمالك. كلّم المالك.')}
+                  'الموافقة على السعر الجديد للمالك. كلّم المالك.')}
               </p>
             )}
             <div className="flex justify-end gap-2">
@@ -1017,7 +1017,7 @@ export const MedicinesPage: React.FC = () => {
               </button>
               {canApprovePriceChange && (
                 <button type="button" onClick={approvePriceChange}
-                  className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">
                   {pick('Approve the new price', 'أوافق على السعر الجديد')}
                 </button>
               )}
