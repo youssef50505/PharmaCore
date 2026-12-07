@@ -583,6 +583,7 @@
 | `sale_not_completed` | Only completed sales can be refunded (400). |
 | `return_not_found` | No such return (404). |
 | `return_item_not_on_invoice` | The item does not belong to the invoice being returned (400). |
+| `return_insured_needs_invoice` | An insured return must name the invoice it came from: the co-pay share cannot be worked out without the original lines (400). |
 | `return_quantity_exceeds` | The quantity is more than what is left to return (400). |
 | `return_unit_invalid` | A return is in boxes, strips or tablets, and this medicine is not sold in that unit (400). |
 | `return_quantity_invalid` | A return line needs at least one unit (400). |
