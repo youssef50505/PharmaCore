@@ -495,6 +495,7 @@
 | `payment_method_invalid` | Unsupported payment method (400). |
 | `payment_insufficient` | Amount paid is less than the total (400). |
 | `payment_overpay_not_cash` | A card, wallet or instapay leg is above what is still owed; only cash can be handed back as change (400). |
+| `return_method_not_honoured` | A return against an invoice was asked to refund by a method the invoice cannot honour; the method follows how the invoice was paid (400). |
 | `credit_needs_customer` | A credit sale needs a registered customer (400). |
 | `customer_not_found` | No such customer (404). |
 | `write_off_owner_only` | Only the owner can write off a customer's debt (403). |
