@@ -7,7 +7,14 @@ on:
     - cron: "0 0 * * *" # 02:00 Cairo (EET), the nightly full matrix on main
 
 # What runs where:
-#   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes.
+#   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes, which is the
+#                 point of keying the group by the ref: one pull request keeps one live run. The cost of that key is
+#                 that every run of the pull request shares the group, so a rerun of an older attempt joins it and
+#                 cancels the run for the head that matters (#2169: run 47839584320 on b14347ca, 18 of 25 checks
+#                 cancelled 34 seconds in, no second run for that head to replace it). That is handled by policy,
+#                 not by the key: no rerun of an older attempt once a newer push exists. Keying by the commit
+#                 instead was tried and reverted - a superseded run keeps all 28 jobs alive, so every rebase pays
+#                 for a full matrix twice.
 #   push to main  every job below, keyed by the commit, so a merged commit always gets its own complete run.
 #                 Keying by ref alone let a second merge land while the first run was still queued and GitHub
 #                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is
