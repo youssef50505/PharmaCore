@@ -93,6 +93,13 @@ function measure(page: Page) {
         return { text: (h.textContent || '').trim(), w: Math.round(b.width), left: Math.round(b.left), right: Math.round(b.right) };
       }),
       overflowing: bodyCells.filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => (c.textContent || '').trim().slice(0, 30)),
+      // the expiry date is the one value a pharmacist acts on: a clipped date reads as a different date,
+      // so it is checked on its own, not only as part of the cell sweep above
+      clippedDates: (Array.from(t.querySelectorAll('tbody td')) as HTMLElement[])
+        .flatMap((c) => Array.from(c.querySelectorAll('div, span')) as HTMLElement[])
+        .filter((d) => /\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2}/.test(d.textContent || ''))
+        .filter((d) => d.scrollWidth > d.clientWidth + 1)
+        .map((d) => (d.textContent || '').trim().slice(0, 20)),
       fontPx: parseFloat(getComputedStyle(headers[0]).fontSize),
     };
   });
@@ -140,8 +147,9 @@ for (const lang of LANGS) {
       const actionsAfter = after.headers.find((h: any) => h.text.includes(ACTIONS[lang]));
       expect(insideCard(actionsAfter, after)).toBe(true);
 
-      // nothing clipped inside a cell, and no font shrinking to make it fit
+      // nothing clipped inside a cell, no date cut short, and no font shrinking to make it fit
       expect(after.overflowing).toEqual([]);
+      expect(after.clippedDates).toEqual([]);
       expect(after.fontPx).toBeGreaterThanOrEqual(12);
     });
 
@@ -163,6 +171,7 @@ for (const lang of LANGS) {
       expect(prescriber, `no ${PRESCRIBER[lang]} column`).toBeTruthy();
       expect(insideCard(prescriber, m)).toBe(true);
       expect(m.overflowing).toEqual([]);
+      expect(m.clippedDates).toEqual([]);
       expect(m.fontPx).toBeGreaterThanOrEqual(12);
     });
   }
