@@ -61,6 +61,11 @@ export const SettingsPage: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loaded) return;
+    if (maxPriceBad) {
+      // saved, it would be a ceiling nobody chose: the server accepts 1..1000 and the screen says so before sending
+      notify(lang === 'ar' ? 'أقصى تغيير في سعر البيع لازم يكون رقم صحيح من 1 إلى 1000.' : 'The max selling-price change must be a whole number from 1 to 1000.', 'error');
+      return;
+    }
     await guard(async () => {
       setSaving(true);
       try {
@@ -166,6 +171,9 @@ export const SettingsPage: React.FC = () => {
   // number outside 0..100 here, and say that the invoices already issued keep the rate they were sold at.
   const taxRateText = String(settings.tax_rate ?? '').trim();
   const taxRateBad = taxRateText !== '' && (!/^\d+(\.\d+)?$/.test(taxRateText) || Number(taxRateText) > 100);
+  // the shop's own ceiling on how far a selling price may move in one edit; above it the change needs the owner
+  const maxPriceText = String(settings.max_price_change_pct ?? '25');
+  const maxPriceBad = !/^\d+$/.test(maxPriceText) || Number(maxPriceText) < 1 || Number(maxPriceText) > 1000;
 
   return (
     <div className="space-y-6 max-w-5xl w-full">
@@ -390,6 +398,20 @@ export const SettingsPage: React.FC = () => {
               <option value="default_price">{lang === 'ar' ? 'سعر الدواء الثابت' : 'Fixed medicine price'}</option>
               <option value="batch_price">{lang === 'ar' ? 'سعر التشغيلة (لو متسجل)' : 'Batch price (when set)'}</option>
             </select>
+          </div>
+          <div>
+            <label htmlFor="set-max-price-change" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'أقصى تغيير في سعر البيع (%)' : 'Max selling-price change (%)'}</label>
+            <input id="set-max-price-change" data-testid="max-price-change" type="text" inputMode="numeric" dir="ltr" value={maxPriceText} onChange={(e) => setField('max_price_change_pct', cleanInt(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? 'الافتراضي 25%. أي زيادة في سعر البيع فوق الحد ده محتاجة موافقة المالك. المسموح من 1 إلى 1000.'
+                : 'Default 25%. A rise in a selling price above this limit needs the owner\'s approval. Allowed 1 to 1000.'}
+            </p>
+            {maxPriceBad && (
+              <p role="alert" className="text-[11px] text-rose-700 mt-1">
+                {lang === 'ar' ? 'اكتب رقم من 1 إلى 1000.' : 'Enter a number from 1 to 1000.'}
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="set-field-9" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
