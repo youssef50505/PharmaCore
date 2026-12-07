@@ -1,4 +1,4 @@
-"""Idempotency-Key for money-moving POSTs (supplier payments, supplier returns, purchase orders, advances, expenses, cash-outs, insurance settlements).
+"""Idempotency-Key for every POST that moves money, stock or the document behind it.
 
 Stripe-style semantics, header optional so older clients keep working:
   * no header                      -> the request runs as before
@@ -26,9 +26,63 @@ TTL = timedelta(hours=24)
 STALE_RUNNING = timedelta(minutes=5)
 MAX_BODY = 1_000_000
 
-PATHS = re.compile(
-    r"^/api/(suppliers/payments|suppliers/\d+/returns|purchases|purchases/\d+/receive|advances|advances/settle|finance/expenses|shifts/\d+/cash-out|insurance/companies/\d+/settlements)$"
+# One entry per POST that creates money, moves stock, or creates/decides the document those are read from. The list is
+# read by tests/test_idempotency_money_paths.py, so a money route added without a line here fails there.
+#
+# What is deliberately absent: edits of an existing document (PUT/PATCH) and deletes are idempotent by nature - sending
+# the same edit twice leaves the same row - and the middleware only intercepts POST. Reads and documents that carry no
+# figure (a supplier's address, a held invoice) are out: the list stays about money.
+MONEY_PATHS = (
+    # supplier money
+    r"/api/suppliers/payments",
+    r"/api/suppliers/\d+/returns",
+    # purchasing: the order, its receipt, and the two decisions on it
+    r"/api/purchases",
+    r"/api/purchases/\d+/receive",
+    r"/api/purchases/\d+/approve",
+    r"/api/purchases/\d+/cancel",
+    # customer money: a payment was ignored here once, and two payments went in (#2314 follow-up)
+    r"/api/customers/\d+/payments",
+    r"/api/customers/\d+/write-off",
+    # sales, refunds and returns
+    r"/api/sales",
+    r"/api/sales/\d+/refund",
+    r"/api/sales/\d+/returns",
+    r"/api/sales/\d+/delivery/remit",
+    r"/api/returns",
+    r"/api/return-approval-requests/\d+/(?:approve|reject)",
+    # stock
+    r"/api/inventory/adjust",
+    r"/api/inventory/stocktake",
+    r"/api/inventory/counts/\d+/approve",
+    r"/api/branches/transfers",
+    r"/api/transfers/ship",
+    r"/api/transfers/\d+/receive",
+    r"/api/expirations/\d+/action",
+    r"/api/medicines/batches",
+    # the drawer
+    r"/api/shifts/open",
+    r"/api/shifts/\d+/close",
+    r"/api/shifts/\d+/reopen",
+    r"/api/shifts/\d+/corrections",
+    r"/api/shifts/\d+/handover",
+    r"/api/shifts/\d+/cash-out",
+    r"/api/cash-out-requests/\d+/(?:approve|reject)",
+    # the books
+    r"/api/ledger/opening-balances",
+    r"/api/ledger/opening-balances/parties",
+    r"/api/ledger/opening-balances/parties/correct",
+    r"/api/ledger/statutory-dues/settlements",
+    # payroll and advances
+    r"/api/advances",
+    r"/api/advances/settle",
+    r"/api/advances/\d+/(?:cancel|skip)",
+    r"/api/payroll/run",
+    r"/api/finance/expenses",
+    # insurance money
+    r"/api/insurance/companies/\d+/settlements",
 )
+PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS) + r")$")
 
 
 def _begin(user_id: int, key: str, path: str, body_hash: str):
