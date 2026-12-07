@@ -98,6 +98,25 @@ test.describe('POS UI clicks', () => {
 
   test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page, request }) => {
     const probe = await seedCartMedicine(request);
+    // The demo the suite runs on must actually have its top seller on the cashier's shelf. If a clamp ever comes
+    // from the seed, this names it as a seed problem instead of letting a test that brings its own medicine go
+    // green over a branch with nothing on it.
+    const cash = await (await request.post('/api/auth/login', { data: { username: 'cashier', password: 'cash123' } })).json();
+    const shelf = await (await request.get('/api/medicines?search=Panadol', { headers: { Authorization: `Bearer ${cash.access_token}` } })).json();
+    const panadol = (Array.isArray(shelf) ? shelf : shelf.items || []).find((m: any) => /Panadol Extra/.test(m.name_en || ''));
+    expect(panadol?.available_quantity, 'the cashier branch has at least 2 boxes of Panadol Extra').toBeGreaterThanOrEqual(2);
+    // What the till itself was told about that shelf, request by request: the cart limits a line to the stock it was
+    // handed, so a clamp has to point at the answer that carried the number.
+    const stockSeen: string[] = [];
+    page.on('response', async (r) => {
+      if (!/\/api\/medicines(\?|$)/.test(r.url())) return;
+      try {
+        const body = await r.json();
+        const items = Array.isArray(body) ? body : body.items || [];
+        const p = items.find((m: any) => /Panadol Extra/.test(m.name_en || ''));
+        stockSeen.push(`${r.url()} -> ${p ? `${p.available_quantity} boxes / ${p.available_tablets} tablets` : 'no Panadol row'}`);
+      } catch { stockSeen.push(`${r.url()} -> unreadable`); }
+    });
     await openPos(page, 'en', 'light');
     await addItem(page, probe);
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
@@ -107,7 +126,7 @@ test.describe('POS UI clicks', () => {
     // apart from a keystroke that never landed.
     if ((await boxes.inputValue()) !== '2') {
       const clamp = await page.getByText(/Exceeds available non-expired stock/).first().isVisible().catch(() => false);
-      throw new Error(`the cart did not keep the typed quantity (value now "${await boxes.inputValue()}", stock-limit toast shown: ${clamp})`);
+      throw new Error(`the cart did not keep the typed quantity (value now "${await boxes.inputValue()}", stock-limit toast shown: ${clamp}); the till was told: ${stockSeen.join(' | ') || 'nothing'}`);
     }
     await expect(page.getByLabel(/ - boxes$/).first()).toHaveValue('2');
     await page.getByTitle('Discount %').first().fill('10');
