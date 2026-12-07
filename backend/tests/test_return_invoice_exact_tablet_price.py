@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, Shift, ShiftMember  # noqa: E402
+from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, Shift, ShiftMember  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -42,6 +42,12 @@ class ReturnInvoiceExactTabletPriceTests(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             med = db.query(Medicine).filter(Medicine.requires_prescription == False, Medicine.controlled_class == "").first()  # noqa: E712
+            # No sale behind it: this file pins the price of a line that carries none, and a branch that has sold
+            # the medicine prices the return off that sale first (#2089), so the seed's demo sales have to go.
+            db.query(SaleReturnItem).delete()
+            db.query(SaleReturn).delete()
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
             med.selling_price = 25.0
             med.strips_per_box = 3
             med.tablets_per_strip = 10
@@ -52,6 +58,12 @@ class ReturnInvoiceExactTabletPriceTests(unittest.TestCase):
         self.h = login_headers(self.c, {"admin": ("admin", "admin123")})["admin"]
         opened = self.c.post("/api/shifts/open", headers=self.h, json={"branch_id": 1, "opening_cash": 1000})
         self.assertEqual(200, opened.status_code, opened.text)
+        # The branch's own sale at the price this file reads: an invoice-less return is priced off the sale lines it
+        # consumes (#2089), so the box it gives back has to be a box this branch sold at 25.00.
+        sold = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 1000,
+            "items": [{"medicine_id": self.med_id, "quantity": 1, "unit": "box"}]})
+        self.assertEqual(200, sold.status_code, sold.text)
 
     def give_back(self, unit, qty, price=None):
         line = {"medicine_id": self.med_id, "quantity": qty, "unit": unit,

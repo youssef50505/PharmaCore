@@ -71,14 +71,21 @@ class StandaloneReturnPaysWhatWasPaid(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
-    def _sell(self, discount: float = 0.0) -> float:
+    def _sell_full(self, discount: float = 0.0) -> tuple[int, int, float]:
         r = self.c.post("/api/sales", headers=self.h, json={
             "branch_id": 1, "payment_method": "cash", "amount_paid": 100000, "discount_amount": discount,
             "items": [{"medicine_id": self.med_id, "quantity": 1}]})
         self.assertEqual(r.status_code, 200, r.text)
         body = r.json()
         sale = body.get("sale", body)
-        return float(sale["total_amount"])
+        return int(sale["id"]), int(sale["items"][0]["id"]), float(sale["total_amount"])
+
+    def _sell(self, discount: float = 0.0) -> float:
+        return self._sell_full(discount)[2]
+
+    def _cash(self) -> float:
+        figures = self.c.get("/api/shifts/current?branch_id=1", headers=self.h).json()["shift"]["figures"]
+        return float(figures["expected_cash"])
 
     def _return(self):
         return self.c.post("/api/returns", headers=self.h,
@@ -108,6 +115,24 @@ class StandaloneReturnPaysWhatWasPaid(unittest.TestCase):
         r = self._return()
         self.assertEqual(r.status_code, 200, r.text)
         self.assertAlmostEqual(float(r.json()["refund_amount"]), 114.00, places=2)
+
+    def test_a_box_returned_on_its_invoice_does_not_strand_the_box_behind_it(self):
+        # QC on 37a9ef37: two boxes in the branch, the 114.00 one came back on its invoice, and the 102.60 box behind
+        # it was refused 409 "a refund of 114.00 exceeds the 102.60 still returnable" - the queue had already dropped
+        # the refunded line but still counted that return against the line that was left.
+        sale_id, sale_item_id, paid = self._sell_full()                    # the older line, 114.00
+        self.assertAlmostEqual(paid, 114.00, places=2)
+        self.assertAlmostEqual(self._sell(discount=10.00), 102.60, places=2)
+        on_invoice = self.c.post("/api/returns", headers=self.h, json={
+            "sale_id": sale_id, "refund_method": "cash", "reason": "returned with the invoice",
+            "items": [{"sale_item_id": sale_item_id, "medicine_id": self.med_id, "quantity": 1,
+                       "unit": "box"}]})
+        self.assertEqual(200, on_invoice.status_code, on_invoice.text)
+        self.assertAlmostEqual(float(on_invoice.json()["refund_amount"]), 114.00, places=2)
+        without = self._return()
+        self.assertEqual(200, without.status_code, without.text)           # 409 on 37a9ef37
+        self.assertAlmostEqual(float(without.json()["refund_amount"]), 102.60, places=2)
+        self.assertAlmostEqual(self._cash(), 1000.00, places=2)            # both boxes back: the drawer is where it began
 
 
 if __name__ == "__main__":
