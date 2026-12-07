@@ -53,6 +53,11 @@ class ShiftCloseAuthorizationTests(unittest.TestCase):
             cls.h[name] = {"Authorization": f"Bearer {r.json()['access_token']}"}
             cls.uid[name] = cls.c.get("/api/auth/me", headers=cls.h[name]).json()["id"]
 
+        # Deliberate: this file measures the drawer's arithmetic, not VAT. The rate is pinned to zero here
+        # instead of inherited from the seed, so the counted cash matches the prices the cases add up.
+        assert cls.c.put("/api/settings", headers=cls.h["admin"],
+                         json={"settings": {"tax_rate": "0"}}).status_code == 200
+
     @classmethod
     def tearDownClass(cls):
         engine.dispose()

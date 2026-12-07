@@ -115,6 +115,18 @@ class MoneyReconciliationTests(unittest.TestCase):
     def test_discount_and_tax_rounding_lands_on_the_piaster(self):
         (m1, p1, _), (m2, p2, _), (m3, p3, _) = self.meds[0], self.meds[1], self.meds[2]
         items = [(m1, 1), (m2, 2), (m3, 3)]
+        # Deliberate: the seed marks medicines exempt (VAT Art. 22). This is the taxed bill this file is about,
+        # so its three lines are marked taxable here on purpose instead of inheriting the seed's exemption.
+        def _taxable(meds, treatment):
+            session = SessionLocal()
+            try:
+                for mid in meds:
+                    session.query(Medicine).filter(Medicine.id == mid).update({"tax_treatment": treatment})
+                session.commit()
+            finally:
+                session.close()
+        _taxable((m1, m2, m3), "shop")
+        self.addCleanup(_taxable, (m1, m2, m3), "exempt")  # the rest of the file keeps the seed's exemption
         gross = q2(Decimal(str(p1)) + Decimal(str(p2)) * 2 + Decimal(str(p3)) * 3)
         disc = Decimal("5.55")
         taxable = gross - disc

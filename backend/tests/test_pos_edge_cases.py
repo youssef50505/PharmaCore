@@ -72,6 +72,9 @@ class PosEdgeCaseTests(unittest.TestCase):
         cls.c = TestClient(app)
         r = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+        # This file prices at a zero rate on purpose: it measures POS mechanics, not the shop's VAT setting, so it
+        # pins the rate instead of inheriting it from the seed (a seed change must not re-price these assertions).
+        assert cls.c.put("/api/settings", headers=cls.h, json={"settings": {"tax_rate": "0"}}).status_code == 200
         r = cls.c.post("/api/auth/login", json={"username": "edgecashier", "password": "cash12345"})
         cls.hc = {"Authorization": f"Bearer {r.json()['access_token']}"}
         cur = cls.c.get("/api/shifts/current?branch_id=1", headers=cls.h).json()

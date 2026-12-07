@@ -53,6 +53,10 @@ class InvoiceMoneyTieTests(unittest.TestCase):
             cls.med_a, cls.med_b = meds[0].id, meds[1].id
             meds[0].selling_price = 33.33   # 3 boxes: 99.99, the kind of price that exposes a per-line rounding
             meds[1].selling_price = 12.34
+            # Deliberate: the seed marks medicines exempt (VAT Art. 22: medicine is not taxed in Egypt), and this
+            # bill is about the arithmetic of a taxed one. So the two lines are marked taxable here, on purpose.
+            for med in meds[:2]:
+                med.tax_treatment = "shop"
             db.commit()
         finally:
             db.close()

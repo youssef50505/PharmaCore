@@ -138,6 +138,11 @@ class ComprehensivePharmacyAuditTests(unittest.TestCase):
         cls.admin_tok = SERVER.login("admin", "admin123")
         cls.pharma_tok = SERVER.login("pharmacist", "pharma123")
         cls.cashier_tok = SERVER.login("cashier", "cash123")
+        # This audit prices at a zero rate on purpose: it measures POS mechanics (FEFO, concurrency, idempotency,
+        # stock), not the shop's VAT setting, so it pins the rate instead of inheriting it from the seed - a seed
+        # change must not re-price these assertions.
+        st, body = SERVER.req("/api/settings", "PUT", {"settings": {"tax_rate": "0"}}, token=cls.admin_tok)
+        assert st == 200, f"Pin tax rate failed: {body}"
         cls.inv_tok = SERVER.login("inventory", "inv123")
         shift_status, shift_body = SERVER.req(
             "/api/shifts/open", "POST", {"branch_id": 1, "opening_cash": 0}, token=cls.admin_tok

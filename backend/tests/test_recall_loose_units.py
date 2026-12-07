@@ -37,8 +37,10 @@ class RecallLooseUnits(unittest.TestCase):
         db = SessionLocal()
         try:
             seed_database(db)
+            # Deliberate: this is a medicine, and medicine is exempt in Egypt (VAT Art. 22). Stated here instead of
+            # inheriting the column default, so the file keeps measuring loose-unit arithmetic and not VAT.
             med = Medicine(name_en="REC-LOOSE", name_ar="REC-LOOSE", barcode="REC-LOOSE",
-                           purchase_price=5, selling_price=30, min_stock=0,
+                           purchase_price=5, selling_price=30, min_stock=0, tax_treatment="exempt",
                            strips_per_box=STRIPS, tablets_per_strip=STRIP_TABS)
             db.add(med)
             db.flush()
