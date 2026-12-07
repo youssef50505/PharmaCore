@@ -13,7 +13,7 @@ interface Qty { boxes: number; loose: number; tablets: number }
 interface Detail extends Recall {
   batches: { batch_id: number; branch_name_en: string; branch_name_ar: string; quantity_at_recall: number; quantity_now: number; loose_at_recall?: number; loose_now?: number; batch_status: string }[];
   sold_from_lot: { sale_id: number; invoice_number: string; status: string; sold_at: string | null; quantity: number; unit: string; returned?: Qty; still_out?: Qty; customer_name?: string; customer_phone?: string }[];
-  lot_totals?: { sold: Qty; returned: Qty; still_out: Qty };
+  lot_totals?: { sold: Qty; returned: Qty; still_out: Qty; returned_without_invoice?: Qty };
 }
 
 /** Lot recalls: stop selling a lot in every branch, see who bought it, then release or keep it quarantined. */
@@ -203,6 +203,11 @@ export const RecallsPage: React.FC = () => {
                 {pick('Sold', 'اتباع')}: <b>{unitsText(detail.lot_totals.sold.boxes, detail.lot_totals.sold.loose)}</b>
                 {' · '}{pick('Returned', 'رجع')}: <b>{unitsText(detail.lot_totals.returned.boxes, detail.lot_totals.returned.loose)}</b>
                 {' · '}{pick('Still out with customers', 'لسه مع العملاء')}: <b className="text-rose-700">{unitsText(detail.lot_totals.still_out.boxes, detail.lot_totals.still_out.loose)}</b>
+                {/* a return that names no invoice is inside the header's "returned" but on no line below: naming it here
+                    is what stops the two numbers on this screen reading as a contradiction (#1673) */}
+                {detail.lot_totals.returned_without_invoice && (detail.lot_totals.returned_without_invoice.boxes || detail.lot_totals.returned_without_invoice.loose) ? (
+                  <> {' · '}{pick('of it with no invoice', 'منها بدون فاتورة')}: <b>{unitsText(detail.lot_totals.returned_without_invoice.boxes, detail.lot_totals.returned_without_invoice.loose)}</b></>
+                ) : null}
               </p>
             )}
             {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (

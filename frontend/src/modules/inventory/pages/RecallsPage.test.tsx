@@ -108,6 +108,17 @@ describe('RecallsPage', () => {
     expect(cells).toEqual(expect.arrayContaining(['8 box', '3', '5']));
   });
 
+  it('names the returns that carry no invoice, so the header and the lines reconcile on screen', async () => {
+    // #1673: 3 boxes came back with no invoice. The header counts them (they are on the shelf, not with a customer)
+    // and the invoice line below cannot show them - the sheet says which part of "returned" that is.
+    stub(undefined, { ...DETAIL, lot_totals: { ...DETAIL.lot_totals, returned_without_invoice: { boxes: 3, loose: 0, tablets: 30 } } });
+    expect(await screen.findByText('LOT9')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const totals = (await screen.findByText(/Still out with customers/)).closest('p')!;
+    expect(totals.textContent).toContain('Returned: 3');
+    expect(totals.textContent).toContain('of it with no invoice: 3');
+  });
+
   it('shows the empty state', async () => {
     stub([]);
     expect(await screen.findByText('No open recalls.')).toBeInTheDocument();
