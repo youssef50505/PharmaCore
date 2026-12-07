@@ -74,3 +74,31 @@ def document_digits(text: str, lang: str) -> str:
     if lang != "ar" or not text:
         return text
     return str(text).translate(ARABIC_DIGITS)
+
+
+def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple) -> str:
+    """A number and the noun it counts, in the form the language requires: 1 invoice, 3 invoices, ١ فاتورة,
+    فاتورتان, ٣ فواتير, ١١ فاتورة.
+
+    Arabic agrees the counted noun with the number in four ranges, not two: one singular, two dual (the dual word
+    already carries the two, so it prints without a digit), three to ten the plural of paucity, and eleven upward the
+    singular again - which is why "3 فاتورة" read as broken Arabic on the totals row (#1716). A hundred and its
+    multiples take the singular too, so only the last two digits decide. English has one plural for everything above
+    one, so it is passed as a pair.
+
+    The digits are the caller's business and are printed as given: this fixes the word, not the numeral. An Arabic
+    sheet already prints its counts with Latin digits, and flipping that is its own decision (#1716 note).
+
+    ar_forms: (singular, dual, few, many) - (فاتورة, فاتورتان, فواتير, فاتورة)
+    en_forms: (singular, plural) - (invoice, invoices)
+    """
+    n = int(n)
+    if lang != "ar":
+        singular, plural = en_forms
+        return f"{n} {singular if n == 1 else plural}"
+    singular, dual, few, many = ar_forms
+    if n == 1:
+        return f"{n} {singular}"
+    if n == 2:
+        return dual
+    return f"{n} {few if 3 <= n % 100 <= 10 else many}"

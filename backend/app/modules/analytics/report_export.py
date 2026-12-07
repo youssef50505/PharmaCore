@@ -19,6 +19,7 @@ from app.models import (Expense, Medicine, MedicineBatch, Notification, Purchase
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
 from app.shared.print_format import (
+    document_count,
     document_date,
     document_datetime,
     document_digits,
@@ -197,13 +198,23 @@ class ExportRequest:
     def range_title(self, start: date, end: date) -> str:
         return f"{start.isoformat()} {self.pick('to', 'إلى')} {end.isoformat()}"
 
-    def limited_note(self, n: int, unit_en: str, unit_ar: str) -> str:
-        return self.pick(f"Showing the latest {SALES_EXPORT_CAP} of {n} {unit_en}; the total covers all of them",
-                         f"معروض آخر {SALES_EXPORT_CAP} من {n} {unit_ar}، والإجمالي يشمل الكل")
+    def count_label(self, n: int, en_forms: tuple, ar_forms: tuple) -> str:
+        """A count and its noun on a sheet: "3 invoices", "٣ فواتير", "فاتورتان". The noun's form is the number's
+        business, not the caller's, so every counted row goes through here (#1716)."""
+        return document_count(n, "ar" if self.ar else "en", ar_forms=ar_forms, en_forms=en_forms)
 
-    def cut_note(self, shown: int, n: int, unit_en: str, unit_ar: str) -> str:
+    def limited_note(self, n: int, en_forms: tuple, ar_forms: tuple) -> str:
+        return self.pick(
+            f"Showing the latest {SALES_EXPORT_CAP} of {n} {en_forms[1]}; the total covers all of them",
+            f"معروض آخر {SALES_EXPORT_CAP} من "
+            f"{document_count(n, 'ar', ar_forms=ar_forms, en_forms=en_forms)}، والإجمالي يشمل الكل")
+
+    def cut_note(self, shown: int, n: int, en_forms: tuple, ar_forms: tuple) -> str:
         """A list cut at `shown` rows says so (an export must never drop rows silently)."""
-        return self.pick(f"Showing the latest {shown} of {n} {unit_en}", f"معروض آخر {shown} من {n} {unit_ar}")
+        return self.pick(
+            f"Showing the latest {shown} of {n} {en_forms[1]}",
+            f"معروض آخر {shown} من "
+            f"{document_count(n, 'ar', ar_forms=ar_forms, en_forms=en_forms)}")
 
 
 NOTIFICATIONS_EXPORT_CAP = 1000
@@ -309,7 +320,8 @@ def _notifications_sheet(req: ExportRequest) -> Sheet:
     ]
     total = query.order_by(None).count()
     if total > NOTIFICATIONS_EXPORT_CAP:
-        rows.append([req.cut_note(NOTIFICATIONS_EXPORT_CAP, total, "notifications", "إشعار")] + [""] * 5)
+        rows.append([req.cut_note(NOTIFICATIONS_EXPORT_CAP, total, ("notification", "notifications"),
+                                  ("إشعار", "إشعاران", "إشعارات", "إشعار"))] + [""] * 5)
     return Sheet(["Date", "Type", "Severity", "Title", "Message", "Read"], rows, text_cols=[0, 1, 2, 3, 4, 5],
                  period=req.range_title(start, end))
 
@@ -448,11 +460,14 @@ def _append_totals_rows(req: ExportRequest, query, shown: list, ret_prof: dict, 
         rows.append([req.pick("Returns on invoices outside this period (included in the total)",
                               "مرتجعات فواتير خارج الفترة (محسوبة في الإجمالي)"),
                      "", "", "", "", "", _money(-earlier_effect), "", ""])
-    rows.append([req.total_label(), f"{count} " + req.pick("invoices", "فاتورة") if count else "", "", "",
+    rows.append([req.total_label(),
+                 req.count_label(count, ("invoice", "invoices"), ("فاتورة", "فاتورتان", "فواتير", "فاتورة"))
+                 if count else "", "", "",
                  _money(amount), _money(gross_profit), _money(gross_profit - effect),
                  _money(D(amount) - returned), ""])
     if count > SALES_EXPORT_CAP:
-        rows.append([req.limited_note(count, "invoices", "فاتورة")] + [""] * 8)
+        rows.append([req.limited_note(count, ("invoice", "invoices"),
+                                      ("فاتورة", "فاتورتان", "فواتير", "فاتورة"))] + [""] * 8)
 
 
 def _without_profit(headers: list[str], rows: list[list], period: str) -> Sheet:
@@ -713,10 +728,12 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
     if count:
         owing = query.order_by(None).filter(PurchaseOrder.status.in_(["received", "partial"])).all()
         remaining = _sum(_po_remaining(p) for p in owing)
-        rows.append([req.total_label(), f"{count} " + req.pick("orders", "أمر"), "", "", "",
+        rows.append([req.total_label(),
+                     req.count_label(count, ("order", "orders"), ("أمر", "أمران", "أوامر", "أمر")), "", "", "",
                      _money(total), _money(paid), _money(remaining)])
         if count > SALES_EXPORT_CAP:
-            rows.append([req.limited_note(count, "orders", "أمر")] + [""] * 7)
+            rows.append([req.limited_note(count, ("order", "orders"),
+                                          ("أمر", "أمران", "أوامر", "أمر"))] + [""] * 7)
     headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
     return Sheet(headers, rows, money_cols=[5, 6, 7], text_cols=[0, 1], period=period)
 
