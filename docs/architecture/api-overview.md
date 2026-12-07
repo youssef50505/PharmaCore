@@ -593,6 +593,7 @@
 | `return_insured_needs_invoice` | An insured return must name the invoice it came from: the co-pay share cannot be worked out without the original lines (400). |
 | `return_quantity_exceeds` | The quantity is more than what is left to return (400). |
 | `return_unit_invalid` | A return is in boxes, strips or tablets, and this medicine is not sold in that unit (400). |
+| `unit_not_sold` | The medicine is not sold in that unit; the refusal names the units it is sold in (400). |
 | `return_quantity_invalid` | A return line needs at least one unit (400). |
 | `return_quantity_exceeds_sales` | A no-invoice return cannot exceed the unreturned quantity previously sold by this branch (409). |
 | `return_amount_exceeds_sales` | A no-invoice refund cannot exceed the unrefunded value previously sold by this branch (409). |

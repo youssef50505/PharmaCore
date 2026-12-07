@@ -140,6 +140,35 @@ def _unit_tablets(med, unit: str, line=None) -> int:
         return max(1, tpb or tablets_per_box(med))
 
 
+_UNIT_AR = {"box": "العلبة", "strip": "الشريط", "tablet": "القرص"}
+
+
+def _sold_units_ar(med) -> str:
+    """The units this medicine is sold in, in the words the cashier reads on the refusal (#2368)."""
+    units = ["box"]
+    if (med.strips_per_box or 1) > 1:
+        units.append("strip")
+    if tablets_per_box(med) > 1:
+        units.append("tablet")
+    return " أو ".join(_UNIT_AR[unit] for unit in units)
+
+
+def require_unit_size(med, unit: str) -> int:
+    """Tablets in one selling unit, refused as a named error when the medicine is not sold in that unit (#2368).
+
+    `unit_size` keeps raising a bare ValueError on purpose: seven callers catch it to answer with a partial row
+    instead of failing (a held line, a recall count, a line's own cost share, a unit size off an old row). Turning
+    it into an ApiError inside the shared function would move the refusal into all of them; the refusal belongs at
+    the API boundary, where a request can be told no and the reader can be told what to ask for instead.
+    """
+    try:
+        return unit_size(med, unit)
+    except ValueError:
+        raise ApiError(400, "unit_not_sold",
+                       f"{med.name_en}: الصنف ده مبيتباعش بال{_UNIT_AR.get(unit, unit)}، "
+                       f"اتباعه بال{_sold_units_ar(med)}.")
+
+
 def _sold_units(med) -> str:
     """The units this medicine is actually sold in, for a refusal the cashier can act on."""
     units = ["box"]
@@ -1114,6 +1143,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # and put part of a box back on the shelf, so it is refused like any unit the medicine is not sold in
                 raise ApiError(400, "return_unit_invalid",
                                f"{med.name_en}: This medicine is not sold by strip.")
+            # a unit the medicine is not sold in is a refusal before any money or stock moves, not a ValueError out
+            # of unit_size in the middle of writing the return (#2368)
+            require_unit_size(med, unit)
             # The catalogue's selling price is a net; the price the customer pays - and the only figure the
             # pharmacist sees, types and hands back - is that net with the VAT inside it. One price, one meaning,
             # whatever route the return came in on (#2074).
@@ -1393,7 +1425,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             db.add(
                 StockMovement(
                     medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
-                    quantity_change=qty * unit_size(med, unit), units_per_box=tablets_per_box(med),
+                    quantity_change=qty * require_unit_size(med, unit), units_per_box=tablets_per_box(med),
                     **movement_cost(med.purchase_price or 0.0, med), reference_type="RETURN",
                     reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
                 )

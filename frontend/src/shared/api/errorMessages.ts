@@ -49,6 +49,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   return_request_note_required: { ar: 'اكتب سبب الرفض.', en: 'Write the reason for the refusal.' },
   return_request_requester_missing: { ar: 'طلب المرتجع مالوش صاحب مسجل.', en: 'That return request has no recorded requester.' },
   return_unit_invalid: { ar: 'وحدة المرتجع مش صالحة.', en: 'That return unit is not valid.' },
+  unit_not_sold: { ar: 'الصنف ده مبيتباعش بالوحدة اللي اخترتها. اختار الوحدة اللي الصنف بيتباع بيها (العلبة أو الشريط أو القرص) وجرّب تاني.', en: 'This medicine is not sold in the unit you picked. Use the unit it is sold in (box, strip or tablet) and try again.' },
   sale_cart_empty: { ar: 'الفاتورة فاضية.', en: 'The invoice is empty.' },
   sale_duplicate_line: { ar: 'الصنف مكرر في الفاتورة. اجمع الكميات في سطر واحد.', en: 'This medicine appears twice. Add the quantities into one line.' },
   sale_has_returns: { ar: 'الفاتورة دي عليها مرتجعات، مينفعش تتلغي.', en: 'This sale has returns against it and cannot be voided.' },
