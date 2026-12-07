@@ -170,3 +170,15 @@ class ReturnInvoiceCreate(_Base):
     refund_method: str = "cash"
     reason: str = ""
     idempotency_key: str = Field(default="", max_length=120)
+
+
+class RefundIn(_Base):
+    """The body `POST /api/sales/{id}/refund` accepts: a reason, and nothing else.
+
+    That route refunds the whole invoice; there is no partial body. It declared no body at all, so a caller sending
+    `items` or `amount` - a partial refund - got 200 and a whole-invoice refund: "done" for something it never did
+    (#2133). Any key this model does not declare is refused by name. `reason` stays accepted because real callers
+    send it, and it now reaches the audit row instead of being dropped.
+    """
+    model_config = ConfigDict(extra="forbid")
+    reason: Optional[str] = Field(default=None, max_length=500)

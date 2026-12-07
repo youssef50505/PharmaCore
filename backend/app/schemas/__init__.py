@@ -44,6 +44,7 @@ from app.schemas.sales_customers import (
     ReturnLine,
     SaleCreate,
     SaleItemIn,
+    RefundIn,
     SaleReturnCreate,
     ShiftClose,
     ShiftHandoverIn,

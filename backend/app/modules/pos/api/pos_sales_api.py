@@ -8,7 +8,7 @@ from app.core.database import get_db
 from app.models import (
     User,
 )
-from app.schemas import SaleCreate
+from app.schemas import RefundIn, SaleCreate
 from app.core.security import get_current_user, require_roles
 from app.modules.pos import sales_service
 
@@ -53,10 +53,14 @@ def list_sales(
 @router.post("/api/sales/{sale_id}/refund")
 def refund_sale(
     sale_id: int,
+    body: Optional[RefundIn] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
-    return sales_service.refund_sale(sale_id=sale_id, db=db, current_user=current_user)
+    # the whole invoice goes back, so the body carries a reason and nothing else: a caller sending `items` or
+    # `amount` is asking for a partial refund, which lives on /api/sales/{id}/returns (#2133)
+    return sales_service.refund_sale(sale_id=sale_id, db=db, current_user=current_user,
+                                     reason=body.reason if body else None)
 
 
 @router.get("/api/sales/line-price")

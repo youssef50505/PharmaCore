@@ -1012,7 +1012,7 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     return [serialize_sale(s, current_user) for s in rows]
 
 
-def refund_sale(sale_id: int, db: Session, current_user: User):
+def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[str] = None):
     with WRITE_LOCK:
         owner = db.query(Sale.branch_id, Sale.order_type, Sale.delivery_status, Sale.cash_at_door,
                          Sale.delivery_collected).filter(Sale.id == sale_id).first()
@@ -1116,7 +1116,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
             "SALE_REFUNDED",
             "sale",
             str(sale.id),
-            f"Refunded invoice {sale.invoice_number} ({sale.total_amount:.2f} EGP)",
+            f"Refunded invoice {sale.invoice_number} ({sale.total_amount:.2f} EGP)" + (f" - {reason}" if reason else ""),
             user=current_user,
             severity="warning",
         )
