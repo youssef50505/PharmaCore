@@ -41,6 +41,19 @@ def test_counts_and_percentages_use_the_paper_digits():
     assert document_digits("5", EN) == "5"
 
 
+def test_a_margin_prints_the_separator_of_its_own_language():
+    """#1712: the English P&L printed "33٫3" - an Arabic decimal separator on a page whose money reads 300.00.
+
+    A percentage is a figure like money, so it gets the paper's separators, not a `.replace(".", "٫")` at the call
+    site with no language guard."""
+    from app.shared.print_format import document_pct
+
+    assert document_pct(33.34, EN) == "33.3"
+    assert document_pct(0, EN) == "0.0"
+    assert document_pct(33.34, AR) == "٣٣٫٣"
+    assert document_pct(0, AR) == "٠٫٠"
+
+
 def test_a_figure_cell_prints_larger_and_a_date_does_not():
     """A count is read before the word beside it: ٥ (a circle) and ٠ (a dot) must be different shapes at print size."""
     from app.shared.pdf import _is_figure

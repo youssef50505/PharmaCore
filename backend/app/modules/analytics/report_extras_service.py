@@ -28,7 +28,7 @@ from app.shared.services import D, build_excel_report, build_pdf_report, money_f
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
-from app.shared.print_format import document_datetime, document_digits, document_money, document_month
+from app.shared.print_format import document_datetime, document_digits, document_money, document_month, document_pct
 
 EXPENSE_AR = AR_EXPENSE_CATEGORY
 EXPENSE_EN = EN_EXPENSE_CATEGORY
@@ -201,15 +201,24 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     }
 
 
+def _pl_formatters(fmt: str, lang: str):
+    """How the P&L prints a money cell and a percentage cell.
+
+    On the PDF both are paper figures: Arabic-Indic digits and the Arabic separators in Arabic, Latin in English. In
+    the spreadsheet both stay plain numbers so the owner can sum them. Kept in one place because a percentage used to
+    be formatted at the call site with an unconditional `.replace(".", "\\u066b")`, which printed "33٫3" on an English
+    P&L and pushed the minus sign of a negative margin to the wrong side (#1712)."""
+    if fmt == "pdf":
+        return (lambda x: document_money(x, lang)), (lambda x: document_pct(x, lang))
+    return (lambda x: f"{x:.2f}"), (lambda x: f"{x:.1f}")
+
+
 def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[int], fmt: str, lang: str, current_user: User) -> Response:
     d = profit_loss(db, month, branch_id, current_user)
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
     # paper is Arabic-Indic, data is data: the PDF prints Arabic-Indic money, the xlsx keeps numeric cells
-    m = (lambda x: document_money(x, lang)) if fmt == "pdf" else (lambda x: f"{x:.2f}")
-    # a percentage is a printed figure too: ٣٦٫٥ on paper, 36.5 in the spreadsheet
-    pct = ((lambda x: document_digits(f"{x:.1f}", lang).replace(".", "\u066b")) if fmt == "pdf"
-           else (lambda x: f"{x:.1f}"))  # ١٧٫٨ on paper, 17.8 in the spreadsheet
+    m, pct = _pl_formatters(fmt, lang)
     rows = [
         [t("Revenue (net of tax, after refunds)", "الإيرادات (بدون الضريبة، بعد المرتجعات)"), m(d["revenue"])],
         [t("Cost of goods sold", "تكلفة البضاعة المباعة"), m(d["cogs"])],

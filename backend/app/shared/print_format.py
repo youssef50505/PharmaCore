@@ -65,6 +65,29 @@ def document_month(value, lang: str) -> str:
     text = f"{month}/{year}"
     return text.translate(ARABIC_DIGITS) if lang == "ar" else f"{year}-{month}"
 
+def document_figure(text: str, lang: str) -> str:
+    """A figure a document prints that is not money: Arabic-Indic digits with the Arabic decimal separator in Arabic,
+    the text untouched in English.
+
+    The guarded form of what three modules used to do by hand (`document_digits(text, "ar").replace(".", "٫")`). Money
+    goes through document_money, which also swaps the thousands separator; this one only touches the decimal point, so
+    a figure like an hours count or a margin keeps whatever grouping it already had."""
+    if lang != "ar" or not text:
+        return text
+    return str(text).replace(".", "\u066b").translate(ARABIC_DIGITS)
+
+
+def document_pct(value, lang: str, places: int = 1) -> str:
+    """A percentage as the paper prints it: 33.3 in English, ٣٣٫٣ in Arabic.
+
+    A percentage is a figure like money, so it carries the same separators: the Arabic sheet must not print ٣٣.٣ with
+    a Latin dot beside ٢٦٤٫٠٠, and the English sheet must never inherit the Arabic decimal separator (#1712). That is
+    why this goes through one function instead of a `.replace(".", "\u066b")` at the call site, which is what put
+    "33٫3" on an English P&L.
+    """
+    return document_figure(f"{Decimal(str(value or 0)):.{places}f}", lang)
+
+
 def document_digits(text: str, lang: str) -> str:
     """A count, a percentage or a label's own figures in the paper's digits: ٥, ٣٦٫٥, ٥٥٣ on an Arabic sheet.
 

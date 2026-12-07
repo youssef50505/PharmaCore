@@ -22,6 +22,7 @@ from app.shared.print_format import (
     document_date,
     document_datetime,
     document_digits,
+    document_figure,
     document_money,
     document_month,
 )
@@ -807,7 +808,7 @@ def _paper_money(value, ar: bool) -> str:
 def _paper_figure(text: str) -> str:
     """A figure as paper prints it: Arabic-Indic digits, and U+066B where the cell holds a decimal number. A clock
     time keeps its colon."""
-    return document_digits(text, "ar").replace(".", "\u066b")
+    return document_figure(text, "ar")
 
 
 def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
@@ -824,7 +825,7 @@ def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
             if c in sheet.money_cols:
                 cells[c] = _paper_money(cell, ar)
             elif c in pct_cols:
-                cells[c] = document_digits(str(cell), "ar").replace(".", "\u066b")
+                cells[c] = document_figure(str(cell), "ar")
             elif isinstance(cell, str) and _ISO_STAMP.fullmatch(cell.strip()):
                 cells[c] = document_datetime(datetime.fromisoformat(cell.strip().replace("T", " ")), "ar")
             elif isinstance(cell, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell.strip()):

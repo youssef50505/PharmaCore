@@ -9,7 +9,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.shared.services import _escape, _register_fonts, shape_ar
-from app.shared.print_format import document_digits, document_money, document_month
+from app.shared.print_format import document_digits, document_money, document_month, document_figure
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
            "delivery": "مندوب توصيل", "cashier": "كاشير"}
@@ -40,7 +40,7 @@ _CLOCK = re.compile(r"(?<![0-9])[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?(?![0-9])")
 def _num(value, ar: bool) -> str:
     """A count, an hours figure or a rate as paper prints it: ٥, ١٫٣٥, ٢٢٥٫٠٠."""
     text = f"{value:.2f}" if isinstance(value, float) else str(value)
-    return document_digits(text, "ar").replace(".", "\u066b") if ar else text
+    return document_figure(text, "ar" if ar else "en")
 
 
 def _paper_text(text, ar: bool):
