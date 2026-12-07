@@ -436,19 +436,24 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
         return (getattr(it, "medicine_name_ar", "") or it.medicine_name_en) if ar else it.medicine_name_en
 
     def marked(it) -> str:
-        """The line says what it is, always.
+        """The line says what it is, but only where that separates it from another line.
 
-        A customer holding a bill of exempt medicine has to be able to read why there is no VAT on it, and an all-exempt
-        bill is the common case in a pharmacy - not the mixed one the note under the table covers. `zero-rated` is a
-        different statement from `exempt` on a return, so the paper names both. A shop-rate line stays unmarked: it is
-        the ordinary case, and a mark on every line says nothing.
+        On a bill that is all one kind, a mark on every line is the same word repeated as many times as there are items:
+        that reads like a program's output, not a pharmacy document, and the bill-level statement says it once. On a
+        mixed bill the mark is what explains why the tax line covers only part of the goods. `zero-rated` is a different
+        statement from `exempt` on a return, so the paper names both. A shop-rate line stays unmarked either way.
         """
+        if not mixed:
+            return name(it)
         treatment = getattr(it, "tax_treatment", None) or "shop"
         if treatment == "exempt":
             return f"{name(it)} ({'معفى' if ar else 'exempt'})"
         if treatment == "zero":
             return f"{name(it)} ({'صفر٪' if ar else 'zero-rated'})"
         return name(it)
+
+    treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
+    mixed = len(treatments) > 1
 
     rows = [
         [
@@ -806,17 +811,24 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
     return [_identity_paragraph(" | ".join(parts), style, use_font)]
 
 
-def _mixed_bill_note(sale, ar: bool, base: str, align, use_font: bool) -> List:
-    """One line under a mixed bill saying the exempt lines carry no VAT, and nothing on a bill that is all one kind.
+def _tax_statement(sale, ar: bool, base: str, align, use_font: bool) -> List:
+    """One line saying what the bill's VAT is, in the shape the bill has.
 
-    Each line already names its own treatment (`marked` in `_sale_receipt_rows`), so this note is not what tells the
-    customer an item is exempt: it explains the bill's single tax figure, which on a mixed bill is smaller than the
-    bill suggests because only the taxable lines carry it. On a bill that is all one kind there is nothing to explain.
+    A bill of one kind says it once. An all-exempt bill - the ordinary bill in a pharmacy - carries `Tax: exempt` and
+    no mark on any line, so fifteen exempt items do not print the same word fifteen times; a bill entirely at zero
+    rate says that; a bill entirely at the shop rate says nothing, because the tax line already carries the figure. A
+    mixed bill keeps the sentence that explains why the tax line covers only part of the goods, and there the lines
+    carry their own marks.
     """
     treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
-    if not ("exempt" in treatments and len(treatments) > 1):
+    if len(treatments) > 1:
+        text = "الأصناف المعفاة غير خاضعة للضريبة" if ar else "Exempt items carry no VAT"
+    elif treatments == {"exempt"}:
+        text = "الضريبة: معفى (أدوية)" if ar else "Tax: exempt (medicines)"
+    elif treatments == {"zero"}:
+        text = "الضريبة: صفر٪" if ar else "Tax: zero-rated"
+    else:
         return []
-    text = "الأصناف المعفاة غير خاضعة للضريبة" if ar else "Exempt items carry no VAT"
     style = ParagraphStyle("mixednote", fontName=base, fontSize=7.8, leading=10.4, alignment=align)
     return [Spacer(1, 6), _identity_paragraph(text, style, use_font)]
 
@@ -852,5 +864,5 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
     # the note lines up with the figures column on both papers: an English slip whose totals sit on the right and
     # whose only sentence sits hard against the left margin reads like two documents stapled together
-    note = _mixed_bill_note(sale, ar, base, TA_RIGHT, fonts or ar_fonts)
+    note = _tax_statement(sale, ar, base, TA_RIGHT, fonts or ar_fonts)
     return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar, after=note)
