@@ -242,6 +242,9 @@ class StockCount(Base):
     stocktake_session_id = Column(Integer, nullable=True)  # plain int: no second link to the stocktake tables needed
     variance_gross_value = Column(Money, nullable=True)   # sum of |units off| x cost when the count was sent for approval
     approval_reason = Column(String(20), default="")       # value or percent: which limit the count went over
+    # a shelf correction held for approval, carried as a one-line count: the movement type the approval books, so a
+    # damage stays a damage and a gain stays a gain instead of both becoming a stocktake (#1803)
+    adjustment_type = Column(String(20), nullable=True)
     reviewed_by = Column(Integer, nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     review_note = Column(String(255), default="")

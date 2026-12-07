@@ -137,6 +137,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "stocktake_duplicate_batch": "The same batch is in the stocktake twice with different quantities (400).",
     "stocktake_needs_approval": "The count differs by more than the owner's limit and needs the owner's approval (400).",
     "count_not_awaiting_approval": "The stock count is not waiting for approval (400).",
+    "count_self_approval": "The count is waiting for the owner and cannot be approved by whoever sent it (400).",
+    "adjustment_reason_required": "A stock gain needs a written reason before it is added (400).",
     "batch_recalled": "The lot is under an open recall and cannot be received (400).",
     "po_already_cancelled": "The order is already cancelled (400).",
     "supplier_inactive": "The supplier is inactive and cannot receive new orders (400).",

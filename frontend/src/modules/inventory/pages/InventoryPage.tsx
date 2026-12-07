@@ -109,9 +109,15 @@ export const InventoryPage: React.FC = () => {
       notify(pick('The quantity must be at least 1.', 'الكمية لازم تكون ١ على الأقل.'), 'error');
       return;
     }
+    // the server refuses a gain with no written reason (#1803): ask here first, so the person is told what to type
+    // instead of being sent back by a 400 after they pressed the button
+    if (adjForm.movement_type === 'adjustment_in' && !adjForm.reason.trim()) {
+      notify(pick('Write where the stock came from before adding it.', 'اكتب البضاعة جت منين قبل ما تضيفها.'), 'error');
+      return;
+    }
     return guard(async () => {
     try {
-      await apiRequest('/api/inventory/adjust', {
+      const res = await apiRequest<{ needs_approval?: boolean; id?: number; gross_value?: number }>('/api/inventory/adjust', {
         method: 'POST',
         body: JSON.stringify({
           medicine_id: batch.medicine_id,
@@ -119,10 +125,22 @@ export const InventoryPage: React.FC = () => {
           branch_id: batch.branch_id,
           movement_type: adjForm.movement_type,
           quantity: parsed.value,
-          reason: adjForm.reason || adjForm.movement_type,
+          reason: adjForm.reason,
         }),
       });
-      notify(lang === 'ar' ? 'تم تحديث رصيد المخزون بنجاح' : 'Inventory adjusted successfully');
+      if (res?.needs_approval) {
+        // over the owner's limits the shelf does not move: the adjustment is held as a count waiting for approval,
+        // and saying so is the whole point - a silent "adjusted" toast here was the defect (#1803)
+        notify(
+          pick(
+            `This adjustment is worth ${money(res.gross_value ?? 0)} at cost, over the owner's limit. It is held as stock count #${res.id} until the owner approves it.`,
+            `التسوية دي قيمتها ${money(res.gross_value ?? 0)} بالتكلفة، وفوق حد المالك. اتحجزت كجرد رقم ${res.id} لحد ما المالك يوافق.`,
+          ),
+          'info',
+        );
+      } else {
+        notify(lang === 'ar' ? 'تم تحديث رصيد المخزون بنجاح' : 'Inventory adjusted successfully');
+      }
       setAdjForm({ ...adjForm, reason: '' });
       setAdjQty('5');
       load();

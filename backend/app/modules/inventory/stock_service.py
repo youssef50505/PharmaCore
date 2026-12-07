@@ -371,6 +371,20 @@ def _pick_batch(db: Session, payload: StockAdjustmentIn, today: date) -> Optiona
     )
 
 
+def _owner_limit(db: Session, current_user: User, batch, new_boxes: int) -> dict:
+    """The owner's limits for a shelf correction, read from the same settings the stock count reads (#1803)."""
+    return stocktake_approval.requires_owner(
+        db, current_user,
+        [stocktake_approval.boxes_equivalent(batch, max(0, new_boxes), batch.loose_units or 0, None, None)],
+    )
+
+
+def _hold_for_approval(db: Session, current_user: User, batch, delta: int, reason: str, approval: dict,
+                       movement_type: str) -> dict:
+    from app.modules.inventory import count_service  # local: count_service applies its counts through this module
+    return count_service.hold_adjustment(db, current_user, batch, delta, reason, approval, movement_type)
+
+
 def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User):
     today = clock.today()
     if payload.movement_type == "return_supplier":
@@ -398,23 +412,44 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
+            # stock that appears on the shelf with no invoice, no supplier and no sentence explaining it is how a
+            # shortage gets covered up: the gain is the one direction where a written reason is the only document
+            if not payload.reason.strip() or payload.reason.strip() in ("adjustment_in", "stock_in"):
+                raise ApiError(
+                    400,
+                    "adjustment_reason_required",
+                    "A stock gain needs a written reason: say where the stock came from before adding it.",
+                )
             delta = payload.quantity
+        elif payload.movement_type in ("adjustment_out", "damage"):
+            if batch.quantity < payload.quantity:
+                raise ApiError(400, "stock_insufficient", f"Cannot deduct {payload.quantity}; batch only has {batch.quantity}.")
+            delta = -payload.quantity
+        else:
+            raise ApiError(400, "movement_type_invalid", "Unsupported movement_type.")
+
+        # The count screen holds a variance over the owner's limits; this screen applied it, so a pharmacist could
+        # zero a 3,000.00 lot alone while the same amount typed as a count waited for the owner (#1803). Over the
+        # limit the adjustment becomes a one-line count awaiting approval and the shelf does not move - a refusal
+        # alone would just send the same person looking for another door.
+        approval = _owner_limit(db, current_user, batch, batch.quantity + delta)
+        if approval["needs_approval"]:
+            return _hold_for_approval(db, current_user, batch, delta, payload.reason, approval, payload.movement_type)
+
+        if delta > 0:
             db.execute(
                 update(MedicineBatch)
                 .where(MedicineBatch.id == batch.id)
                 .values(quantity=MedicineBatch.quantity + delta)
             )
-        elif payload.movement_type in ("adjustment_out", "damage"):
+        else:
             res = db.execute(
                 update(MedicineBatch)
-                .where(MedicineBatch.id == batch.id, MedicineBatch.quantity >= payload.quantity)
-                .values(quantity=MedicineBatch.quantity - payload.quantity)
+                .where(MedicineBatch.id == batch.id, MedicineBatch.quantity >= -delta)
+                .values(quantity=MedicineBatch.quantity + delta)
             )
             if res.rowcount != 1:
                 raise ApiError(400, "stock_insufficient", f"Cannot deduct {payload.quantity}; batch only has {batch.quantity}.")
-            delta = -payload.quantity
-        else:
-            raise ApiError(400, "movement_type_invalid", "Unsupported movement_type.")
 
         db.add(
             StockMovement(

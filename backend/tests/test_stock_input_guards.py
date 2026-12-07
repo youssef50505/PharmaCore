@@ -72,7 +72,9 @@ class StockInputGuardTests(_Base):
             db.close()
 
     def adjust(self, mid, kind, qty, batch_id=None):
-        body = {"medicine_id": mid, "branch_id": self.branch_id, "movement_type": kind, "quantity": qty}
+        # a gain needs a written reason on the server (#1803); these cases are about batch selection, not reasons
+        body = {"medicine_id": mid, "branch_id": self.branch_id, "movement_type": kind, "quantity": qty,
+                "reason": "shelf audit"}
         if batch_id:
             body["batch_id"] = batch_id
         return self.call("admin", "POST", "/api/inventory/adjust", body)

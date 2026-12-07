@@ -440,6 +440,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Payment exceeds what is still owed on (\S+) \(([\d.]+) EGP\)\. Pay on account without a PO for the rest\.$"), "الدفعة أكبر من المتبقي على {0} ({1} جنيه). ادفع الباقي على الحساب من غير أمر شراء."),
     (re.compile(r"^Cannot deduct (\d+); batch only has (\d+)\.$"), "مينفعش تخصم {0}؛ التشغيلة فيها {1} بس."),
     (re.compile(r"^Batch #(\d+) not found\.$"), "التشغيلة رقم {0} مش موجودة."),
+    (re.compile(r"^This count is waiting for the owner; the person who sent it cannot approve it\.$"), "الجرد ده مستني المالك؛ اللي بعته مش هو اللي يعتمده."),
+    (re.compile(r"^A stock gain needs a written reason: say where the stock came from before adding it\.$"), "زيادة المخزون محتاجة سبب مكتوب: اكتب البضاعة جت منين قبل ما تضيفها."),
     (re.compile(r"^This count differs by ([\d.]+) \(over the owner's limit\)\. Send it as a stock count for the owner to approve\.$"), "فرق الجرد ده {0} (أعلى من حد المالك). ابعته كجرد مخزون عشان المالك يوافق عليه."),
     (re.compile(r"^Stock count #(\d+) is (\w+)\.$"), "الجرد رقم {0} حالته {st1}."),
     (re.compile(r"^Stock count #(\d+) is no longer waiting to be applied\.$"), "الجرد رقم {0} مبقاش مستني الاعتماد."),

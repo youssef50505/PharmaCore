@@ -19,7 +19,7 @@ from app.modules.catalog.medicines_service import _barcode_forms
 from app.modules.inventory import stocktake_approval
 from app.models import Branch, MedicineBatch, Medicine, StockCount, StockCountLine, User
 from app.models.base import local_now
-from app.schemas import StocktakeItemIn
+from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.shared.services import tablets_per_box
 from app.shared.search import normalize_digits
 
@@ -248,15 +248,91 @@ def apply(db: Session, user: User, count_id: int) -> dict:
         return _run_apply(db, user, count_id, "open", items)
 
 
+def hold_adjustment(db: Session, user: User, batch, delta: int, reason: str, approval: dict,
+                    movement_type: str = "adjustment_out") -> dict:
+    """Record an over-limit shelf correction as a one-line count waiting for the owner (#1803).
+
+    The shelf does not move here. The adjustment is the count's single line, so approving it applies the same change
+    the screen asked for through the same apply path, and the owner finds it where counts already wait. The line
+    carries the system quantity at the moment it was held, which is the drift rule the counts already use.
+    """
+    c = StockCount(
+        branch_id=batch.branch_id,
+        created_by=user.id,
+        note=(reason or "").strip() or "Stock adjustment over the owner's limit",
+        status="awaiting_approval",
+        variance_gross_value=approval["gross_value"],
+        approval_reason=approval["reason"],
+        adjustment_type=movement_type,
+    )
+    db.add(c)
+    db.flush()
+    db.add(
+        StockCountLine(
+            count_id=c.id,
+            batch_id=batch.id,
+            counted_quantity=max(0, batch.quantity + delta),
+            loose_quantity=batch.loose_units or 0,
+            system_snapshot=batch.quantity,
+            system_snapshot_loose=batch.loose_units or 0,
+        )
+    )
+    log_audit(db, "STOCK_ADJUSTMENT_SENT_FOR_APPROVAL", "inventory", str(c.id),
+              f"Adjustment {delta:+d} on batch {batch.batch_number} is worth {approval['gross_value']:.2f} "
+              f"(limit by {approval['reason']}); waiting for the owner.", user=user, severity="warning")
+    db.commit()
+    db.refresh(c)
+    return {**_head(c), "needs_approval": True, "gross_value": approval["gross_value"],
+            "value_limit": approval["value_limit"], "pct_limit": approval["pct_limit"]}
+
+
 def approve(db: Session, user: User, count_id: int, note: str) -> dict:
     with WRITE_LOCK:
         c = _load(db, user, count_id)
         if c.status != "awaiting_approval":
             raise ApiError(400, "count_not_awaiting_approval", f"Stock count #{c.id} is not waiting for approval.")
+        # the point of the hold is a second pair of eyes: whoever sent the count cannot be the one who clears it
+        if c.created_by and c.created_by == user.id:
+            raise ApiError(400, "count_self_approval",
+                           "This count is waiting for the owner; the person who sent it cannot approve it.")
         c.reviewed_by, c.reviewed_at, c.review_note = user.id, local_now(), (note or "").strip()
         log_audit(db, "STOCK_COUNT_APPROVED", "inventory", str(c.id), f"Stock count #{c.id} approved.", user=user)
         db.commit()
+        if c.adjustment_type:
+            return _apply_held_adjustment(db, user, c)
         return _run_apply(db, user, count_id, "awaiting_approval", _items(c))
+
+
+def _apply_held_adjustment(db: Session, user: User, c: StockCount) -> dict:
+    """Apply a held shelf correction as the adjustment it was (#1803).
+
+    Through `adjust_inventory`, not the count apply: the movement has to say what happened. A damage written off
+    against the owner's limit stays a damage and a gain stays a gain; booked as a stocktake, both would disappear
+    into the counted bucket and the loss reports would read them as a recount.
+    """
+    from app.modules.inventory import stock_service  # local: stock_service holds its adjustments here
+
+    line = c.lines[0]
+    delta = line.counted_quantity - line.system_snapshot
+    if delta:
+        stock_service.adjust_inventory(
+            StockAdjustmentIn(
+                medicine_id=line.batch.medicine_id,
+                batch_id=line.batch_id,
+                branch_id=c.branch_id,
+                movement_type=c.adjustment_type,
+                quantity=abs(delta),
+                reason=(c.note or "").strip() or "Approved shelf adjustment",
+            ),
+            db,
+            user,
+        )
+    c.status = "applied"
+    c.applied_at = local_now()
+    log_audit(db, "STOCK_ADJUSTMENT_APPROVED", "inventory", str(c.id),
+              f"Adjustment {delta:+d} on batch {line.batch.batch_number} approved and applied.", user=user)
+    db.commit()
+    return _head(c)
 
 
 def reject(db: Session, user: User, count_id: int, note: str) -> dict:
