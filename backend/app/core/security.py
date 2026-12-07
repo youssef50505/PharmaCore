@@ -359,7 +359,7 @@ def _user_from_token(
             raise ApiError(401, "token_invalid", "Invalid authentication token.")
         assert_session_owner(db, sid, user.id)
         if enforce_session_state:
-            enforce_session(db, sid)
+            enforce_session(db, sid, user)
     return user
 
 

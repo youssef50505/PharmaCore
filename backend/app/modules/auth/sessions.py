@@ -276,9 +276,12 @@ def assert_session_owner(db: Session, sid: int, user_id: int) -> WorkSession:
     return session
 
 
-def enforce_session(db: Session, sid: int) -> None:
-    """Called from get_current_user for tokens carrying a `sid`. 401 when the session ended or is locked,
-    otherwise records activity (throttled to once per 20 s) and runs the lazy sweep (once per 30 s)."""
+def enforce_session(db: Session, sid: int, user: User) -> None:
+    """Called from get_current_user for tokens carrying a `sid`. The guard owns the whole check: the session
+    must exist, belong to the user the token names, and still be open. A session belonging to somebody else is
+    refused exactly like one that does not exist, so the answer says nothing about who owns that id. 401 when
+    the session ended or is locked, otherwise records activity (throttled to once per 20 s) and runs the lazy
+    sweep (once per 30 s)."""
     from app.core.errors import ApiError
     now = clock.now()
     if _last_sweep["at"] is None or (now - _last_sweep["at"]).total_seconds() >= 30:
@@ -286,7 +289,7 @@ def enforce_session(db: Session, sid: int) -> None:
         if sweep(db, now):
             db.commit()
     s = db.get(WorkSession, sid)
-    if s is None or s.status == "closed":
+    if s is None or s.status == "closed" or s.user_id != user.id:
         raise ApiError(401, "session_closed", "session_closed")
     if s.status == "locked":
         raise ApiError(401, "session_locked", "session_locked")
