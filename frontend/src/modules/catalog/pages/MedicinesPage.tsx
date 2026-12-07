@@ -19,6 +19,7 @@ import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
 import { AR_DAYS, arCountPhrase } from '@/shared/i18n/arabicCount';
 import { availabilityQty, availabilityTone } from '@/shared/lib/availability';
 import { MedicineItem } from '@/shared/types';
+import { DialogBox } from '@/shared/ui/DialogBox';
 import { MedImage, shrinkImage } from '@/shared/ui/MedImage';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { localIsoDate } from '@/shared/i18n/localDate';
@@ -952,8 +953,9 @@ export const MedicinesPage: React.FC = () => {
 
       {priceApproval && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-800 mb-2">{pick('Confirm a selling price above the limit', 'تأكيد سعر بيع فوق الحد')}</h3>
+          <DialogBox onClose={() => setPriceApproval(null)} labelledBy="price-approval-title"
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h3 id="price-approval-title" className="text-lg font-bold text-slate-800 mb-2">{pick('Confirm a selling price above the limit', 'تأكيد سعر بيع فوق الحد')}</h3>
             <p className="text-sm text-slate-700 mb-3">{priceApproval.message}</p>
             <p className="text-xs text-slate-500 mb-4">
               {pick('This is an exception: an ordinary price edit saves without approval. Only the owner can approve this one, and it is recorded in the price history under your name.',
@@ -969,7 +971,7 @@ export const MedicinesPage: React.FC = () => {
                 {pick('Approve the new price', 'أوافق على السعر الجديد')}
               </button>
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
     </div>

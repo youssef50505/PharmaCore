@@ -107,7 +107,12 @@ class PriceChangeNeedsApproval(unittest.TestCase):
         self.assertEqual(self.price_of(mid), 320.0)
         lines = self.review_lines(mid)
         self.assertEqual(len(lines), 1, lines)
-        self.assertIn("selling_price: 100 -> 320.0", lines[0])
+        # the old figure is written by the column's own type: SQLite hands back 100, PostgreSQL 100.0, and the
+        # line is the same line either way - so the parts that carry the decision are asserted, not the float's tail
+        self.assertIn("selling_price: 100", lines[0])
+        self.assertIn("-> 320.0", lines[0])
+        self.assertIn("(+220.0%)", lines[0])
+        self.assertIn("[approved above the 25% limit]", lines[0])
         self.assertIn("+220.0%", lines[0])
         self.assertIn("approved above the 25% limit", lines[0])
         db = SessionLocal()
