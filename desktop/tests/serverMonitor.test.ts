@@ -155,3 +155,59 @@ describe('ServerMonitor', () => {
     expect((await monitor.checkNow()).state).toBe('offline');
   });
 });
+
+const OK_SAME = { status: 200, latencyMs: 4, body: JSON.stringify({ status: 'ok', database: 'ok', system: 'PharmaCore v2.0.10', version: '2.0.10' }) } as ProbeResult;
+const OK_OTHER = { status: 200, latencyMs: 4, body: JSON.stringify({ status: 'ok', database: 'ok', system: 'PharmaCore v2.0.11', version: '2.0.11' }) } as ProbeResult;
+const OK_NO_VERSION = { status: 200, latencyMs: 4, body: JSON.stringify({ status: 'ok', database: 'ok', system: 'PharmaCore v2.0.10' }) } as ProbeResult;
+
+describe('ServerMonitor version gate', () => {
+  it('a server on another version is version_mismatch, never online', async () => {
+    const { monitor } = make([OK_OTHER], { clientVersion: '2.0.10' });
+    const snap = await monitor.checkNow();
+    expect(snap.state).toBe('version_mismatch');
+    expect(snap.serverVersion).toBe('2.0.11');
+    expect(snap.clientVersion).toBe('2.0.10');
+    expect(snap.detail).toContain('2.0.11');
+    expect(snap.detail).toContain('2.0.10');
+  });
+
+  it('a server that declares no version is refused, not accepted', async () => {
+    const { monitor } = make([OK_NO_VERSION], { clientVersion: '2.0.10' });
+    expect((await monitor.checkNow()).state).toBe('version_mismatch');
+    expect(monitor.snapshot().serverVersion).toBeNull();
+  });
+
+  it('a mismatch is a steady answer: it never turns into offline by counting failures', async () => {
+    const { monitor } = make([OK_OTHER], { clientVersion: '2.0.10', offlineAfter: 1 });
+    await monitor.checkNow();
+    await monitor.checkNow();
+    const snap = await monitor.checkNow();
+    expect(snap.state).toBe('version_mismatch');
+    expect(snap.consecutiveFailures).toBe(0);
+  });
+
+  it('the same version stays online and reports both numbers', async () => {
+    const { monitor } = make([OK_SAME], { clientVersion: '2.0.10' });
+    const snap = await monitor.checkNow();
+    expect(snap.state).toBe('online');
+    expect(snap.serverVersion).toBe('2.0.10');
+  });
+
+  it('a mismatch is re-checked on the normal interval, not the failure backoff', async () => {
+    vi.useFakeTimers();
+    try {
+      const { monitor, calls } = make([OK_OTHER], { clientVersion: '2.0.10', intervalMs: 5000, maxBackoffMs: 8000, offlineAfter: 1 });
+      monitor.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toHaveLength(1);
+      expect(monitor.snapshot().state).toBe('version_mismatch');
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(calls).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(calls).toHaveLength(3);
+      monitor.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
