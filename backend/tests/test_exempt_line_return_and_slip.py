@@ -174,11 +174,11 @@ class ExemptLineReturnTests(unittest.TestCase):
         # nothing on this bill was taxed, so the sentence that separates the two kinds of line has nothing to
         # separate, and a note on a bill with no tax line only raises a question the receipt then does not answer
         self.assertNotIn("Exempt items carry no VAT", text)
-        # Repointed: this used to assert the bill carried no "(exempt)" anywhere, because the treatment was said once
-        # for a mixed bill and never on the line. An all-exempt bill is the ordinary bill in a pharmacy, so the line
-        # itself now says what it is - the customer holding it has to be able to read why there is no VAT. What the
-        # note asserts above is unchanged: the bill-wide sentence still has nothing to explain here.
-        self.assertIn("(exempt)", text)
+        # The bill says it once instead of on every line: an all-exempt bill is the ordinary bill in a pharmacy, and the
+        # same word repeated under every item reads like a program's output. The line marks are for a mixed bill, where
+        # they separate one line from another.
+        self.assertNotIn("(exempt)", text)
+        self.assertIn("Tax: exempt", text)
 
 
 if __name__ == "__main__":
