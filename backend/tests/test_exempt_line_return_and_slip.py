@@ -123,6 +123,19 @@ class ExemptLineReturnTests(unittest.TestCase):
         self.assertAlmostEqual(float(body["refund_amount"]), 114.00, places=2)
         self.assertAlmostEqual(float(self.vat_balance() - before), 14.00, places=2)
 
+    def test_the_return_json_states_the_exempt_lines_own_tax(self):
+        """The screen reads this payload, so it has to say what the paper says: an exempt line hands back no VAT."""
+        sale = self.mixed_sale()
+        body = self._return(sale, self.exempt_id)
+        self.assertAlmostEqual(float(body["tax_amount"]), 0.00, places=2)
+        self.assertAlmostEqual(float(body["net_amount"]), 100.00, places=2)
+
+    def test_the_return_json_states_the_taxed_lines_own_14(self):
+        sale = self.mixed_sale()
+        body = self._return(sale, self.plain_id)
+        self.assertAlmostEqual(float(body["tax_amount"]), 14.00, places=2)
+        self.assertAlmostEqual(float(body["net_amount"]), 100.00, places=2)
+
     def test_the_slip_marks_the_exempt_line(self):
         sale = self.mixed_sale()
         r = self.c.get(f"/api/sales/{sale['id']}/receipt/pdf", headers=self.h)

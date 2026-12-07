@@ -62,11 +62,62 @@ def allocate_money(total, weights) -> list[Decimal]:
 
 
 def refund_tax_share(refund_amount, sale_tax, sale_total) -> Decimal:
-    """The tax inside one refund: the sale's tax pro-rated to the share of the bill that came back.
+    """The tax inside one refund, for a sale that stored no per-line tax: its tax pro-rated to the share returned.
 
-    A return pays back part of what the customer paid, and the tax on that bill is spread over the whole bill, so
-    the tax given back is the same share of the sale's tax. The ledger, the return JSON and the printed voucher all
-    read this one rule, so a return can never state a VAT figure the books do not carry (#1767)."""
+    This is the rule for sales sold before the per-line columns existed (#1683). It is no longer the primary one:
+    pro-rating an invoice figure over a mixed basket puts VAT on an exempt line (14.00 x 100.00 / 214.00 = 6.54 on a
+    line that carried none, #1802). `refund_tax` below is what the ledger, the return JSON and the printed voucher
+    read, and it falls back to this only when the sale has no line tax to read."""
+    total = D(sale_total)
+    if total <= 0:
+        return Decimal("0")
+    return D(sale_tax) * D(refund_amount) / total
+
+
+def paid_by_line(sale) -> dict:
+    """What the customer paid for each line: the bill's total spread over the lines by their gross (net plus that
+    line's own VAT). The line values alone do not add up to the total when the invoice carries a discount, and a
+    line's share of a refund has to be a share of what was actually paid for it."""
+    lines = list(getattr(sale, "items", None) or [])
+    weights = [(it.id, D(str(getattr(it, "line_total", 0) or 0)) + D(str(getattr(it, "tax_amount", 0) or 0)))
+               for it in lines]
+    weight_sum = sum((w for _i, w in weights), Decimal("0"))
+    paid = D(str(getattr(sale, "total_amount", 0) or 0))
+    if weight_sum <= Decimal("0"):
+        return {}
+    return {i: paid * w / weight_sum for i, w in weights}
+
+
+def refund_tax(ret, sale, sale_items=None) -> Decimal:
+    """The VAT inside one refund: one rule for the ledger and the return JSON.
+
+    A sale records each line's own tax, and an exempt line carries none, so a refund gives back the returned lines'
+    shares of that tax: returning an exempt medicine hands back no VAT even when the rest of the bill carried 14%.
+    Sales from before the per-line columns stored no line tax, and keep the older rule: the sale's tax pro-rated to
+    the amount refunded."""
+    if sale is None:
+        return Decimal("0")
+    lines = list(getattr(sale, "items", None) or [])
+    if sale_items is None:
+        sale_items = {i.id: i for i in lines}
+    if sum((D(str(getattr(it, "tax_amount", 0) or 0)) for it in lines), Decimal("0")) > Decimal("0"):
+        shares = paid_by_line(sale)
+        total = Decimal("0")
+        for ri in ret.items:
+            it = sale_items.get(ri.sale_item_id) if ri.sale_item_id else None
+            share = shares.get(getattr(it, "id", None), Decimal("0")) if it is not None else Decimal("0")
+            if share > Decimal("0"):
+                # the returned amount is tax-inclusive, so the share is taken against what the customer paid for
+                # that line: 14.00 of VAT on a line paid 114.00 comes back as 14.00, not 15.96
+                total += money_round(D(str(it.tax_amount or 0)) * D(str(ri.amount)) / share)
+        return total
+    if D(str(getattr(sale, "total_amount", 0) or 0)) > Decimal("0"):
+        return refund_tax_share_amount(ret.refund_amount, sale.tax_amount, sale.total_amount)
+    return Decimal("0")
+
+
+def refund_tax_share_amount(refund_amount, sale_tax, sale_total) -> Decimal:
+    """The sale's tax pro-rated to the amount refunded: the rule for sales that predate per-line VAT."""
     total = D(sale_total)
     if total <= 0:
         return Decimal("0")

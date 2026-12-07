@@ -32,7 +32,8 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.services import (D, money_float, money_round, movement_cost, refund_tax_share, restore_tablets,
+from app.shared.values import refund_tax as refund_tax_of
+from app.shared.services import (D, money_float, money_round, movement_cost, restore_tablets,
                                  tablets_per_box, unit_size)
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
@@ -196,11 +197,10 @@ def returned_so_far(db: Session, sale_item_id: int) -> tuple:
 
 
 def _serialize_return(r: SaleReturn) -> dict:
-    # the tax the return hands back, pro-rated to what the customer got back (accounting.refund_effects books the
-    # same figure): a 114.00 refund on a taxed bill is 100.00 net + 14.00 VAT, and the till has to be able to say so
-    refund_tax = (money_round(refund_tax_share(r.refund_amount, getattr(r.sale, "tax_amount", 0),
-                                               getattr(r.sale, "total_amount", 0)))
-                  if r.sale is not None else D(0))
+    # the tax the return hands back: the returned lines' own tax, the same figure accounting.refund_effects books.
+    # An exempt line carries none, so returning it hands back no VAT even when the rest of the bill carried 14%
+    # (a sale from before the per-line columns has no line tax and keeps the pro-rated rule inside refund_tax_of).
+    refund_tax = refund_tax_of(r, r.sale)
     return {
         "id": r.id,
         "sale_id": r.sale_id,
