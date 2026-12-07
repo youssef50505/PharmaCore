@@ -466,6 +466,11 @@ def apply_stocktake(items: List[StocktakeItemIn], db: Session, current_user: Use
     results = []
     if not items:
         raise ApiError(400, "stocktake_empty", "Enter a count for at least one batch.")
+    # The count books its net variance into the ledger on the day it happens (ledger.STOCK_LOSS_MOVEMENTS), so a
+    # closed month must refuse it before anything is written (#2145 G8). Guarded on the movement's own day, like the
+    # shelf adjustment: a month the owner closed keeps the figures it was closed with.
+    from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+    assert_expense_day_open(db, clock.today(), "The accounting month this count is booked in is closed. The owner can reopen it to record it.")
     seen = {}
     for i in items:  # the same line twice is harmless (dropped); two different counts for one batch cannot both be right
         if i.batch_id in seen and (seen[i.batch_id].physical_quantity, seen[i.batch_id].expected_quantity) != (i.physical_quantity, i.expected_quantity):
