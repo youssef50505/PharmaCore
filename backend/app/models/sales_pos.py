@@ -112,6 +112,12 @@ class Sale(Base):
     delivered_at = Column(DateTime, nullable=True)
     delivery_collected = Column(Money, nullable=False, default=0.0, server_default="0")  # cash the driver says he collected from the customer
     cash_at_door = Column(Boolean, nullable=False, default=False, server_default="0")  # the driver collects this invoice's cash; it is drawer cash only when he remits it
+    # Did paper come out? (#2193) A sale is a document, and "printed" was nowhere: the dialog closed and the row
+    # stayed `completed`. `print_attempts` is NULL on a sale issued before these columns existed - unknown, which is
+    # not the same answer as 0 (known, never tried) - and becomes a number from the first recorded attempt.
+    print_attempts = Column(Integer, nullable=True, default=0)
+    printed_at = Column(DateTime, nullable=True)
+    print_outcome = Column(String(20), nullable=False, default="", server_default="")
     created_at = Column(DateTime, default=local_now, index=True)
 
     branch = relationship("Branch")

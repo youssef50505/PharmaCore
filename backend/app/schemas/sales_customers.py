@@ -172,6 +172,17 @@ class ReturnInvoiceCreate(_Base):
     idempotency_key: str = Field(default="", max_length=120)
 
 
+class PrintAttemptIn(_Base):
+    """The body `POST /api/sales/{id}/print-attempt` accepts: what the till did, and nothing else (#2193).
+
+    `outcome` is the printer's own word, not a guess made by the server: `silent_ok` the thermal job was accepted,
+    `dialog` the fallback print window was opened (paper may or may not have come out), `failed` nothing was printed.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    outcome: str = Field(min_length=1, max_length=20)
+
+
 class RefundIn(_Base):
     """The body `POST /api/sales/{id}/refund` accepts: a reason, and nothing else.
 

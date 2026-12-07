@@ -8,7 +8,7 @@ from app.core.database import get_db
 from app.models import (
     User,
 )
-from app.schemas import RefundIn, SaleCreate
+from app.schemas import PrintAttemptIn, RefundIn, SaleCreate
 from app.core.security import get_current_user, require_roles
 from app.modules.pos import sales_service
 
@@ -29,6 +29,16 @@ def create_sale(
     current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
     return sales_service.create_sale(payload=payload, idempotency_key_header=idempotency_key_header, db=db, current_user=current_user)
+
+
+@router.post("/api/sales/{sale_id}/print-attempt")
+def record_print_attempt(
+    sale_id: int,
+    body: PrintAttemptIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
+):
+    return sales_service.record_print_attempt(db=db, sale_id=sale_id, outcome=body.outcome, current_user=current_user)
 
 
 @router.get("/api/sales")
