@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, Trash2 } from 'lucide-react';
 import { apiRequest, newIdempotencyKey } from '@/shared/api/api';
+import { tabsPerBox } from '@/modules/pos/lib/posMath';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate } from '@/shared/i18n/i18n';
 import { digitsToAscii, parseMoney } from '@/shared/lib/countInput';
@@ -64,7 +65,6 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
     return () => { stale = true; clearTimeout(t); };
   }, [query, branchId]);
 
-  const tpb = (m: MedicineItem) => Math.max(1, (m.strips_per_box || 1) * (m.tablets_per_strip || 1));
   /** The refund price per unit the server derives for a line that carries none: the box price, or the box price's
    *  exact share of one tablet. Kept unrounded, because the server multiplies the exact decimal by the quantity and
    *  rounds the line: 30 tablets of a 25.00 box refund 25.00, where a screen that rounded the tablet to 0.83 first
@@ -74,7 +74,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   const stripsOf = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1);
   const soldByStrip = (m: MedicineItem) => stripsOf(m) > 1;  // one strip per box is the box: the server refuses it
   const priceFor = (m: MedicineItem, unit: string) =>
-    unit === 'tablet' ? m.selling_price / tpb(m) : unit === 'strip' ? m.selling_price / stripsOf(m) : m.selling_price;
+    unit === 'tablet' ? m.selling_price / tabsPerBox(m) : unit === 'strip' ? m.selling_price / stripsOf(m) : m.selling_price;
   const priceText = (m: MedicineItem, unit: string) => String(Math.round(priceFor(m, unit) * 10000) / 10000);
   const lineTotal = (l: Line) =>
     Math.round(l.qty * (l.priceEdited ? (parseMoney(l.price) ?? 0) : priceFor(l.med, l.unit)) * 100) / 100;
