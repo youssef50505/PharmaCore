@@ -603,7 +603,7 @@ def receipt_identity_rows(eta: dict[str, str], lang: str = "en") -> List[tuple[s
 
 # What the code under the QR is called, in the paper's two languages. One source: the till's slip, the return voucher
 # and the A4 PDF all print these exact words (#1826/#1827), so a customer cannot be handed two names for one code.
-RECEIPT_QR_CAPTION = {"ar": "إيصال إلكتروني — ETA", "en": "E-invoice — ETA"}
+RECEIPT_QR_CAPTION = {"ar": "إيصال إلكتروني — مصلحة الضرائب", "en": "E-invoice — ETA"}
 
 
 def receipt_qr_caption(lang: str = "en") -> str:
