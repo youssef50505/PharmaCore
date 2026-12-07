@@ -7,7 +7,7 @@ writes afterwards dies on `duplicate key value violates unique constraint "stock
 already exists`. SQLite has no sequences and needs none of this.
 
 Two callers, and both are needed: `seed_database` (a fresh install seeds after the schema is created) and the
-`0084_identity_sequences` migration (a database seeded by an older build keeps its stale sequence until something
+`0086_identity_sequences` migration (a database seeded by an older build keeps its stale sequence until something
 puts it right, which is every shop that already ran the app before this fix).
 """
 from sqlalchemy import text
