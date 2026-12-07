@@ -73,8 +73,8 @@ export const ControlledRegisterPage: React.FC = () => {
 
   const shown = rows;
   const missingHere = rows.filter((r) => r.missing_prescription).length;
-  const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
-  const td = 'px-3 py-2.5 text-xs';
+  const th = 'px-2 xl:px-3 py-2.5 text-start text-xs font-bold text-slate-500 xl:whitespace-nowrap';
+  const td = 'px-2 xl:px-3 py-2.5 text-xs';
   return (
     <div className="space-y-4" dir={lang === 'ar' ? 'rtl' : 'ltr'}>
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Controlled drugs register', 'سجل المواد المخدرة والخاضعة للرقابة')}</h1>
@@ -135,8 +135,8 @@ export const ControlledRegisterPage: React.FC = () => {
                   <td className={`${td} tabular-nums`}><bdi dir="ltr">{fmtSigned(r.quantity_change, true)}</bdi></td>
                   <td className={`${td} tabular-nums font-bold`}><bdi dir="ltr">{fmtSigned(r.balance_after)}</bdi></td>
                   <td className={td}>{r.missing_prescription ? <span className="font-bold text-amber-800">{pick('Missing', 'ناقصة')}</span> : r.prescription_no || ''}</td>
-                  <td className={td}>{r.patient_name ? `${r.patient_name}${r.patient_national_id ? ` (${r.patient_national_id})` : ''}` : ''}</td>
-                  <td className={td}>{r.prescriber_name ? `${r.prescriber_name}${r.prescriber_license ? ` #${r.prescriber_license}` : ''}` : ''}</td>
+                  <td className={`${td} break-all`}>{r.patient_name ? `${r.patient_name}${r.patient_national_id ? ` (${r.patient_national_id})` : ''}` : ''}</td>
+                  <td className={`${td} break-all`}>{r.prescriber_name ? `${r.prescriber_name}${r.prescriber_license ? ` #${r.prescriber_license}` : ''}` : ''}</td>
                 </tr>
               ))}
             </tbody>
