@@ -19,6 +19,8 @@ export const SPLIT_METHODS: Pay[] = ['cash', 'card', 'instapay', 'wallet'];
 
 interface Props {
   cap: number;
+  /** the cap as an amount, floored to the piastre: the largest discount the server will take on this invoice */
+  maxDiscount: number;
   invoiceDiscount: number;
   setInvoiceDiscount: (v: number) => void;
   overCap: boolean;
@@ -56,7 +58,7 @@ interface Props {
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsCards: React.FC<Props> = ({
-  cap, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
+  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
 
@@ -68,7 +70,7 @@ export const POSTotalsCards: React.FC<Props> = ({
       <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
       <div className="p-3 space-y-2.5 text-xs">
         <div>
-          <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} ({L('ج.م', 'EGP')}) — {L('الحد الأقصى', 'max')} {formatPct(cap, lang)}</label>
+          <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} ({L('ج.م', 'EGP')}) — {L('الحد الأقصى', 'max')} {money(maxDiscount)} ({formatPct(cap, lang)})</label>
           <input
             id="pos-discount"
             type="text"
