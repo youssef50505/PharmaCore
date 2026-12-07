@@ -621,8 +621,17 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise ApiError(400, "delivery_driver_invalid", "السائق غير موجود أو غير نشط.")
             if not eff_address:
                 raise ApiError(400, "delivery_address_required", "العنوان مطلوب للتوصيل.")
+        # The ETA identity is written on the invoice at issue time (#1727): the branch code and the device that were
+        # configured for this branch right now. Nothing later reads the live settings to print or rebuild this receipt.
+        eta_branch = db.get(Branch, payload.branch_id)
+        eta_branch_code = (getattr(eta_branch, "eta_branch_code", "") or "").strip()
+        eta_pos_serial = (getattr(eta_branch, "eta_pos_serial", "") or "").strip()
         sale = Sale(
             invoice_number=invoice_number,
+            eta_branch_code=eta_branch_code,
+            eta_pos_serial=eta_pos_serial,
+            # A sale always completes. What is refused is its e-invoice, and the owner sees it in a queue (#1727).
+            eta_status="pending_config" if (eta_branch_code and eta_pos_serial) else "not_submitted",
             idempotency_key=idem_key,
             wallet_fee=money_float(wallet_fee),
             branch_id=payload.branch_id,
@@ -645,6 +654,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             customer_name=((customer.name_en or customer.name_ar) if customer else payload.customer_name.strip())[:140],
             customer_phone=((customer.phone or "") if customer else payload.customer_phone.strip())[:40],
             customer_address=(payload.customer_address.strip() or (customer.address if customer else "") or "")[:255],
+            # the buyer's identity at issue time (#1727), copied so an old invoice is rebuilt exactly as issued
+            buyer_national_id=(getattr(customer, "national_id", "") or "").strip()[:20] if customer else "",
+            buyer_registration_number=(getattr(customer, "commercial_register", "") or "").strip()[:30] if customer else "",
             order_type=order_type,
             driver_id=driver.id if driver else None,
             driver_name=(driver.name if driver else "")[:140],

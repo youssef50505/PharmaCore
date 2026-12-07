@@ -40,6 +40,10 @@ class Branch(Base):
     address = Column(String(255), default="")
     phone = Column(String(40), default="")
     manager_name = Column(String(120), default="")
+    # The branch's own ETA identity (#1727). A branch code and a POS device serial, not one global override in the
+    # settings: two branches sharing a serial submit as one device, which is an ETA compliance break.
+    eta_branch_code = Column(String(30), nullable=False, default="", server_default="")
+    eta_pos_serial = Column(String(100), nullable=False, default="", server_default="", index=True)
     is_main = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=local_now)

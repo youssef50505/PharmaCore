@@ -47,6 +47,10 @@ class Customer(Base):
     phone_key = Column(String(40), nullable=False, default="", server_default="", index=True)  # phone as digits, one shape
     email = Column(String(120), default="")
     address = Column(String(255), default="")
+    # The buyer's identity an ETA invoice needs (#1727): a national ID for a person, a commercial register number for a
+    # business. Neither is required to sell - they are what makes the invoice complete when the customer is registered.
+    national_id = Column(String(20), nullable=False, default="", server_default="")
+    commercial_register = Column(String(30), nullable=False, default="", server_default="")
     allergies = Column(String(255), default="")
     chronic_conditions = Column(String(255), default="")
     notes = Column(Text, default="")
@@ -107,6 +111,14 @@ class Sale(Base):
     driver_id = Column(Integer, ForeignKey("drivers.id", ondelete="RESTRICT"), nullable=True)
     driver_name = Column(String(140), default="")
     eta_uuid = Column(String(80), default="", index=True)
+    # The ETA identity as it stood when this invoice was issued (#1727). Printing, rebuilding or re-issuing a receipt
+    # reads these, never the live branch settings, so an old receipt can always be reconstructed exactly.
+    eta_branch_code = Column(String(30), nullable=False, default="", server_default="")
+    eta_pos_serial = Column(String(100), nullable=False, default="", server_default="")
+    eta_identity_backfilled = Column(Boolean, nullable=False, default=False, server_default="0")
+    # The buyer's identity as it stood on this invoice (#1727), for the same reason as the branch identity above.
+    buyer_national_id = Column(String(20), nullable=False, default="", server_default="")
+    buyer_registration_number = Column(String(30), nullable=False, default="", server_default="")
     eta_status = Column(String(20), default="pending_config")
     delivery_status = Column(String(20), nullable=False, default="", server_default="")  # "" for pickup; assigned/out_for_delivery/delivered/failed/cancelled for delivery
     delivered_at = Column(DateTime, nullable=True)

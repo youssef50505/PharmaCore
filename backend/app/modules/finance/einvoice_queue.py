@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -80,6 +81,20 @@ def parse_start(settings: dict[str, str]) -> Optional[datetime]:
 
 
 # --- chain -----------------------------------------------------------------
+def _snapshot_cfg(cfg: EtaConfig, sale: Any) -> EtaConfig:
+    """The identity written on the sale at issue time (#1727), not whatever the settings say today.
+
+    A receipt re-issued or rebuilt months later must carry the branch code and device that were on the invoice, which is
+    also the only way an auditor can tell a real snapshot from one reconstructed afterwards."""
+    if sale is None:
+        return cfg
+    code = (getattr(sale, "eta_branch_code", "") or "").strip()
+    serial = (getattr(sale, "eta_pos_serial", "") or "").strip()
+    if not code and not serial:
+        return cfg  # a row issued before the snapshot existed: fall back to the configured identity
+    return replace(cfg, branch_code=code or cfg.branch_code, pos_serial=serial or cfg.pos_serial)
+
+
 def _chain_for_update(db: Session, pos_serial: str) -> EtaPosChain:
     chain = db.query(EtaPosChain).filter(EtaPosChain.pos_serial == pos_serial).with_for_update().first()
     if chain is None:
@@ -178,7 +193,7 @@ def _ingest_sales(db: Session, settings: dict, start: datetime, limit: int, now:
         .all()
     )
     for sale in sales:
-        cfg = load_config(settings, sale.branch)
+        cfg = _snapshot_cfg(load_config(settings, sale.branch), sale)
         _store(
             db, cfg=cfg, branch_id=sale.branch_id, kind="sale", sale_id=sale.id, return_id=None,
             receipt_number=sale.invoice_number,
@@ -214,7 +229,7 @@ def _ingest_returns(db: Session, settings: dict, start: datetime, limit: int, no
             .filter(Sale.id == ret.sale_id).first()
         )
         ref = _sale_receipt_uuid(db, sale.id)
-        cfg = load_config(settings, sale.branch)
+        cfg = _snapshot_cfg(load_config(settings, sale.branch), sale)
         if not ref:
             # The sale was made before e-receipts started, or its receipt is blocked. Wait for the sale receipt.
             if db.query(EtaOutbox.id).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").first():
@@ -252,7 +267,7 @@ def _ingest_full_refunds(db: Session, settings: dict, start: datetime, limit: in
         ref = _sale_receipt_uuid(db, sale.id)
         if not ref:
             continue
-        cfg = load_config(settings, sale.branch)
+        cfg = _snapshot_cfg(load_config(settings, sale.branch), sale)
         fake = SimpleNamespace(id=sale.id, created_at=now, refund_method=sale.payment_method)
         _store(
             db, cfg=cfg, branch_id=sale.branch_id, kind="return", sale_id=sale.id, return_id=None,
@@ -327,7 +342,7 @@ def _retry_blocked_sales(db: Session, settings: dict, now: datetime) -> int:
         sale = _sale_for_receipt(db, row.sale_id)
         if sale is None:
             continue
-        cfg = load_config(settings, sale.branch)
+        cfg = _snapshot_cfg(load_config(settings, sale.branch), sale)
         new = _store(
             db, cfg=cfg, branch_id=row.branch_id, kind="sale", sale_id=sale.id, return_id=None,
             receipt_number=row.receipt_number,
@@ -362,7 +377,7 @@ def _retry_blocked_returns(db: Session, settings: dict, now: datetime) -> int:
         ref = _sale_receipt_uuid(db, sale.id)
         if not ref:
             continue  # the sale still has no receipt of its own
-        cfg = load_config(settings, sale.branch)
+        cfg = _snapshot_cfg(load_config(settings, sale.branch), sale)
         if row.return_id:
             ret = db.get(SaleReturn, row.return_id)
             if ret is None:
@@ -414,7 +429,7 @@ def reissue(db: Session, outbox_id: int, now: Optional[datetime] = None) -> EtaO
         .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
         .filter(Sale.id == old.sale_id).first()
     )
-    cfg = load_config(settings, sale.branch)
+    cfg = _snapshot_cfg(load_config(settings, sale.branch), sale)
     doc = build_sale_receipt(sale, cfg, settings, old.previous_uuid, reference_old_uuid=old.uuid)
     problems = validate_receipt(doc)
     if problems:

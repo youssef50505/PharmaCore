@@ -456,6 +456,16 @@ export const MedicinesPage: React.FC = () => {
                     <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
                       {na(m.category)}
                     </span>
+                    {!m.egs_tax_code && !/^\d+$/.test(m.barcode || '') && (
+                      // an item with no EGS code and no numeric barcode refuses the whole e-receipt at issue time (#1727)
+                      <span
+                        title={pick('No EGS tax code and no numeric barcode: this item refuses the e-invoice.',
+                          'من غير كود EGS ومن غير باركود رقمي: البند ده بيرفض الفاتورة الإلكترونية كلها.')}
+                        className="ms-1 inline-block mt-0.5 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[11px] font-semibold"
+                      >
+                        {pick('e-invoice', 'فاتورة ETA')}
+                      </span>
+                    )}
                   </td>
                   <td className="px-1 xl:px-4 py-3 text-xs text-slate-700">
                     <div className="font-semibold">{na(m.dosage_form)} • {na(m.strength)}</div>
