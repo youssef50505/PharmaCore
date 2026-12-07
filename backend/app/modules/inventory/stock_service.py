@@ -22,7 +22,7 @@ from app.shared.services import (
 )
 from app.shared.supplier_returns import tax_share_of_return
 from app.core.errors import ApiError
-from app.modules.inventory import stocktake_approval
+from app.modules.inventory import increase_approval, stocktake_approval
 from app.modules.inventory.transit_value import in_transit_stock
 
 
@@ -468,9 +468,17 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                                f"This adjustment moves {verdict['gross_value']:.2f} of stock value, over the owner's "
                                f"limit. The owner has to record it.")
 
+        # A manual increase is stock with no document behind it, so it also answers the owner's quantity limit:
+        # over it the increase waits for him, and when he does it himself it goes through and leaves a review line
+        # (#1972). Two different limits on the same screen, both checked before any write: the guard above asks what
+        # the adjustment is worth, this one asks how much of the shelf it adds. Neither replaces the other.
+        assessment = None
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
+            # the quantity limit: over it a non-owner waits, and the owner's own increase goes through and leaves
+            # the review line. Checked before the update, so a refusal leaves the balance exactly as it was.
+            assessment = increase_approval.refuse_if_needed(db, current_user, batch, payload.quantity)
             delta = payload.quantity
             db.execute(
                 update(MedicineBatch)
@@ -525,6 +533,21 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
             f"{payload.movement_type}: {delta:+d} units on batch {batch.batch_number}",
             user=current_user,
         )
+        if assessment and assessment["over_limit"]:
+            # who, when, from -> to, and the reason when one was given: the line an owner reads when the shelf moved
+            # without a document (#1972)
+            log_audit(
+                db,
+                "STOCK_INCREASE_OVER_LIMIT",
+                "batch",
+                str(batch.id),
+                f"manual increase on batch {batch.batch_number}: {assessment['current_quantity']:.0f} -> "
+                f"{assessment['new_quantity']:.0f} units (+{assessment['increase']:.0f}, over the "
+                f"{assessment['limit_pct']:.0f}% limit)"
+                + (f" - reason: {payload.reason}" if payload.reason else ""),
+                user=current_user,
+                severity="warning",
+            )
         db.commit()
         db.refresh(batch)
         return {"status": "ok", "batch_id": batch.id, "new_quantity": batch.quantity}

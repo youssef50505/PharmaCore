@@ -1,0 +1,66 @@
+"""When does a manual stock increase need the owner's approval? (#1972)
+
+A shelf correction is the one way stock appears with no document behind it, so a large manual increase is the move
+worth a second pair of eyes. One limit, owner-settable: `stock_increase_limit_pct`, the increase as a percent of the
+quantity the batch holds right now (default 50). A percentage rather than a fixed unit count because a hundred boxes
+is nothing on a fast mover and everything on a slow one - the same number then reads correctly on both. 0 turns the
+limit off.
+
+A batch holding nothing has no percentage to take, so any increase on it is over the limit: stock appearing on an
+empty card is exactly the case worth reviewing.
+
+Only manual increases pass through here. A purchase receipt, a customer return, a branch transfer and an approved
+stock count each carry their own document and book their own way; the limit never touches them.
+"""
+from decimal import Decimal
+
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.core.permissions import has_role
+from app.models import User
+from app.shared.services import D, get_settings_dict
+
+DEFAULT_LIMIT_PCT = Decimal("50")
+
+
+def limit_pct(settings: dict) -> Decimal:
+    """The owner's limit, as a percent of the quantity on hand; the default applies until it is set."""
+    raw = settings.get("stock_increase_limit_pct")
+    if raw in (None, ""):
+        return DEFAULT_LIMIT_PCT
+    try:
+        return max(Decimal("0"), Decimal(str(raw)))
+    except Exception:
+        return DEFAULT_LIMIT_PCT
+
+
+def assess(db: Session, batch, quantity: int) -> dict:
+    """The increase, the shelf it lands on, and whether it is over the owner's limit."""
+    pct = limit_pct(get_settings_dict(db))
+    current = D(batch.quantity or 0)
+    increase = D(quantity)
+    over = bool(pct) and increase * 100 > current * pct
+    return {
+        "current_quantity": float(current),
+        "new_quantity": float(current + increase),
+        "increase": float(increase),
+        "increase_pct": float((increase * 100 / current).quantize(Decimal("0.01"))) if current else None,
+        "limit_pct": float(pct),
+        "over_limit": over,
+    }
+
+
+def refuse_if_needed(db: Session, user: User, batch, quantity: int) -> dict:
+    """The assessment, and a 422 for a non-admin whose increase is over the limit. Nothing is written on a refusal."""
+    a = assess(db, batch, quantity)
+    if a["over_limit"] and not has_role(user, "admin"):
+        raise ApiError(
+            422,
+            "stock_increase_needs_approval",
+            f"زيادة {a['increase']:.0f} على رصيد {a['current_quantity']:.0f} أكبر من الحد ({a['limit_pct']:.0f}%). "
+            f"الزيادة اليدوية الكبيرة محتاجة موافقة المالك. "
+            f"(Adding {a['increase']:.0f} to {a['current_quantity']:.0f} is over the owner's "
+            f"{a['limit_pct']:.0f}% limit for a manual increase; the owner has to approve it.)",
+        )
+    return a
