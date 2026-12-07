@@ -26,6 +26,8 @@ export interface POSReceiptModalProps {
   qrSlot?: React.ReactNode;
   /** the e-invoice notice for a slip that is not a submitted e-receipt (#1780); replaces the QR, never joins it */
   etaNotice?: React.ReactNode;
+  /** the receipt's own UUID: the reference the tax authority finds this sale by, printed whenever a row exists */
+  etaUuid?: string;
   extraActions?: React.ReactNode;
 }
 
@@ -36,6 +38,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   onPrint,
   qrSlot,
   etaNotice,
+  etaUuid,
   extraActions,
 }) => {
   const { lang, t, pick, money, notify } = useApp();
@@ -308,7 +311,21 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{money(sale.change_amount)}</span>
                 </div>
               </div>
-              {qrSlot && <div className="pt-2 border-t border-dashed border-slate-200 flex justify-center">{qrSlot}</div>}
+              {(qrSlot || etaUuid) && (
+                <div className="pt-2 border-t border-dashed border-slate-200 flex flex-col items-center gap-1">
+                  {/* The UUID is the reference an inspector and the pharmacy both use to find this sale at ETA, so
+                      it prints as soon as the receipt has one - a QR alone is not something anyone can type in. */}
+                  {etaUuid ? (
+                    <div className="text-center" data-testid="eta-uuid" dir="ltr">
+                      <div className="text-[9px] font-semibold text-slate-500">
+                        {L('رقم الإيصال الإلكتروني', 'E-invoice UUID')}
+                      </div>
+                      <div className="text-[8.5px] font-mono text-slate-600 break-all">{etaUuid}</div>
+                    </div>
+                  ) : null}
+                  {qrSlot}
+                </div>
+              )}
               <div className="text-center text-[10px] text-slate-400 pt-2 border-t border-dashed border-slate-200">
                 {L(
                   'نتمنى لكم دوام الصحة والعافية!',
