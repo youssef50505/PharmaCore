@@ -47,15 +47,6 @@ def _branch(current_user: User, branch_id: Optional[int]) -> Optional[int]:
     return current_user.branch_id
 
 
-def _branch(current_user: User, branch_id: Optional[int]) -> Optional[int]:
-    if is_owner(current_user.role):
-        return branch_id
-    if not current_user.branch_id:
-        raise ApiError(403, "branch_unlinked", "Your account is not linked to a branch.")
-    return current_user.branch_id
-
-
-
 def record_sale_packs(sale_id: int, payload: PacksIn, db: Session, current_user: User) -> dict:
     sale = db.get(Sale, sale_id)
     if sale is None:
