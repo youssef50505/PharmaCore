@@ -1,4 +1,5 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { cashierMedicineNames } from './helpers';
 
 // #1748: the invoice card's toolbar (أصناف الفاتورة, F2 بحث, F6 تعليق, F8 تفريغ) must stay on screen while the
 // cashier adds lines. Measured on main at bf8d0f92: at 1024x768 the column is 332px tall with 759px of content and
@@ -22,11 +23,12 @@ async function ensureShift(request: APIRequestContext) {
     openedShiftId = (await r.json()).id;
   }
   ownerHeaders = owner;
-  // Distinct medicines: adding the same one twice just raises its quantity, which grows no new row.
-  const meds = await (await request.get('/api/medicines?limit=20', { headers: owner })).json();
-  const list = Array.isArray(meds) ? meds : meds.items || [];
-  distinctNames = list.map((m: any) => m.name_en).filter(Boolean).slice(0, 10);
-  expect(distinctNames.length, 'the demo seed has too few medicines to fill a cart').toBeGreaterThanOrEqual(8);
+  // Distinct medicines: adding the same one twice just raises its quantity, which grows no new row. The names come
+  // from the till's own per-branch list (helpers.cashierMedicines), never from the whole catalogue - a catalogue name
+  // the till never shows is how this spec used to fail at the sixth line with "element not found" (#2333).
+  const branchId = adm.user.branch_id;
+  distinctNames = (await cashierMedicineNames(request, branchId, owner)).slice(0, 10);
+  expect(distinctNames.length, `the till list for branch ${branchId} has too few medicines to fill a cart`).toBeGreaterThanOrEqual(8);
 }
 
 async function openPos(page: Page, width: number, height: number) {
@@ -52,7 +54,17 @@ async function addItem(page: Page, q = 'Panadol') {
   await page.keyboard.press('F2');
   await page.locator('div.fixed input[type=text]').fill(q);
   const first = page.locator('div.divide-y > div > button.flex-1').first();
-  await expect(first).toBeVisible();
+  try {
+    await expect(first).toBeVisible();
+  } catch (err) {
+    // "element not found" sent whoever read the log looking for a rendering bug. The dialog says it plainly when the
+    // name has no match, so say that instead: the medicine is not in the till's list (#2333).
+    const noResults = page.getByText(/مفيش نتائج|No results/).first();
+    if (await noResults.isVisible().catch(() => false)) {
+      throw new Error(`الدوا "${q}" مش موجود في قائمة الكاشير: الدايلوج قال «مفيش نتائج». الأسماء في التست لازم تيجي من نفس قايمة الفرع (/api/medicines?branch_id=...) مش من /api/medicines?limit=20.`);
+    }
+    throw err;
+  }
   await first.click();
   await page.keyboard.press('Escape');
 }
