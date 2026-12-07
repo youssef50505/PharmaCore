@@ -1,4 +1,5 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { addItem } from './posSearch';
 
 // POS sale in progress when the connection or the database goes away (PostgreSQL restart, engine restart, a LAN
 // blip). The real page, the real Idempotency-Key middleware, the real database. The cashier keeps the cart, sees an
@@ -36,12 +37,7 @@ async function openPosWithOneItem(page: Page) {
   if (await nudge.isVisible({ timeout: 2000 }).catch(() => false)) await nudge.click();
   await page.getByRole('navigation').getByText('Point of Sale (POS)', { exact: true }).click();
   await expect(page.getByText('Invoice items (0)')).toBeVisible();
-  await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill('Panadol');
-  const first = page.locator('div.divide-y > div > button.flex-1').first();
-  await expect(first).toBeVisible({ timeout: 10_000 });
-  await first.click();
-  await page.keyboard.press('Escape');
+  await addItem(page, 'Panadol');
   await expect(page.getByText('Invoice items (1)')).toBeVisible();
   // The till puts the line on screen before the server has priced it, and F9 refuses a line with no price yet
   // (priceUpdating). Press F9 in that window and nothing is posted: the cashier is told the prices are still

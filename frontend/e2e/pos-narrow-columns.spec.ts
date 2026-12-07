@@ -1,4 +1,5 @@
 import { test, expect, APIRequestContext, Page } from '@playwright/test';
+import { addItem } from './posSearch';
 
 // At 1024 the invoice table used to be wider than its card: the stock column was cut at the screen edge
 // with nothing to show the table scrolled. The cashier needs box/strip/tablet on the narrow screen, so the
@@ -24,10 +25,7 @@ async function openPosWithLine(page: Page, w: number, h: number, term = 'Panadol
   if (await menu.isVisible().catch(() => false)) await menu.click();
   await page.getByRole('navigation').getByText('نقطة البيع (الكاشير)', { exact: true }).click();
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
-  await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill(term);
-  await page.locator('div.divide-y > div > button.flex-1').first().click();
-  await page.keyboard.press('Escape');
+  await addItem(page, term);
 }
 
 const visibleHeads = (page: Page) =>
