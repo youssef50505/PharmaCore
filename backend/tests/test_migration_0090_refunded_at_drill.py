@@ -16,13 +16,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent
 REVISION = "0090_sale_refunded_at"
 PARENT = "0087_sale_return_tax_amount"
 REFUND_AT = "2026-11-15 10:00:00.000000"
-UNDATED_LINE = "refunded invoices with no day to place them on: 1"
+# The same instant as a clock value: SQLite hands the day back as the stored text, PostgreSQL as a datetime.
+REFUND_MOMENT = datetime(2026, 11, 15, 10, 0)
+UNDATED_LINE = "refunded invoices with no day to place them on:"
 
 
 def _alembic(url: str, *args: str) -> subprocess.CompletedProcess:
@@ -40,6 +43,11 @@ def _seed(url: str) -> None:
                        cwd=BACKEND, env=env, capture_output=True, text=True)
     if r.returncode != 0:
         raise AssertionError(r.stderr[-800:])
+
+
+def _moment(value):
+    """The refund day, whichever shape the engine hands it back in."""
+    return None if value is None else datetime.fromisoformat(str(value))
 
 
 def _copy_sale(conn, invoice_number: str) -> int:
@@ -70,16 +78,21 @@ def _copy_movement(conn, sale_id: int) -> None:
 
 
 class RefundedAtMigrationDrill(unittest.TestCase):
-    def _drill(self, url: str, prepare, dates, has_column, sale_count) -> None:
+    def _drill(self, url: str, prepare, dates, has_column, sale_count, undated) -> None:
         r = _alembic(url, "upgrade", REVISION)
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
         prepare(url)
+        # The upgrade counts the whole scratch database, not this drill's rows alone, and another test may have
+        # left a refund in it: read the number the upgrade must print from the rows instead of assuming it is one.
+        expected = undated(url)
 
         r = _alembic(url, "upgrade", REVISION)
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
-        self.assertIn(UNDATED_LINE, r.stdout, "the upgrade must print how many refunds it could not date")
+        self.assertIn(f"{UNDATED_LINE} {expected}", r.stdout,
+                      "the upgrade must print how many refunds it could not date")
         got = dates(url)
-        self.assertEqual(got["DRILL-DATED"], REFUND_AT, "the movement's time must be the invoice's refund day")
+        self.assertEqual(_moment(got["DRILL-DATED"]), REFUND_MOMENT,
+                         "the movement's time must be the invoice's refund day")
         self.assertIsNone(got["DRILL-UNDATED"], "an undated refund must stay unknown, never the sale day")
 
         # the rollback a deploy would run: it has to work with the undated refund still sitting there
@@ -92,9 +105,10 @@ class RefundedAtMigrationDrill(unittest.TestCase):
         # and up again: the date comes back from the movement, the unknown stays unknown
         r = _alembic(url, "upgrade", REVISION)
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
-        self.assertIn(UNDATED_LINE, r.stdout, "the re-upgrade must rebuild and re-count the undated refunds")
+        self.assertIn(f"{UNDATED_LINE} {expected}", r.stdout,
+                      "the re-upgrade must rebuild and re-count the undated refunds")
         got = dates(url)
-        self.assertEqual(got["DRILL-DATED"], REFUND_AT, "the re-upgrade did not rebuild the refund day")
+        self.assertEqual(_moment(got["DRILL-DATED"]), REFUND_MOMENT, "the re-upgrade did not rebuild the refund day")
         self.assertIsNone(got["DRILL-UNDATED"])
 
     def test_sqlite(self):
@@ -134,7 +148,17 @@ class RefundedAtMigrationDrill(unittest.TestCase):
             conn.close()
             return n
 
-        self._drill(url, prepare, dates, has_column, sale_count)
+        def undated(u):
+            """Refunded invoices with no REFUND movement behind them: the rows the upgrade cannot date."""
+            conn = sqlite3.connect(path)
+            n = conn.execute(
+                "SELECT COUNT(*) FROM sales s WHERE s.status = 'refunded' AND NOT EXISTS ("
+                "  SELECT 1 FROM stock_movements m WHERE m.reference_type = 'REFUND' AND m.reference_id = s.id)"
+            ).fetchone()[0]
+            conn.close()
+            return n
+
+        self._drill(url, prepare, dates, has_column, sale_count, undated)
 
     @unittest.skipUnless(os.environ.get("PHARMACORE_TEST_PG"), "PHARMACORE_TEST_PG not set")
     def test_postgres(self):
@@ -185,7 +209,18 @@ class RefundedAtMigrationDrill(unittest.TestCase):
             eng.dispose()
             return n
 
-        self._drill(url, prepare, dates, has_column, sale_count)
+        def undated(u):
+            """Refunded invoices with no REFUND movement behind them: the rows the upgrade cannot date."""
+            eng = create_engine(u)
+            with eng.begin() as conn:
+                n = conn.execute(text(
+                    "SELECT COUNT(*) FROM sales s WHERE s.status = 'refunded' AND NOT EXISTS ("
+                    "  SELECT 1 FROM stock_movements m WHERE m.reference_type = 'REFUND' AND m.reference_id = s.id)"
+                )).scalar()
+            eng.dispose()
+            return n
+
+        self._drill(url, prepare, dates, has_column, sale_count, undated)
 
 
 if __name__ == "__main__":
