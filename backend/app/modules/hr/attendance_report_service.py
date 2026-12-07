@@ -219,10 +219,14 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
             e["advance_lines"] = d["lines"]
             if "total_pay" in e:
                 if e.get("pro_rata") or e.get("full_salary_no_attendance"):
-                    # pro rata for the month he joined or left, the whole month when nothing was recorded at all
+                    # pro rata for the month he joined or left, the whole month when nothing was recorded at all.
+                    # The total is summed from the lines the payslip prints: writing the pro rata figure straight
+                    # into total_pay is how the monthly allowance disappeared from pay while the slip kept showing
+                    # it, so the paper did not add up to itself (#2017).
                     e["regular_pay"] = e["pro_rata_amount"]
                     e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
-                    e["total_pay"] = e["pro_rata_amount"]
+                    e["allowance_amount"] = e.get("pro_rata_allowance", e.get("allowance_amount", 0.0))
+                    e["total_pay"] = round(e["regular_pay"] + e["overtime_pay"] + e["allowance_amount"], 2)
                 gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
                 st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]), employer_pct_by_id.get(e["user_id"]))
                 e["insurance_employee"] = money_float(st["insurance_employee"])
@@ -366,6 +370,9 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
         # a monthly-salaried employee with no attendance rows at all is paid for the days he was employed: the month
         # he leaves, or the month he starts. Anyone with rows keeps the hourly pay exactly as before.
         pro_rata, pro_rata_days, pro_rata_scheduled, pro_rata_amount = False, 0, 0, 0.0
+        # the fixed monthly allowance is an earning on the payslip, so it follows the same days the salary does
+        allowance = round(float(getattr(u, "allowance", 0.0) or 0.0), 2)
+        pro_rata_allowance = allowance
         full_salary_no_attendance = False
         if sched and not days and (u.salary or 0) > 0:
             started = bool(u.hire_date and first <= u.hire_date <= last)
@@ -377,6 +384,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
                     pro_rata_scheduled = _scheduled_days(first, last, weekly_off)
                     pro_rata_days = _scheduled_days(employed_from, employed_to, weekly_off)
                     pro_rata_amount = round(float(u.salary or 0) * pro_rata_days / pro_rata_scheduled, 2)
+                    pro_rata_allowance = round(allowance * pro_rata_days / pro_rata_scheduled, 2)
                     pro_rata = True
                     absent_days, absence_hours = [], 0.0  # he is paid for the days he was employed: not listed as absent
             else:
@@ -390,6 +398,7 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "user_id": u.id,
             **({"pro_rata": pro_rata, "pro_rata_days": pro_rata_days,
                 "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount,
+                "pro_rata_allowance": pro_rata_allowance,
                 # no attendance rows in a full month: the full salary is paid and the row says so
                 "full_salary_no_attendance": full_salary_no_attendance}
                if is_owner(current_user) else {}),
