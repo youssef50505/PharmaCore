@@ -64,6 +64,14 @@ describe('InventoryPage (Arabic)', () => {
     expect(await screen.findByText(/تم اعتماد الجرد/)).toBeInTheDocument();
   });
 
+  it('stocktake: the panel heading names the variance, the way the tab does', async () => {
+    // the panel said «الجرد الفعلي للتشغيلات» while the tab beside it said «الجرد الفعلي»: the screen is the
+    // count and its differences, and a heading that says "batches" describes neither
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: /الجرد الفعلي/ }));
+    expect(await screen.findByRole('heading', { name: 'الجرد الفعلي والفروقات' })).toBeInTheDocument();
+  });
+
   it('stocktake: Arabic info message when nothing was counted and nothing is sent', async () => {
     setup();
     fireEvent.click(await screen.findByRole('button', { name: /الجرد الفعلي/ }));

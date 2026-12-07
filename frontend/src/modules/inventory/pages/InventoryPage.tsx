@@ -26,6 +26,9 @@ export const InventoryPage: React.FC = () => {
   const [expiryBatch, setExpiryBatch] = useState<any>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const [counts, setCounts] = useState<Record<number, string>>({});
+  // the tablets of an opened box, counted beside the boxes: a lot of 1 box + 6 loose whose six tablets are
+  // gone is a real variance, and this tab used to have nowhere to say it (#1801)
+  const [looseCounts, setLooseCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
     batch_id: '',
     movement_type: 'adjustment_in',
@@ -133,11 +136,17 @@ export const InventoryPage: React.FC = () => {
   };
 
   // Every typed count, read once: a number, blank, or a named problem. Blank rows are left alone.
-  const countRows = (data?.batches || []).map((b: any) => ({ b, p: parseCount(counts[b.id] ?? '') }));
-  const countErrors = countRows.filter((r: any) => 'error' in r.p);
-  const countChanges = countRows.filter((r: any) => 'value' in r.p && r.p.value !== r.b.quantity);
-  const countEntered = countRows.filter((r: any) => 'value' in r.p).length;
-  const netUnits = countChanges.reduce((t: number, r: any) => t + (r.p.value - r.b.quantity), 0);
+  const countRows = (data?.batches || []).map((b: any) => ({
+    b, p: parseCount(counts[b.id] ?? ''), pl: parseCount(looseCounts[b.id] ?? ''),
+  }));
+  const looseOf = (b: any) => Number(b.loose_units || 0);
+  const boxesDiffer = (r: any) => 'value' in r.p && r.p.value !== r.b.quantity;
+  const looseDiffer = (r: any) => 'value' in r.pl && r.pl.value !== looseOf(r.b);
+  const countErrors = countRows.filter((r: any) => 'error' in r.p || 'error' in r.pl);
+  const countChanges = countRows.filter((r: any) => boxesDiffer(r) || looseDiffer(r));
+  const countEntered = countRows.filter((r: any) => 'value' in r.p || 'value' in r.pl).length;
+  const netUnits = countChanges.reduce((t: number, r: any) => t + (('value' in r.p ? r.p.value : r.b.quantity) - r.b.quantity), 0);
+  const netTablets = countChanges.reduce((t: number, r: any) => t + (('value' in r.pl ? r.pl.value : looseOf(r.b)) - looseOf(r.b)), 0);
   const focusCount = (batchId: number) => {
     const el = document.querySelector<HTMLInputElement>(`[data-count-input="${batchId}"]`);
     el?.focus(); el?.select();
@@ -163,12 +172,25 @@ export const InventoryPage: React.FC = () => {
       return;
     }
     // expected_quantity is the system quantity this screen showed: the server turns the count into
-    // counted + (system now - shown), so sales and transfers made while people were counting are kept
-    const items = countChanges.map((r: any) => ({ batch_id: r.b.id, physical_quantity: r.p.value as number, expected_quantity: r.b.quantity, reason: 'Physical stocktake verification' }));
-    const zeroed = countChanges.filter((r: any) => r.p.value === 0 && r.b.quantity > 0).length;
+    // counted + (system now - shown), so sales and transfers made while people were counting are kept.
+    // The opened box's tablets travel the same way, and only when the counter actually counted them: a
+    // blank loose field means "not counted", never "zero tablets" (#1801).
+    const items = countChanges.map((r: any) => {
+      const item: any = {
+        batch_id: r.b.id,
+        physical_quantity: 'value' in r.p ? (r.p.value as number) : r.b.quantity,
+        expected_quantity: r.b.quantity,
+        reason: 'Physical stocktake verification',
+      };
+      if ('value' in r.pl) { item.physical_loose = r.pl.value; item.expected_loose = looseOf(r.b); }
+      return item;
+    });
+    const zeroed = countChanges.filter((r: any) => 'value' in r.p && r.p.value === 0 && r.b.quantity > 0).length;
     const sign = netUnits > 0 ? `+${netUnits}` : String(netUnits);
+    const tablets = netTablets > 0 ? `+${netTablets}` : String(netTablets);
     const ok = window.confirm(
       pick(`Apply ${items.length} stock change(s)? Net ${sign} boxes.`, `تطبيق ${items.length} تعديل في المخزون؟ الصافي ${sign} علبة.`) +
+      (netTablets !== 0 ? pick(` ${tablets} tablets.`, ` ${tablets} قرص.`) : '') +
       (zeroed ? pick(` ${zeroed} batch(es) will be set to zero.`, ` ${zeroed} تشغيلة هتتصفّر.`) : ''));
     if (!ok) return;
     return guard(async () => {
@@ -531,13 +553,13 @@ export const InventoryPage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-slate-100 flex items-center justify-between">
             <div>
-              <h3 className="font-bold text-sm">{lang === 'ar' ? 'الجرد الفعلي للتشغيلات' : 'Physical Stocktake & Variance'}</h3>
+              <h3 className="font-bold text-sm">{lang === 'ar' ? 'الجرد الفعلي والفروقات' : 'Physical Stocktake & Variance'}</h3>
               <p className="text-xs text-slate-500">{pick('Enter actual counted quantities to automatically compute and record stock variances.', 'اكتب الكميات الفعلية بعد الجرد، والنظام يحسب الفروق ويسجلها.')}</p>
             </div>
             {canEdit && (
               <div className="flex items-center gap-2">
               {countEntered > 0 && (
-                <button type="button" onClick={() => setCounts({})} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Clear counts', 'مسح الكميات')}</button>
+                <button type="button" onClick={() => { setCounts({}); setLooseCounts({}); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Clear counts', 'مسح الكميات')}</button>
               )}
               <button
                 onClick={handleStocktake}
@@ -553,6 +575,7 @@ export const InventoryPage: React.FC = () => {
               <span>{pick('Counted', 'اتعد')}: <b className="tabular-nums">{formatNum(countEntered, lang)}</b></span>
               <span>{pick('With a difference', 'فيها فرق')}: <b className="tabular-nums">{formatNum(countChanges.length, lang)}</b></span>
               <span>{pick('Net boxes', 'صافي العلب')}: <b className="tabular-nums"><bdi dir="ltr">{netUnits > 0 ? `+${formatNum(netUnits, lang)}` : formatNum(netUnits, lang)}</bdi></b></span>
+              {netTablets !== 0 && <span>{pick('Net tablets', 'صافي الأقراص')}: <b className="tabular-nums"><bdi dir="ltr">{netTablets > 0 ? `+${formatNum(netTablets, lang)}` : formatNum(netTablets, lang)}</bdi></b></span>}
               {countErrors.length > 0 && <span className="text-rose-700 font-bold">{pick('Needs fixing', 'محتاج تصحيح')}: {formatNum(countErrors.length, lang)}</span>}
             </div>
           )}
@@ -563,23 +586,33 @@ export const InventoryPage: React.FC = () => {
                   <th className="px-4 py-3 text-start">{pick('Medicine & Batch', 'الدواء والتشغيلة')}</th>
                   <th className="px-4 py-3 text-center">{pick('System Qty', 'كمية النظام')}</th>
                   <th className="px-4 py-3 text-center">{pick('Physical Count', 'الجرد الفعلي')}</th>
+                  <th className="px-4 py-3 text-center">{pick('Loose Tablets', 'أقراص سايبة')}</th>
                   <th className="px-4 py-3 text-center">{pick('Variance', 'الفرق')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {countRows.map(({ b, p }: any) => {
+                {countRows.map(({ b, p, pl }: any) => {
                   const valStr = counts[b.id] ?? '';
+                  const looseValStr = looseCounts[b.id] ?? '';
                   const hasVal = 'value' in p;
+                  const hasLoose = 'value' in pl;
                   const diff = hasVal ? p.value - b.quantity : 0;
+                  const looseNow = looseOf(b);
+                  const looseDiff = hasLoose ? pl.value - looseNow : 0;
                   const err = 'error' in p ? (p.error as any) : null;
+                  const looseErr = 'error' in pl ? (pl.error as any) : null;
                   const label = `${pick('Physical count', 'الجرد الفعلي')}: ${pick(b.medicine_name_en, b.medicine_name_ar)} ${b.batch_number}`;
+                  const looseLabel = `${pick('Loose tablets', 'أقراص سايبة')}: ${pick(b.medicine_name_en, b.medicine_name_ar)} ${b.batch_number}`;
                   return (
-                    <tr key={b.id} className={err ? 'bg-rose-50/60' : hasVal && diff !== 0 ? 'bg-amber-50/50' : ''}>
+                    <tr key={b.id} className={(err || looseErr) ? 'bg-rose-50/60' : (hasVal && diff !== 0) || (hasLoose && looseDiff !== 0) ? 'bg-amber-50/50' : ''}>
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-xs">{pick(b.medicine_name_en, b.medicine_name_ar)}</div>
                         <div className="text-[11px] font-mono text-slate-400">{b.batch_number} • {pick(b.branch_name_en, b.branch_name_ar)}</div>
                       </td>
-                      <td className="px-4 py-2.5 text-center font-bold tabular-nums">{formatNum(b.quantity, lang)}</td>
+                      <td className="px-4 py-2.5 text-center font-bold tabular-nums">
+                        {formatNum(b.quantity, lang)}
+                        {looseNow > 0 && <div className="text-[11px] font-normal text-slate-500">+ {formatNum(looseNow, lang)} {pick('tablets', 'أقراص')}</div>}
+                      </td>
                       <td className="px-4 py-2.5 text-center">
                         <input
                           type="text"
@@ -603,8 +636,30 @@ export const InventoryPage: React.FC = () => {
                         />
                         {err && <div id={`count-err-${b.id}`} role="alert" className="mt-1 text-[11px] text-rose-700">{countErrorText(err, pick)}</div>}
                       </td>
-                      <td className={`px-4 py-2.5 text-center font-bold text-xs tabular-nums ${diff > 0 ? 'text-emerald-700' : diff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                      <td className="px-4 py-2.5 text-center">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          dir="ltr"
+                          autoComplete="off"
+                          data-loose-input={b.id}
+                          aria-label={looseLabel}
+                          aria-invalid={looseErr ? true : undefined}
+                          aria-describedby={looseErr ? `loose-err-${b.id}` : undefined}
+                          value={looseValStr}
+                          placeholder={String(looseNow)}
+                          onFocus={(e) => e.target.select()}
+                          onChange={(e) => setLooseCounts({ ...looseCounts, [b.id]: digitsToAscii(e.target.value) })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') { setLooseCounts((c) => { const n = { ...c }; delete n[b.id]; return n; }); }
+                          }}
+                          className={`w-24 px-2.5 py-1 rounded-lg border text-center text-xs tabular-nums ${looseErr ? 'border-rose-400 bg-white' : 'border-slate-200'}`}
+                        />
+                        {looseErr && <div id={`loose-err-${b.id}`} role="alert" className="mt-1 text-[11px] text-rose-700">{countErrorText(looseErr, pick)}</div>}
+                      </td>
+                      <td className={`px-4 py-2.5 text-center font-bold text-xs tabular-nums ${diff > 0 || looseDiff > 0 ? 'text-emerald-700' : diff < 0 || looseDiff < 0 ? 'text-rose-600' : 'text-slate-400'}`}>
                         {hasVal ? <bdi dir="ltr">{diff > 0 ? `+${formatNum(diff, lang)}` : formatNum(diff, lang)}</bdi> : '-'}
+                        {hasLoose && looseDiff !== 0 && <div className="text-[11px]"><bdi dir="ltr">{looseDiff > 0 ? `+${formatNum(looseDiff, lang)}` : formatNum(looseDiff, lang)}</bdi> {pick('tablets', 'أقراص')}</div>}
                       </td>
                     </tr>
                   );
