@@ -491,7 +491,7 @@ export const SecurityBackupPage: React.FC = () => {
               <th className="px-3 py-2.5 text-start w-[124px]">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
               <th className="px-3 py-2.5 text-start w-[72px]">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
               <th className="px-3 py-2.5 text-start w-[168px]">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
-              <th className="px-3 py-2.5 text-start hidden xl:table-cell w-[80px]">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+              <th className="px-3 py-2.5 text-start hidden xl:table-cell w-[148px]">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
               <th className="px-3 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
               <th className="px-3 py-2.5 text-start hidden md:table-cell w-[116px]">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>

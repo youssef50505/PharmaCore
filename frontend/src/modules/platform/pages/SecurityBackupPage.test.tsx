@@ -96,6 +96,20 @@ describe('SecurityBackupPage', () => {
     expect(strip(document.body.textContent || '')).not.toContain('27/11/2026');
   });
 
+  // Pins a measured product decision, not an implementation detail: the audit log's Branch column is 148px,
+  // the width the longest branch name in the seed needs (123px of text + 24px of px-3), so no branch name is
+  // cut at 1280 or 1366. At the 80px it used to be, every row showed six characters; 120px still cut the
+  // longest name by 27px. The Details column takes the rest of the fixed layout and still fits its own text
+  // (595px into 626px at 1280). jsdom has no layout engine, so the guard is on the declared width class; the
+  // real widths were measured in a browser (before/after in the PR).
+  it('keeps the audit log Branch column at the 148px that fits the longest branch name', async () => {
+    setup();
+    const th = await screen.findByRole('columnheader', { name: /branch/i });
+    expect(th.className).toContain('w-[148px]');
+    expect(th.className).not.toContain('w-[120px]');
+    expect(th.className).not.toContain('w-[80px]');
+  });
+
   it('shows the error when the backups list fails to load', async () => {
     const errors: unknown[] = [];
     const onRej = (e: PromiseRejectionEvent) => { errors.push(e.reason); e.preventDefault(); };
