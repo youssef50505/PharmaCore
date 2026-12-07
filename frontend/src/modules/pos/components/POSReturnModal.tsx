@@ -13,6 +13,9 @@ export interface ReturnSplit {
   company_part: number;
   debt_part: number;
   net_to_customer: number;
+  /** The rail the money actually goes back on, and how much of it on each: {card: 68.00} on a card sale. */
+  refund_method?: string | null;
+  rails?: Record<string, number> | null;
 }
 
 export interface POSReturnModalProps {
@@ -26,6 +29,23 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
 
   const title = L('مرتجع فاتورة', 'Return items');
+  // The money goes back on the rail the server recorded, and the dialog says which one: a card refund read as cash
+  // sends the cashier to the drawer for money the card already returned (#1505).
+  const railLabel = (method: string) => {
+    switch ((method || '').toLowerCase()) {
+      case 'cash': return L('كاش للعميل', 'Cash to customer');
+      case 'card': return L('يرجع على الفيزا', 'Refunded to the card');
+      case 'wallet': return L('يرجع على المحفظة', 'Refunded to the wallet');
+      case 'instapay': return L('يرجع على إنستاباي', 'Refunded to InstaPay');
+      case 'bank_transfer': return L('يرجع على التحويل البنكي', 'Refunded by bank transfer');
+      case 'credit': return L('خصم من المديونية', 'Credited to the account');
+      default: return method || L('طريقة غير معروفة', 'Unknown rail');  // an unknown rail prints as stored, never as cash
+    }
+  };
+  const returnRails = (split: ReturnSplit): { method: string; amount: number }[] =>
+    Object.entries(split.rails || {})
+      .filter(([, amount]) => Number(amount) > 0)
+      .map(([method, amount]) => ({ method, amount: Number(amount) }));
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
   // the unit each line is being handed back in: a customer who bought a box often brings two strips of it
   const [returnUnit, setReturnUnit] = useState<Record<number, string>>({});
@@ -292,9 +312,20 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
                     {L('منها إلغاء مديونية', 'Of it debt cancelled')}: <b>{money(split.debt_part)}</b>
                   </div>
                 )}
-                <div>
-                  {L('اللي بيطلع للعميل', 'Cash to customer')}: <b data-testid="preview-net">{money(split.net_to_customer)}</b>
-                </div>
+                {returnRails(split).length > 1 ? (
+                  returnRails(split).map(({ method, amount }) => (
+                    <div key={method} data-testid={`preview-rail-${method}`}>
+                      {railLabel(method)}: <b>{money(amount)}</b>
+                    </div>
+                  ))
+                ) : (
+                  // one rail, or a server that did not send its split: the label comes from the rail the response
+                  // names, never from an assumption that money leaving the till is cash (#1505)
+                  <div data-testid={`preview-rail-${returnRails(split)[0]?.method || split.refund_method || 'unknown'}`}>
+                    {railLabel(returnRails(split)[0]?.method || split.refund_method || '')}:{' '}
+                    <b data-testid="preview-net">{money(split.net_to_customer)}</b>
+                  </div>
+                )}
               </>
             ) : splitFailed ? (
               <>
