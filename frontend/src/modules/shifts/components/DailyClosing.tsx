@@ -7,8 +7,14 @@ import { isOwnerRole } from '@/shared/lib/roles';
 
 const METHODS: Record<string, string> = { cash: 'نقدي', card: 'بطاقة', instapay: 'إنستاباي', credit: 'آجل', wallet: 'محفظة', insurance: 'تأمين', bank_transfer: 'تحويل بنكي' };
 
-/** End-of-day closing for the owner: sales, returns, expenses, every shift's drawer count and the reconciliation. */
-export const DailyClosing: React.FC = () => {
+/**
+ * End-of-day closing for the owner: sales, returns, expenses, every shift's drawer count and the reconciliation.
+ *
+ * `onShowOutsideShiftExpenses` is how the "cash expenses outside any shift" figure becomes usable: the screen that
+ * holds the expenses ledger passes it, and the number opens the rows behind it for that day. Without it (the closing
+ * stands alone) the figure stays a line of text - there is no list to open.
+ */
+export const DailyClosing: React.FC<{ onShowOutsideShiftExpenses?: (day: string) => void }> = ({ onShowOutsideShiftExpenses }) => {
   const { user, lang, money, selectedBranchId, notify } = useApp();
   const ar = lang === 'ar';
   // '' means "the shop's own today": the server answers with its day and the picker shows that. A device clock
@@ -123,7 +129,20 @@ export const DailyClosing: React.FC = () => {
           {r.corrections?.count > 0 && <li>{ar ? 'تصحيحات مسجلة على الشيفتات' : 'Drawer corrections recorded'}: {money(r.corrections.net_adjustment)} ({formatNum(r.corrections.count, lang)}) | {ar ? 'لسه مش مفسر' : 'Still unexplained'}: {money(r.unexplained_variance)}</li>}
           {r.open_shifts > 0 && <li>{ar ? `فيه ${formatNum(r.open_shifts, lang)} شيفت لسه مفتوح، مش داخل في المطابقة` : `${formatNum(r.open_shifts, lang)} shift(s) still open, not part of the check`}</li>}
           {r.cash_sales_outside_shifts > 0 && <li>{ar ? 'مبيعات كاش خارج أي شيفت' : 'Cash sales outside any shift'}: {money(r.cash_sales_outside_shifts)}</li>}
-          {r.cash_expenses_outside_shifts > 0 && <li>{ar ? 'مصروفات كاش خارج أي شيفت' : 'Cash expenses outside any shift'}: {money(r.cash_expenses_outside_shifts)}</li>}
+          {r.cash_expenses_outside_shifts > 0 && (
+            <li>
+              {ar ? 'مصروفات كاش خارج أي شيفت' : 'Cash expenses outside any shift'}: {money(r.cash_expenses_outside_shifts)}
+              {onShowOutsideShiftExpenses && (
+                <button
+                  type="button"
+                  onClick={() => onShowOutsideShiftExpenses(shownDay)}
+                  className="ms-2 font-bold text-teal-800 underline cursor-pointer"
+                >
+                  {ar ? 'اعرض المصروفات' : 'Show the expenses'}
+                </button>
+              )}
+            </li>
+          )}
           {r.claim_settlements_cash > 0 && <li>{ar ? 'كاش شركات دخل الدرج' : 'Company cash paid into a drawer'}: {money(r.claim_settlements_cash)}</li>}
           {r.cash_with_drivers > 0 && <li>{ar ? 'كاش لسه مع المناديب' : 'Cash still with delivery drivers'}: {money(r.cash_with_drivers)}</li>}
           {d.shifts.length === 0 && <li>{ar ? 'مفيش شيفت اتفتح في اليوم ده' : 'No shift was opened on this day'}</li>}

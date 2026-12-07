@@ -24,6 +24,9 @@ export const FinancePage: React.FC = () => {
   const [data, setData] = useState<any>(null);
   const [fCat, setFCat] = useState('');
   const [fText, setFText] = useState('');
+  // the expenses behind the closing screen's "cash expenses outside any shift" figure: cash rows booked against no
+  // drawer. Reached from that figure, so the number has a way to its own rows (#1990).
+  const [fNoDrawer, setFNoDrawer] = useState(false);
   const [expForm, setExpForm] = useState({
     branch_id: 0, // 0 = not chosen: the default is worked out from the live branch list (see expBranchId)
     category: 'utilities',
@@ -68,7 +71,8 @@ export const FinancePage: React.FC = () => {
   };
 
   const shownExpenses: any[] = (data?.expenses || []).filter((e: any) =>
-    (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText)));
+    (!fCat || e.category === fCat) && (!fText || matchesSearch(e.description, fText))
+    && (!fNoDrawer || (e.payment_method === 'cash' && !e.shift_id)));
   const shownTotal = shownExpenses.reduce((a: number, e: any) => a + Number(e.amount || 0), 0);
   const exportCsv = async () => {
     // the page holds only the newest 100 expenses: when the period has more, the CSV asks for all of them
@@ -206,6 +210,17 @@ export const FinancePage: React.FC = () => {
 
   const [view, setView] = useState<'all' | 'closing' | 'pnl' | 'expenses' | 'einvoice'>('all');
   const showSec = (id: 'closing' | 'pnl' | 'expenses') => view === 'all' || view === id;
+  const expensesBox = useRef<HTMLDivElement | null>(null);
+  // One day, cash, no drawer: the same rows the closing figure counted. The ledger is below the closing on the
+  // same screen, so the link moves the view and brings the list into sight instead of leaving the person to scroll.
+  const showOutsideShiftExpenses = (day: string) => {
+    setView('expenses');
+    setFNoDrawer(true);
+    setDFrom(day);
+    setDTo(day);
+    // jsdom and older browsers have no scrollIntoView: the filter is the point, the scroll is the courtesy
+    requestAnimationFrame(() => expensesBox.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }));
+  };
 
   return (
     <div className="space-y-6">
@@ -233,7 +248,7 @@ export const FinancePage: React.FC = () => {
         ))}
       </div>
 
-      {showSec('closing') && <DailyClosing />}
+      {showSec('closing') && <DailyClosing onShowOutsideShiftExpenses={showOutsideShiftExpenses} />}
       {err && <LoadError onRetry={retry} />}
       {!err && loading && !data && <SkeletonList label={ar ? 'جاري تحميل المالية' : 'Loading finance'} />}
       {showSec('pnl') && (
@@ -424,7 +439,7 @@ export const FinancePage: React.FC = () => {
 
       {/* Expenses Ledger */}
       {showSec('expenses') && (
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div ref={expensesBox} className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div className="p-4 border-b border-slate-100 flex flex-wrap items-center gap-2 text-sm">
           <span className="font-bold me-auto">{lang === 'ar' ? 'سجل المصروفات' : 'Expenses Ledger'}</span>
           <select aria-label={pick('category filter', 'تصفية التصنيف')} value={fCat} onChange={(e) => setFCat(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
@@ -432,6 +447,16 @@ export const FinancePage: React.FC = () => {
             {['rent', 'utilities', 'salaries', 'maintenance', 'marketing', 'other', 'purchase', 'backup'].map((c) => <option key={c} value={c}>{lab(catLabel, c)}</option>)}
           </select>
           <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
+          {fNoDrawer && (
+            <button
+              type="button"
+              onClick={() => { setFNoDrawer(false); setDFrom(''); setDTo(''); }}
+              title={tr('Clear this filter', 'مسح الفلتر ده')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 text-xs font-bold text-amber-900 cursor-pointer"
+            >
+              {tr('Cash with no drawer', 'كاش بدون درج')} ✕
+            </button>
+          )}
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
           <button onClick={exportCsv} className="px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
         </div>
@@ -451,10 +476,10 @@ export const FinancePage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {!loading && !err && shownExpenses.length === 0 && (
               <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">
-                {fCat || fText ? (
+                {fCat || fText || fNoDrawer ? (
                   <>
                     <div>{tr('No expenses match this filter', 'مفيش مصروفات مطابقة للفلتر ده')}</div>
-                    <button type="button" onClick={() => { setFCat(''); setFText(''); }} className="mt-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{tr('Clear filter', 'مسح الفلتر')}</button>
+                    <button type="button" onClick={() => { setFCat(''); setFText(''); setFNoDrawer(false); setDFrom(''); setDTo(''); }} className="mt-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{tr('Clear filter', 'مسح الفلتر')}</button>
                   </>
                 ) : (data?.expenses?.length ? tr('No expenses in this period', 'مفيش مصروفات في الفترة دي') : tr('No expenses recorded yet. Add the first one from the form above.', 'لسه مفيش مصروفات في الفترة دي. سجّل أول مصروف من النموذج.'))}
               </td></tr>

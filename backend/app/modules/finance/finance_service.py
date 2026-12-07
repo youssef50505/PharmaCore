@@ -245,6 +245,9 @@ def _expense_row(e: Expense) -> dict:
         "payment_method": e.payment_method,
         "expense_date": e.expense_date.isoformat(),
         "reference_no": e.reference_no,
+        # the drawer the cash left. The ledger screen shows it, and the day's "cash expenses outside any shift"
+        # figure links to the rows that carry none - a link to an unfiltered list would not answer the number (#1990).
+        "shift_id": e.shift_id,
         "etag": expense_etag(e),
     }
 
