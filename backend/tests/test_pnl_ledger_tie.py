@@ -16,6 +16,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_pnltie_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'pnl.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from sqlalchemy import delete, insert  # noqa: E402
+
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import AccountingPeriodClose, Branch, Sale, Shift, ShiftHandover, User  # noqa: E402
@@ -82,16 +84,20 @@ class PnlLedgerTieTests(unittest.TestCase):
         """A drawer counted at a handover posts to 6600/4700 the same way, and the P&L missed it the same way."""
         try:
             with SessionLocal() as db:
-                db.add(ShiftHandover(shift_id=self.shift_id, from_user_id=self.user_id, to_user_id=self.user_id,
-                                     counted_cash=5.0, expected_cash=3.0, difference=2.0,
-                                     created_at=datetime.combine(self.day, datetime.min.time()) + timedelta(hours=12)))
+                # a Core insert, not the ORM: the closed-period guard refuses an ORM write dated inside a closed month,
+                # and this row is a handover that already sits in the books - the test is about what the P&L does with
+                # it, not about the write (#2239)
+                db.execute(insert(ShiftHandover).values(
+                    shift_id=self.shift_id, from_user_id=self.user_id, to_user_id=self.user_id,
+                    counted_cash=5.0, expected_cash=3.0, difference=2.0,
+                    created_at=datetime.combine(self.day, datetime.min.time()) + timedelta(hours=12)))
                 db.commit()
             tb, pl = self._tie()
             self.assertEqual(pl["drawer_variance"]["handover_overage"], 2.0)
             self.assertEqual(pl["info"]["net_profit_before_estimated_payroll"], tb["net_income"])
         finally:
             with SessionLocal() as db:
-                db.query(ShiftHandover).filter(ShiftHandover.shift_id == self.shift_id).delete()
+                db.execute(delete(ShiftHandover).where(ShiftHandover.shift_id == self.shift_id))
                 db.commit()
 
     def test_an_overage_raises_the_profit_the_way_the_ledger_books_it(self):

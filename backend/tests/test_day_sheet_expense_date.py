@@ -17,7 +17,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_expense_day_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'ed.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, insert  # noqa: E402
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -241,8 +242,12 @@ class DaySheetExpenseDate(unittest.TestCase):
 
         One expense written today and dated the last day of last month. Asserted together, not one at a time: last
         month's sheet files it, today's sheet does not count it and names it instead, and today's drawer and today's
-        recorded cash both lose it because that is the day the money walked out. The row is written straight to the
-        database because last month is closed by the time this runs; the closed-month refusal is test_05's job.
+        recorded cash both lose it because that is the day the money walked out.
+
+        The row is inserted with a Core statement, not the ORM: since the closed-period guard (app/core/period_guard.py)
+        the ORM flush refuses a row dated inside a closed month, which is the deliberate behaviour and test_05's job.
+        This test is about what the sheets do with a row that is already in the books - a row written before the month
+        was closed - so it builds that row the way the database holds it and leaves the refusal alone.
         """
         db = self.session()
         try:
@@ -255,16 +260,17 @@ class DaySheetExpenseDate(unittest.TestCase):
         amount = Decimal("40.00")
         db = self.session()
         try:
-            exp = Expense(branch_id=self.branch_id, category="other", description="month boundary, written today",
-                          amount=amount, payment_method="cash", expense_date=LAST_MONTH_END,
-                          created_at=clock.now())
-            db.add(exp)
+            db.execute(insert(Expense).values(
+                branch_id=self.branch_id, category="other", description="month boundary, written today",
+                amount=amount, payment_method="cash", expense_date=LAST_MONTH_END, created_at=clock.now()))
             db.commit()
+            exp = (db.query(Expense).filter(Expense.description == "month boundary, written today")
+                   .order_by(Expense.id.desc()).first())
             written_day = exp.created_at.date()
             after_today = build_closing(db, TODAY, self.branch_id)
             after_figures = shift_figures(db, db.get(Shift, self.shift_id))
             after_last = build_closing(db, LAST_MONTH_END, self.branch_id)
-            db.delete(exp)
+            db.execute(delete(Expense).where(Expense.id == exp.id))  # Core, for the same reason as the insert
             db.commit()
         finally:
             db.close()

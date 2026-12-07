@@ -8,6 +8,10 @@ closed accounting month. The refusal is a domain error (`ClosedPeriodWrite`); th
 409 `period_closed`, so the guard stays out of the HTTP layer and out of every route.
 
 Adding a money table tomorrow: add it to `MONEY_ROWS`. `tests/test_closed_period_guard.py` fails until you do.
+
+Known limit: a Core `update(Model).values(...)` never becomes a dirty object, so this guard cannot see it. Write money
+rows through the ORM. `tests/test_core_updates_stay_out_of_the_ledger.py` fails on any Core write that touches a money
+column or a table in this map.
 """
 from datetime import date, datetime
 
@@ -65,10 +69,48 @@ def _month_of(day: date) -> str:
     return f"{day.year:04d}-{day.month:02d}"
 
 
+# Columns a money report reads at read time. Changing one of these changes a closed month's figures without touching a
+# date or an amount, so the guard treats a change to them exactly like a change to money (#2202: the VAT book filters on
+# Sale.status). Read counts measured in app/modules/analytics + app/modules/finance: sale 27, batch 8, shift 6, order 5.
+# Columns a money report reads at read time, so a change to one moves a closed month's figures even though the row is not a
+# ledger source. Watched STATICALLY (a Core write to one is a red test), not refused at runtime: every ORM writer of these is
+# a legitimate flow that must keep working on a row booked in a closed month - a sale from a closed month returned today
+# (returns_service.py:775), the rest of a part-received order received today (purchases_service.py:723) - and dating the
+# change by the row's own booked day refuses both (measured: 409 period_closed on
+# test_return_closed_month_guard::test_a_sale_from_a_closed_month_can_still_be_returned_today and on
+# test_closed_month_ledger_writes::test_the_rest_of_a_part_received_order_can_be_recorded_in_an_open_month). The real fix is
+# that the report should read the dated event (the return, the receipt) instead of the row's current status.
+MEANING_COLUMNS: dict[str, tuple[str, ...]] = {
+    "sales": ("status",),
+    "shifts": ("status",),
+    "purchase_orders": ("status",),
+    "medicine_batches": ("status",),  # not a ledger source, so it is dated by its own created_at
+    "cash_out_requests": ("status",),  # the daily closing counts a drawer expense only while it is approved
+}
+
+EXCLUDED_MEANING_COLUMNS: dict[tuple[str, str], str] = {
+    ("sales", "eta_status"): "the tax platform sets it after the month closes; guarding it would pin every invoice in "
+                             "a closed month on pending_config forever, and it carries no figure",
+    ("sales", "delivery_status"): "changes after the sale and outside the shop's hands, and carries no figure",
+    ("eta_outbox", "status"): "the tax platform's send queue: it settles after the month closes, outside the shop's "
+                              "hands, and carries no figure",
+}
+
+
 def _has_python_default(obj, column: str) -> bool:
     """A column with a Python-side default is filled during this same flush: NULL means "now", not "no day"."""
     col = obj.__table__.columns.get(column)
     return col is not None and col.default is not None and getattr(col.default, "is_callable", False)
+
+
+# A money column that only mirrors other, separately dated rows. Changing it today does not write anything into the month
+# the row was booked in: the entries the month is built from are the rows it mirrors, and each of those carries its own
+# day. Guarded when the row is created or deleted, not when it is changed.
+DERIVED_MONEY_COLUMNS: dict[tuple[str, str], str] = {
+    ("purchase_orders", "paid_amount"):
+        "a running total of the supplier payments; each payment is its own dated row and the journal reads those, never "
+        "this mirror (measured: ledger.py has no reference to paid_amount). Paying a November order today must work.",
+}
 
 
 def _booked_day(obj, column: str) -> date | None:
@@ -114,13 +156,16 @@ def _check_deleted(obj, months: set[str]) -> None:
 
 
 def _check_changed(obj, months: set[str]) -> None:
-    entry = MONEY_ROWS.get(getattr(obj, "__tablename__", ""))
+    table = getattr(obj, "__tablename__", "")
+    entry = MONEY_ROWS.get(table)
     if entry is None:
         return
     booked, _, money = entry
     state = inspect(obj)
     touched = False
     for column in (booked, *money):
+        if (table, column) in DERIVED_MONEY_COLUMNS:
+            continue
         history = state.attrs[column].history
         if history.has_changes():
             touched = True
