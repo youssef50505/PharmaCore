@@ -3,7 +3,7 @@
 Each check returns the ids of rows that look wrong. `severity` is "error" for data that is certainly inconsistent
 (orphans, impossible times, installments that do not add up) and "warning" for data that may be legitimate
 but deserves a look (an open shift left for more than a day, a user on a deactivated branch)."""
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Session
@@ -32,6 +32,8 @@ from app.models import (
     WorkSession,
 )
 from app.core import clock
+from app.modules.finance import ledger
+from app.shared.services import D, inventory_cost_on_hand
 
 SAMPLE = 10
 EPS = 0.01
@@ -121,6 +123,38 @@ def _sales_stock(db: Session):
     return mismatch, sorted(items_seen - moved_sales)
 
 
+def _inventory_on_the_books(db: Session):
+    """What account 1200 says the stock is worth: the opening balance plus every purchase in, minus every cost of
+    goods sold, return and write-off out. Read through the same journal the balance sheet reads."""
+    opening = ledger.current_opening(db)
+    start = opening["as_of"] if opening else date(2000, 1, 1)
+    trial = ledger.trial_balance(ledger.journal(db, start, clock.today()))
+    for row in trial["accounts"]:
+        if row["code"] == ledger.INVENTORY_ACCOUNT:
+            return D(str(row["balance"]))
+    return D("0")
+
+
+def _inventory_against_stock(db: Session) -> tuple[list[int], str, str]:
+    """Account 1200 against the cost of the batches still on the shelves.
+
+    This is the check that was missing when the shop's opening stock never reached the books: every other check
+    compared invoices to invoices and balances to balances, so nothing noticed 1200 drifting to minus ten thousand
+    while the shelves held a hundred and thirty-eight thousand of stock. A negative inventory account is not a
+    rounding difference - it is stock the books never bought."""
+    books, shelves = _inventory_on_the_books(db), inventory_cost_on_hand(db)
+    gap = books - shelves
+    if not gap:
+        return [], "", ""
+    return (
+        [int(ledger.INVENTORY_ACCOUNT)],
+        f"Inventory on the books (1200) is {books:.2f} EGP, the batches on the shelves cost {shelves:.2f} "
+        f"(difference {gap:.2f})",
+        f"المخزون في الدفاتر (1200) {books:.2f} جنيه، والدفعات اللي على الرفوف تكلفتها {shelves:.2f} "
+        f"(الفرق {gap:.2f})",
+    )
+
+
 def _customer_balance_gaps(db: Session) -> tuple[list[int], list[int]]:
     """Customers whose stored debt the recorded movements do not explain, split by whether a hand edit accounts for it.
 
@@ -161,6 +195,7 @@ def run_checks(db: Session) -> list[dict]:
     unexplained_balances, hand_edited_balances = _customer_balance_gaps(db)
     sale_bad_total, sale_bad_lines = _sales_money(db)
     sale_stock_bad, sale_no_movement = _sales_stock(db)
+    inventory_bad, inventory_label_en, inventory_label_ar = _inventory_against_stock(db)
     checks = [
         # key, severity, English, Arabic, ids
         ("users_inactive_branch", "warning", "Active staff on a deactivated branch", "موظفون نشطون على فرع موقوف",
@@ -214,6 +249,10 @@ def run_checks(db: Session) -> list[dict]:
         ("customers_balance_unexplained", "error", "Customer balances no movement explains", "أرصدة عملاء مش مشروحة بأي حركة", unexplained_balances),
         ("customers_balance_hand_edited", "warning", "Customer balances a hand edit changed (the audit log records it)", "أرصدة عملاء اتغيرت باليد (مسجلة في سجل التدقيق)", hand_edited_balances),
         ("customers_negative_debt", "error", "Customers with a negative debt balance", "عملاء رصيد مديونيتهم بالسالب", _ids(db, Customer.id, Customer.debt_balance < 0)),
+        ("inventory_ledger_vs_stock", "error",
+         inventory_label_en or "Inventory on the books matches the batches on the shelves",
+         inventory_label_ar or "المخزون في الدفاتر مطابق لتكلفة الدفعات على الرفوف",
+         inventory_bad),
         ("suppliers_negative_balance", "warning", "Suppliers with a negative balance due (overpaid)", "موردين رصيدهم بالسالب (مدفوع زيادة)", _ids(db, Supplier.id, Supplier.balance_due < 0)),
     ]
     return [{"key": k, "severity": sev, "label_en": en, "label_ar": ar, "count": len(ids), "sample_ids": ids[:SAMPLE]} for k, sev, en, ar, ids in checks]

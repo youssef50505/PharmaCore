@@ -16,7 +16,7 @@ from app.core.permissions import can_see_profit, is_owner
 from app.core.security import log_audit
 from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
 from app.modules.finance import ledger, opening_parties, period_close, statutory_dues
-from app.shared.services import money_float
+from app.shared.services import D, inventory_cost_on_hand, money_float
 
 
 def _check(db: Session, current_user: User, date_from: date, date_to: date, branch_id: Optional[int]) -> None:
@@ -185,9 +185,40 @@ def correct_party_opening_flow(body: PartyCorrectionIn, db: Session, current_use
     return opening_parties.correct_party_opening(db, current_user, body.kind, body.party_id, body.amount, body.reason.strip())
 
 
+def _balance_sheet_warnings(db: Session) -> list[dict]:
+    """What the sheet cannot say about itself.
+
+    Zero opening-balance rows is not zero stock. A shop that starts with stock on the shelves and never records the
+    opening balance gets a sheet whose inventory line is only what it bought since - or, worse, negative, because the
+    cost of goods sold was booked against an account nothing was ever put into. The sheet still balances, so nothing
+    else warns: the warning has to be said here, with the number the shelves actually hold."""
+    stock = inventory_cost_on_hand(db)
+    if stock <= 0:
+        return []
+    opening = ledger.current_opening(db)
+    opening_inventory = D(str(opening["amounts"].get(ledger.INVENTORY_ACCOUNT, 0))) if opening else D("0")
+    if opening_inventory > 0:
+        return []
+    if opening:
+        message_en = (f"The opening balances are recorded with zero inventory, but the shelves hold "
+                      f"{money_float(stock):.2f} EGP of stock: this sheet is short by that much.")
+        message_ar = (f"الرصيد الافتتاحي مسجّل بمخزون صفر، والرفوف فيها مخزون بتكلفة {money_float(stock):.2f} جنيه: "
+                      f"الميزانية ناقصة بالمبلغ ده.")
+    else:
+        message_en = (f"There are no opening balances on the books and the shelves hold {money_float(stock):.2f} EGP "
+                      f"of stock: this sheet counts only what was bought since, so it is short by that much.")
+        message_ar = (f"مفيش رصيد افتتاحي مسجّل، والرفوف فيها مخزون بتكلفة {money_float(stock):.2f} جنيه: "
+                      f"الميزانية بتحسب اللي اتشرى بعد كده بس، فهي ناقصة بالمبلغ ده.")
+    return [{"code": "opening_inventory_missing", "severity": "warning",
+             "message_en": message_en, "message_ar": message_ar,
+             "inventory_value": money_float(stock), "opening_balances_recorded": bool(opening)}]
+
+
 def balance_sheet_view(as_of: Optional[date], db: Session, current_user: User) -> dict:
     _owner(current_user)
-    return ledger.balance_sheet(db, as_of or clock.today())
+    sheet = ledger.balance_sheet(db, as_of or clock.today())
+    sheet["warnings"] = _balance_sheet_warnings(db)
+    return sheet
 
 
 def list_periods_view(db: Session, current_user: User) -> dict:

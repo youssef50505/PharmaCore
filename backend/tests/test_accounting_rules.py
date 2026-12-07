@@ -114,7 +114,7 @@ class AccountingRulesTests(unittest.TestCase):
             tb = self.c.get(f"/api/ledger/trial-balance?date_from={month}-01&date_to={last}", headers=self.h).json()
             self.assertTrue(tb["balanced"])
             self.assertEqual(tb["total_debit"], tb["total_credit"])
-            self.assertFalse(tb["opening_balances_recorded"])
+            self.assertFalse(tb["opening_included"], "the demo shop's opening balances are not inside a 2019 month")
             self.assertAlmostEqual(tb["net_income"], self.pnl(month)["info"]["net_profit_before_estimated_payroll"], places=2)
             vat = {a["code"]: a for a in tb["accounts"]}.get("2100")
             self.assertAlmostEqual(-vat["balance"], self.c.get(f"/api/reports/vat?month={month}", headers=self.h).json()["net_tax_due"], places=2)
