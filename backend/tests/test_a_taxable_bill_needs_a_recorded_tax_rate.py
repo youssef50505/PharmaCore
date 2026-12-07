@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
+from app.models import Medicine, MedicineBatch, SaleItem, Shift, ShiftMember, SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -109,12 +109,22 @@ class TaxRateMustBeRecorded(unittest.TestCase):
         self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
         self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
 
-    def test_no_rate_recorded_refuses_a_taxable_line(self):
+    def test_no_rate_recorded_stores_the_line_without_a_rate(self):
+        # #2281, decided on this branch's rebase: a shop with no rate recorded still sells. The line is stored with no
+        # rate at all (NULL, never a 0 that reads like a decision), the bill carries no VAT, and the declaration screen
+        # is what names the gap - a refusal here would stop a pharmacy that has not set the rate yet.
         set_tax_rate(None)
         r = self.sell(self.taxable_id)
-        self.assertEqual(r.status_code, 409, r.text)
-        self.assertEqual(r.json()["code"], "tax_rate_missing", r.text)
-        self.assertIn("الضريبة", r.text)
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json().get("sale", r.json())
+        self.assertAlmostEqual(float(sale["tax_amount"]), 0.00, places=2)
+        self.assertAlmostEqual(float(sale["total_amount"]), 100.00, places=2)
+        db = SessionLocal()
+        try:
+            line = db.query(SaleItem).filter(SaleItem.sale_id == sale["id"]).first()
+            self.assertIsNone(line.tax_rate_pct, "a missing rate is stored as NULL, not as 0.000")
+        finally:
+            db.close()
 
     def test_no_rate_recorded_still_sells_an_exempt_line(self):
         set_tax_rate(None)
@@ -138,15 +148,20 @@ class TaxRateMustBeRecorded(unittest.TestCase):
         basket, so a zero-VAT case cannot live there (#2163). Not a red-before-green fix: it is the coverage the
         deleted fixture case carried, moved to the backend where the rule lives."""
         set_tax_rate("14")
-        for body_extra in ({"tax_rate": 0}, {}):
-            with self.subTest(body=body_extra):
-                r = self.c.post("/api/sales", headers=self.h, json={
-                    "branch_id": 1, "payment_method": "cash", "amount_paid": 1000,
-                    "items": [{"medicine_id": self.taxable_id, "quantity": 1}], **body_extra})
-                self.assertEqual(r.status_code, 200, r.text)
-                sale = r.json().get("sale", r.json())
-                self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
-                self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
+        # #2281: the field left out means "charge the shop's rate"; a stated zero is a different fact and a rated shop
+        # refuses it (422), naming both rates. Before this rebase both cases were expected to sell at 14%.
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 1000,
+            "items": [{"medicine_id": self.taxable_id, "quantity": 1}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json().get("sale", r.json())
+        self.assertAlmostEqual(float(sale["tax_amount"]), 14.00, places=2)
+        self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
+        stated = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "payment_method": "cash", "amount_paid": 1000, "tax_rate": 0,
+            "items": [{"medicine_id": self.taxable_id, "quantity": 1}]})
+        self.assertEqual(422, stated.status_code, stated.text)
+        self.assertEqual("tax_rate_missing", stated.json()["code"], stated.text)
 
     def test_a_rate_recorded_as_zero_sells_untaxed(self):
         """A saved 0 is the owner saying the shop is not registered, and it sells at 0% VAT without a word of

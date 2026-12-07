@@ -41,7 +41,9 @@ class SaleTaxRateContract(unittest.TestCase):
             db.add(User(username="till", full_name_en="t", full_name_ar="t", password_hash=sec.hash_password("pw12345678"),
                         role="assistant", branch_id=1, salary=1.0, is_active=True))
             med = Medicine(name_en="Contract Med", name_ar="دواء", barcode="CTR-1", purchase_price=5.0,
-                           selling_price=100.0, min_stock=0)
+                           selling_price=100.0, min_stock=0,
+                           # this file pins the rate contract, not the catalogue's default treatment, which #2165
+                           tax_treatment="shop", tax_reason_code="shop_default")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="C", quantity=500, purchase_price=5.0,

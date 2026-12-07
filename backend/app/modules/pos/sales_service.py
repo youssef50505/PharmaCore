@@ -568,17 +568,6 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                      for _m, _i, _a, item_disc, _u, line_gross in prepared_allocations]
         treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
         reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
-        # A shop that never recorded its rate sold everything at 0% VAT without a word: the paper said 0.00, the
-        # monthly return went in at zero, and nothing said so. The rate is the owner's setting, so a bill carrying a
-        # taxable line is refused while it is missing. An exempt line carries its own treatment and still sells:
-        # exemption belongs to the item, not to the absence of a rate.
-        # A recorded zero is a decision (a shop under the registration threshold) and sells untaxed; a missing rate
-        # is silence, and silence about VAT on a taxable line is refused by name. The two are different rows in
-        # SystemSetting, so the code can tell them apart instead of treating "0" and "never set" alike.
-        recorded_rate = (settings.get("tax_rate") or "").strip()
-        if any(t == "shop" for t in treatments) and not recorded_rate:
-            raise ApiError(409, "tax_rate_missing",
-                           "نسبة الضريبة مش مسجلة في الإعدادات — سجّل النسبة، أو سجّل صفر لو الصيدلية مش مسجلة.")
         taxable, tax_amount, line_taxes = invoice_tax(line_nets, treatments, total_invoice_discount, tax_rate_pct)
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
