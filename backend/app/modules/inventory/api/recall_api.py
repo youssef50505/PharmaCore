@@ -22,7 +22,7 @@ def open_recall(payload: RecallCreate, db: Session = Depends(get_db), current_us
 def list_recalls(status: str = Query(default="", pattern="^(|open|closed)$"), limit: int = Query(default=100, ge=1, le=MAX_LIMIT),
                  offset: int = Query(default=0, ge=0), response: Response = None, db: Session = Depends(get_db),
                  current_user: User = Depends(require_page_roles("recalls", _ROLES))):
-    rows, total = svc.list_recalls(db, status, limit, offset)
+    rows, total = svc.list_recalls(db, current_user, status, limit, offset)
     response.headers["X-Total-Count"] = str(total)  # the list body stays a plain array; the header carries the full count
     return rows
 
