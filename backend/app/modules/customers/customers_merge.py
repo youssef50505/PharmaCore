@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
-from app.models import Customer, CustomerPayment, CustomerPolicy, HeldInvoice, PartyOpeningBalance, Sale, User
+from app.models import Customer, CustomerPayment, CustomerPolicy, HeldInvoice, PartyOpeningBalance, Sale, SaleReturn, User
 from app.shared.services import D
 
 MERGE_ROLES = ("owner", "admin")
@@ -59,6 +59,7 @@ def _rows(db: Session, customer_id: int) -> dict:
         "payments": ids(db.query(CustomerPayment.id).filter(CustomerPayment.customer_id == customer_id)),
         "policies": ids(db.query(CustomerPolicy.id).filter(CustomerPolicy.customer_id == customer_id)),
         "held": ids(db.query(HeldInvoice.id).filter(HeldInvoice.customer_id == customer_id)),
+        "returns": ids(db.query(SaleReturn.id).filter(SaleReturn.customer_id == customer_id)),
         "opening": ids(db.query(PartyOpeningBalance.id).filter_by(kind="customer", party_id=customer_id)),
     }
 
@@ -142,6 +143,10 @@ def merge(db: Session, current_user: User, source_id: int, target_id: int, snaps
             {CustomerPolicy.customer_id: target.id}, synchronize_session=False)
         db.query(HeldInvoice).filter(HeldInvoice.customer_id == source.id).update(
             {HeldInvoice.customer_id: target.id}, synchronize_session=False)
+        # an invoice-less return that settled part of the balance belongs to the card that stays, or the statement
+        # it explains would lose the line while the balance it lowered moved (#1711)
+        db.query(SaleReturn).filter(SaleReturn.customer_id == source.id).update(
+            {SaleReturn.customer_id: target.id}, synchronize_session=False)
 
         # One opening balance per party: two become one, with the two amounts added.
         src_open = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=source.id).first()
