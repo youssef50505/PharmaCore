@@ -101,6 +101,10 @@ def _master_changes(m: MedSnap, d: dict, options: ImportOptions) -> dict:
             ch[f] = (old, new)
     for f in ("strips_per_box", "tablets_per_strip"):
         if f in d:
+            if m.holds_stock:
+                # the shelf is counted in the pack as it is today while every ledger row keeps the pack it was
+                # written with, so re-cutting the pack under stock invents a difference nobody moved (#1477)
+                continue
             old, new = _snap_value(m, f), d[f]
             if old != new and (old in (None, 1) or options.overwrite):
                 ch[f] = (old, new)
@@ -188,6 +192,11 @@ def _update_item(cand: Candidate, d: dict, match, options: ImportOptions) -> Pla
     m = match.medicine
     item = PlanItem("update", cand.lines, cand.label(), medicine_id=m.id, via=match.via, issues=list(cand.issues))
     item.changes = _master_changes(m, d, options)
+    if m.holds_stock and any(f in d and _snap_value(m, f) != d[f] for f in ("strips_per_box", "tablets_per_strip")):
+        item.issues.append(Issue("pack_kept_with_stock", "strips_per_box",
+                                 "This medicine still holds stock, so its pack was left as it is. Clear the stock "
+                                 "first, then set the pack. / الصنف لسه فيه رصيد، فمقاس العلبة اتساب زي ما هو. "
+                                 "صرّف الرصيد الأول وبعدين غيّر المقاس.", "warning"))
     _price_for_update(m, d, options, item)
     if cand.lots:
         if options.add_stock_to_existing:
