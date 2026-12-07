@@ -26,6 +26,8 @@ def list_medicines(
     branch_id: Optional[int] = Query(default=None),
     include_inactive: bool = Query(default=False),
     low_stock_only: bool = Query(default=False),
+    packaging_unconfirmed: bool = Query(default=False),
+    supplier_id: Optional[int] = Query(default=None),
     limit: int = Query(default=medicines_service.MEDICINES_DEFAULT_LIMIT, ge=1, le=medicines_service.MEDICINES_MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -33,9 +35,34 @@ def list_medicines(
 ):
     items, total = medicines_service.list_medicines(
         db, current_user, search, category, dosage_form, branch_id, include_inactive, low_stock_only, limit, offset,
+        packaging_unconfirmed=packaging_unconfirmed,
+        supplier_id=supplier_id,
     )
     response.headers["X-Total-Count"] = str(total)
     return items
+
+
+@router.post("/api/medicines/confirm-packaging")
+def confirm_packaging_bulk(
+    search: str = Query(default=""),
+    category: str = Query(default=""),
+    dosage_form: str = Query(default=""),
+    supplier_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_MANAGE_ROLES)),
+):
+    """Confirm the packaging of exactly the rows the screen is filtered to (#1868). No filter, no confirmation."""
+    return medicines_service.confirm_packaging_bulk(db, current_user, search, category, dosage_form, supplier_id)
+
+
+@router.post("/api/medicines/{medicine_id}/confirm-packaging")
+def confirm_packaging(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(_MANAGE_ROLES)),
+):
+    """A person looked at the pack: 1 strip of 1 tablet is the real packaging, not a missing column (#1868)."""
+    return medicines_service.confirm_packaging(db, current_user, medicine_id)
 
 
 @router.get("/api/medicines/{medicine_id}/image")

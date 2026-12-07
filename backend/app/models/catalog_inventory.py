@@ -44,6 +44,10 @@ class Medicine(Base):
     purchase_price = Column(Price, nullable=False, default=0.0)
     selling_price = Column(Price, nullable=False, default=0.0)
     min_stock = Column(Integer, default=15)
+    # When a person confirmed that one strip of one tablet is the real packaging (#1868). NULL means nobody looked:
+    # the medicine sits in the "packaging not confirmed" list, because 1x1 is both the shape a missing column leaves
+    # behind and a real medicine sold by the unit - only a human can tell the two apart.
+    packaging_confirmed_at = Column(DateTime, nullable=True)
     storage_requirements = Column(String(160), default="Room temperature (15-25°C)")
     image_url = Column(String(255), default="")
     requires_prescription = Column(Boolean, default=False)

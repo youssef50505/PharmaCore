@@ -75,6 +75,17 @@ class Plan:
             c[it.action] = c.get(it.action, 0) + 1
         return c
 
+    def packaging_unconfirmed(self) -> int:
+        """Rows that will be created as one strip of one tablet (#1868).
+
+        Either the file had no packaging columns or it said 1x1. The importer cannot tell a medicine sold by the unit
+        from a missing column, so it says the number out loud and the medicines screen asks the pharmacist. Kept out
+        of `counts()` because those keys are actions - a create is still a create."""
+        return sum(
+            1 for it in self.items
+            if it.action == "create" and it.data.get("strips_per_box", 1) == 1 and it.data.get("tablets_per_strip", 1) == 1
+        )
+
 
 def _blank(field_name: str, value) -> bool:
     if value is None:

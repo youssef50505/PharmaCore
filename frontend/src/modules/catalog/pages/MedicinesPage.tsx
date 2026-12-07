@@ -42,6 +42,12 @@ export const MedicinesPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
   const [lowStockOnly, setLowStockOnly] = useState(false);
+  // rows nobody has checked yet (#1868): 1 strip of 1 tablet is either the truth or a hole the file left behind
+  const [packagingUnconfirmed, setPackagingUnconfirmed] = useState(false);
+  const [packagingCount, setPackagingCount] = useState<number | null>(null);
+  // what came from one supplier (#1868): a supplier is a fact about the batches, so the list asks the server for it
+  const [supplierId, setSupplierId] = useState<number | null>(null);
+  const [suppliers, setSuppliers] = useState<{ id: number; name_en: string; name_ar: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [showImport, setShowImport] = useState(false);
   const guard = useSubmitGuard();
@@ -69,6 +75,7 @@ export const MedicinesPage: React.FC = () => {
     package_size: '',
     strips_per_box: '1',
     tablets_per_strip: '1',
+    packaging_confirmed: false,
     purchase_price: '0',
     selling_price: '0',
     min_stock: '15',
@@ -79,6 +86,13 @@ export const MedicinesPage: React.FC = () => {
     batch_number: '',
     expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
   });
+
+  // the form asks "is 1 x 1 the real packaging" only while the boxes really say 1 and 1 (#1868)
+  const packagingIsOneByOne = (() => {
+    const box = parseCount(form.strips_per_box);
+    const strip = parseCount(form.tablets_per_strip);
+    return 'value' in box && 'value' in strip && box.value === 1 && strip.value === 1;
+  })();
 
   const [batchForm, setBatchForm] = useState({
     branch_id: selectedBranchId || branches[0]?.id || 1,
@@ -100,6 +114,8 @@ export const MedicinesPage: React.FC = () => {
       if (category !== 'All') qs.set('category', category);
       if (selectedBranchId) qs.set('branch_id', String(selectedBranchId));
       if (lowStockOnly) qs.set('low_stock_only', 'true');
+      if (packagingUnconfirmed) qs.set('packaging_unconfirmed', 'true');
+      if (supplierId) qs.set('supplier_id', String(supplierId));
       qs.set('limit', String(MEDICINES_PAGE_SIZE));
       qs.set('offset', String(offset));
       return qs;
@@ -142,7 +158,51 @@ export const MedicinesPage: React.FC = () => {
 
   useEffect(() => {
     load();
-  }, [search, category, lowStockOnly, selectedBranchId]);
+  }, [search, category, lowStockOnly, packagingUnconfirmed, supplierId, selectedBranchId]);
+
+  // The counter is the list's own call: one row, and the total the server already sends back (#1868). Asking a second
+  // endpoint for it would let the number and the list disagree.
+  const refreshPackagingCount = async () => {
+    const meta: { total?: number } = {};
+    try {
+      await apiRequest<MedicineItem[]>('/api/medicines?packaging_unconfirmed=true&limit=1', {}, meta);
+      setPackagingCount(meta.total ?? 0);
+    } catch {
+      setPackagingCount(null); // no number is better than a wrong one
+    }
+  };
+
+  useEffect(() => {
+    refreshPackagingCount();
+  }, [medicines]);
+
+  // The supplier list is a filter convenience, not the page: a role that cannot open the suppliers page must still see
+  // its medicines, so a refused read leaves the filter out instead of breaking the screen (#1868).
+  useEffect(() => {
+    let live = true;
+    apiRequest<{ id: number; name_en: string; name_ar: string }[]>('/api/suppliers?limit=500')
+      .then((rows) => { if (live) setSuppliers(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (live) setSuppliers([]); });
+    return () => { live = false; };
+  }, []);
+
+  // One click for the group the person filtered, never for the whole catalogue: "I looked at these" is something a
+  // click can mean, "I looked at everything" is not (#1868).
+  const confirmGroupPackaging = async () => {
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set('search', search.trim());
+    if (category !== 'All') qs.set('category', category);
+    if (supplierId) qs.set('supplier_id', String(supplierId));
+    if (!qs.toString()) return;
+    try {
+      const r = await apiRequest<{ confirmed: number }>(`/api/medicines/confirm-packaging?${qs.toString()}`, { method: 'POST' });
+      notify(lang === 'ar' ? `اتأكد تغليف ${r.confirmed} دوا` : `Packaging confirmed for ${r.confirmed} medicines`);
+      await load();
+      await refreshPackagingCount();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
 
   const openNew = () => {
     setPhotoData(null);
@@ -160,6 +220,7 @@ export const MedicinesPage: React.FC = () => {
       package_size: '',
     strips_per_box: '1',
     tablets_per_strip: '1',
+    packaging_confirmed: false,
       purchase_price: '50',
       selling_price: '70',
       min_stock: '15',
@@ -190,6 +251,7 @@ export const MedicinesPage: React.FC = () => {
       package_size: m.package_size,
       strips_per_box: String(m.strips_per_box || 1),
       tablets_per_strip: String(m.tablets_per_strip || 1),
+      packaging_confirmed: Boolean(m.packaging_confirmed_at),
       purchase_price: String(m.purchase_price),
       selling_price: String(m.selling_price),
       min_stock: String(m.min_stock),
@@ -285,6 +347,15 @@ export const MedicinesPage: React.FC = () => {
           notify((lang === 'ar' ? 'تم الحفظ لكن الصورة لم تُرفع: ' : 'Saved, but photo failed: ') + imgErr.message, 'info');
         }
       }
+      // Answering the packaging question rides along with the save (#1868): the numbers are already in the row, this
+      // only records that a person looked at the pack. A failure here never blocks the medicine itself.
+      if (form.packaging_confirmed && savedId && !editing?.packaging_confirmed_at) {
+        try {
+          await apiRequest(`/api/medicines/${savedId}/confirm-packaging`, { method: 'POST' });
+        } catch (pcErr: any) {
+          notify((lang === 'ar' ? 'تم الحفظ لكن التغليف لم يتأكد: ' : 'Saved, but packaging was not confirmed: ') + pcErr.message, 'info');
+        }
+      }
       setModalOpen(false);
       load();
     } catch (err: any) {
@@ -375,6 +446,19 @@ export const MedicinesPage: React.FC = () => {
               <option key={c} value={c}>{c === 'All' ? L('كل الفئات', 'All Categories') : c}</option>
             ))}
           </select>
+          {suppliers.length > 0 && (
+            <select
+              aria-label={lang === 'ar' ? 'تصفية بالمورد' : 'Filter by supplier'}
+              value={supplierId ?? ''}
+              onChange={(e) => setSupplierId(e.target.value ? Number(e.target.value) : null)}
+              className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
+            >
+              <option value="">{lang === 'ar' ? 'كل الموردين' : 'All Suppliers'}</option>
+              {suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{lang === 'ar' ? (s.name_ar || s.name_en) : (s.name_en || s.name_ar)}</option>
+              ))}
+            </select>
+          )}
           <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer whitespace-nowrap">
             <input
               type="checkbox"
@@ -384,6 +468,26 @@ export const MedicinesPage: React.FC = () => {
             />
             {lang === 'ar' ? 'نواقص فقط' : 'Low Stock Only'}
           </label>
+          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-teal-50 border border-teal-200 cursor-pointer whitespace-nowrap">
+            <input
+              type="checkbox"
+              checked={packagingUnconfirmed}
+              onChange={(e) => setPackagingUnconfirmed(e.target.checked)}
+              className="rounded text-teal-600"
+            />
+            {lang === 'ar'
+              ? `تغليف مش متأكد${packagingCount != null ? ` (${packagingCount})` : ''}`
+              : `Packaging unconfirmed${packagingCount != null ? ` (${packagingCount})` : ''}`}
+          </label>
+          {canManage && (search.trim() !== '' || category !== 'All' || supplierId != null) && (packagingCount ?? 0) > 0 && (
+            <button
+              type="button"
+              onClick={confirmGroupPackaging}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700 cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'ar' ? `أكدت تغليف المجموعة دي (${packagingCount})` : `Confirmed this group's packaging (${packagingCount})`}
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -746,6 +850,21 @@ export const MedicinesPage: React.FC = () => {
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد الأقراص في الشريط (أو في العلبة لو شريط واحد)' : 'Tablets per strip (per box if 1 strip)'}</label>
                 <input type="text" inputMode="numeric" dir="ltr" value={form.tablets_per_strip} onChange={(e) => setForm({ ...form, tablets_per_strip: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
+              {packagingIsOneByOne && (
+                <label className="sm:col-span-2 flex items-start gap-2 text-xs text-slate-700 bg-teal-50 border border-teal-200 rounded-xl px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.packaging_confirmed}
+                    onChange={(e) => setForm({ ...form, packaging_confirmed: e.target.checked })}
+                    className="mt-0.5 rounded text-teal-600"
+                  />
+                  <span>
+                    {lang === 'ar'
+                      ? 'بصيت على العلبة: ١ شريط × ١ قرص هو التغليف الصح'
+                      : 'I checked the pack: 1 strip x 1 tablet is the real packaging'}
+                  </span>
+                </label>
+              )}
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Purchase Price (EGP) *', 'سعر الشراء (ج.م) *')}</label>
                 <input type="text" inputMode="decimal" dir="ltr" required value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />

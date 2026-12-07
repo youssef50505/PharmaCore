@@ -102,6 +102,7 @@ def _report(table: Table, plan: Plan, kind: str, options: ImportOptions, run_id:
         "options": dataclasses.asdict(options),
         "already_applied": plan.already_applied,
         "counts": plan.counts(),
+        "packaging_unconfirmed": plan.packaging_unconfirmed(),
         "warnings": warnings,
         "stats": stats or {},
         "run_id": run_id,
@@ -152,7 +153,8 @@ def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOpt
             action = "CATALOG_IMPORTED" if kind in ("catalog", "eda_catalog") else "PRICE_LIST_APPLIED"
             log_audit(db, action, "catalog_import_run", str(run.id),
                       f"{filename}: {stats['created']} created, {stats['updated']} updated, {stats['official_prices']} official prices, "
-                      f"{stats['selling_prices']} selling prices, {stats['opening_units']} opening units in {stats['opening_batches']} batches, {run.skipped_count} skipped. sha256 {table.sha256[:12]}",
+                      f"{stats['selling_prices']} selling prices, {stats['opening_units']} opening units in {stats['opening_batches']} batches, {run.skipped_count} skipped, "
+                      f"{plan.packaging_unconfirmed()} rows created as 1 strip x 1 tablet (packaging needs confirming). sha256 {table.sha256[:12]}",
                       user=user, severity="warning" if stats["selling_prices"] or stats["batches_capped"] or stats["opening_units"] else "info")
             db.commit()
         except IntegrityError:

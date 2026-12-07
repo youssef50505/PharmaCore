@@ -200,6 +200,8 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "dosage_form": med.dosage_form,
         "strength": med.strength,
         "package_size": med.package_size,
+        # NULL means nobody confirmed the packaging (#1868): the screen offers these rows as a question, not a fact
+        "packaging_confirmed_at": med.packaging_confirmed_at.isoformat() if med.packaging_confirmed_at else None,
         "purchase_price": med.purchase_price,
         "selling_price": med.selling_price,
         # official public price from the price list; None until a list was loaded (the screen shows a dash)

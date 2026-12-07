@@ -89,6 +89,20 @@ class CatalogImportApiTests(unittest.TestCase):
             data = data.encode("utf-8-sig")
         return self.c.post(f"/api/catalog/import/{kind}/{step}", files={"file": (filename, data, "text/csv")}, data=form, headers=self.h[who])
 
+    def test_rows_that_arrive_one_by_one_are_counted_and_named(self):
+        data = (HD + gtin13(9911) + ",PKG-ONE,دواء,10,12\n").encode()
+        rep = self.preview(data)
+        self.assertEqual(rep["counts"], {"create": 1})
+        self.assertEqual(rep["packaging_unconfirmed"], 1,
+                         "the file had no packaging columns, so 1x1 is a guess the pharmacist has to confirm")
+
+    def test_a_file_that_states_the_packaging_is_not_counted(self):
+        data = ("barcode,name_en,name_ar,official_price,selling_price,strips_per_box,tablets_per_strip\n"
+                + gtin13(9912) + ",PKG-TWO,دواء,10,12,2,10\n").encode()
+        rep = self.preview(data)
+        self.assertEqual(rep["counts"], {"create": 1})
+        self.assertEqual(rep["packaging_unconfirmed"], 0, "the file said 2 x 10, so nobody has to confirm anything")
+
     def preview(self, data, **kw):
         r = self.post("preview", data, **kw)
         self.assertEqual(r.status_code, 200, r.text)

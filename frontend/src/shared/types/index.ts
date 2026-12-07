@@ -80,6 +80,8 @@ export interface MedicineItem {
   storage_requirements: string;
   image_url: string;
   strips_per_box: number;
+  // when a person confirmed the 1x1 packaging is real, not a column the import left at its default (#1868)
+  packaging_confirmed_at?: string | null;
   tablets_per_strip: number;
   available_tablets: number;
   requires_prescription: boolean;

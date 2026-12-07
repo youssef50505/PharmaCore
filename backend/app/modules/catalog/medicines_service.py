@@ -56,22 +56,13 @@ def _for_viewer(user: User, items: list) -> list:
     return items if can_see_cost(user) else [strip_medicine_cost(i) for i in items]
 
 
-def list_medicines(
-    db: Session,
-    current_user: User,
-    search: str = "",
-    category: str = "",
-    dosage_form: str = "",
-    branch_id: Optional[int] = None,
-    include_inactive: bool = False,
-    low_stock_only: bool = False,
-    limit: int = MEDICINES_DEFAULT_LIMIT,
-    offset: int = 0,
-) -> tuple[list, int]:
-    """Return one stable page of medicines and the total number of matches."""
-    q = db.query(Medicine)
-    if not include_inactive:
-        q = q.filter(Medicine.is_active == True)
+def _catalog_filters(q, search: str, category: str, dosage_form: str, supplier_id: Optional[int] = None):
+    """The list filters, in one place.
+
+    The bulk packaging confirm (#1868) acts on exactly what the screen is showing, so it has to filter with exactly the
+    same rules: two copies of "what the search box means" drift, and then the button confirms a different set from the
+    one the counter named.
+    """
     term = normalize_query(search)
     if term:
         like = f"%{escape_like(term)}%"
@@ -89,6 +80,31 @@ def list_medicines(
         q = q.filter(Medicine.category == category)
     if dosage_form:
         q = q.filter(Medicine.dosage_form == dosage_form)
+    if supplier_id:
+        # "what came from this supplier": the medicine has at least one batch bought from them. A supplier is a fact
+        # about the batches, so this reads them instead of inventing a column on the medicine (#1868).
+        q = q.filter(Medicine.batches.any(MedicineBatch.supplier_id == supplier_id))
+    return q
+
+
+def list_medicines(
+    db: Session,
+    current_user: User,
+    search: str = "",
+    category: str = "",
+    dosage_form: str = "",
+    branch_id: Optional[int] = None,
+    include_inactive: bool = False,
+    low_stock_only: bool = False,
+    limit: int = MEDICINES_DEFAULT_LIMIT,
+    offset: int = 0,
+    packaging_unconfirmed: bool = False,
+    supplier_id: Optional[int] = None,
+) -> tuple[list, int]:
+    """Return one stable page of medicines and the total number of matches."""
+    q = _catalog_filters(db.query(Medicine), search, category, dosage_form, supplier_id)
+    if not include_inactive:
+        q = q.filter(Medicine.is_active == True)
 
     load_batches = selectinload(Medicine.batches).joinedload(MedicineBatch.branch)
     if low_stock_only:
@@ -102,12 +118,77 @@ def list_medicines(
             # would come back as "everything is below its minimum"
             .filter(low_stock_expr(sellable, has_batch_rows_expr(db, branch_id)))
         )
+    if packaging_unconfirmed:
+        # one strip of one tablet is what a file with no packaging columns leaves behind, and it is also a real
+        # medicine sold by the unit: only a person can say which, so these rows are a question until one does
+        q = q.filter(
+            Medicine.strips_per_box == 1,
+            Medicine.tablets_per_strip == 1,
+            Medicine.packaging_confirmed_at.is_(None),
+        )
     ordered = q.order_by(Medicine.name_en.asc(), Medicine.id.asc())
     rows = ordered.options(load_batches).limit(limit).offset(offset).all()
     # a short first page already IS the whole result set: the total is its length and the
     # second full scan for COUNT(*) can be skipped (search filters make that scan expensive)
     total = len(rows) if offset == 0 and len(rows) < limit else q.order_by(None).count()
     return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
+
+
+def confirm_packaging_bulk(db: Session, current_user: User, search: str = "", category: str = "",
+                           dosage_form: str = "", supplier_id: Optional[int] = None) -> dict:
+    """Confirm the packaging of the rows the pharmacist filtered, and only those (#1868).
+
+    Three thousand medicines one by one is not a workflow, but a single "confirm everything" button turns the question
+    into a lie: the click stops meaning "I looked" and starts meaning "make the list go away". So the filter is the
+    unit of confirmation and it has to be a filter the person chose - an empty one is refused, not treated as "all"."""
+    parts = []
+    if search.strip():
+        parts.append(f"search={search.strip()}")
+    if category:
+        parts.append(f"category={category}")
+    if dosage_form:
+        parts.append(f"dosage_form={dosage_form}")
+    if supplier_id:
+        parts.append(f"supplier_id={supplier_id}")
+    if not parts:
+        raise ApiError(400, "packaging_filter_required",
+                       "Pick a filter first: confirming without one would mean 'confirm everything', and that is not "
+                       "something a single click can say.")
+    label = ", ".join(parts)
+    q = _catalog_filters(
+        db.query(Medicine).filter(
+            Medicine.is_active == True,
+            Medicine.strips_per_box == 1,
+            Medicine.tablets_per_strip == 1,
+            Medicine.packaging_confirmed_at.is_(None),
+        ),
+        search, category, dosage_form, supplier_id,
+    )
+    n = q.update({Medicine.packaging_confirmed_at: clock.now()}, synchronize_session=False)
+    if n:
+        log_audit(db, "MEDICINE_PACKAGING_CONFIRMED_BULK", "medicine", f"filter:{label}"[:160],
+                  f"{n} medicines confirmed as 1 strip x 1 tablet from filter {label}", user=current_user,
+                  severity="warning")
+    db.commit()
+    return {"confirmed": n, "filter": label}
+
+
+def confirm_packaging(db: Session, current_user: User, medicine_id: int) -> dict:
+    """A person looked at the pack and said 1 strip of 1 tablet is right (#1868).
+
+    Idempotent: confirming twice keeps the first timestamp, so the list answers "when did somebody check this" and a
+    second click cannot move it. Nothing else about the medicine changes - the numbers were already right, they just
+    were not known to be."""
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise ApiError(404, "medicine_not_found", "Medicine not found.")
+    if med.packaging_confirmed_at is None:
+        med.packaging_confirmed_at = clock.now()
+        log_audit(db, "MEDICINE_PACKAGING_CONFIRMED", "medicine", str(medicine_id),
+                  f"Packaging confirmed as {med.strips_per_box} strip(s) x {med.tablets_per_strip} tablet(s)",
+                  user=current_user)
+        db.commit()
+    return serialize_medicine(med, current_user.branch_id)
 
 
 def get_medicine_image(db: Session, medicine_id: int) -> tuple[bytes, str]:
