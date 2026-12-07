@@ -25,6 +25,7 @@ from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, HeldInvoice, Medicine, User
+from app.modules.pos.vat_split import invoice_tax
 from app.models.insurance import CustomerPolicy, InsuranceCompany
 from app.modules.pos import insurance_service
 from app.modules.pos.counter_refusals import LOYALTY_POINT_VALUE, enforce_discount_caps, refuse_over_credit_limit
@@ -181,6 +182,19 @@ def _insurance_share(db: Session, payload, total: Decimal, out: dict) -> None:
                         "customer_share": money_float(plan["customer_share"])}
 
 
+def _line_treatments(db: Session, medicine_ids: list) -> list:
+    """The VAT treatment of each cart line, in cart order.
+
+    A line whose medicine is gone, or whose row carries no treatment, is treated as `shop` - the same default the
+    sale applies - so the estimate and the charge fall back the same way."""
+    wanted = [m for m in medicine_ids if m is not None]
+    found: dict[int, str] = {}
+    if wanted:
+        for med_id, treatment in db.query(Medicine.id, Medicine.tax_treatment).filter(Medicine.id.in_(wanted)).all():
+            found[med_id] = treatment or "shop"
+    return [found.get(m, "shop") for m in medicine_ids]
+
+
 def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "default_price") -> dict:
     """Price the cart from today's catalogue without allocating, locking or reserving anything.
 
@@ -194,10 +208,12 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
     # "ok" (issue #1125). The row keeps the tablets the whole cart needs, which is what the till keys on.
     stock_by_med: dict[int, dict] = {}
     gross = item_discounts = Decimal("0")
+    line_nets = []
     for item in payload.items:
         line, need, line_gross, line_disc = _cart_line(db, branch_id, item)
         gross += line_gross
         item_discounts += line_disc
+        line_nets.append(max(Decimal("0"), money_round(line_gross - line_disc)))
         if need is not None:
             row = stock_by_med.get(need["medicine_id"])
             if row is None:
@@ -211,8 +227,11 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
 
     net_subtotal = money_round(gross - item_discounts)
     invoice_discount = min(money_round(D(payload.discount_amount)), net_subtotal)
-    taxable = max(Decimal("0"), net_subtotal - invoice_discount)
-    tax = money_round(taxable * (tax_rate / Decimal("100")))
+    # The estimate and the sale call one function (#2208). They used to hold a copy each, and the copies agreed only
+    # while every line carried the same treatment: with an exempt line in the cart the till showed 155.04 and the
+    # sale charged 136. A parked cart that quotes a figure the shop will not charge is a promise it cannot keep.
+    treatments = _line_treatments(db, [line.get("medicine_id") for line in lines])
+    taxable, tax, _line_taxes = invoice_tax(line_nets, treatments, invoice_discount, tax_rate)
     total = money_round(taxable + tax)
     out = {"lines": lines, "stock": stock, "gross": money_float(gross), "item_discounts": money_float(item_discounts),
            "invoice_discount": money_float(invoice_discount), "tax_rate": money_float(tax_rate),
