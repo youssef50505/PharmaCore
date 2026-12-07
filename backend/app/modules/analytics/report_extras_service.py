@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.shared.refund_days import undated_refunds
 from app.modules.analytics.report_export import pct_of
 from app.modules.analytics.reports_figures import margin_pct
 from app.modules.purchasing.purchases_service import po_tax_share
@@ -122,6 +123,8 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
         "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
         "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
         "refunded_count": refunded_count, "refunded_total": refunded_total,
+        # refunded invoices with no day to place the reversal on: named, not dropped (#2154)
+        "refunded_undated": undated_refunds(db, branch_id, first, last + timedelta(days=1)),
     }
 
 
@@ -141,6 +144,8 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "invoices": cur["invoices"],
+        # how many of this month's refunds the report could not place on a day (#2154)
+        "refunds_without_a_day": cur["refunded_undated"],
         "revenue": money_float(cur["revenue"]), "cogs": money_float(cur["cogs"]),
         "gross_profit": money_float(cur["gross"]), "gross_margin_pct": margin(cur["gross"], cur["revenue"]),
         "expenses": [{"category": k, "amount": money_float(v)} for k, v in sorted(cur["opex_by_category"].items(), key=lambda kv: kv[1], reverse=True)],
@@ -230,22 +235,18 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                      "net_tax": money_float(dt["tax"])})
     # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
     input_vat = Decimal("0")
-    received_orders = 0
     pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     for po in pq.all():
         day = po.received_date or po.order_date
-        if day and first <= day <= last:
-            # the order is in the month whether or not its tax is above zero: "nobody entered the purchases" and
-            # "the purchases carried no tax" are two different answers to the return (#2181)
-            received_orders += 1
-            if po.tax_amount:
-                # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
-                input_vat += po_tax_share(po)
+        if day and first <= day <= last and po.tax_amount:
+            # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
+            input_vat += po_tax_share(po)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
+    input_vat_gross = input_vat
     for n in db.query(SupplierCreditNote).all():
         day = n.created_at.date() if n.created_at else None
         if not (day and first <= day <= last and n.tax_amount):
@@ -263,37 +264,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                 continue
         input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)
-    recorded = received_orders > 0
-    # the rate the month was actually charged at, read from the lines that were charged - the settings table keeps one
-    # value with no history, so reading it would answer "what is the rate today" and print it against an old month
-    # (#2210). A month with a missing or mixed rate answers null and says which, because a guard that reassures is
-    # worse than a guard that asks.
-    line_q = (db.query(SaleItem.tax_treatment, SaleItem.tax_rate_pct)
-              .join(Sale, Sale.id == SaleItem.sale_id)
-              .filter(Sale.created_at >= lo, Sale.created_at < hi, Sale.status.in_(("completed", "refunded"))))
-    if branch_id:
-        line_q = line_q.filter(Sale.branch_id == branch_id)
-    taxable_lines = [(t, r) for t, r in line_q.all() if (t or "shop") == "shop"]
-    rates_seen = sorted({float(r) for _t, r in taxable_lines if r is not None})
-    without_rate = sum(1 for _t, r in taxable_lines if r is None)
-    if not taxable_lines:
-        tax_rate, tax_rate_reason = None, "no_taxable_lines"
-    elif without_rate:
-        tax_rate, tax_rate_reason = None, "rate_not_stored"
-    elif len(rates_seen) > 1:
-        tax_rate, tax_rate_reason = None, "multiple_rates"
-    else:
-        tax_rate, tax_rate_reason = rates_seen[0], "single_rate"
-    # refunds the ledger counted that no return row explains: money that went back with no document behind it, so the
-    # VAT book could not say which treatment it came out of (#2210). The two figures are the same gap in net money and
-    # in VAT, and they are compared against two different lines of the return.
-    book_refund_net = sum((sum(day.values(), Decimal("0")) for day in book["refunds"].values()), Decimal("0"))
-    refund_gap = (D(str(t["refund_total"])) - D(str(t["refund_tax"]))) - book_refund_net
-    refund_gap_vat = D(str(t["refund_tax"])) - sum(book["refund_vat"].values(), Decimal("0"))
     return {
-        "tax_rate": tax_rate, "tax_rate_reason": tax_rate_reason, "tax_rates_seen": rates_seen,
-        "lines_without_rate": without_rate,
-        "refund_gap": money_float(refund_gap), "refund_gap_vat": money_float(refund_gap_vat),
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "taxable_sales": money_float(split["shop"]),
         # the part of the month's sales that carries no VAT at all: it was missing from the answer entirely, so a
@@ -307,13 +278,8 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
         "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
         # entered, and saying otherwise would read as "nobody filled this in"
-        # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its
-        # tax entered, so the month answers a number. A month with no order at all answers null, not a zero - the
-        # number and the flag used to disagree, and the paper printed "0.00" beside a warning that said the figure
-        # was missing (#2181).
-        "input_vat_recorded": recorded,
-        "input_vat": money_float(days_total) if recorded else None,
-        "net_vat_payable": money_float(t["tax"] - input_vat) if recorded else None, "days": days,
+        "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
+        "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
     }
 
 

@@ -32,9 +32,9 @@ class AccountingRulesTests(unittest.TestCase):
             med = db.query(Medicine).order_by(Medicine.id).first()
             cls.payroll = sum(float(u.salary or 0) for u in db.query(User).filter(User.is_active == True).all())  # noqa: E712
 
-            def sale(n, total, cost, tax, when, status="completed"):
+            def sale(n, total, cost, tax, when, status="completed", refunded_at=None):
                 s = Sale(invoice_number=f"AR-{n}", branch_id=br.id, cashier_id=admin.id, subtotal=total - tax, tax_amount=tax,
-                         total_amount=total, total_cost=cost, status=status, created_at=when)
+                         total_amount=total, total_cost=cost, status=status, created_at=when, refunded_at=refunded_at)
                 db.add(s)
                 db.flush()
                 return s
@@ -45,8 +45,10 @@ class AccountingRulesTests(unittest.TestCase):
             db.add(StockMovement(medicine_id=med.id, branch_id=br.id, movement_type="refund", quantity_change=1,
                                  reference_type="REFUND", reference_id=r.id, created_at=datetime(2019, 4, 2, 9)))
             sale(3, 200, 80, 0, datetime(2019, 4, 10, 10))
-            # refunded with no movement row (legacy): treated as refunded on the sale day, so it nets to zero
-            sale(4, 999, 500, 0, datetime(2019, 4, 11, 10), status="refunded")
+            # a hand-made row in this fixture, given `refunded_at` because the sale-day fallback is gone (#2154):
+            # refunded with no movement row (legacy), so its day comes from the invoice itself - never from the sale day
+            sale(4, 999, 500, 0, datetime(2019, 4, 11, 10), status="refunded",
+                 refunded_at=datetime(2019, 4, 11, 11))
             # The month a pharmacy actually has: an expense, a drawer cash-out, and a drawer that counted short.
             # A tie test that leaves these out passes exactly where the product breaks (#1463, #1416).
             db.add(Expense(branch_id=br.id, category="rent", amount=40, description="April rent",

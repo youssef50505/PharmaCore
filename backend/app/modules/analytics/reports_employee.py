@@ -10,6 +10,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.shared.refund_days import first_refund_subquery, refund_day
 from app.models import Sale, SaleReturn, StockMovement, User
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.finance.accounting import cashier_effects
@@ -76,8 +77,8 @@ def _add_whole_invoice_refunds(db: Session, rows: dict, lo: datetime, hi: dateti
         db.query(Sale.cashier_id, Sale.total_amount)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded",
-                func.coalesce(first_refund.c.at, Sale.created_at) >= lo,
-                func.coalesce(first_refund.c.at, Sale.created_at) < hi)
+                refund_day(first_refund) >= lo,
+                refund_day(first_refund) < hi)
         # an invoice settled through returns is booked per return below (refund day = the day of each return)
         .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
     )

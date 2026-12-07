@@ -14,13 +14,14 @@ from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
+from app.shared.refund_days import first_refund_subquery, refund_day
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
 from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
                         OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
-from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
+from app.modules.purchasing.purchases_service import po_received_value, po_tax_share
 from app.shared.services import D, money_float, money_round
 
 ACCOUNTS = {
@@ -179,7 +180,7 @@ def _split_rail_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     # a refunded split invoice sends each leg back on its own rail, so the refund entry is corrected the opposite way
     first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
                     .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
-    day_col = func.coalesce(first_refund.c.at, Sale.created_at)
+    day_col = refund_day(first_refund)
     rq = (db.query(Sale, day_col).options(joinedload(Sale.payments)).outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
           .filter(Sale.status == "refunded", day_col >= lo, day_col < hi)
           .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
@@ -241,56 +242,24 @@ def _remittance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
 
 
 def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
-    """Goods received, with the supplier's input VAT when the order carries it.
-
-    One entry per receipt, dated on the day the receipt happened (#2150). The order's own date is not the event's
-    date: a second delivery in December used to be booked on the order's first receipt day in November, moving a
-    month the owner had already closed and reported. The receipt posts a StockMovement carrying both its day and the
-    value it brought, so the entry follows the movement; the order's VAT is split by value across the receipts, each
-    one carrying the difference so they together carry exactly the order's tax (the proportion the receipt loads on
-    the supplier balance, #1878). An order with no receipt movement to read (older rows, seeded demo data) keeps the
-    single entry on its own date, exactly as before.
-    """
+    """Goods received, with the supplier's input VAT when the order carries it."""
     out: list[dict] = []
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
         PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
-    pos = pq.all()
-    receipts: dict = {}
-    if pos:
-        for m in (db.query(StockMovement)
-                  .filter(StockMovement.movement_type == "purchase", StockMovement.reference_type == "PO",
-                          StockMovement.reference_id.in_([p.id for p in pos]))
-                  .order_by(StockMovement.created_at, StockMovement.id).all()):
-            receipts.setdefault(m.reference_id, []).append(m)
-    for po in pos:
-        moves = [(m, _movement_value(m)) for m in receipts.get(po.id, [])]
-        moves = [(m, v) for m, v in moves if v != ZERO]  # a row with no cost stamp cannot be dated by value
-        if not moves:
-            day = po.received_date or po.order_date
-            if day and first <= day <= last:
-                v = _dec(po_received_value(po))
-                # Input VAT (issue 242, #1878): unit costs are NET of the supplier invoice's VAT, so the payable is
-                # the received value PLUS the tax that belongs to the goods that arrived - the same proportion the
-                # receipt loads onto the supplier balance. A half-received order carries half its tax, not the whole
-                # invoice's, because VAT on goods that never came is not input VAT. The 2100 debit nets the output VAT.
-                tax = _dec(po_tax_share(po))
-                out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
-                                  [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
-                                  [("1200", v, ZERO), ("2000", ZERO, v)]))
-            continue
-        whole = sum((v for _, v in moves), ZERO)
-        tax_total = _dec(po_tax_share(po))  # the order's tax for the goods that arrived, as the payable carries it
-        cum = ZERO
-        for m, v in moves:
-            tax = tax_proportion(tax_total, cum + v, whole) - tax_proportion(tax_total, cum, whole)
-            cum += v
-            day = m.created_at.date()
-            if first <= day <= last:
-                out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
-                                  [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
-                                  [("1200", v, ZERO), ("2000", ZERO, v)]))
+    for po in pq.all():
+        day = po.received_date or po.order_date
+        if day and first <= day <= last:
+            v = _dec(po_received_value(po))
+            # Input VAT (issue 242, #1878): unit costs are NET of the supplier invoice's VAT, so the payable is the
+            # received value PLUS the tax that belongs to the goods that arrived - the same proportion the receipt
+            # loads onto the supplier balance. A half-received order carries half its tax, not the whole invoice's,
+            # because VAT on goods that never came is not input VAT. The 2100 debit nets against the output VAT.
+            tax = _dec(po_tax_share(po))
+            out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
+                              [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
+                              [("1200", v, ZERO), ("2000", ZERO, v)]))
 
     return out
 

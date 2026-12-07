@@ -15,7 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Sale, SaleItem, SaleReturn, SaleReturnItem
-from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day, undated_refunds
 from app.shared.services import D
 from app.shared.values import line_net_after_discount, refund_net_by_treatment, refund_tax
 
@@ -143,16 +143,11 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
     # day. The fallback is not a fix, it is the mark of a defect (a refund paid back without putting the goods back on
     # the shelf), so the book counts them and the report prints the count. Zero is the healthy reading and the key is
     # left out then, so a shop with no such row sees nothing new.
-    undated_q = (db.query(func.count(Sale.id))
-                 .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
-                 .filter(Sale.status == "refunded", first_refund.c.at.is_(None),
-                         Sale.created_at >= lo, Sale.created_at < hi))
-    if branch_id:
-        undated_q = undated_q.filter(Sale.branch_id == branch_id)
-
     return {"sales": sales, "refunds": refunds, "sales_vat": sales_vat, "refund_vat": refund_vat,
             "lines": lines, "manual": {"lines": manual_lines, "turnover": manual_turnover},
-            "refunds_without_stock_movement": int(undated_q.scalar() or 0)}
+            # a refund with no day to place it on: no REFUND movement and no Sale.refunded_at. It cannot be booked
+            # anywhere, so the book says how many it could not place instead of dropping them (#2154).
+            "refunds_without_stock_movement": undated_refunds(db, branch_id, lo, hi)}
 
 
 def period_totals(book: dict) -> dict:

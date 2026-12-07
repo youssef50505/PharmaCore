@@ -3,10 +3,12 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.shared.refund_days import first_refund_subquery, refund_day, undated_refunds
 from app.core import clock
-from app.models import User
+from app.models import Sale, StockMovement, User
 from app.modules.finance.accounting import cashier_effects, sale_effects
 
 # Re-exported: the dashboard and the digest are one owner surface, and callers, tests and the router import them from
@@ -46,21 +48,27 @@ def owner_kpi(db: Session, branch_id: Optional[int], current_user: User) -> dict
     shift_variance = _drawer_variance(db, today0 - timedelta(days=7), today0 + timedelta(days=1), branch_id)
     trend = [{"date": (today0 - timedelta(days=n)).date().isoformat(), "revenue": _day_sales(db, today0 - timedelta(days=n), branch_id)["revenue"]}
              for n in range(6, -1, -1)]
-    # Refunds count on the day the money went back (accounting rule): a whole-invoice refund on its first REFUND
-    # stock movement, a return on each return's own day. `sale_effects` is the one place that rule is written, so the
-    # card reads it instead of repeating the query - the repeated one counted whole invoices only, so an invoice paid
-    # back in two instalments showed up nowhere on the day the money left the drawer. One call, split by day.
-    today_date = today0.date()
-    today_count = week_count = 0
-    today_total = Decimal("0")
-    for row in sale_effects(db, today0 - timedelta(days=6), today0 + timedelta(days=1), branch_id, by_day=True):
-        if row["sign"] >= 0:
-            continue
-        week_count += row["count"]
-        if row["day"] == today_date:
-            today_count += row["count"]
-            today_total += row["total"]
-    refunds = {"today_count": today_count, "today_amount": round(float(today_total), 2), "week_count": week_count}
+    # Refunds count on the day they were made (accounting rule): a fully refunded invoice's refund day is its
+    # first REFUND stock movement, falling back to the sale day when no movement was recorded (same day rule as
+    # accounting.sale_effects). Keying the card on the sale day hid yesterday's invoices refunded today.
+    first_refund = (
+        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
+        .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
+    )
+    rday = refund_day(first_refund)
+
+    def refunded_between(lo: datetime, hi: datetime):
+        q = (db.query(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0.0))
+             .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+             .filter(Sale.status == "refunded", rday >= lo, rday < hi))
+        if branch_id:
+            q = q.filter(Sale.branch_id == branch_id)
+        return q.one()
+
+    rc, ra = refunded_between(today0, today0 + timedelta(days=1))
+    wc = refunded_between(today0 - timedelta(days=6), today0 + timedelta(days=1))[0]
+    refunds = {"today_count": int(rc), "today_amount": round(float(ra), 2), "week_count": int(wc or 0),
+               "undated_count": undated_refunds(db, branch_id)}
     return {
         "today": today, "yesterday": yest, "last_week": week,
         "vs_yesterday_pct": _pct(today["revenue"], yest["revenue"]),

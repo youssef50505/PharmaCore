@@ -17,6 +17,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'rm.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import update  # noqa: E402
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
@@ -116,8 +117,10 @@ class RefundKeepsTheSaleMonth(unittest.TestCase):
                                - float(book_refund_month_before["taxable_turnover"]), -200.00, places=2,
                                msg=f"the treatment book must carry the reversal too: {book_refund_month_after}")
 
-    def test_a_refund_with_no_stock_movement_is_counted_and_a_normal_one_is_not(self):
-        """The rule dates an undated refund by the sale day, and that fallback is the mark of a defect, not a fix."""
+    def test_a_refund_with_no_movement_has_a_known_day_or_is_counted(self):
+        """A refund's day comes from the invoice itself; when nothing says which day it was, the book counts it.
+
+        Dating it by the sale day was the fallback #2154 removed - it rewrote a closed month."""
         month = clock.today().isoformat()[:7]
         r = self.c.post("/api/sales", headers=self.h, json={
             "branch_id": 1, "payment_method": "cash", "amount_paid": 228.0,
@@ -129,14 +132,25 @@ class RefundKeepsTheSaleMonth(unittest.TestCase):
         # the drawer paid it back, so the refund has a movement and a day of its own: nothing to report
         self.assertNotIn("refunds_without_stock_movement", self._book(month))
 
-        # an invoice marked refunded with no REFUND movement - an imported row, or one written before the movement
-        # existed. The book still dates it (by the sale day) and counts it, because that dating is a fallback.
+        # the same invoice with the movement taken away still has its own day (`Sale.refunded_at`, written by the
+        # refund itself), so it is dated and nothing is unknown: the counter must stay quiet (#2154)
         db = SessionLocal()
         try:
             gone = (db.query(StockMovement)
                     .filter(StockMovement.reference_type == "REFUND", StockMovement.reference_id == sale_id)
                     .delete())
             self.assertGreaterEqual(gone, 1, "the refund flow wrote no REFUND movement to remove")
+            db.commit()
+            self.assertIsNotNone(db.get(Sale, sale_id).refunded_at, "the refund did not write the day it happened")
+        finally:
+            db.close()
+        self.assertNotIn("refunds_without_stock_movement", self._book(month))
+
+        # an invoice marked refunded with neither a movement nor a date - an imported row, or one written before
+        # either existed. Nothing says which day the money went back, so the book counts it instead of dating it.
+        db = SessionLocal()
+        try:
+            db.execute(update(Sale).where(Sale.id == sale_id).values(refunded_at=None))
             db.commit()
         finally:
             db.close()

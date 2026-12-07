@@ -35,16 +35,19 @@ class ReportExtrasTests(unittest.TestCase):
             meds = db.query(Medicine).order_by(Medicine.id).limit(3).all()
             cls.sold_id = meds[0].id
 
-            def sale(n, total, cost, tax, when, status="completed"):
+            def sale(n, total, cost, tax, when, status="completed", refunded_at=None):
                 s = Sale(invoice_number=f"RX-{n}", branch_id=br.id, cashier_id=admin.id, subtotal=total - tax, tax_amount=tax,
-                         total_amount=total, total_cost=cost, status=status, created_at=when)
+                         total_amount=total, total_cost=cost, status=status, created_at=when, refunded_at=refunded_at)
                 db.add(s)
                 db.flush()
                 return s
 
             sale(1, 100.10, 60.05, 10.10, datetime(2020, 2, 5, 10))
             sale(2, 50.20, 30.10, 0, datetime(2020, 2, 20, 10))
-            sale(3, 999, 500, 0, datetime(2020, 2, 21, 10), status="refunded")  # never counted
+            # a hand-made row in this fixture, given `refunded_at` because the sale-day fallback is gone (#2154):
+            # refunded the next day, so its reversal has a day of its own and lands in February
+            sale(3, 999, 500, 0, datetime(2020, 2, 21, 10), status="refunded",
+                 refunded_at=datetime(2020, 2, 22, 10))
             sale(4, 80, 40, 0, datetime(2020, 1, 15, 10))                         # previous month
             for cat, amt, day in (("rent", 30.30, 3), ("utilities", 10.10, 9), ("salaries", 20, 28)):
                 db.add(Expense(branch_id=br.id, category=cat, description=cat + " x", amount=amt, expense_date=date(2020, 2, day)))

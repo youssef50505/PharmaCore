@@ -13,6 +13,7 @@ from typing import Optional
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
+from app.shared.refund_days import first_refund_subquery, refund_day
 from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
 from app.shared.services import D, money_round, unit_cost_share
 from app.shared.values import paid_by_line, refund_tax, refund_tax_share_amount
@@ -74,7 +75,7 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
         .group_by(StockMovement.reference_id)
         .subquery()
     )
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    day = refund_day(first_refund)
     rq = (
         db.query(Sale.branch_id, Sale.payment_method, Sale.total_amount, Sale.tax_amount, Sale.total_cost, day.label("refund_day"), Sale.amount_paid,
                  Sale.id, Sale.cash_at_door, Sale.delivery_status, Sale.delivery_collected, Sale.refund_debt_cancelled)
@@ -296,7 +297,7 @@ def cashier_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
         db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
         .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
     )
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    day = refund_day(first_refund)
     rq = (
         db.query(Sale.cashier_id, Sale.total_amount)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)

@@ -36,13 +36,16 @@ class LedgerReceivablesTests(unittest.TestCase):
             cust = Customer(name_en="Debtor", phone="01000000001", debt_balance=7)
             db.add(cust)
             db.flush()
-            mk = lambda inv, total, tax, paid, status, day: Sale(
+            mk = lambda inv, total, tax, paid, status, day, refunded_day=None: Sale(
                 invoice_number=inv, branch_id=br.id, cashier_id=admin.id, customer_id=cust.id, subtotal=total - tax, tax_amount=tax,
                 total_amount=total, total_cost=60 if total == 114 else 0, status=status, payment_method="credit", amount_paid=paid,
-                created_at=datetime(2019, 4, day, 10))
+                created_at=datetime(2019, 4, day, 10),
+                # a hand-made row in this fixture, given `refunded_at` because the sale-day fallback is gone (#2154):
+                # the day the money went back, which the refund flow writes - with no day it cannot be reversed
+                refunded_at=datetime(2019, 4, refunded_day, 10) if refunded_day else None)
             sale = mk("AR-1", 114, 14, 40, "completed", 3)
             db.add(sale)
-            db.add(mk("AR-2", 50, 0, 0, "refunded", 8))  # refunded whole on its own day: nets to nothing
+            db.add(mk("AR-2", 50, 0, 0, "refunded", 8, refunded_day=8))  # refunded whole on its own day: nets to nothing
             db.flush()
             # half of the credit sale comes back: the unpaid debt is cancelled first, no cash goes out
             db.add(SaleReturn(sale_id=sale.id, branch_id=br.id, user_id=admin.id, refund_method="credit", refund_amount=57,
