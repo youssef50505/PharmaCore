@@ -256,7 +256,17 @@ def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: O
     if branch_id:
         q = q.filter(Expense.branch_id == branch_id)
     rows = q.options(joinedload(Expense.branch)).order_by(Expense.expense_date.desc(), Expense.id.desc()).all()
-    return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
+    # a row says which drawer counted it, so a reader of the log can tell "no drawer counted this" from "the till
+    # paid it and the day's figures already have it" - the daily closing has always answered that, the log did not
+    from app.modules.pos.shift_read_model import drawer_counted  # local import: finance is a leaf here
+    out = []
+    for e in rows:
+        row = _expense_row(e)
+        row["shift_id"] = e.shift_id
+        row["counted_by_drawer"] = (drawer_counted(db, e.branch_id, e.created_at, e.shift_id)
+                                    if e.payment_method == "cash" else None)
+        out.append(row)
+    return {"expenses": out, "count": len(out)}
 
 
 def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
