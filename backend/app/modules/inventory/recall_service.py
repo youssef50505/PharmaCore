@@ -171,7 +171,7 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     sold_all = sold_all.all()
     sold_tablets = sum(_line_tablets(q, u, (tpb, tps), r.medicine) for _i, q, u, tpb, tps in sold_all)
     ret_q = (
-        db.query(SaleReturnItem.quantity, SaleReturnItem.unit, SaleReturnItem.sale_item_id,
+        db.query(SaleReturnItem.quantity, SaleReturnItem.unit, SaleReturnItem.sale_item_id, SaleReturn.sale_id,
                  SaleItem.tablets_per_box, SaleItem.tablets_per_strip)
         .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
         .outerjoin(SaleItem, SaleItem.id == SaleReturnItem.sale_item_id)
@@ -185,10 +185,13 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     # back on the shelf, so the lot's still-out figure must count it - but no invoice line can show it, so the sheet
     # names it apart instead of leaving a difference between the header and the lines (#1673)
     returned_without_invoice = 0
-    for q, u, sale_item_id, tpb, tps in ret_q.all():
+    for q, u, sale_item_id, return_sale_id, tpb, tps in ret_q.all():
         tabs = _line_tablets(q, u, (tpb, tps), r.medicine)
         returned_tablets += tabs
-        if sale_item_id:
+        # "tied to an invoice" is whether the return named one (`SaleReturn.sale_id`), not whether its item carries the
+        # line it came off: a return with no invoice can still know its line (it has to, or the same line reads as
+        # returnable again), and that must not move it onto an invoice line the customer never named (#1979, #1673)
+        if sale_item_id and return_sale_id is not None:
             returned_by_item[sale_item_id] = returned_by_item.get(sale_item_id, 0) + tabs
         else:
             returned_without_invoice += tabs
