@@ -28,11 +28,11 @@ ACCOUNTS = {
     "1010": ("Bank and cards", "البنك والبطاقات", "asset"),
     "1050": ("Cash with delivery drivers", "عهدة المناديب (كاش عند الباب)", "asset"),
     "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
+    "1110": ("Insurance and company receivables", "مستحقات شركات التأمين والشركات", "asset"),
     # Money one branch collected for an invoice another branch owns. The collecting branch carries the cash and
     # owes this account; the invoice's branch is owed it and credits its own receivable. It nets to zero across the
     # shop once the branches settle, and each branch's books balance on their own (#2006).
     "1150": ("Inter-branch current account", "حساب جاري بين الفروع", "asset"),
-    "1110": ("Insurance and company receivables", "مستحقات شركات التأمين والشركات", "asset"),
     "1200": ("Inventory", "المخزون", "asset"),
     "1300": ("Employee advances", "سلف الموظفين", "asset"),
     "2000": ("Accounts payable (suppliers)", "الموردين (دائنون)", "liability"),
