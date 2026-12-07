@@ -334,25 +334,34 @@ jobs:
     #
     # It runs with `always()` rather than relying on `needs` to skip it, because a skipped required check reports
     # Success: a red shard would have left this job skipped, and a merge would then have been allowed on a failing
-    # suite. The step below turns a failed or cancelled shard into a failure here, and accepts `skipped` only as
-    # "nothing backend changed on this pull request".
+    # suite.
+    #
+    # The step below asks the run's own job list for the three answers a fan-in can give: passed, failed, or
+    # inconclusive. It used to have two, and that made a cancelled shard read as a failed test - a run where nothing
+    # was tested looked like a real red, and the reader went hunting a bug no test had reported. `inconclusive` is
+    # still not green (the merge gate refuses it), it just says what it is and how many shards it covers. `skipped`
+    # is accepted only as "nothing backend changed on this pull request".
     name: backend (py3.12)
     needs: [tip-guard, backend-312]
     if: always() && needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
-      - name: Every shard passed, or was skipped because nothing backend changed
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Every shard passed, was skipped, or has no verdict
         env:
-          SHARDS: ${{ needs.backend-312.result }}
-        run: |
-          case "$SHARDS" in
-            success) echo "all four py3.12 shards passed" ;;
-            skipped) echo "no backend path changed on this pull request, so the shards did not run" ;;
-            *) echo "::error::backend (py3.12) cannot be green: its shards concluded $SHARDS"; exit 1 ;;
-          esac
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python backend/scripts/ci_shard_verdict.py
+          --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
+          --prefix "backend tests (py3.12 shard"
   frontend:
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
