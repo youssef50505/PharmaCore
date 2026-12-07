@@ -24,7 +24,7 @@ not repeat these by hand; the bench starts where CI stops.
 
 | Field | Value |
 | :--- | :--- |
-| Installer version under test (e.g. 2.0.8) | |
+| Installer version under test (e.g. 2.0.9) | |
 | Previous installed version (for the upgrade section) | |
 | PC (fresh Windows user profile? apps already installed?) | |
 | Windows version | |
