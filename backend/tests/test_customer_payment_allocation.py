@@ -103,32 +103,44 @@ class CustomerPaymentAllocationTests(unittest.TestCase):
         return {row["code"]: Decimal(str(row["balance"])) for row in tb["accounts"]}, tb["balanced"]
 
     def test_a_payment_in_one_branch_settles_the_other_branchs_invoice(self):
+        # snapshots first, then every figure below is a movement rather than a level: the other test in this file
+        # leaves an open receivable behind when it runs first, and a level would make this test order-dependent (#1723)
+        base_b1, _ = self._book(self.b1)
+        base_b2, _ = self._book(self.b2)
+        base_shop, _ = self._book(None)
         # branch 1 sells 300.00 on credit, branch 2 sells 200.00: the customer owes 500.00
         self._credit_sale(self.b1, 3)
         self._credit_sale(self.b2, 2)
         before_b1, _ = self._book(self.b1)
         before_b2, _ = self._book(self.b2)
-        self.assertEqual(before_b1.get("1100", Decimal("0")), Decimal("300.00"))
-        self.assertEqual(before_b2.get("1100", Decimal("0")), Decimal("200.00"))
+        self.assertEqual(before_b1.get("1100", Decimal("0")) - base_b1.get("1100", Decimal("0")), Decimal("300.00"))
+        self.assertEqual(before_b2.get("1100", Decimal("0")) - base_b2.get("1100", Decimal("0")), Decimal("200.00"))
 
         # 100.00 paid in branch 2, against the oldest invoice, which is branch 1's
         self._pay(self.b2, 100)
 
         after_b1, ok1 = self._book(self.b1)
         after_b2, ok2 = self._book(self.b2)
-        self.assertEqual(after_b1["1100"], Decimal("200.00"), "branch 1's receivable drops by the 100.00 that paid its invoice")
-        self.assertEqual(after_b2["1100"], Decimal("200.00"), "branch 2's receivable is untouched: its invoice was not paid")
-        self.assertEqual(after_b1["1150"], Decimal("100.00"), "branch 1 is owed 100.00 by branch 2")
-        self.assertEqual(after_b2["1150"], Decimal("-100.00"), "branch 2 collected money that belongs to branch 1")
+        self.assertEqual(after_b1["1100"] - base_b1.get("1100", Decimal("0")), Decimal("200.00"),
+                         "branch 1's receivable drops by the 100.00 that paid its invoice")
+        self.assertEqual(after_b2["1100"] - base_b2.get("1100", Decimal("0")), Decimal("200.00"),
+                         "branch 2's receivable is untouched: its invoice was not paid")
+        self.assertEqual(after_b1["1150"] - base_b1.get("1150", Decimal("0")), Decimal("100.00"),
+                         "branch 1 is owed 100.00 by branch 2")
+        self.assertEqual(after_b2["1150"] - base_b2.get("1150", Decimal("0")), Decimal("-100.00"),
+                         "branch 2 collected money that belongs to branch 1")
         self.assertTrue(ok1 and ok2, "each branch's page still balances on its own")
 
         shop, ok_shop = self._book(None)
-        self.assertEqual(shop.get("1150", Decimal("0.00")), Decimal("0.00"),
+        self.assertEqual(shop.get("1150", Decimal("0.00")) - base_shop.get("1150", Decimal("0.00")), Decimal("0.00"),
                          "the clearing account is not needed across the shop: the two legs cancel")
-        self.assertEqual(shop["1100"], Decimal("400.00"), "the shop's receivable is 570.00 less the 100.00 collected")
+        self.assertEqual(shop["1100"] - base_shop.get("1100", Decimal("0")), Decimal("400.00"),
+                         "the shop's receivable is 500.00 of sales less the 100.00 collected")
         self.assertTrue(ok_shop)
 
     def test_a_payment_in_the_invoices_own_branch_needs_no_clearing(self):
+        # its own invoice: run alone, this test had no debt to pay and got 400 payment_exceeds_debt (#1723)
+        self._credit_sale(self.b1, 1)
         before, _ = self._book(self.b1)
         self._pay(self.b1, 50, method="cash")
         after, ok = self._book(self.b1)
