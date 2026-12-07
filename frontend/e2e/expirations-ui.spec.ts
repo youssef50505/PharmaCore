@@ -34,6 +34,21 @@ async function counts(page: Page) {
   return (await r.json()).counts as Record<string, number>;
 }
 
+// The safe-bucket rows the API returns for one branch (or for all branches when branchId is omitted),
+// in the order the page renders them, so a test can compare row identity instead of two numbers.
+async function safeRows(page: Page, lang: Lang, branchId?: string) {
+  const token = await page.evaluate(() => Object.values(localStorage).find((v) => typeof v === 'string' && v.split('.').length === 3) as string);
+  const qs = `?limit=500${branchId ? `&branch_id=${branchId}` : ''}`;
+  const r = await page.request.get(`/api/expirations${qs}`, { headers: { Authorization: `Bearer ${token}` } });
+  const j = await r.json();
+  const rows = (j.buckets?.safe || []) as any[];
+  return {
+    counts: j.counts as Record<string, number>,
+    batches: rows.map((b) => String(b.batch_number)),
+    branches: rows.map((b) => String((lang === 'ar' ? b.branch_name_ar : b.branch_name_en) || b.branch_name_en || '')),
+  };
+}
+
 for (const lang of ['en', 'ar'] as Lang[]) {
   test.describe(`Expirations UI (${lang})`, () => {
     test(`EXP-UI-01 four cards match the API and each opens its bucket (${lang})`, async ({ page }) => {
@@ -69,11 +84,36 @@ for (const lang of ['en', 'ar'] as Lang[]) {
       const sel = page.locator('select').first();
       const values = await sel.locator('option').evaluateAll((o) => o.map((x) => (x as HTMLOptionElement).value));
       expect(values.length).toBeGreaterThan(2);
-      const all = Number(toAscii(await page.locator('button.rounded-2xl').nth(3).locator('div.text-2xl').innerText()));
+
+      const safeCard = page.locator('button.rounded-2xl').nth(3).locator('div.text-2xl');
+      const cardSafe = async () => Number(toAscii(await safeCard.innerText()));
+      // the batch table is the page's first table; the expiry-discounts panel below it has its own
+      const table = page.locator('table').first();
+      const shownBatches = async () => (await table.locator('tbody tr td:nth-child(3)').allInnerTexts()).map((s) => s.trim());
+      const shownBranches = async () => (await table.locator('tbody tr td:nth-child(2)').allInnerTexts()).map((s) => s.trim());
+
+      // Nothing here compares two counts. The card is held to the API's count for the branch that is
+      // selected right now, and the rows are held to that branch's own rows, so a selector that
+      // quietly kept the previous branch's data fails on row identity, not on a difference of two numbers.
+      const check = async (branchId?: string) => {
+        const api = await safeRows(page, lang, branchId);
+        await expect.poll(cardSafe).toBe(api.counts.safe);
+        await expect.poll(shownBatches).toEqual(api.batches);
+        if (api.branches.length) await expect.poll(shownBranches).toEqual(api.branches);
+      };
+
+      // The four cards paint zero until the first fetch lands, so the baseline has to be the loaded
+      // state: polling here is what stops the pre-fetch zero from being read as "all branches".
+      // The safe card is opened first so the rows compared below are the same set that card counts.
+      await page.locator('button.rounded-2xl').nth(3).click();
+      await check();
+
+      await sel.selectOption(values[1]);
+      await check(values[1]);
       await sel.selectOption(values[2]);
-      await expect.poll(async () => Number(toAscii(await page.locator('button.rounded-2xl').nth(3).locator('div.text-2xl').innerText()))).toBeLessThan(all);
+      await check(values[2]);
       await sel.selectOption(values[0]);
-      await expect.poll(async () => Number(toAscii(await page.locator('button.rounded-2xl').nth(3).locator('div.text-2xl').innerText()))).toBe(all);
+      await check();
     });
 
     test(`EXP-UI-04 cancelling the confirm changes nothing (${lang})`, async ({ page }) => {
