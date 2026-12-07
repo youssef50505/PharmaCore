@@ -44,6 +44,9 @@ export const ShiftsPage: React.FC = () => {
   const ar = lang === 'ar';
   const fmtDT = (v: string | null) => formatDateTime(v, lang);
   const isOwner = !!user?.permissions?.see_expected_cash;
+  // the variance of the whole shift, not only its last tenure: a shortage handed over mid-shift is in the handover
+  // rows and has to show in the list too, or it reads as a drawer that matched (#1705)
+  const shiftVariance = (h: any) => Number(h.shift_difference ?? h.difference ?? 0);
   const [cur, setCur] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   // Typed digits may be Arabic-Indic; '' means zero (same as the old number inputs).
@@ -601,6 +604,64 @@ export const ShiftsPage: React.FC = () => {
                   <span><span className="amount">{money(Math.abs(Number(slip.counted_cash) - Number(slip.drawer.expected)))}</span></span>
                 </div>
                 <div className="text-[10px] text-slate-500">{ar ? 'المتوقع = العهدية + اللي دخل - اللي خرج. مفيش سطر معروض على الإيصال مستثنى من الحساب.' : 'Expected = opening float + cash in - cash out. No line printed on this slip is left out of the sum.'}</div>
+                {/* the drawer is measured from the shift's own opening float, so a shortage handed over mid-shift
+                    cannot vanish behind the last count: it is one of the lines above, and the split below says so */}
+                {Number(slip.drawer.handover_difference_total || 0) !== 0 && (
+                  <div className="space-y-1" data-testid="slip-drawer-handover-split">
+                    <div className="flex justify-between text-slate-600"><span>{ar ? 'منها فروق تسليمات جوه الشفت' : 'of it, handover differences inside the shift'}</span><span><span className="amount">{money(slip.drawer.handover_difference_total)}</span></span></div>
+                    <div className="flex justify-between text-slate-600"><span>{ar ? 'وفرق آخر قطاع (اللي قفل الدرج)' : 'and the last tenure the closer counted'}</span><span><span className="amount">{money(slip.drawer.last_segment_difference ?? 0)}</span></span></div>
+                    <div className="text-[10px] text-slate-500">{ar ? 'العهدية فوق هي عهدية أول الشفت، والفرق مقاس على متوقع الشفت كله. مجموع فروق التسليمات + فرق آخر قطاع = الفرق اللي فوق.' : 'The opening above is the shift opening float and the variance is measured against the whole shift. Handover differences plus the last tenure equal the variance above.'}</div>
+                  </div>
+                )}
+              </div>
+            )}
+            {slip.segments && slip.segments.length > 1 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-segments">
+                <div className="font-bold">{ar ? 'الشفت من الفتح للقفل: كل قطاع لوحده' : 'The shift from open to close: every tenure on its own'}</div>
+                <div className="text-[10px] text-slate-500">{ar ? 'التسليم بيقسم الدرج لقطاعات، وكل قطاع معدود لوحده. الشفت مقفول على الشفت كله مش على آخر قطاع بس.' : 'A handover splits the drawer into tenures, each counted on its own. The shift closes on the whole shift, not only the last tenure.'}</div>
+                <table className="w-full text-[11px]">
+                  <thead className="text-slate-500"><tr>
+                    <th className="text-start py-1">#</th>
+                    <th className="text-start">{ar ? 'مين كان ماسك الدرج' : 'Held by'}</th>
+                    <th className="text-start">{ar ? 'من' : 'From'}</th>
+                    <th className="text-start">{ar ? 'إلى' : 'To'}</th>
+                    <th className="text-end">{ar ? 'فواتير' : 'Invoices'}</th>
+                    <th className="text-end">{ar ? 'كاش دخل' : 'Cash in'}</th>
+                    {slip.drawer && <><th className="text-end">{ar ? 'متوقع' : 'Expected'}</th><th className="text-end">{ar ? 'معدود' : 'Counted'}</th><th className="text-end">{ar ? 'الفرق' : 'Difference'}</th></>}
+                  </tr></thead>
+                  <tbody>{slip.segments.map((s: any) => (
+                    <tr key={s.index} className="border-t border-slate-100">
+                      <td className="py-1">{localizeDigits(String(s.index), lang)}</td>
+                      <td>{pick(s.holder?.en, s.holder?.ar)}{s.next ? <span className="text-slate-400"> → {pick(s.next.en, s.next.ar)}</span> : null}</td>
+                      <td className="whitespace-nowrap">{fmtDT(s.started_at)}</td>
+                      <td className="whitespace-nowrap">{fmtDT(s.ended_at)}</td>
+                      <td className="text-end">{s.invoices}</td>
+                      <td className="text-end"><span className="amount">{money(s.cash_sales)}</span></td>
+                      {slip.drawer && <>
+                        <td className="text-end"><span className="amount">{money(s.expected_cash)}</span></td>
+                        <td className="text-end"><span className="amount">{s.counted_cash === null || s.counted_cash === undefined ? '-' : money(s.counted_cash)}</span></td>
+                        <td className={`text-end font-bold ${Math.abs(Number(s.difference || 0)) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{s.difference === null || s.difference === undefined ? '-' : money(s.difference)}</td>
+                      </>}
+                    </tr>
+                  ))}</tbody>
+                </table>
+                {slip.drawer && (slip.handovers || []).filter((h: any) => h.reason).length > 0 && (
+                  <div className="text-[10px] text-slate-600 space-y-0.5" data-testid="slip-handover-reasons">
+                    {(slip.handovers || []).filter((h: any) => h.reason).map((h: any) => (
+                      <div key={h.handover_id}>{fmtDT(h.at)} • {pick(h.from?.en, h.from?.ar)} → {pick(h.to?.en, h.to?.ar)}: {h.reason}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {slip.previous_close && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-previous-close">
+                <div className="font-bold">{ar ? 'الإقفال اللي قبله (الشفت اتفتح تاني بعده)' : 'The close before this one (the shift was reopened after it)'}</div>
+                <div className="flex justify-between"><span>{ar ? 'المتوقع' : 'Expected'}</span><span><span className="amount">{money(slip.previous_close.expected_cash)}</span></span></div>
+                <div className="flex justify-between"><span>{ar ? 'المعدود' : 'Counted'}</span><span><span className="amount">{money(slip.previous_close.counted_cash)}</span></span></div>
+                <div className="flex justify-between font-bold"><span>{ar ? 'الفرق' : 'Difference'}</span><span><span className="amount">{money(slip.previous_close.difference)}</span></span></div>
+                {slip.previous_close.reopen_reason && <div className="text-slate-600">{ar ? 'سبب الفتح التاني: ' : 'Reopen reason: '}{slip.previous_close.reopen_reason}</div>}
+                <div className="text-[10px] text-slate-500">{ar ? 'الفرق ده اتسجل وقت الإقفال الأول وفضل على الشفت بعد الفتح التاني، عشان ما يضيعش.' : 'This variance was recorded at the first close and stays on the shift through the reopen, so it is not lost.'}</div>
               </div>
             )}
             {!slip.drawer && slip.opening_cash !== undefined && slip.counted_cash !== null && slip.counted_cash !== undefined && (
@@ -690,7 +751,7 @@ export const ShiftsPage: React.FC = () => {
                   <>
                     <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.expected_cash)}</td>
                     <td className="px-4 py-2 whitespace-nowrap text-end">{money(h.counted_cash)}</td>
-                    <td className={`px-4 py-2 whitespace-nowrap text-end font-bold ${Math.abs(h.difference || 0) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{Math.abs(h.difference || 0) < 0.005 ? (ar ? 'مضبوط' : 'Matches') : `${(h.difference || 0) < 0 ? (ar ? 'عجز' : 'Short') : (ar ? 'زيادة' : 'Over')} ${money(Math.abs(h.difference))}`}</td>
+                    <td className={`px-4 py-2 whitespace-nowrap text-end font-bold ${Math.abs(shiftVariance(h)) < 0.005 ? 'text-emerald-700' : 'text-rose-700'}`}>{Math.abs(shiftVariance(h)) < 0.005 ? (ar ? 'مضبوط' : 'Matches') : `${shiftVariance(h) < 0 ? (ar ? 'عجز' : 'Short') : (ar ? 'زيادة' : 'Over')} ${money(Math.abs(shiftVariance(h)))}`}{Number(h.handover_difference_total || 0) !== 0 ? <span className="block text-[10px] font-normal text-slate-500">{ar ? 'منها تسليم' : 'incl. handover'} {money(h.handover_difference_total)}</span> : null}</td>
                     <td className="px-4 py-2 whitespace-nowrap text-end text-slate-600">{money((h.cash_outs || []).reduce((a: number, c: any) => a + c.amount, 0))}</td>
                     <td className="px-4 py-2 text-slate-600">{h.difference_reason || '-'}{h.reopen_reason ? ` • ${ar ? 'اتفتح تاني' : 'reopened'}${h.reopened_by ? (ar ? ' بواسطة ' : ' by ') + pick(h.reopened_by.en, h.reopened_by.ar) : ''}: ${h.reopen_reason}` : ''}</td>
                     <td className="px-4 py-2 text-end">
