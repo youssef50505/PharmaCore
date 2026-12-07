@@ -41,7 +41,9 @@ interface AppContextValue {
   loginSuccess: (token: string, user: AuthUser) => void;
   logout: () => void;
   switchUser: (userId: number, cred: { pin?: string; password?: string }) => Promise<void>;
-  notify: (message: string, type?: 'success' | 'error' | 'info') => void;
+  /** `ttl` is how long the toast stays up, in milliseconds: a refusal the cashier has to read and act on asks for
+   *  longer than the default, a confirmation does not. */
+  notify: (message: string, type?: 'success' | 'error' | 'info', ttl?: number) => void;
   posQuickBarcode: string | null;
   setPosQuickBarcode: (code: string | null) => void;
 }
@@ -93,7 +95,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   useEffect(() => () => { toastTimers.current.forEach((t) => clearTimeout(t)); }, []);
 
-  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', ttl = 3800) => {
     const id = Date.now() + Math.random();
     // One refusal is one toast (#1852): a validator that runs twice for the same event - a state updater React
     // invokes more than once, a field and the cart both rejecting the same value - used to stack the same sentence
@@ -109,7 +111,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     timers.set(message, setTimeout(() => {
       timers.delete(message);
       setToasts((prev) => prev.filter((x) => x.message !== message));
-    }, 3800));
+    }, ttl));
   }, []);
 
   const setLang = useCallback((next: Lang) => {

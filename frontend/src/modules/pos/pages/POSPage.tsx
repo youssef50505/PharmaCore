@@ -522,7 +522,10 @@ export const POSPage: React.FC = () => {
   const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
 
   // toasts raised inside a setCart updater must not set the provider's state while React renders POSPage
-  const later = (msg: string) => queueMicrotask(() => notify(msg, 'error'));
+  // a stock refusal is something the cashier has to read and act on: 3.8s is gone while they are still typing, and a
+  // warning nobody saw is not a warning. The default stays 3.8s for every other toast.
+  const STOCK_REFUSAL_MS = 5000;
+  const later = (msg: string, ttl = 3800) => queueMicrotask(() => notify(msg, 'error', ttl));
 
   // The price of a line is the server's to say: under batch_price the shop charges the batch's own price and a line
   // can span batches, so the till asks for the line it actually has, and asks again whenever that line changes.
@@ -556,7 +559,7 @@ export const POSPage: React.FC = () => {
         }
         const next = stripsOk(med) ? { ...existing, strips: existing.strips + 1 } : { ...existing, boxes: existing.boxes + 1 };
         if (overStock(next)) {
-          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'));
+          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), STOCK_REFUSAL_MS);
           return prev;
         }
         return prev.map((l) => (l.lid === existing.lid ? next : l));
@@ -587,7 +590,7 @@ export const POSPage: React.FC = () => {
         }
         let next = { ...l, [part]: v } as CartLine;
         if (overStock(next)) {
-          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'));
+          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), STOCK_REFUSAL_MS);
           const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
           const others = lineTabs(l) - l[part] * unit;
           v = Math.max(0, Math.floor((poolFor(l.medicine) - others) / unit));
