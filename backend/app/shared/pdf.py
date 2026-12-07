@@ -728,9 +728,11 @@ def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
         return ("E-invoice: switched off in settings. This paper is NOT an e-receipt.",
                 "الإيصال الإلكتروني مقفول من الإعدادات. الورقة دي مش فاتورة إلكترونية.")
     if state == "queued":
-        return ("E-invoice: in the queue, waiting to be sent to the tax authority. This paper is not a submitted "
-                "e-receipt yet.",
-                "الإيصال الإلكتروني في الطابور مستني الإرسال للمصلحة. الورقة دي لسه مش إيصال إلكتروني مُرسَل.")
+        # the paper names the way out for the customer: the number on it is the invoice number, and the QR can be asked
+        # for once the receipt has actually been sent (#1837)
+        return ("E-invoice: not sent to the tax authority yet. It will be sent - ask for a reprint and the QR will be "
+                "on it.",
+                "الإيصال الإلكتروني لسه ما اتبعتش للمصلحة — هيتبعت، وتقدر تطلبه مطبوع تاني بالـQR بعد كده.")
     if state == "blocked":
         # the reason is a server string, often English: it prints on its own line (receipt_eta_detail) instead of
         # being spliced into the Arabic sentence, the same way the missing-settings line does (#1780)

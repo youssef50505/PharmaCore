@@ -11,7 +11,7 @@
 import type { ReactNode } from 'react';
 
 export type ReceiptEta = {
-  /** ok | disabled | missing | pending, from /api/einvoice/sales/{id}/payload */
+  /** ok | disabled | missing | queued | blocked | pending, from /api/einvoice/sales/{id}/payload */
   state: string;
   /** which settings are missing, in the names the settings screen uses */
   detail?: string;
@@ -43,6 +43,22 @@ export function etaNoticeText(eta: ReceiptEta | undefined | null): EtaNoticeText
       key: `Missing: ${(eta?.detail || '').trim() || 'settings'}`,
     };
   }
+  // A receipt still in the outbox has not reached the tax authority, so the slip says so and names the way out: the
+  // number on the paper is the invoice number, and the QR can be asked for once the receipt has been sent (#1837).
+  if (state === 'queued') {
+    return {
+      en: 'E-invoice: not sent to the tax authority yet. It will be sent - ask for a reprint and the QR will be on it.',
+      ar: 'الإيصال الإلكتروني لسه ما اتبعتش للمصلحة — هيتبعت، وتقدر تطلبه مطبوع تاني بالـQR بعد كده.',
+    };
+  }
+  if (state === 'blocked') {
+    // the reason is a server string, often English: it prints on its own line under the Arabic, never inside it
+    return {
+      en: 'E-invoice: NOT sent. The reason is printed below - fix it and reprint.',
+      ar: 'الإيصال الإلكتروني ما اتبعتش. السبب مطبوع تحت — صلّحه واطبع الورقة تاني.',
+      key: `Reason: ${(eta?.detail || '').trim() || 'not recorded'}`,
+    };
+  }
   const status = (eta?.etaStatus || '').trim().toLowerCase();
   if (status === 'failed') {
     return {
@@ -52,8 +68,8 @@ export function etaNoticeText(eta: ReceiptEta | undefined | null): EtaNoticeText
   }
   if (status === 'queued' || status === 'submitted') {
     return {
-      en: 'E-invoice: in the queue, not accepted by ETA yet.',
-      ar: 'الإيصال الإلكتروني: في طابور الإرسال، لسه ما اتقبلش من الضرايب.',
+      en: 'E-invoice: not sent to the tax authority yet. It will be sent - ask for a reprint and the QR will be on it.',
+      ar: 'الإيصال الإلكتروني لسه ما اتبعتش للمصلحة — هيتبعت، وتقدر تطلبه مطبوع تاني بالـQR بعد كده.',
     };
   }
   return {

@@ -127,8 +127,9 @@ class ReturnVoucherEtaStatesTests(unittest.TestCase):
         self.assertEqual("", body["eta_uuid"], "a return still in the queue has no UUID to print yet")
         self.assertEqual("", body["qr_tlv"], "and no QR: a QR names a document the tax authority does not have")
         en, ar = receipt_eta_notice({"state": body["state"]})  # the function returns (English, Arabic)
-        self.assertIn("في الطابور", ar, ar)
-        self.assertIn("waiting to be sent", en, en)
+        self.assertIn("لسه ما اتبعتش للمصلحة", ar, ar)
+        self.assertIn("هيتبعت", ar, ar)  # the way out: it will be sent, and the QR can be asked for then
+        self.assertIn("not sent to the tax authority yet", en, en)
 
     def test_a_blocked_return_says_it_was_not_sent_and_prints_the_reason(self):
         return_id = self.a_return()
