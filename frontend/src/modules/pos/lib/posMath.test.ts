@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MedicineItem } from '@/shared/types';
-import { computeTotals, lineGross, lineTabs, lineCount, saleBlocked, splitLineDiscount, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
+import { computeTotals, lineGross, lineTabs, lineCount, saleBlocked, splitLineDiscount, tabsPerBox, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
 
 // 10 strips x 10 tablets, 100 EGP a box
 const med = { id: 5, selling_price: 100, strips_per_box: 10, tablets_per_strip: 10, available_quantity: 4, available_tablets: 405 } as unknown as MedicineItem;
@@ -277,4 +277,42 @@ describe('a price the server quoted', () => {
     expect(saleBlocked(ok)).toBe(false);
     expect(saleBlocked({ ...ok, priceUpdating: true })).toBe(true);
   });
+});
+
+// #1930: the return screen used to carry its own copy of this rule. One rule, one function, so the refund a
+// pharmacist sees cannot disagree with the stock the till counted.
+describe('tabsPerBox: the one rule for how many tablets a box holds', () => {
+  it('a real pack multiplies out', () => {
+    expect(tabsPerBox({ strips_per_box: 2, tablets_per_strip: 12 } as any)).toBe(24);
+    expect(tabsPerBox({ strips_per_box: 1, tablets_per_strip: 10 } as any)).toBe(10);
+    expect(tabsPerBox({ strips_per_box: 1, tablets_per_strip: 1 } as any)).toBe(1);
+  });
+
+  it('an empty, null or zero pack field counts as one, never zero and never NaN', () => {
+    // A row like this is not an API input - the schema is int/ge=1 - but a legacy or hand-edited row can hold it,
+    // and the screen has to keep working: the box is one tablet, not a division by zero.
+    const rows = [
+      {},
+      { strips_per_box: 0, tablets_per_strip: 0 },
+      { strips_per_box: null, tablets_per_strip: null },
+      { strips_per_box: undefined, tablets_per_strip: undefined },
+      { strips_per_box: 0 },
+      { tablets_per_strip: 0 },
+      { strips_per_box: 3, tablets_per_strip: 0 },
+      { strips_per_box: 0, tablets_per_strip: 7 },
+    ];
+    for (const m of rows) {
+      const n = tabsPerBox(m as any);
+      expect(Number.isFinite(n), `${JSON.stringify(m)} gave ${n}`).toBe(true);
+      expect(n, `${JSON.stringify(m)}`).toBeGreaterThanOrEqual(1);
+    }
+    expect(tabsPerBox({} as any)).toBe(1);
+    expect(tabsPerBox({ strips_per_box: 3, tablets_per_strip: 0 } as any)).toBe(3);
+    expect(tabsPerBox({ strips_per_box: 0, tablets_per_strip: 7 } as any)).toBe(7);
+  });
+
+  // Fractional and negative pack fields are deliberately not covered: the API schema is int/ge=1 (le=100/le=1000),
+  // the CSV import checks the same range, and the column is an Integer defaulting to 1, so no write path can store
+  // one. The old inline copy clamped the product while this one clamps each factor, which differ only for those
+  // values (0.5 strips x 2 tablets: 1 there, 2 here). That is a decision, not an oversight.
 });
