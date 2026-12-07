@@ -28,7 +28,6 @@ _FIRST_REFUND = re.compile(r"func\.min\(\s*StockMovement\.created_at\s*\)")
 # to be dropped as soon as its file stops writing the rule.
 KNOWN_REFUND_DAY_COPIES = {
     "app/modules/analytics/reports_employee.py",  # busy under #2090
-    "app/modules/finance/accounting.py",  # 2 sites: sale_effects and cashier_effects
     "app/modules/finance/ledger.py",
 }
 
