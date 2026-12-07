@@ -574,7 +574,9 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 log_audit(db, "MEDICINE_PRICE_CHANGED", "medicine", str(existing.id),
                           f"{existing.name_en} (CSV import): " + "; ".join(changes), user=current_user, severity="warning")
             existing.purchase_price = p_price
-            existing.selling_price = s_price
+            # This path had no limit and wrote no price-history row at all: measured, a file moving 100.00 to 320.00
+            # left `medicine_price_history` empty and only an audit string behind (#1969 follow-up).
+            price_change_guard.apply(db, existing, D(s_price), approved=False, source="csv_import", user=current_user)
             if (existing.strips_per_box, existing.tablets_per_strip) != (strips, tablets):
                 if _pack_locked_by_stock(db, existing.id):
                     # the same rule the edit form applies (#1477): changing the pack under stock re-counts the shelf

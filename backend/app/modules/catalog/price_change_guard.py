@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 from app.core.errors import ApiError
-from app.shared.services import D, money_float
+from app.shared.services import D, money_float, money_round
 
 SETTING_KEY = "max_price_change_pct"
 DEFAULT_LIMIT_PCT = Decimal("25")
@@ -70,4 +70,44 @@ def check(old, new, *, limit: Decimal, approved: bool) -> Optional[Decimal]:
             f"Changing the selling price from {money_float(old_value):.2f} to {money_float(new_value):.2f} is "
             f"{pct:+.1f}%, above the {_pct_text(limit)} limit. Confirm the new price to save it.",
         )
+    return pct
+
+
+def apply(db, med, new_price, *, approved: bool, source: str, user=None, settings: Optional[dict] = None,
+          run=None, effective_date=None, rule: str = "") -> Optional[Decimal]:
+    """Move one medicine's selling price - the only way it may move, whoever is writing it.
+
+    The guard used to be a call inside the medicine form, so it protected one code path and any other writer of
+    `Medicine.selling_price` walked around it by construction: the catalogue import and the purchase receipt both
+    moved a price with no limit and no trace (#1939 follow-up, measured 100.00 -> 320.00 with zero rows in
+    `medicine_price_history`). The rule belongs to the field, not to a route.
+
+    Raises the same two refusals the form raises, so there is one message per refusal:
+      * 403 `price_change_needs_owner` when `approved` and the approver is not the owner;
+      * 422 `price_change_needs_approval` when the move is past the limit and not approved.
+    Writes the history row itself whenever the price actually changes, so a caller cannot change a price without a
+    trace, and returns the percentage the move is (None when there is no old price to measure from).
+    """
+    from app.core.permissions import has_role
+    from app.models import MedicinePriceHistory
+
+    if not source:
+        # A move with no origin cannot be audited, and an audited price is the whole point: refuse rather than write.
+        raise ValueError("price_change_guard.apply needs a source (form, receive, csv_import, import)")
+
+    if approved and not has_role(user, "admin"):
+        # A switch any caller can flip is not an approval: past the limit, the owner is the one who says yes.
+        raise ApiError(403, "price_change_needs_owner",
+                       "Only the owner can approve a selling-price change past the limit.")
+    if settings is None:
+        from app.modules.platform.settings_service import get_settings_dict
+        settings = get_settings_dict(db)
+    pct = check(med.selling_price, new_price, limit=limit_pct(settings), approved=approved)
+    old_value, new_value = D(med.selling_price), money_round(D(new_price))
+    if old_value != new_value:
+        db.add(MedicinePriceHistory(
+            medicine_id=med.id, field="selling_price", old_value=money_float(old_value),
+            new_value=money_float(new_value), rule=rule or "", run_id=getattr(run, "id", None),
+            effective_date=effective_date, user_id=getattr(user, "id", None), source=source))
+        med.selling_price = money_float(new_value)
     return pct

@@ -38,6 +38,7 @@ from app.shared.services import (
 )
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
+from app.modules.catalog import price_change_guard
 from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
 from app.shared.print_format import document_date, document_digits, document_money
 
@@ -694,7 +695,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             # The owner asked to update the default selling price: do it even when the cost did not change
             # (below, a cost change handles it together with the suggestion).
             if med and new_purchase_price == old_purchase_price and rec.update_default_selling_price and may_set_default_price and rec.new_default_selling_price is not None:
-                med.selling_price = money_float(D(rec.new_default_selling_price))
+                # A receipt is a writer of the selling price like any other, so it goes through the one guard: past
+                # the shop's limit the receipt is refused unless the owner approved it, and the move is recorded.
+                price_change_guard.apply(db, med, D(rec.new_default_selling_price), approved=bool(rec.approve_price_change),
+                                         source="receive", user=current_user)
 
             # Detect purchase price change and preserve audit/decision metadata
             if med and new_purchase_price != old_purchase_price:
@@ -702,7 +706,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                 suggested_sell = money_round(new_purchase_price * margin_ratio)
                 updated_default = False
                 if rec.update_default_selling_price and may_set_default_price:
-                    med.selling_price = money_float(D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell)
+                    price_change_guard.apply(
+                        db, med,
+                        D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell,
+                        approved=bool(rec.approve_price_change), source="receive", user=current_user)
                     updated_default = True
                 price_changes.append(
                     {
