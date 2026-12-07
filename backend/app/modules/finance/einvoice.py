@@ -275,7 +275,11 @@ def build_sale_receipt(
     lines = [LineBase(net=n, tax=t, **p) for p, n, t in zip(partial, nets, tax_parts)]
     total_dec = money_round(D(sale.total_amount))
     computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
-    if abs(computed_total - total_dec) > Decimal("0.05"):
+    # The lines must tie to the sale's own total to the piastre. This used to allow a five-piastre band, so a line
+    # whose tax came out negative (and whose tax item was then dropped) could disagree with the header by 0.04 and
+    # still be sent to ETA (#1686). Rounding rule: each line's net and tax are already money_round'ed, so the sum of
+    # rounded line values is the figure the document states.
+    if money_round(computed_total) != money_round(total_dec):
         raise ReceiptBuildError([f"lines add up to {computed_total} but the sale total is {total_dec}"])
     if total_dec >= codes.BUYER_ID_REQUIRED_FROM_EGP:
         raise ReceiptBuildError(["buyer national ID is required from EGP 150000 and the sale has no buyer ID field"])

@@ -13,7 +13,8 @@ from typing import Any
 
 from app.modules.finance import einvoice_codes as codes
 
-TOL = Decimal("0.5")
+TOL = Decimal("0.5")  # ETA's own tolerance on the derived amounts (the SDK documents +/-0.5)
+PI = Decimal("0.01")  # money conservation is not a band: a document has to tie to the piastre
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -100,7 +101,24 @@ def _item_problems(items: list) -> list[str]:
         expected_total = _d(it.get("netSale", 0)) + _sum(t["amount"] for t in taxes)
         if not _close(_d(it.get("total", 0)), expected_total):
             errors.append(f"{tag}.total must equal netSale plus taxes")
+        # A line is never discounted by a negative amount: a net sale above the price it was sold at is a figure the
+        # shop cannot explain to the authority or to its own books (#1686).
+        net = _d(it.get("netSale", 0))
+        if net > total_sale + PI:
+            errors.append(f"{tag}.netSale {net} is above its own totalSale {total_sale}: a line cannot be discounted "
+                          "by a negative amount")
+        if addl < 0:
+            errors.append(f"{tag}.additionalCommercialDiscount must not be negative")
+        for a in it.get("commercialDiscountData", []):
+            if _d(a.get("amount", 0)) < 0:
+                errors.append(f"{tag}.commercialDiscountData must not carry a negative amount")
+        # A zero-tax line (an exempt medicine, a delivery fee) carries no taxableItems entry, and that is legal; what
+        # is not legal is charging tax with no tax item behind it.
+        if not taxes and _d(it.get("total", 0)) > _d(it.get("netSale", 0)) + PI:
+            errors.append(f"{tag} charges tax with no taxableItems entry")
         for t in taxes:
+            if _d(t.get("amount", 0)) < 0:
+                errors.append(f"{tag} carries a negative tax amount")
             if t["taxType"] == "T1" and _d(t.get("rate", 0)) > 0:
                 if not _close(_d(t["amount"]), _d(it["netSale"]) * _d(t["rate"]) / 100):
                     errors.append(f"{tag} VAT amount does not match rate x netSale")
@@ -120,6 +138,13 @@ def _totals_problems(doc: dict[str, Any], items: list) -> list[str]:
     tax_totals = _sum(t["amount"] for t in doc.get("taxTotals", []))
     if not _close(tax_totals, tax_sum):
         errors.append("taxTotals must equal the sum of line taxes")
+    # The document ties to the piastre, not to a band: netSale + tax has to equal totalAmount exactly, and the tax
+    # totals have to be the lines' own tax. A 0.04 disagreement used to pass under a five-piastre tolerance (#1686).
+    line_net = _sum(i.get("netSale", 0) for i in items)
+    if _d(doc.get("totalAmount", 0)).quantize(PI) != (line_net + tax_sum).quantize(PI):
+        errors.append("totalAmount must equal the sum of line netSale plus line tax, to the piastre")
+    if tax_totals.quantize(PI) != tax_sum.quantize(PI):
+        errors.append("taxTotals must equal the sum of line taxes, to the piastre")
     if _d(doc.get("totalCommercialDiscount", 0)) > _d(doc.get("totalSales", 0)) + TOL:
         errors.append("totalCommercialDiscount cannot exceed totalSales")
     commercial_sum = _sum(a["amount"] for i in items for a in i.get("commercialDiscountData", [])) + _sum(
