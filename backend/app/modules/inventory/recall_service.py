@@ -52,7 +52,8 @@ def _units_now(db: Session, recalls: list) -> dict:
     """Units still in quarantine per open recall as (whole units, loose tablets): what sits on its batches now (counts,
     adjustments and disposals change it after the recall opens). `units_quarantined` stays the quantity at the time of
     the recall. Loose tablets are counted apart, so a returned strip is never added to a box count."""
-    open_ids = [r.id for r in recalls if r.status == "open"]
+    # a recall closed with `keep` still holds its units, so its live figure is asked for too (#1798)
+    open_ids = [r.id for r in recalls if _still_holds(r)]
     live = {}
     if open_ids:
         live = {
@@ -66,7 +67,12 @@ def _units_now(db: Session, recalls: list) -> dict:
             .filter(BatchRecallItem.recall_id.in_(open_ids), MedicineBatch.status == "recalled")
             .group_by(BatchRecallItem.recall_id).all()
         }
-    return {r.id: live.get(r.id, (0, 0)) for r in recalls if r.status == "open"}
+    return {r.id: live.get(r.id, (0, 0)) for r in recalls if _still_holds(r)}
+
+
+def _still_holds(r: BatchRecall) -> bool:
+    """Whether the recall's units are still in quarantine today: open, or closed with the units kept."""
+    return r.status == "open" or (r.status == "closed" and (r.close_action or "") == "keep")
 
 
 def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None,
@@ -78,8 +84,12 @@ def _head(r: BatchRecall, units: int | None = None, held_now: int | None = None,
         "batch_number": r.batch_number, "reason": r.reason, "status": r.status, "close_action": r.close_action or "",
         "units_quarantined": units if units is not None else sum(i.quantity for i in r.items),
         "loose_quarantined": loose if loose is not None else sum(i.loose_units or 0 for i in r.items),
-        "units_held_now": held_now if r.status == "open" else None,  # open recalls only: what is still in quarantine today
-        "loose_held_now": (loose_now or 0) if r.status == "open" else None,  # open recalls only: the loose tablets of it
+        # What is still in quarantine today. An open recall holds it; so does a recall closed with `keep`, which is the
+        # close that leaves the batches recalled - dropping the number there told the pack-check that a lot whose units
+        # are still sitting in quarantine had nothing held (#1798). A `release`-close holds nothing, so the figure is
+        # None: there is no live number to give, and the screen says released instead.
+        "units_held_now": held_now if _still_holds(r) else None,
+        "loose_held_now": (loose_now or 0) if _still_holds(r) else None,
         "created_at": r.created_at.isoformat() if r.created_at else None,
         "closed_at": r.closed_at.isoformat() if r.closed_at else None,
     }
@@ -243,16 +253,21 @@ def recall_lookup(db: Session, current_user: User, barcode: str, batch_number: s
         .order_by(MedicineBatch.expiry_date.asc(), MedicineBatch.id.asc())
         .all()
     )
+    rows = [
+        {"batch_id": b.id, "branch_id": br.id, "branch_name_en": br.name_en, "branch_name_ar": br.name_ar,
+         "quantity": b.quantity, "loose_units": b.loose_units or 0, "status": b.status,
+         "expiry_date": b.expiry_date.isoformat() if b.expiry_date else None}
+        for b, br in batches if in_own_branch(current_user, b.branch_id)
+    ]
+    # The one screen a pharmacist asks "how much of this lot is still held", answered from the batches this person can
+    # see: a lot still sitting in quarantine counts whatever the recall's status says (#1798).
+    held_boxes = sum(r["quantity"] for r in rows if r["status"] == "recalled")
+    held_loose = sum(r["loose_units"] for r in rows if r["status"] == "recalled")
     return {
         "medicine_id": med.id, "medicine_name_en": med.name_en, "medicine_name_ar": med.name_ar,
         "barcode": code, "batch_number": (batch_number or "").strip(),
-        "recall": _head(recall) if recall else None,
-        "batches": [
-            {"batch_id": b.id, "branch_id": br.id, "branch_name_en": br.name_en, "branch_name_ar": br.name_ar,
-             "quantity": b.quantity, "loose_units": b.loose_units or 0, "status": b.status,
-             "expiry_date": b.expiry_date.isoformat() if b.expiry_date else None}
-            for b, br in batches if in_own_branch(current_user, b.branch_id)
-        ],
+        "recall": _head(recall, held_now=held_boxes, loose_now=held_loose) if recall else None,
+        "batches": rows,
     }
 
 
