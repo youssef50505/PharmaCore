@@ -6,11 +6,11 @@ anything that imported or patched them on the service still resolves.
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem, StockMovement
+from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem
 from app.modules.analytics.reports_schemas import _Scope
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D, allocate_money, unit_cost_share
 
 
@@ -43,11 +43,8 @@ def _refunded_invoice_items(db: Session, scope: _Scope, lo: datetime, hi: dateti
     """Whole-invoice refunds whose refund day falls in the window: the invoice's own lines come back off, at cost,
     net of the share of the invoice discount each line carried (what the customer actually got back)."""
     out: list[dict] = []
-    first_refund = (
-        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-        .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery()
-    )
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
+    first_refund = first_refund_subquery(db)
+    day = refund_day(first_refund)
     q = (
         db.query(SaleItem.sale_id, SaleItem.id, SaleItem.medicine_id, SaleItem.medicine_name_en,
                  SaleItem.medicine_name_ar, SaleItem.unit, SaleItem.quantity, SaleItem.line_total,
@@ -55,7 +52,7 @@ def _refunded_invoice_items(db: Session, scope: _Scope, lo: datetime, hi: dateti
         .join(Sale, Sale.id == SaleItem.sale_id)
         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
         .filter(Sale.status == "refunded", day >= lo, day < hi)
-        .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists())
+        .filter(not_settled_by_returns(db))
     )
     if scope.branch_id:
         q = q.filter(Sale.branch_id == scope.branch_id)
