@@ -80,7 +80,11 @@ class ReturnVoucherPayloadTests(unittest.TestCase):
 
     def test_the_cashier_who_hands_over_the_voucher_can_ask_for_its_block(self):
         # the till's own roles print the voucher, so they may read the block the voucher prints
-        self.assertIn("cashier", __import__("app.modules.finance.api.einvoice_api", fromlist=["TILL_ETA_ROLES"]).TILL_ETA_ROLES)
+        roles = __import__("app.modules.finance.api.einvoice_api", fromlist=["SLIP_ROLES"]).SLIP_ROLES
+        self.assertIn("cashier", roles)
+        self.assertIn("assistant", roles)   # what the seed stores for the till user
+        self.assertNotIn("delivery", roles)  # the courier never reads a buyer's paper
+        self.assertNotIn("viewer", roles)    # and neither does any read-only role the app may grow
 
 
 if __name__ == "__main__":
