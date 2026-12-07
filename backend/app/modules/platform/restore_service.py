@@ -7,10 +7,11 @@ the tests that call these directly and the first-run restore all reach the same 
 import logging
 from pathlib import Path
 
+from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.core import clock
-from app.core.database import BACKUP_DIR, WRITE_LOCK, engine
+from app.core.database import BACKUP_DIR, WRITE_LOCK, SessionLocal, engine
 from app.core.errors import ApiError
 from app.modules.platform.backups import (
     DUMP_SUFFIX,
@@ -39,6 +40,77 @@ def _backup_file_or_404(filename: str) -> Path:
         raise ApiError(404, "backup_not_found", "Backup file not found.")
     return path
 
+def _eta_state_before_restore(db: Session) -> dict:
+    """What ETA already has, read from the live database before the swap.
+
+    ETA's own state is not in this database, so a restore does not roll it back: every receipt ETA accepted after
+    the snapshot is still accepted at the tax authority, while the restored copy has its outbox row back at
+    `queued` and the worker submits it again. That is a second copy of a receipt that already arrived. The rows
+    and the POS chain are captured here and put back after the swap.
+    """
+    state: dict = {"sent": [], "chain": []}
+    try:
+        state["sent"] = [
+            tuple(r) for r in db.execute(text(
+                "SELECT uuid, status, submission_uuid, long_id, sale_id, doc_kind FROM eta_outbox "
+                "WHERE uuid IS NOT NULL AND uuid <> '' AND status IN ('submitted', 'valid')"
+            )).fetchall()
+        ]
+        state["chain"] = [tuple(r) for r in db.execute(text("SELECT pos_serial, last_uuid FROM eta_pos_chain")).fetchall()]
+    except Exception:  # noqa: BLE001 - a database from before ETA existed has neither table
+        db.rollback()
+        return {"sent": [], "chain": []}
+    return state
+
+
+def _eta_state_after_restore(state: dict) -> None:
+    """Put the captured ETA facts back on top of the restored copy, in its own session and best effort.
+
+    Only rows the restored copy has as unsent are touched: a snapshot that already knew the receipt was accepted,
+    or one that has it rejected or superseded, keeps what it says. An old snapshot may not have every column, so
+    the SET list is built from the columns the restored table actually has.
+    """
+    if not state.get("sent") and not state.get("chain"):
+        return
+    fresh = SessionLocal()
+    try:
+        try:
+            columns = {c["name"] for c in inspect(engine).get_columns("eta_outbox")}
+        except Exception:  # noqa: BLE001 - no outbox table in this snapshot: nothing to carry forward
+            return
+        for uuid, status, submission_uuid, long_id, sale_id, doc_kind in state["sent"]:
+            sets = ["status = :status", "next_attempt_at = NULL", "last_error = ''"]
+            params: dict = {"uuid": uuid, "status": status}
+            if "submission_uuid" in columns:
+                sets.append("submission_uuid = :submission_uuid")
+                params["submission_uuid"] = submission_uuid or ""
+            if "long_id" in columns:
+                sets.append("long_id = :long_id")
+                params["long_id"] = long_id or ""
+            fresh.execute(text(
+                f"UPDATE eta_outbox SET {', '.join(sets)} WHERE uuid = :uuid AND status IN ('queued', 'blocked')"
+            ), params)
+            if sale_id and doc_kind == "sale":
+                sale_status = {"submitted": "submitted", "valid": "valid"}.get(status)
+                if sale_status:
+                    fresh.execute(text(
+                        "UPDATE sales SET eta_status = :st, eta_uuid = :uuid WHERE id = :id AND eta_status <> :st"
+                    ), {"st": sale_status, "uuid": uuid, "id": sale_id})
+        if state["chain"]:
+            try:
+                fresh.execute(text("UPDATE eta_pos_chain SET last_uuid = :last WHERE pos_serial = :pos"),
+                              [{"last": last, "pos": pos} for pos, last in state["chain"]])
+            except Exception:  # noqa: BLE001 - chain table missing in a very old snapshot
+                pass
+        fresh.commit()
+        logger.warning("restore: kept %s receipt(s) ETA already accepted from being sent again", len(state["sent"]))
+    except Exception:  # noqa: BLE001 - the database is already swapped; a restore must still answer
+        fresh.rollback()
+        logger.exception("restore: could not carry the ETA outbox forward; the restored copy may resend receipts")
+    finally:
+        fresh.close()
+
+
 def restore_snapshot_file(db: Session, safe_name: str) -> Path:
     """Deep-check a BACKUP_DIR file and replace the live database with it; returns the
     pre-restore safety copy. Shared by the admin restore and the first-run restore
@@ -55,11 +127,15 @@ def restore_snapshot_file(db: Session, safe_name: str) -> Path:
         raise ApiError(400, "backup_invalid", str(exc))
 
     live_path = live_sqlite_path()
+    eta_state = _eta_state_before_restore(db)
     plain_source, is_temp = materialize_backup(source)  # already validated above, cannot raise
     try:
         if kind == DUMP_SUFFIX:
-            return _restore_postgres(db, plain_source, live_path)
-        return _restore_sqlite(db, plain_source, live_path)
+            safety = _restore_postgres(db, plain_source, live_path)
+        else:
+            safety = _restore_sqlite(db, plain_source, live_path)
+        _eta_state_after_restore(eta_state)
+        return safety
     finally:
         if is_temp:
             try:

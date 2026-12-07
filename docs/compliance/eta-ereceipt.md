@@ -161,6 +161,14 @@ How it runs
 API (owner only for the last two): `GET /api/einvoice/queue`, `POST /api/einvoice/queue/{id}/reissue`,
 `POST /api/einvoice/run-now`. `GET /api/einvoice/status` now shows `enabled`, `start_at`, `signing` and the queue summary.
 
+Restoring a backup
+
+    A restore rolls this database back; ETA does not roll back with it. Before the swap the restore reads which
+    receipts ETA already accepted (`submitted` or `valid` in `eta_outbox`) and the POS chain, and puts both back on
+    top of the restored copy: a receipt ETA accepted after the snapshot is not submitted a second time, and the next
+    new receipt still chains to the last UUID ETA has. A sale the snapshot never saw stays gone, and so does its
+    receipt row, but ETA still holds that receipt: that is the part a restore cannot undo.
+
 Running the worker
 
     python -m app.modules.finance.einvoice_worker
