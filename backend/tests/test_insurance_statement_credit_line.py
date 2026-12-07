@@ -74,10 +74,12 @@ class InsuranceStatementCreditLineTests(unittest.TestCase):
         # and the line carries the credit it represents, so a statement can print it as money owed back
         self.assertEqual(Decimal(str(line["credit"])), -(company - reversed_part - Decimal(str(line["settled"]))))
 
-        # the totals are the same numbers as before, and the ledger still ties to them
+        # the totals are the same numbers as before plus the running balance they now carry (#1847), and the ledger
+        # still ties to them
         signed = company - reversed_part - Decimal(str(line["settled"]))
-        self.assertEqual(stmt["totals"], {"claimed": float(company), "reversed": float(reversed_part),
-                                          "settled": float(company), "outstanding": float(signed)})
+        self.assertEqual(stmt["totals"], {"opening": 0.0, "claimed": float(company), "reversed": float(reversed_part),
+                                          "settled": float(company), "closing": float(signed),
+                                          "outstanding": float(signed)})
         led = self.c.get("/api/ledger/reconciliation", headers=self.admin,
                          params={"as_of": clock.today().isoformat()}).json()
         self.assertEqual(led["insurance"]["difference"], 0.0)

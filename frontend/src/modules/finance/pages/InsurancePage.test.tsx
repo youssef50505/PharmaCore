@@ -9,7 +9,7 @@ import { json } from '@/test/helpers';
 const ADMIN = { id: 1, username: 'a', full_name_en: 'A', full_name_ar: 'أ', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: 'a@b.c' };
 const CO = { id: 5, name_en: 'MedLife', name_ar: 'ميدلايف', kind: 'insurer', phone: '0100', contact_person: 'Sara', default_coverage_pct: 80, notes: '', is_active: true };
 const CO2 = { ...CO, id: 6, name_en: 'Nile', name_ar: 'النيل', phone: '0111', contact_person: 'Omar' };
-const STMT = { company: CO, lines: [{ claim_id: 1, sale_id: 7, invoice_number: 'INV-7', date: '2026-11-20T10:00:00', customer: 'Mona', member_no: 'M1', invoice_total: 200, coverage_pct: 80, company_share: 160, reversed: 0, settled: 0, outstanding: 160 }], totals: { claimed: 160, reversed: 0, settled: 0, outstanding: 160 }, settlements: [] };
+const STMT = { company: CO, lines: [{ claim_id: 1, sale_id: 7, invoice_number: 'INV-7', date: '2026-11-20T10:00:00', customer: 'Mona', member_no: 'M1', invoice_total: 200, coverage_pct: 80, company_share: 160, reversed: 0, settled: 0, outstanding: 160 }], totals: { opening: 0, claimed: 160, reversed: 0, settled: 0, closing: 160, outstanding: 160 }, settlements: [] };
 
 function setup(companies: any[] = [CO]) {
   const writes: { url: string; method: string; body: any; headers?: any }[] = [];
@@ -75,7 +75,7 @@ describe('InsurancePage', () => {
 
   it('prints a claim the company overpaid as a credit, not as a minus under owed', async () => {
     const credit = { ...STMT, lines: [{ ...STMT.lines[0], claim_id: 2, invoice_number: 'INV-8', company_share: 68, reversed: 34, settled: 68, outstanding: -34, credit: 34 }],
-      totals: { claimed: 68, reversed: 34, settled: 68, outstanding: -34 } };
+      totals: { opening: 0, claimed: 68, reversed: 34, settled: 68, closing: -34, outstanding: -34 } };
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
       if (url.includes('/statement')) return Promise.resolve(json(200, credit));
@@ -92,7 +92,7 @@ describe('InsurancePage', () => {
 
   it('reads a net the company overpaid as a credit in the header instead of a minus still owed', async () => {
     const credit = { ...STMT, lines: [{ ...STMT.lines[0], claim_id: 2, invoice_number: 'INV-8', company_share: 68, reversed: 34, settled: 68, outstanding: -34, credit: 34 }],
-      totals: { claimed: 68, reversed: 34, settled: 68, outstanding: -34 } };
+      totals: { opening: 0, claimed: 68, reversed: 34, settled: 68, closing: -34, outstanding: -34 } };
     vi.stubGlobal('fetch', vi.fn((url: string) => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
       if (url.includes('/statement')) return Promise.resolve(json(200, credit));

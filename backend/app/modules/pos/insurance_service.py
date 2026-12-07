@@ -7,6 +7,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core import clock
@@ -15,7 +16,7 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
-from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, Shift, User
+from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, SaleReturn, Shift, User
 from app.shared.services import D, money_float, money_round
 
 KINDS = ("insurer", "company")
@@ -235,6 +236,84 @@ def reverse_for_return(sale: Sale, refund_total: Decimal, refunded_before: Decim
     return part
 
 
+def _settled_by_claim(db: Session, company_id: int, hi: Optional[datetime]) -> dict:
+    """What each claim had been paid by `hi`, counting only settlements dated on or before it."""
+    q = (db.query(ClaimSettlementAllocation.claim_id, func.sum(ClaimSettlementAllocation.amount))
+         .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+         .filter(ClaimSettlement.company_id == company_id))
+    if hi is not None:
+        q = q.filter(ClaimSettlement.created_at <= hi)
+    return {claim_id: D(total) for claim_id, total in q.group_by(ClaimSettlementAllocation.claim_id).all()}
+
+
+def _reversed_by_sale(db: Session, company_id: int, hi: Optional[datetime]) -> dict:
+    """What each invoice's claim had been reversed by `hi`. A return stores the insurer's share it reversed and its
+    own date, so a reversal lands in the period it was made in, not the period of the invoice it came from."""
+    q = (db.query(SaleReturn.sale_id, func.sum(SaleReturn.company_part))
+         .join(Sale, Sale.id == SaleReturn.sale_id)
+         .join(SaleClaim, SaleClaim.sale_id == Sale.id)
+         .filter(SaleClaim.company_id == company_id))
+    if hi is not None:
+        q = q.filter(SaleReturn.created_at <= hi)
+    return {sale_id: D(total) for sale_id, total in q.group_by(SaleReturn.sale_id).all()}
+
+
+def _returns_total(db: Session, company_id: int, lo: Optional[datetime], hi: Optional[datetime]) -> Decimal:
+    q = (db.query(func.coalesce(func.sum(SaleReturn.company_part), 0))
+         .join(Sale, Sale.id == SaleReturn.sale_id)
+         .join(SaleClaim, SaleClaim.sale_id == Sale.id)
+         .filter(SaleClaim.company_id == company_id))
+    if lo is not None:
+        q = q.filter(SaleReturn.created_at >= lo)
+    if hi is not None:
+        q = q.filter(SaleReturn.created_at <= hi)
+    return D(q.scalar() or 0)
+
+
+def _allocations_total(db: Session, company_id: int, lo: Optional[datetime], hi: Optional[datetime]) -> Decimal:
+    q = (db.query(func.coalesce(func.sum(ClaimSettlementAllocation.amount), 0))
+         .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+         .filter(ClaimSettlement.company_id == company_id))
+    if lo is not None:
+        q = q.filter(ClaimSettlement.created_at >= lo)
+    if hi is not None:
+        q = q.filter(ClaimSettlement.created_at <= hi)
+    return D(q.scalar() or 0)
+
+
+def statement_figures(db: Session, company_id: int, df: Optional[date], dt: Optional[date]) -> dict:
+    """Every figure a company statement shows for a period, worked out once - the screen and the paper both read it.
+
+    `opening + claimed - reversed - settled = closing`, and every movement is dated by the row that caused it: a claim
+    by `SaleClaim.created_at`, a return by the return's own date, a settlement by `ClaimSettlement.created_at`. The
+    balance is rebuilt as of the period's end, so money a company paid this month against last month's invoice lands
+    in this month's statement and the equation still closes. Two calculations of the same money drift apart on the
+    first change that touches one of them, which is exactly what the screen and the printed statement had done.
+
+    `reversed_by_sale` and `settled_by_claim` are the same figures per line, as of the period's end, for the claims
+    table."""
+    lo = datetime.combine(df, time.min) if df else None
+    hi = datetime.combine(dt, time.max) if dt else None
+    window = db.query(SaleClaim.id, SaleClaim.sale_id, SaleClaim.company_share).filter(SaleClaim.company_id == company_id)
+    if lo is not None:
+        window = window.filter(SaleClaim.created_at >= lo)
+    if hi is not None:
+        window = window.filter(SaleClaim.created_at <= hi)
+    claimed = sum((D(c.company_share) for c in window.all()), Decimal("0"))
+    up_to = db.query(SaleClaim.id, SaleClaim.sale_id, SaleClaim.company_share).filter(SaleClaim.company_id == company_id)
+    if hi is not None:
+        up_to = up_to.filter(SaleClaim.created_at <= hi)
+    reversed_by_sale = _reversed_by_sale(db, company_id, hi)
+    settled_by_claim = _settled_by_claim(db, company_id, hi)
+    closing = sum((D(c.company_share) - reversed_by_sale.get(c.sale_id, Decimal("0")) - settled_by_claim.get(c.id, Decimal("0"))
+                   for c in up_to.all()), Decimal("0"))
+    reversed_in_period = _returns_total(db, company_id, lo, hi)
+    settled_in_period = _allocations_total(db, company_id, lo, hi)
+    return {"opening": closing - claimed + reversed_in_period + settled_in_period, "claimed": claimed,
+            "reversed": reversed_in_period, "settled": settled_in_period, "closing": closing,
+            "reversed_by_sale": reversed_by_sale, "settled_by_claim": settled_by_claim}
+
+
 def statement(db: Session, company_id: int, date_from: Optional[str], date_to: Optional[str], user: User) -> dict:
     _require_owner(user)
     company = db.get(InsuranceCompany, company_id)
@@ -250,26 +329,25 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
         q = q.filter(SaleClaim.created_at <= datetime.combine(dt, time.max))
     # the invoice and the customer of every claim come with the claims query: one join each, not two reads per line
     claims = q.options(joinedload(SaleClaim.sale).joinedload(Sale.customer)).order_by(SaleClaim.id).all()
-    lines, tot = [], {"claimed": Decimal("0"), "reversed": Decimal("0"), "settled": Decimal("0"), "outstanding": Decimal("0")}
+    # one calculation for the screen and for the paper (insurance_document reads these totals, it does not redo them)
+    fig = statement_figures(db, company_id, df, dt)
+    lines = []
     for c in claims:
         sale = c.sale
         cust = sale.customer if sale else None
-        out = claim_outstanding(c)
+        reversed_asof = fig["reversed_by_sale"].get(c.sale_id, Decimal("0"))
+        settled_asof = fig["settled_by_claim"].get(c.id, Decimal("0"))
+        out = D(c.company_share) - reversed_asof - settled_asof
         lines.append({"claim_id": c.id, "sale_id": c.sale_id, "invoice_number": sale.invoice_number if sale else "",
                       "date": c.created_at.isoformat() if c.created_at else None, "customer": cust.name_en if cust else "",
                       "member_no": c.member_no or "", "invoice_total": money_float(D(sale.total_amount)) if sale else 0.0,
                       "coverage_pct": money_float(D(c.coverage_pct)), "company_share": money_float(D(c.company_share)),
-                      "reversed": money_float(D(c.reversed_amount)), "settled": money_float(D(c.settled_amount)),
+                      # as of the period's end, like the balance under them: a return made after the statement's last
+                      # day belongs to the next statement, not to this one
+                      "reversed": money_float(reversed_asof), "settled": money_float(settled_asof),
                       # the signed figure stays for every consumer that nets the line; a claim the company has
                       # already paid for and then reversed by a return is a credit, and the statement prints it as one
                       "outstanding": money_float(out), "credit": money_float(-out if out < 0 else Decimal("0"))})
-        tot["claimed"] += D(c.company_share)
-        tot["reversed"] += D(c.reversed_amount)
-        # a dated statement's Received card is filled from its own settlements below, so it can never report money the
-        # page does not list; the undated statement (what the screen opens with) keeps the lifetime figures
-        if not (df or dt):
-            tot["settled"] += D(c.settled_amount)
-        tot["outstanding"] += out
     # the statement covers its own dates: money banked in another period belongs to that period's statement, and the
     # header totals already count only the claims inside the range.
     sq = db.query(ClaimSettlement).options(selectinload(ClaimSettlement.allocations)).filter(ClaimSettlement.company_id == company_id)
@@ -278,9 +356,11 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     if dt:
         sq = sq.filter(ClaimSettlement.created_at <= datetime.combine(dt, time.max))
     sq = sq.order_by(ClaimSettlement.id).all()
-    if df or dt:
-        # what the settlements inside this window allocated: the card and the list under it are the same money
-        tot["settled"] = sum((D(a.amount) for s in sq for a in s.allocations), Decimal("0"))
+    tot = {"opening": fig["opening"], "claimed": fig["claimed"], "reversed": fig["reversed"], "settled": fig["settled"],
+           "closing": fig["closing"],
+           # the balance the company owes as of the statement's end: the same figure as `closing`, under the name the
+           # screen's card has always read
+           "outstanding": fig["closing"]}
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}

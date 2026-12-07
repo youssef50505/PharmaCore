@@ -151,7 +151,8 @@ class InsuranceCaseMatrix(unittest.TestCase):
         st = self.stmt(self.company()["id"]).json()
         self.assertEqual(st["lines"], [])
         self.assertEqual(st["settlements"], [])
-        self.assertEqual(st["totals"], {"claimed": 0.0, "reversed": 0.0, "settled": 0.0, "outstanding": 0.0})
+        self.assertEqual(st["totals"], {"opening": 0.0, "claimed": 0.0, "reversed": 0.0, "settled": 0.0,
+                                        "closing": 0.0, "outstanding": 0.0})
 
     def test_12_a_statement_only_shows_its_own_companys_claims(self):
         co1 = self.company(default_coverage_pct=100)["id"]

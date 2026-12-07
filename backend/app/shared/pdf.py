@@ -294,7 +294,7 @@ def _report_identity_blocks(identity: List, lang: str, base_font: str, bold_font
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
                      extra: Optional[List] = None, identity: Optional[List] = None,
                      period: Optional[tuple] = None, signature: Optional[List[str]] = None,
-                     party_after_identity: bool = False) -> bytes:
+                     party_after_identity: bool = False, after: Optional[List] = None) -> bytes:
     """A report page, with the letterhead and the signature a document that leaves the building needs.
 
     `identity` is (label, value) rows: who issues the paper, and - after an empty ("", "") row, which prints a
@@ -306,6 +306,9 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     `party_after_identity` puts the subtitle and the period below the identity instead of above it. A statement
     opens with who issued it and then names the customer it is for; an order opens with its own dates and then the
     letterhead. The issuer is never printed under the party the paper is addressed to.
+
+    `extra` prints above the table and `after` prints under it: a statement lists the claims, then the settlements
+    that paid them, then the balance the period moved, in the order a company reads them.
     """
     use_font = _register_fonts()
     rtl = lang == "ar" and use_font
@@ -385,6 +388,9 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         )
     )
     elements.append(table)
+    if after:
+        elements.append(Spacer(1, 8))
+        elements.extend(after)
     signature_lines = signature if signature is not None else ([report_signature_text(lang)] if identity else [])
     if signature_lines:
         sig_style = ParagraphStyle("sig", parent=sub_style, fontSize=9, leading=12, alignment=align)

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { apiRequest } from '@/shared/api/api';
+import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { parseMoney } from '@/shared/lib/countInput';
@@ -7,14 +7,23 @@ import { formatDate } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { FileDown } from 'lucide-react';
 
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
 interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number; credit?: number }
 interface Drawer { id: number; branch_id: number; name: string; open_shift_id: number | null }
-interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
+interface Statement { company: Company; lines: Line[]; totals: { opening: number; claimed: number; reversed: number; settled: number; closing: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
 
 const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
 const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '', drawer: '' };
+
+/** The month the paper falls back to when no period was chosen, so a statement is never printed for "all time". */
+const currentMonthRange = () => {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+  return { from: `${month}-01`, to: `${month}-${pad(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())}` };
+};
 
 /** Insurance and company accounts (owner): who covers what, what each company still owes, and the money received. */
 export const InsurancePage: React.FC = () => {
@@ -29,6 +38,7 @@ export const InsurancePage: React.FC = () => {
   const [stmt, setStmt] = useState<Statement | null>(null);
   const [stmtTick, setStmtTick] = useState(0);
   const [stmtId, setStmtId] = useState<number | null>(null);
+  const [period, setPeriod] = useState({ from: '', to: '' });
   const [pay, setPay] = useState(EMPTY_PAY);
   const [drawers, setDrawers] = useState<Drawer[]>([]);
   const [editActive, setEditActive] = useState(true);
@@ -49,12 +59,16 @@ export const InsurancePage: React.FC = () => {
   useEffect(() => {
     if (stmtId == null) return;
     let alive = true;
-    apiRequest<Statement>(`/api/insurance/companies/${stmtId}/statement`)
+    // The screen and the paper must cover the same period: a date the user picks here is the period the PDF prints.
+    const q = new URLSearchParams();
+    if (period.from) q.set('from', period.from);
+    if (period.to) q.set('to', period.to);
+    apiRequest<Statement>(`/api/insurance/companies/${stmtId}/statement${q.toString() ? `?${q}` : ''}`)
       .then((s) => { if (alive) setStmt(s); })
       .catch((e: any) => { if (alive) notify(e.message, 'error'); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stmtId, stmtTick]);
+  }, [stmtId, stmtTick, period.from, period.to]);
 
   useEffect(() => {
     let alive = true;
@@ -92,7 +106,7 @@ export const InsurancePage: React.FC = () => {
     return guard(async () => {
       const amount = parseMoney(pay.amount) ?? NaN;
       if (!(amount > 0)) { notify(pick('Type the amount received.', 'اكتب المبلغ المستلم.'), 'error'); return; }
-      if (amount > (stmt?.totals.outstanding ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
+      if (amount > (stmt?.totals.closing ?? 0) + 0.005) { notify(pick('That is more than the company owes.', 'المبلغ أكبر من المستحق على الشركة.'), 'error'); return; }
       if (!window.confirm(pick(`Record ${money(amount)} received from ${stmt?.company.name_en}? It is applied to the oldest open claims first.`, `تسجيل استلام ${money(amount)} من ${stmt?.company.name_ar || stmt?.company.name_en}؟ بيتخصم من أقدم المطالبات الأول.`))) return;
       try {
         // cash paid into a drawer: that drawer's expected cash counts it, so the close matches. Blank: the safe.
@@ -118,6 +132,15 @@ export const InsurancePage: React.FC = () => {
     setStmtId(c.id); setStmt(null);
   };
   const closeStatement = () => { setStmtId(null); setStmt(null); setPay(EMPTY_PAY); };
+
+  // No period chosen: the paper covers the current month, and the screen is moved to it first so the two agree.
+  const downloadStatement = (id: number) => {
+    const chosen = period.from || period.to ? period : currentMonthRange();
+    if (chosen !== period) setPeriod(chosen);
+    const q = new URLSearchParams({ from: chosen.from, to: chosen.to, lang });
+    apiDownload(`/api/insurance/companies/${id}/statement.pdf?${q}`, `insurance-${id}-statement.pdf`)
+      .catch((e: any) => notify(e?.message || pick('The download failed. Try again.', 'التحميل فشل. حاول تاني.'), 'error'));
+  };
   const th = 'px-3 py-2.5 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-2.5 text-xs tabular-nums';
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
@@ -179,17 +202,28 @@ export const InsurancePage: React.FC = () => {
       )}
       {stmt && (
         <section id="insurance-statement" aria-label={pick('Company statement', 'كشف حساب الشركة')} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-end justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-800">{pick(stmt.company.name_en, stmt.company.name_ar || stmt.company.name_en)}</h2>
-            <button type="button" onClick={closeStatement} aria-label={pick('Close statement', 'إغلاق كشف الحساب')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{pick('Close', 'إغلاق')}</button>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs text-slate-600">{pick('From', 'من')}
+                <input type="date" value={period.from} onChange={(e) => setPeriod((p) => ({ ...p, from: e.target.value }))} className={inp} /></label>
+              <label className="text-xs text-slate-600">{pick('To', 'إلى')}
+                <input type="date" value={period.to} onChange={(e) => setPeriod((p) => ({ ...p, to: e.target.value }))} className={inp} /></label>
+              <button type="button" data-testid="download-insurance-statement-pdf" onClick={() => downloadStatement(stmt.company.id)} className="px-3 py-1.5 rounded-lg border border-teal-700 text-teal-800 text-xs font-bold cursor-pointer inline-flex items-center gap-1"><FileDown className="w-3.5 h-3.5" />{pick('Statement PDF', 'كشف الحساب PDF')}</button>
+              <button type="button" onClick={closeStatement} aria-label={pick('Close statement', 'إغلاق كشف الحساب')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{pick('Close', 'إغلاق')}</button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+          {/* The five cards are one running balance, the same one the printed statement prints: what was owed before
+              the period, what moved inside it, and what is owed at its end. A card that answers a different window
+              than the cards beside it cannot be reconciled with them (#1847). */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
+            <div className="rounded-xl bg-slate-50 p-3">{pick('Opening', 'رصيد سابق')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.opening)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Claimed', 'المطالبات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.claimed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Reversed by returns', 'مرتجعات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.reversed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Received', 'المستلم')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.settled)}</div></div>
-            <div className="rounded-xl bg-amber-50 p-3">{stmt.totals.outstanding < -0.005
-              ? pick('In credit', 'رصيد دائن') : pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{stmt.totals.outstanding < -0.005
-              ? money(-stmt.totals.outstanding) : money(stmt.totals.outstanding)}</div></div>
+            <div className="rounded-xl bg-amber-50 p-3">{stmt.totals.closing < -0.005
+              ? pick('In credit', 'رصيد دائن') : pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{stmt.totals.closing < -0.005
+              ? money(-stmt.totals.closing) : money(stmt.totals.closing)}</div></div>
           </div>
           {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'مفيش مطالبات لسه.')}</p> : (
             <div className="overflow-x-auto"><table className="w-full">

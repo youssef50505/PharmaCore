@@ -11,6 +11,11 @@ as a different product bolted on. Arabic-Indic digits and day/month/year in Arab
 
 Stored data prints as stored: a supplier's payment terms, a document number, a free-text note. Only labels, formats
 and separators are localized, so the paper never disagrees with the record it came from.
+
+A Latin or numeric run inside an Arabic line keeps its own order through `app.shared.pdf.shape_ar`, which every
+Arabic line passes before it is drawn: a leading + (or a range's dash) is a neutral, and an RTL paragraph moves it to
+the far end of the run, so +20 2 2274 8810 prints as "20 2 2274 8810+" on the paper the pharmacy hands out. A
+document never works around that locally - the fix belongs in `shape_ar`, or the next document inherits the defect.
 """
 from datetime import date, datetime
 from decimal import Decimal

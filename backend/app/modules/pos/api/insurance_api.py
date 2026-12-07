@@ -2,13 +2,14 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.guards import export_guard_dependency
 from app.core.security import get_current_user
 from app.models import User
-from app.modules.pos import insurance_service
+from app.modules.pos import insurance_document, insurance_service
 from app.modules.pos.schemas import ClaimSettlementIn, CustomerPolicyIn, InsuranceCompanyIn
 
 router = APIRouter()
@@ -34,6 +35,16 @@ def update_company(company_id: int, payload: InsuranceCompanyIn, db: Session = D
 def company_statement(company_id: int, date_from: Optional[str] = Query(None, alias="from"), date_to: Optional[str] = Query(None, alias="to"),
                       db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return insurance_service.statement(db, company_id, date_from, date_to, current_user)
+
+
+@router.get("/api/insurance/companies/{company_id}/statement.pdf", dependencies=[Depends(export_guard_dependency)])
+def company_statement_pdf(company_id: int, date_from: Optional[str] = Query(None, alias="from"), date_to: Optional[str] = Query(None, alias="to"),
+                          lang: str = Query(default="ar"), db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """The statement the pharmacy hands the insurer: the screen's claims and settlements, the period it covers, and
+    the balance the period moved. Arabic by default."""
+    pdf_bytes = insurance_document.statement_pdf(db, company_id, date_from, date_to, lang, current_user)
+    return Response(content=pdf_bytes, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="insurance-{company_id}-statement.pdf"'})
 
 
 @router.post("/api/insurance/companies/{company_id}/settlements")

@@ -85,8 +85,14 @@ class InsuranceStatementTieTests(unittest.TestCase):
         self.assertEqual(D(str(totals["settled"])), sum((D(str(l["settled"])) for l in lines), D("0")), where)
         allocated = sum((D(str(a["amount"])) for s in body["settlements"] for a in s["allocations"]), D("0"))
         self.assertEqual(D(str(totals["settled"])), allocated, f"{where}: settled is not what the settlements list shows")
-        self.assertEqual(D(str(totals["outstanding"])),
-                         D(str(totals["claimed"])) - D(str(totals["reversed"])) - D(str(totals["settled"])), where)
+        # the balance is a running one: what was owed before the period, plus what moved inside it. Without `opening`
+        # the equation only closes on a window that starts at the first claim, which is why #1847 printed a balance the
+        # screen could not reconcile with its own cards.
+        self.assertEqual(D(str(totals["closing"])),
+                         D(str(totals["opening"])) + D(str(totals["claimed"])) - D(str(totals["reversed"]))
+                         - D(str(totals["settled"])), where)
+        self.assertEqual(D(str(totals["outstanding"])), D(str(totals["closing"])),
+                         f"{where}: the card and the balance are the same figure")
 
     def test_the_undated_statement_ties_after_a_partial_settlement(self):
         co = self.company_with_claims(3)
