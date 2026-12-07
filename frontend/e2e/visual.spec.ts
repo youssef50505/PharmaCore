@@ -42,7 +42,9 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; 
   // The invoice counts move with the hour the demo database was created (the seed writes today's sales
   // for the hours already past), so "N فواتير • متوسط" is masked too: a snapshot that depends on the hour
   // of the run breaks CI at random and teaches everyone to refresh baselines without looking.
-  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByText(/فواتير|فاتورة/), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
+  // The "start here" checklist is masked for the same reason: which of its five steps are ticked depends on
+  // today's shift and sales, so its rows change with the hour as well.
+  { id: 'dashboard', nav: 'لوحة التحكم', mask: (p) => [p.locator('.chart-wrap'), p.getByText(/ج\.م/), p.getByText(/[+-]?[\d.,\u0660-\u0669\u066b]+[%\u066a]/), p.getByText(/فواتير|فاتورة/), p.getByTestId('first-steps'), p.getByTestId('kpi-trend').locator('svg'), p.getByTestId('kpi-trend').getByText('→'), p.getByTestId('kpi-top-staff')] },
   { id: 'shifts', nav: 'الشفت والدرج', mask: () => [] },
   // hours/payroll: the demo seed stamps every attendance row with the moment the database was
   // created (check_in=now), so the clock cells and the "since hh:mm" lines of the who-is-working list differ
