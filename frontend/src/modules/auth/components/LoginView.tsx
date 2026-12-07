@@ -28,6 +28,7 @@ export function loginErrorText(err: any, ar: boolean): string {
     return secs ? `محاولات غلط كتير. جرّب تاني بعد ${secs[1]} ثانية.` : 'محاولات غلط كتير. جرّب تاني بعد شوية.';
   }
   if (code === 'invalid_credentials') return 'اسم المستخدم أو كلمة المرور غلط.';
+  if (code === 'no_accounts_yet') return m || 'لسه مفيش حسابات على النظام ده. اعمل حساب المالك الأول (معالج الإعداد الأول أو PHARMACORE_ADMIN_PASSWORD).';
   if (code === 'account_deactivated' || code === 'user_inactive') return 'الحساب ده موقوف. كلّم المدير.';
   const wait = m.match(/Try again in (\d+) seconds/i);
   if (wait) return `محاولات غلط كتير. جرّب تاني بعد ${wait[1]} ثانية.`;

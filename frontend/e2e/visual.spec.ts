@@ -34,6 +34,33 @@ async function pinClockTimes(page: Page) {
   });
 }
 
+// The two status panels on the security page are masked, but their height still moves everything below them:
+// the first-day checklist gains or loses a step with the demo data, so on mobile it is 451px with the seed in #2200 and was
+// 467px when the baseline was captured, the mask boundary lands on a different row, and the last 65px
+// of the screen differ (#2200). Pinning each panel to the height its baseline was captured with keeps the page
+// below them on the same row whatever the seed contains, so a seed change can no longer move the baseline.
+const SECURITY_PANEL_HEIGHTS: Record<number, [number, number]> = {
+  // viewport width -> [first-day checklist, system health]
+  390: [467, 707],
+  1280: [384, 288],
+};
+
+async function pinSecurityPanels(page: Page) {
+  const sizes = SECURITY_PANEL_HEIGHTS[page.viewportSize()?.width ?? 0];
+  if (!sizes) return;
+  await page.evaluate(([firstDay, health]) => {
+    const pin = (sel: string, height: number) => {
+      const el = document.querySelector(sel) as HTMLElement | null;
+      if (el) {
+        el.style.height = `${height}px`;
+        el.style.overflow = 'hidden';
+      }
+    };
+    pin('[data-testid="first-day"]', firstDay);
+    pin('[data-testid="system-health"]', health);
+  }, sizes);
+}
+
 // volatile regions masked per page: toasts everywhere; the audit log table on
 // security (every login appends a row); the current-month input on hours/payroll
 const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; prepare?: (page: Page) => Promise<void> }[] = [
@@ -50,7 +77,7 @@ const PAGES: { id: string; nav: string | null; mask: (page: Page) => Locator[]; 
   // created (check_in=now), so the clock cells and the "since hh:mm" lines of the who-is-working list differ
   // on every run -> mask them and the month input
   { id: 'hours-payroll', nav: 'ساعات عملي', mask: (p) => [p.locator('input[type="month"]'), p.locator('table td.font-mono'), p.getByText(/من\s+[\d\u0660-\u0669]{1,2}:[\d\u0660-\u0669]{2}/)], prepare: pinClockTimes },
-  { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')] },
+  { id: 'security', nav: 'الأمان والنسخ الاحتياطي', mask: (p) => [p.locator('table'), p.getByTestId('first-day'), p.getByTestId('system-health')], prepare: pinSecurityPanels },
   { id: 'employees', nav: 'الموظفون والورديات', mask: () => [] },
   { id: 'branches', nav: 'إدارة الفروع', mask: () => [] },
   // finance/reports: seed money movements are dated relative to today -> mask amounts,
