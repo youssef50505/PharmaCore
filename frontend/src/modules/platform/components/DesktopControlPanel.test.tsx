@@ -272,6 +272,52 @@ describe('DesktopControlPanel', () => {
     expect(screen.queryByText(/must be a full path/)).toBeNull();
   });
 
+  it('says the engine restarted when the save needed one, so a paused till is not a surprise', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bridge = createDesktopMock();
+    bridge.saveConfig = vi.fn(async (partial) => ({
+      ok: true,
+      config: {
+        mode: 'local',
+        lanServerUrl: '',
+        localPort: 18420,
+        databaseUrl: '',
+        printerName: 'XP-80C',
+        silentPrint: true,
+        paperWidthMm: 80,
+        autoOpenCashDrawer: true,
+        updateFeedUrl: '',
+        ...partial,
+      },
+      restarted: true,
+    })) as unknown as typeof bridge.saveConfig;
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await screen.findByDisplayValue('18420');
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الديسكتوب/ }));
+    expect(await screen.findByText(/المحرك اتعاد تشغيله/)).toBeInTheDocument();
+    expect(screen.queryByText(/تم حفظ إعدادات تطبيق الديسكتوب بنجاح/)).toBeNull();
+  });
+
+  it('keeps the plain saved toast when the save did not restart the engine', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    const bridge = createDesktopMock();
+    window.pharmacoreDesktop = bridge;
+    render(
+      <AppProvider>
+        <DesktopControlPanel />
+      </AppProvider>
+    );
+    await screen.findByDisplayValue('18420');
+    fireEvent.click(screen.getByRole('button', { name: /حفظ إعدادات الديسكتوب/ }));
+    expect(await screen.findByText(/تم حفظ إعدادات تطبيق الديسكتوب بنجاح/)).toBeInTheDocument();
+    expect(screen.queryByText(/المحرك اتعاد تشغيله/)).toBeNull();
+  });
+
   it('accepts Arabic-Indic digits in the engine port field', async () => {
     const bridge = createDesktopMock();
     window.pharmacoreDesktop = bridge;

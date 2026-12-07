@@ -222,7 +222,19 @@ export const DesktopControlPanel: React.FC = () => {
       setCfg(saved.config);
       bridge.getStatus?.().then(setStatus).catch(() => {});
       bridge.getPrinterCalibration?.().then(setCalibration).catch(() => {});
-      notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));
+      if (saved.restarted) {
+        // A port, database address, mode or backup-folder change restarts the bundled engine. On the counter that is a
+        // few seconds where the till cannot sell, so the toast says it rather than a plain "saved".
+        notify(
+          L(
+            'تم حفظ الإعدادات، والمحرك اتعاد تشغيله. الكاشير هيقف ثواني لحد ما يرجع.',
+            'Settings saved. The engine restarted, so the till pauses for a few seconds.'
+          ),
+          'info'
+        );
+      } else {
+        notify(L('تم حفظ إعدادات تطبيق الديسكتوب بنجاح', 'Desktop settings saved'));
+      }
     } catch (err: any) {
       notify(err?.message || L('تعذر حفظ إعدادات الديسكتوب', 'Error saving desktop config'), 'error');
     } finally {

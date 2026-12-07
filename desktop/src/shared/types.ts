@@ -204,6 +204,8 @@ export interface DesktopScannerScanEvent {
 export interface SaveConfigResult {
   ok: boolean;
   config?: DesktopConfig;
+  /** True when the save restarted the bundled engine (port, database address, mode or backup folder). */
+  restarted?: boolean;
   code?: IpcErrorCode;
   params?: IpcErrorParams;
   message?: string;
