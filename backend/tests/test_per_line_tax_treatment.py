@@ -222,6 +222,24 @@ class PerLineTaxTreatment(unittest.TestCase):
         self.assertEqual(exempt["tax_treatment"], "exempt")
         self.assertEqual(D(exempt["tax_amount"]), Decimal("0"))
 
+
+    def test_the_vat_report_splits_turnover_by_treatment(self):
+        from app.core import clock
+        today = clock.today()
+        url = f"/api/reports/vat-by-treatment?date_from={today}&date_to={today}"
+        before = self.c.get(url, headers=self.h).json()  # the demo seed has sales in the window
+        r = self._sell([{"medicine_id": self.plain_id, "quantity": 2},
+                        {"medicine_id": self.exempt_id, "quantity": 1}])
+        self.assertEqual(r.status_code, 200, r.text)
+        got = self.c.get(url, headers=self.h)
+        self.assertEqual(got.status_code, 200, got.text)
+        body = got.json()
+        delta = lambda k: Decimal(str(body[k])) - Decimal(str(before[k]))  # noqa: E731
+        self.assertEqual(delta("taxable_turnover"), Decimal("200"))
+        self.assertEqual(delta("exempt_turnover"), Decimal("100"))
+        self.assertEqual(delta("output_vat"), Decimal("28"), "200.00 at 14%")
+        self.assertEqual(delta("zero_rated_turnover"), Decimal("0"))
+
     def _rows(self, sale_id):
         from app.models import SaleItem
         db = SessionLocal()

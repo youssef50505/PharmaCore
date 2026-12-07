@@ -185,6 +185,50 @@ def sales_by_medicine_report(branch_id: Optional[int], date_from: Optional[date]
         "rows": rows,
         "totals": totals,
     }
+def vat_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
+               db: Session, current_user: User):
+    """The shop's own VAT book for a period (#1683): turnover and output VAT per treatment, every figure summed from
+    the stored sale line, none recomputed.
+
+    A line sold before per-line VAT has no treatment and was charged the shop rate, so it counts as taxable - which is
+    what it was. The owner-manual figures are here so hand-classifying a taxable item shows up as a number rather
+    than as a smaller tax bill nobody can explain. This is the shop's book, not an ETA return.
+    """
+    check_branch(db, branch_id)
+    d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
+    lo = datetime.combine(d_start, datetime.min.time())
+    hi = datetime.combine(d_end + timedelta(days=1), datetime.min.time())
+    treatment = func.coalesce(SaleItem.tax_treatment, "shop")
+    q = (db.query(treatment.label("treatment"), func.count(SaleItem.id), func.coalesce(func.sum(SaleItem.line_total), 0),
+                  func.coalesce(func.sum(SaleItem.tax_amount), 0))
+         .join(Sale, Sale.id == SaleItem.sale_id)
+         .filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi))
+    if branch_id:
+        q = q.filter(Sale.branch_id == branch_id)
+    turnover = {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")}
+    vat = Decimal("0")
+    lines = 0
+    for name, count, net, tax in q.group_by(treatment).all():
+        key = name if name in turnover else "shop"
+        turnover[key] += Decimal(str(net or 0))
+        vat += Decimal(str(tax or 0))
+        lines += int(count or 0)
+    manual = (db.query(func.count(SaleItem.id), func.coalesce(func.sum(SaleItem.line_total), 0))
+              .join(Sale, Sale.id == SaleItem.sale_id)
+              .filter(Sale.status == "completed", Sale.created_at >= lo, Sale.created_at < hi,
+                      SaleItem.tax_reason_code == "owner_manual"))
+    if branch_id:
+        manual = manual.filter(Sale.branch_id == branch_id)
+    manual_lines, manual_turnover = manual.one()
+    return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+            "lines": lines,
+            "taxable_turnover": float(turnover["shop"]),
+            "exempt_turnover": float(turnover["exempt"]),
+            "zero_rated_turnover": float(turnover["zero"]),
+            "output_vat": float(vat),
+            "owner_manual": {"lines": int(manual_lines or 0), "turnover": float(manual_turnover or 0)}}
+
+
 def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],
                              db: Session, current_user: User):
     """Every customer who bought in the period: invoices, revenue net of tax and of the refunds made in the period,

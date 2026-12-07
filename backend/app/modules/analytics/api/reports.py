@@ -94,6 +94,22 @@ def sales_by_customer(
     return reports_service.sales_by_customer_report(branch_id=branch_id, date_from=date_from, date_to=date_to, db=db, current_user=current_user)
 
 
+@router.get("/api/reports/vat-by-treatment")
+def vat_by_treatment_report(
+    branch_id: Optional[int] = Query(default=None),
+    date_from: Optional[date] = Query(default=None),
+    date_to: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_page_roles("reports", ["admin", "pharmacist", "inventory_manager"])),
+):
+    """Turnover and output VAT per VAT treatment over a date range, summed from the stored sale lines (#1683).
+
+    The month-based /api/reports/vat answers "what do I owe"; this answers "which lines made up the taxable figure",
+    so an exempt medicine mis-charged at the shop rate is visible as money instead of hiding inside one total.
+    """
+    return reports_service.vat_report(branch_id=branch_id, date_from=date_from, date_to=date_to, db=db, current_user=current_user)
+
+
 @router.get("/api/reports/purchases-by-supplier")
 def purchases_by_supplier(
     date_from: Optional[date] = Query(default=None),
