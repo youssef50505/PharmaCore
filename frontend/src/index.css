@@ -159,6 +159,24 @@ html:not(.dark) main .bg-white.rounded-2xl {
   white-space: nowrap;
 }
 
+/* The receipt's Arabic font ships with the app (Noto Sans Arabic, OFL - see assets/fonts/OFL.txt): the paper must
+   look the same on the pharmacy's Windows machine as it does anywhere else, and a CDN is not an option when the
+   shop is offline. Subset to Arabic + Latin + the punctuation the slips use. */
+@font-face {
+  font-family: 'PharmaCore Arabic';
+  src: url('./assets/fonts/NotoSansArabic-Regular.subset.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'PharmaCore Arabic';
+  src: url('./assets/fonts/NotoSansArabic-Bold.subset.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Print styling for receipts, slips and barcode labels: keep only the print area,
    in normal flow so long content paginates instead of clipping to one page. */
 @media print {
@@ -193,6 +211,30 @@ html:not(.dark) main .bg-white.rounded-2xl {
   /* A statement that leaves the building is a sheet, not a screenshot of the app: no card, no shell behind it. */
   body:has(.print-sheet) {
     background: #ffffff !important;
+  }
+  /* A receipt is paper, not a screenshot: the modal's dark overlay and the card's frame are on-screen furniture.
+     Without this the overlay prints as a grey band around the slip, which a mono thermal printer turns into a black
+     stripe. Measured at 300dpi: the outer 2mm of the page is 100% white (see the receipt audit). */
+  body:has(.print-area) {
+    background: #ffffff !important;
+  }
+  body *:has(.print-area) {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+  /* the slip's own card: rounded corner, frame and inner padding are screen decoration */
+  .print-area > * {
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  /* the paper's font is the bundled one, whatever the machine has installed */
+  .print-area,
+  .print-area * {
+    font-family: 'PharmaCore Arabic', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif !important;
   }
   /* the ancestors that hold the sheet (a modal, a page wrapper) keep their own card and tint otherwise */
   body:has(.print-sheet) *:has(.print-sheet) {
@@ -242,6 +284,11 @@ keeps its colour and its border, exactly like the e-invoice notice on a slip. */
     overflow: visible !important;
   }
 }
+
+/* A receipt is a roll, not a sheet: the page is the paper it prints on, so an 80mm printer gets 80mm and a slip
+   never lands on an A4 default by accident. A4 stays for the slips that ask for it. */
+@page receipt { size: 80mm 297mm; margin: 3mm; }
+.print-area { page: receipt; }
 
 /* Owner close summary prints on A4; receipts and slips keep the printer default. */
 .a4-slip { page: a4; }
@@ -581,3 +628,10 @@ html[data-accent="sapphire"].dark .bg-teal-50 { background-color: rgba(37, 99, 2
 html[data-accent="sapphire"].dark .bg-teal-50\/70 { background-color: rgba(37, 99, 235, 0.22); }
 html[data-accent="sapphire"].dark .border-teal-200,
 html[data-accent="sapphire"].dark .border-teal-200\/70 { border-color: rgba(59, 130, 246, 0.35); }
+
+/* The invoice history keeps its invoice numbers whole on the 1024 till: the number and its date never break, and the
+   cells give up their padding instead, so the columns stay readable without a horizontal scroll inside the table. */
+@media (max-width: 1100px) {
+  .hist-table th,
+  .hist-table td { padding-left: 0.5rem; padding-right: 0.5rem; }
+}
