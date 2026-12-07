@@ -66,6 +66,8 @@ EXACT: dict[str, str] = {
     "Precondition Required": "الطلب ناقص شرط لازم.",
     "Payload Too Large": "البيانات المرسلة أكبر من المسموح.",
     "Request Entity Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Content Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Unprocessable Content": "البيانات المرسلة غير صالحة.",
     "Unsupported Media Type": "نوع الملف المرسل غير مدعوم.",
     "Not Acceptable": "صيغة الطلب غير مقبولة.",
     "Not Implemented": "الخاصية دي مش متاحة دلوقتي.",
