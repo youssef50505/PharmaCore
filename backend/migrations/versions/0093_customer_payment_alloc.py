@@ -13,7 +13,7 @@ receivable comes off the branch that owns the invoice, with account 1150 carryin
 Existing payments keep no allocation and keep booking exactly as they did: nothing is migrated, and the first
 allocation written is the first payment taken after this revision.
 
-Rollback: `alembic downgrade 0085_line_tax_treatment` refuses while any allocation exists, naming the payments that
+Rollback: `alembic downgrade 0087_sale_return_tax_amount` refuses while any allocation exists, naming the payments that
 carry one. Dropping the table would put the branches back to guessing which invoice the money settled - the defect this
 revision exists to end - so the downgrade fails loudly instead of losing it.
 """
@@ -21,7 +21,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0093_customer_payment_alloc"
-down_revision = "0085_line_tax_treatment"
+down_revision = "0087_sale_return_tax_amount"
 branch_labels = None
 depends_on = None
 
