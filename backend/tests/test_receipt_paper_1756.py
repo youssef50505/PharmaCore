@@ -157,3 +157,55 @@ def test_an_arabic_seller_name_is_shaped_not_printed_reversed():
     assert isinstance(shaped, RtlParagraph), type(shaped)
     plain = _identity_paragraph("Main street", style, use_font=True)
     assert not isinstance(plain, RtlParagraph)
+
+
+def test_the_qr_total_carries_three_decimals_like_the_faq_example():
+    """ETA's FAQ example ends `#Total:1000.000,IssuerRIN:67485954`: the total is written with three decimals."""
+    big = sale(subtotal=1000.0, total_amount=1000.0, tax_amount=0.0, amount_paid=1000.0,
+               items=[item(qty=1, price=1000.0, line_total=1000.0)])
+    qr = receipt_eta(big, SETTINGS)["qr"]
+    assert "#Total:1000.000," in qr, qr
+    assert qr.endswith(",IssuerRIN:774552901")
+
+
+def test_the_qr_scheme_comes_from_the_configured_portal():
+    """The FAQ example is written with `http://`. We take the scheme from the portal URL of the environment in use,
+    which is https on both ETA environments; the difference from the FAQ example is deliberate and pinned here so a
+    future change to the portal URL cannot silently change the paper."""
+    qr = receipt_eta(sale(), SETTINGS)["qr"]
+    assert qr.startswith("https://preprod.invoicing.eta.gov.eg/receipts/search/"), qr
+
+
+def test_the_drawn_qr_encodes_exactly_the_expected_string(monkeypatch):
+    """No decoder needed: generate the matrix from the expected string with the same library the page draws with,
+    and compare it to the matrix of the widget the receipt actually draws. Equal matrices mean the printed code
+    encodes that string and nothing else."""
+    import app.shared.pdf as pdfmod
+
+    real = pdfmod.QrCodeWidget
+    drawn: dict = {}
+
+    def spy(text, *args, **kwargs):
+        widget = real(text, *args, **kwargs)
+        widget.qr.make()
+        drawn["text"] = text
+        drawn["matrix"] = [[widget.qr.isDark(r, c) for c in range(widget.qr.moduleCount)]
+                           for r in range(widget.qr.moduleCount)]
+        return widget
+
+    monkeypatch.setattr(pdfmod, "QrCodeWidget", spy)
+    eta = receipt_eta(sale(), SETTINGS)
+    pdfmod._eta_block(eta, "Helvetica", "Helvetica-Bold", 0)
+
+    assert drawn["text"] == eta["qr"]
+    expected = real(eta["qr"])
+    expected.qr.make()
+    expected_matrix = [[expected.qr.isDark(r, c) for c in range(expected.qr.moduleCount)]
+                       for r in range(expected.qr.moduleCount)]
+    assert drawn["matrix"] == expected_matrix
+
+    # and the comparison is not vacuous: a different total produces a different matrix
+    other = real(eta["qr"].replace("Total:114.000", "Total:114.001"))
+    other.qr.make()
+    assert [[other.qr.isDark(r, c) for c in range(other.qr.moduleCount)] for r in range(other.qr.moduleCount)] \
+        != drawn["matrix"]
