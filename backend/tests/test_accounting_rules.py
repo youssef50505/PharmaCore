@@ -81,12 +81,21 @@ class AccountingRulesTests(unittest.TestCase):
         self.assertEqual(d["info"]["refunds_total"], 50.0 + 999.0)
 
     def test_vat_report_matches_the_profit_and_loss_tax_line(self):
-        for month, collected, refunded in (("2019-03", 21.0, 0.0), ("2019-04", 0.0, 7.0)):
+        """The report and the P&L still tie, but through `refund_gap` since 2026-12-07.
+
+        A refund that no return row explains used to be subtracted from the taxable box, which is how a mixed bill
+        came out as 100.00 taxable against 28.00 of tax (#2077). It has no box of its own now, so the taxable box
+        keeps its gross and the difference is reported as `refund_gap`. April's 1049.00 legacy refund is that case:
+        net_taxable_sales 1199.00 - refund_gap 1049.00 = the P&L's 150.00 revenue. The gap is asserted by value, so
+        a report that quietly drops it cannot pass this test.
+        """
+        for month, collected, refunded, gap in (("2019-03", 21.0, 0.0, 0.0), ("2019-04", 0.0, 7.0, 1049.0)):
             v = self.c.get(f"/api/reports/vat?month={month}", headers=self.h).json()
             self.assertEqual(v["tax_collected"], collected)
             self.assertEqual(v["tax_refunded"], refunded)
             self.assertEqual(v["net_tax_due"], self.pnl(month)["info"]["tax_collected"])
-            self.assertEqual(v["net_taxable_sales"], self.pnl(month)["revenue"])
+            self.assertEqual(v["refund_gap"], gap)
+            self.assertEqual(v["net_taxable_sales"] - v["refund_gap"], self.pnl(month)["revenue"])
             self.assertAlmostEqual(sum(d["net_tax"] for d in v["days"]), v["net_tax_due"], places=2)
             self.assertFalse(v["input_vat_recorded"])
         cashier = self.c.post("/api/auth/login", json={"username": "cashier", "password": "cash123"}).json()["access_token"]
