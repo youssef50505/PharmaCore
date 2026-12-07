@@ -196,12 +196,14 @@ def sold_unit_qty(it) -> str:
     if not sold or qty is None:
         return unit_qty(it.quantity, getattr(it, "unit", None))
     q = D(str(qty))
-    plural = "" if q == 1 else "s"
+    # the same words unit_qty uses: "box" has no "s", it has "boxes" (#1775)
+    one, many = _UNIT_WORDS.get(sold, (sold, sold))
+    word = one if q == 1 else many
     if sold == "strip":
         tps = int(getattr(it, "tablets_per_strip", 0) or 0)
         if tps:
-            return f"{_qty_text(q)} strip{plural} ({_qty_text(q * tps)} tablets)"
-    return f"{_qty_text(q)} {sold}{plural}"
+            return f"{_qty_text(q)} {word} ({_qty_text(q * tps)} tablets)"
+    return f"{_qty_text(q)} {word}"
 
 
 def sold_unit_price_text(it) -> str:

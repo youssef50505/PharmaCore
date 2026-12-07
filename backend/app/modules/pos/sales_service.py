@@ -1038,7 +1038,7 @@ def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):
         raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's receipt is not visible to staff
     settings = get_settings_dict(db)
     from app.modules.finance.einvoice_service import receipt_eta
-    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings))
+    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db))
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
