@@ -21,6 +21,7 @@ from app.shared.services import (
 )
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
+from app.shared.return_tax import tax_share_of_return
 
 
 def batch_sell_price(b: MedicineBatch):
@@ -820,11 +821,16 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                 )
             )
         elif sup:
-            # Same money treatment as the supplier-return flow (suppliers_service.return_to_supplier):
-            # the full return value becomes a credit note; only the part covered by the balance we
-            # still owe is applied to it, the rest stays as unapplied credit instead of vanishing.
+            # Same money treatment as the supplier-return flow (suppliers_service.return_to_supplier), because the
+            # receipt booked the same money: it debited 2100 with the order's tax and added that tax to the payable
+            # (ledger.py, purchases_service.py). So the credit note carries the goods AND the tax share of the goods
+            # that went back - the very share the suppliers screen takes, computed by the same function - and the
+            # part of it covered by the balance we still owe is applied to it, the rest staying as unapplied credit
+            # instead of vanishing. Pricing the goods alone left the tax claimed as input VAT and the payable short.
+            tax_share = tax_share_of_return(db, batch, loss_val)
+            total_back = D(loss_val) + tax_share
             bal = D(sup.balance_due)
-            applied = min(loss_val, bal) if bal > Decimal("0") else Decimal("0")
+            applied = min(total_back, bal) if bal > Decimal("0") else Decimal("0")
             seq_val = next_sequence_number(db, "credit_note", start_at=0)
             db.add(
                 SupplierCreditNote(
@@ -835,6 +841,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     medicine_id=batch.medicine_id,
                     quantity=qty,
                     amount=money_float(loss_val),
+                    tax_amount=money_float(tax_share),
                     applied_amount=money_float(applied),
                     reason=(reason or f"Expired batch {action}") + loose_note,
                     created_by=current_user.id,
