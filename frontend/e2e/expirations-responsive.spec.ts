@@ -44,6 +44,10 @@ test('the actions column stays inside the card at rest at 1024x768', async ({ pa
         inside: inside(b),
         clipped: b.scrollWidth > b.clientWidth + 1,
       })),
+      cellsOverflow: Array.from(t.querySelectorAll('th,td')).filter((c) => {
+        const el = c as HTMLElement;
+        return el.scrollWidth > el.clientWidth + 1;
+      }).length,
       docScroll: document.documentElement.scrollWidth,
       win: window.innerWidth,
     };
@@ -51,7 +55,11 @@ test('the actions column stays inside the card at rest at 1024x768', async ({ pa
 
   // measured without scrolling the card first: the actions must already be visible
   expect(m.scrollLeft).toBe(0);
-  expect(m.tableScroll).toBeGreaterThan(m.cardClient); // the card does scroll, it is just not the actions that go out of view
+  // #2125/#2126: the table now fits its card, so the card does not scroll sideways at all at 1024 - and it fits
+  // without squeezing a cell, which is what drew the expiry date over its own day count. The condition stays, what
+  // it checks is the current fact: no horizontal scroll, and no cell whose content is wider than its box.
+  expect(m.tableScroll).toBeLessThanOrEqual(m.cardClient + 1);
+  expect(m.cellsOverflow).toBe(0);
   expect(m.headerText).toBe('إجراءات');
   expect(m.headerInside).toBe(true);
   expect(m.headerWidth).toBeGreaterThanOrEqual(120);
