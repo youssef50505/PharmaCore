@@ -30,8 +30,13 @@ def month_bounds(month: str) -> tuple[date, date]:
 
 
 def assert_expense_day_open(db: Session, day: Optional[date], message: Optional[str] = None) -> None:
-    """409 `period_closed` when `day` falls in a closed month. `message` says what the owner can do for this action."""
-    if day and db.query(AccountingPeriodClose.month).filter(AccountingPeriodClose.month == f"{day.year:04d}-{day.month:02d}").first():
+    """409 `period_closed` when `day` falls in a closed month. `message` says what the owner can do for this action.
+
+    `None` means today, never "skip". The guard used to pass on `None`, so a caller that had no date to hand it looked
+    guarded and was not: the first receipt on an order sent `None` and wrote into a closed month (#2145). A guard that
+    waves through the empty case is worse than no guard, because it reassures."""
+    day = day or clock.today()
+    if db.query(AccountingPeriodClose.month).filter(AccountingPeriodClose.month == f"{day.year:04d}-{day.month:02d}").first():
         raise ApiError(409, "period_closed", message or "This accounting month is closed. Reopen it (with a reason) before changing it.")
 
 
