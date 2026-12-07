@@ -9,6 +9,7 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_thr_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 't.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app.core import login_throttle  # noqa: E402
 from app.core import security  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.models import LoginThrottle  # noqa: E402
@@ -28,11 +29,11 @@ class ThrottleRace(unittest.TestCase):
         import time as _time
         from sqlalchemy.exc import IntegrityError
 
-        with security.SessionLocal() as setup_db:
+        with login_throttle.SessionLocal() as setup_db:
             setup_db.add(LoginThrottle(key="race-key", failures=1, last_failure=_time.time()))
             setup_db.commit()
 
-        orig = security.SessionLocal
+        orig = login_throttle.SessionLocal
         state = {"pending_raise": False, "raised": False}
 
         class Wrapper:
@@ -59,7 +60,7 @@ class ThrottleRace(unittest.TestCase):
                 s.commit = commit
                 return s
 
-        with mock.patch.object(security, "SessionLocal", Wrapper()):
+        with mock.patch.object(login_throttle, "SessionLocal", Wrapper()):
             security.record_failed_login("race-key")
         self.assertEqual(state["raised"], True)
         self.assertEqual(security.failed_login_count("race-key"), 2)
