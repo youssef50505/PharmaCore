@@ -151,9 +151,9 @@ describe('VatReturnPanel', () => {
     const warn = await screen.findByTestId('vat-warning-not-closed');
     expect(warn.textContent).toContain('غير مغلق');
     expect(warn.textContent).toContain(formatEGP(14, 'ar'));
-    // the number is replaced, never printed beside the warning as if it were fileable
-    expect(screen.getByTestId('vat-net-payable').textContent).toContain('غير مغلق');
-    expect(screen.getByTestId('vat-net-payable').textContent).not.toContain(formatEGP(28, 'ar'));
+    // the figure stays, and its state stands under it: a number is never hidden and never passes unmarked
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
+    expect(screen.getByTestId('vat-net-state').textContent).toContain('غير مغلق');
   });
 
   it('says when refunds are in none of the sales figures (#2077 QC)', async () => {
@@ -169,6 +169,10 @@ describe('VatReturnPanel', () => {
       input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
     expect(await screen.findByTestId('vat-check-rate-missing')).toBeInTheDocument();
     expect(screen.getByTestId('vat-checks-unrun').textContent).toContain('لم تُفحص');
+    // the block forbids filing, and the figure prints with its state under it rather than passing as checked
+    expect(screen.getByTestId('vat-checks-unrun-block').textContent).toContain('لا يُقدَّم قبل إجراء الفحوص');
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
+    expect(screen.getByTestId('vat-net-state').textContent).toContain('غير متحقَّق');
     expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
   });
 
@@ -183,6 +187,8 @@ describe('VatReturnPanel', () => {
       net_tax_due: 28, input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
     await screen.findByTestId('vat-print-sheet');
     expect(screen.queryByTestId('vat-checks-unrun')).toBeNull();
+    // both checks ran and passed: the figure prints alone, with no state word beside it
+    expect(screen.queryByTestId('vat-net-state')).toBeNull();
   });
 
   it('treats a close row with no date as not closed (#2210)', async () => {

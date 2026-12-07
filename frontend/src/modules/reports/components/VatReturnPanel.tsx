@@ -361,6 +361,9 @@ export const VatReturnPanel: React.FC = () => {
               <div className="font-bold">
                 {pick('Checks that did not run on this return', 'فحوص لم تُجرَ على هذا الإقرار')}
               </div>
+              <div className="font-bold text-rose-800" data-testid="vat-checks-unrun-block">
+                {pick('Do not file this return before the checks are run.', 'لا يُقدَّم قبل إجراء الفحوص.')}
+              </div>
               <ul className="list-disc ps-5 space-y-1">
                 {closingUnchecked && (
                   <li data-testid="vat-check-rate-missing">
@@ -422,9 +425,14 @@ export const VatReturnPanel: React.FC = () => {
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
                 <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
-                  <span className="amount tabular-nums">
-                    {closingBroken ? pick('Not closed', 'غير مغلق') : money(netFigure)}
-                  </span>
+                  {/* The figure always prints, and its state prints under it: an accountant reads the number and
+                      what stands behind it in one place, and a figure is never hidden and never passes unmarked. */}
+                  <span className="amount tabular-nums">{money(netFigure)}</span>
+                  {(closingBroken || closingUnchecked) && (
+                    <span className={`block text-[10px] font-bold ${closingBroken ? 'text-rose-700' : 'text-slate-500'}`} data-testid="vat-net-state">
+                      {closingBroken ? pick('Not closed', 'غير مغلق') : pick('Not verified', 'غير متحقَّق')}
+                    </span>
+                  )}
                 </td>
               </tr>
             </tbody>
