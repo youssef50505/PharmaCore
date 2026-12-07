@@ -358,4 +358,30 @@ describe('ShiftsPage staff close summary', () => {
     expect(screen.queryByText(/Expected|المتوقع/)).toBeNull();
     expect(screen.queryByText(/Drawer matches|الدرج مضبوط/)).toBeNull();
   });
+
+  it('a slip that does not know the cash part says so instead of printing 0.00', async () => {
+    // The drawer is being closed against this paper: "returns, of it cash 0.00" is a figure the pharmacist counts
+    // against, and a missing field is not a zero (#2109).
+    const closed = { id: 5, status: 'closed', opened_at: '2026-11-26T08:00:00', closed_at: '2026-11-26T16:00:00', opened_by: { en: 'A', ar: 'أ' }, closed_by: { en: 'A', ar: 'أ' }, cash_outs: [], can_reopen: false };
+    const slip = {
+      shift_id: 5, branch_name_en: 'Main', branch_name_ar: 'ر', opened_at: closed.opened_at, closed_at: closed.closed_at, opened_by: closed.opened_by, closed_by: closed.closed_by,
+      invoices: 3, sales_total: 120, by_method: [{ method: 'cash', amount: 100 }], counted_cash: 90, cash_outs: [],
+      returns_total: 15,
+    };
+    const user = { id: 2, username: 'pharmacist', full_name_en: 'T', full_name_ar: 'ت', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/summary')) return Promise.resolve(json(200, slip));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift: null, can_open: true }));
+      if (url.includes('/api/shifts')) return Promise.resolve(json(200, [closed]));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    fireEvent.click(await screen.findByTestId('print-slip'));
+    await waitFor(() => expect(screen.getByTestId('closing-slip')).toBeTruthy());
+    const cashRow = screen.getByTestId('slip-returns-cash').textContent || '';
+    expect(cashRow.endsWith('—')).toBe(true);
+    expect(cashRow).not.toMatch(/0\.00/);
+  });
 });

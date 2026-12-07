@@ -553,7 +553,7 @@ export const ShiftsPage: React.FC = () => {
             {(slip.returns_total ?? 0) > 0 && (
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-returns">
                 <div className="flex justify-between font-bold"><span>{ar ? 'مرتجعات الشفت (كلها)' : 'Returns in the shift (all)'}</span><span><span className="amount">{money(slip.returns_total)}</span></span></div>
-                <div className="flex justify-between text-slate-600" data-testid="slip-returns-cash"><span>{ar ? 'منها نقدي رجع من الدرج' : 'of it, cash paid out of the drawer'}</span><span><span className="amount">{money(slip.returns?.cash ?? slip.cash_refunds ?? 0)}</span></span></div>
+                <div className="flex justify-between text-slate-600" data-testid="slip-returns-cash"><span>{ar ? 'منها نقدي رجع من الدرج' : 'of it, cash paid out of the drawer'}</span><span><span className="amount">{slip.returns?.cash != null ? money(slip.returns.cash) : slip.cash_refunds != null ? money(slip.cash_refunds) : '—'}</span></span></div>
                 {(slip.returns?.debt_cancelled ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600" data-testid="slip-returns-debt"><span>{ar ? 'منها ديون عملاء اتلغت (مش من الدرج)' : 'of it, customer debt cancelled (not from the drawer)'}</span><span><span className="amount">{money(slip.returns.debt_cancelled)}</span></span></div>
                 )}
