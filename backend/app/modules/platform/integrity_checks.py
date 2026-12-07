@@ -32,7 +32,6 @@ from app.models import (
     User,
     WorkSession,
 )
-from app.core import clock
 
 
 SAMPLE = 10
