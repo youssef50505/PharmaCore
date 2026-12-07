@@ -147,16 +147,36 @@ describe('VatReturnPanel', () => {
     expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
   });
 
-  it('refuses to print a net figure when the base and the tax do not close (#2077 QC)', async () => {
-    // the defect the QC measured: 28.00 of tax on a 100.00 base is 28% on a 14% sale
-    setup({ vatBody: vat({ tax_rate: 14, taxable_sales: 100, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
+  it('refuses a return whose three lines do not add up (#2266)', async () => {
+    // collected 28.00 less 3.92 given back is 24.08, and the paper prints 28.00 as the net
+    setup({ vatBody: vat({ tax_rate: 14, taxable_sales: 100, tax_collected: 28, tax_refunded: 3.92, net_tax_due: 28,
       input_vat: 0, input_vat_recorded: true, net_vat_payable: 28, refund_gap: 0 }) });
     const warn = await screen.findByTestId('vat-warning-not-closed');
     expect(warn.textContent).toContain('غير مغلق');
-    expect(warn.textContent).toContain(formatEGP(14, 'ar'));
+    expect(warn.textContent).toContain(formatEGP(24.08, 'ar'));
     // the figure stays, and its state stands under it: a number is never hidden and never passes unmarked
     expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
     expect(screen.getByTestId('vat-net-state').textContent).toContain('غير مغلق');
+  });
+
+  it('closes a month of twenty lines at 99.95 without any rate arithmetic (#2266)', async () => {
+    // 1999.00 sold, 279.86 collected, nothing given back: the three lines agree, so the return closes
+    setup({ vatBody: vat({ taxable_sales: 1999, tax_collected: 279.86, tax_refunded: 0, net_tax_due: 279.86,
+      input_vat: 0, input_vat_recorded: true, net_vat_payable: 279.86, refund_gap: 0 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
+    expect(screen.queryByTestId('vat-net-state')).toBeNull();
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(279.86, 'ar'));
+  });
+
+  it('names every rate on a month that sold at more than one (#2160)', async () => {
+    setup({ vatBody: vat({ tax_rate: null, tax_rate_reason: 'multiple_rates', tax_rates_seen: [5, 14], refund_gap: 0 }) });
+    const line = await screen.findByTestId('vat-rates-seen');
+    expect(line.textContent).toContain('أكثر من نسبة ضريبة');
+    expect(line.textContent).toContain('5');
+    expect(line.textContent).toContain('14');
+    // the figures still print: the line says what they are the sum of
+    expect(screen.getByTestId('vat-print-sheet')).toBeInTheDocument();
   });
 
   it('says when refunds are in none of the sales figures (#2077 QC)', async () => {
@@ -165,18 +185,14 @@ describe('VatReturnPanel', () => {
     expect(gap.textContent).toContain(formatEGP(100, 'ar'));
   });
 
-  it('says the closing check did not run when the server sends no tax rate (#2210)', async () => {
-    // the defect the QC measured - 28.00 of tax on a 100.00 base - and no rate from the server to check it with:
-    // the screen cannot prove the return closes, so it must not let the figure stand as if it had been checked
+  it('closes on its three lines even when the server sends no rate at all (#2266)', async () => {
+    // the rate is not part of the check any more: collected 28.00 less nothing is 28.00, so the paper closes
     setup({ vatBody: vat({ taxable_sales: 100, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
-      input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
-    expect(await screen.findByTestId('vat-check-rate-missing')).toBeInTheDocument();
-    expect(screen.getByTestId('vat-checks-unrun').textContent).toContain('لم تُفحص');
-    // the block forbids filing, and the figure prints with its state under it rather than passing as checked
-    expect(screen.getByTestId('vat-checks-unrun-block').textContent).toContain('لا يُقدَّم قبل إجراء الفحوص');
-    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
-    expect(screen.getByTestId('vat-net-state').textContent).toContain('غير متحقَّق');
+      input_vat: 0, input_vat_recorded: true, net_vat_payable: 28, refund_gap: 0 }) });
+    await screen.findByTestId('vat-print-sheet');
     expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
+    expect(screen.queryByTestId('vat-net-state')).toBeNull();
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
   });
 
   it('says the refund check did not run when the server sends no refund gap (#2210)', async () => {
@@ -185,7 +201,7 @@ describe('VatReturnPanel', () => {
     expect(screen.queryByTestId('vat-warning-refund-gap')).toBeNull();
   });
 
-  it('runs both checks when the server sends both fields, and raises nothing on a return that closes (#2210)', async () => {
+  it('raises nothing on a return that closes and carries its refund gap (#2210)', async () => {
     setup({ vatBody: vat({ tax_rate: 14, refund_gap: 0, taxable_sales: 200, tax_collected: 28, tax_refunded: 0,
       net_tax_due: 28, input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
     await screen.findByTestId('vat-print-sheet');
