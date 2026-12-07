@@ -40,8 +40,10 @@ class VatBookTurnoverIdentity(unittest.TestCase):
             seed_database(db)
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
+            # Declared, not defaulted: the catalogue default is exempt, and this row is the taxable side.
             shop = Medicine(name_en="VBI-SHOP", name_ar="خاضع", barcode="VBI1", purchase_price=50, selling_price=100,
-                            min_stock=0, egs_tax_code="EG-200002-02")
+                            min_stock=0, egs_tax_code="EG-200002-02",
+                            tax_treatment="shop", tax_reason_code="shop_default")
             exempt = Medicine(name_en="VBI-EXEMPT", name_ar="معفى", barcode="VBI2", purchase_price=50,
                               selling_price=100, min_stock=0, egs_tax_code="EG-100001-01", tax_treatment="exempt",
                               tax_reason_code="vat_exempt_medicine")

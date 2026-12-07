@@ -442,7 +442,9 @@ class PosEdgeCaseTests(unittest.TestCase):
         self.assertEqual(self.stock(m), 9)
 
     def test_e35_tax_rate_extremes(self):
-        m = self.make_med([(10, self.FUTURE, "active")])
+        # A taxable item, said out loud: the catalogue default is exempt (a pharmacy sells medicines), and a drill
+        # that measures VAT must not lean on a default to prove the rate reaches the bill.
+        m = self.make_med([(10, self.FUTURE, "active")], tax_treatment="shop", tax_reason_code="shop_default")
         self.assertEqual(self.sell(m, 1, tax_rate=101).status_code, 422)
         self.assertEqual(self.sell(m, 1, tax_rate=-1).status_code, 422)
         r = self.sell(m, 1, tax_rate=100)
