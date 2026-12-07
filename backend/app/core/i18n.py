@@ -44,35 +44,6 @@ _AR_STATUS_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
-    # The framework's own sentences. FastAPI and Starlette raise these themselves - a path that does not exist, a
-    # method that is not allowed, a bare 500 - and no router wrote them, so the catalog missed them and an Arabic
-    # screen answered "Not Found" in English on every wrong link. Every status default the handlers can produce
-    # has a line here.
-    "Not Found": "الصفحة أو الطلب ده مش موجود.",
-    "Method Not Allowed": "الطلب ده مش مسموح بالطريقة دي.",
-    "Unauthorized": "لازم تسجّل الدخول الأول.",
-    "Forbidden": "مالكش صلاحية تعمل العملية دي.",
-    "Bad Request": "الطلب غير صالح.",
-    "Internal Server Error": "حصل خطأ في السيرفر. جرّب تاني.",
-    "Conflict": "حصل تعارض مع طلب تاني. حدّث الصفحة وجرّب تاني.",
-    "Unprocessable Entity": "البيانات المرسلة غير صالحة.",
-    "Too Many Requests": "حاولت كتير في وقت قصير. استنى شوية وجرّب تاني.",
-    "Service Unavailable": "السيرفر مش متاح دلوقتي. جرّب تاني بعد شوية.",
-    "Request Timeout": "الطلب خد وقت أطول من المسموح. جرّب تاني.",
-    "Gateway Timeout": "السيرفر مش رد في الوقت. جرّب تاني.",
-    "Bad Gateway": "حصلت مشكلة في الاتصال بالسيرفر. جرّب تاني.",
-    "Gone": "الحاجة دي مبقاش ليها وجود.",
-    "Precondition Failed": "البيانات اتغيرت من ساعتها. حدّث الصفحة وجرّب تاني.",
-    "Precondition Required": "الطلب ناقص شرط لازم.",
-    "Payload Too Large": "البيانات المرسلة أكبر من المسموح.",
-    "Request Entity Too Large": "البيانات المرسلة أكبر من المسموح.",
-    "Content Too Large": "البيانات المرسلة أكبر من المسموح.",
-    "Unprocessable Content": "البيانات المرسلة غير صالحة.",
-    "Unsupported Media Type": "نوع الملف المرسل غير مدعوم.",
-    "Not Acceptable": "صيغة الطلب غير مقبولة.",
-    "Not Implemented": "الخاصية دي مش متاحة دلوقتي.",
-    "Payment Required": "العملية دي محتاجة دفع.",
-    "Locked": "السجل مقفول.",
     "No image.": "مفيش صورة للصنف ده.",
     "Invalid image data.": "بيانات الصورة غير صالحة.",
     "Medicine not found.": "الدواء غير موجود.",
@@ -500,6 +471,50 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^The selling price is (.+?), so this move to (.+?) has no percentage to measure; the limit is (.+?)\. Confirm the new price to save it\.$"),
      "سعر البيع {0}، فمفيش نسبة تتقاس بيها الحركة دي لـ{1}؛ والحد {2}%. أكّد السعر الجديد عشان يتحفظ."),
 ]
+
+
+# The framework's own sentences - a path that does not exist, a method that is not allowed, a body over the limit.
+# No router wrote them, so they are not in the catalog, and an Arabic screen used to answer them in English. They are
+# keyed by status, not by phrase: the phrase is the library's, and it moves under us (413 is "Request Entity Too
+# Large" on one Python and "Content Too Large" on the next), while the status is ours.
+STATUS_DEFAULTS: dict[int, str] = {
+    400: "الطلب غير صالح.",
+    401: "لازم تسجّل الدخول الأول.",
+    403: "مالكش صلاحية تعمل العملية دي.",
+    404: "الصفحة أو الطلب ده مش موجود.",
+    405: "الطلب ده مش مسموح بالطريقة دي.",
+    406: "صيغة الطلب غير مقبولة.",
+    409: "حصل تعارض مع طلب تاني. حدّث الصفحة وجرّب تاني.",
+    410: "الحاجة دي مبقاش ليها وجود.",
+    412: "البيانات اتغيرت من ساعتها. حدّث الصفحة وجرّب تاني.",
+    413: "البيانات المرسلة أكبر من المسموح.",
+    415: "نوع الملف المرسل غير مدعوم.",
+    422: "البيانات المرسلة غير صالحة.",
+    423: "السجل مقفول.",
+    428: "الطلب ناقص شرط لازم.",
+    429: "حاولت كتير في وقت قصير. استنى شوية وجرّب تاني.",
+    500: "حصل خطأ في السيرفر. جرّب تاني.",
+    501: "الخاصية دي مش متاحة دلوقتي.",
+    502: "حصلت مشكلة في الاتصال بالسيرفر. جرّب تاني.",
+    503: "السيرفر مش متاح دلوقتي. جرّب تاني بعد شوية.",
+    504: "السيرفر مش رد في الوقت. جرّب تاني.",
+}
+
+
+def translate_status_default(status: int, detail):
+    """Arabic for a detail that is only the framework's own phrase for this status; anything a router wrote is left
+    alone (it goes through the catalog). Matched on the status, so a Python upgrade cannot quietly untranslate it."""
+    from http import HTTPStatus
+
+    if not isinstance(detail, str):
+        return detail
+    try:
+        phrase = HTTPStatus(status).phrase
+    except ValueError:
+        return detail
+    if detail != phrase:
+        return detail
+    return STATUS_DEFAULTS.get(status, detail)
 
 
 def wants_arabic(request: Request) -> bool:

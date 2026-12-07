@@ -294,11 +294,22 @@ class ValidationAndStatusDefaultsTests(unittest.TestCase):
         self.assertEqual(r.status_code, 405)
         self.assertEqual(r.json()["detail"], "الطلب ده مش مسموح بالطريقة دي.")
 
-    def test_every_status_default_the_framework_can_raise_has_an_arabic_line(self):
+    def test_every_status_default_the_framework_can_raise_answers_in_arabic(self):
+        """The question is not whether a particular English sentence has a line next to it - that list is the
+        library's, and it moves with the Python version (413 is "Request Entity Too Large" on one and "Content Too
+        Large" on the next). The question is whether the pharmacist sees Arabic. Keyed by status, it always will."""
         from http import HTTPStatus
 
-        from app.core.i18n import translate_detail
-        for code in (400, 401, 403, 404, 405, 406, 409, 410, 412, 413, 415, 422, 423, 428, 429, 500, 501,
-                     502, 503, 504):
+        from app.core.i18n import translate_status_default
+
+        for code in (400, 401, 403, 404, 405, 406, 409, 410, 412, 413, 415, 422, 423, 428, 429, 500, 501, 502,
+                     503, 504):
             english = HTTPStatus(code).phrase
-            self.assertNotEqual(translate_detail(english), english, f"{code} {english} has no Arabic line")
+            out = translate_status_default(code, english)
+            self.assertTrue(_has_arabic(out), f"{code} {english} -> {out}")
+
+    def test_a_sentence_a_router_wrote_is_not_treated_as_a_status_default(self):
+        from app.core.i18n import translate_status_default
+
+        self.assertEqual(translate_status_default(409, "Only the owner can do this."),
+                         "Only the owner can do this.")

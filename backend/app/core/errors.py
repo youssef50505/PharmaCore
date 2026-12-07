@@ -26,7 +26,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.error_codes import code_for
-from app.core.i18n import localize_detail, wants_arabic
+from app.core.i18n import localize_detail, translate_status_default, wants_arabic
 from app.core.requestctx import current_request_id
 
 
@@ -144,6 +144,10 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     Error details are translated to Arabic when the caller asked for it (see app/i18n.py);
     the English default, status codes and machine-code details are unchanged."""
     detail = exc.detail
+    if wants_arabic(request):
+        # the framework's own phrase (a wrong link, a body over the limit) has no router and no catalog line: the
+        # status carries the Arabic, so a Python upgrade cannot untranslate it
+        detail = translate_status_default(exc.status_code, detail)
     detail_ar = getattr(exc, "detail_ar", None)
     if detail_ar and wants_arabic(request):
         detail = detail_ar  # built by the raiser, because it names something the dictionary cannot translate
