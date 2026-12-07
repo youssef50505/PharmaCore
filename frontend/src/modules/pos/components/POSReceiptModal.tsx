@@ -54,12 +54,20 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   useEffect(() => {
     printRef.current?.focus();
   }, [sale?.id]);
+  // The listener has to survive the page re-rendering behind the dialog: POSPage hands down a fresh onClose on every
+  // render, and while the till reloads after a sale that is a burst of renders. Keyed on [sale, onClose] the effect
+  // tore the listener down and put it back for each one, and a press that landed in that gap was lost (#1512: 3 of
+  // 16 presses on the sale just completed, each closing on the second press). The callback is read through a ref
+  // instead, so the listener is attached once while the dialog is open and never re-registered under it.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const open = !!sale;
   useEffect(() => {
-    if (!sale) return;
+    if (!open) return;
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        closeRef.current();
       } else if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'BUTTON') {
         e.preventDefault();
         triggerPrintRef.current();
@@ -67,7 +75,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [sale, onClose]);
+  }, [open]);
 
   if (!sale) return null;
 
