@@ -707,12 +707,20 @@ def trial_balance(entries: list[dict]) -> dict:
 
 
 def balance_sheet(db: Session, as_of: date) -> dict:
-    """Assets, liabilities and equity on `as_of` (shop wide): the opening balances plus every record from the opening
-    date up to that day. Equity is the owner's opening equity plus the profit made since (before any payroll estimate).
-    Without opening balances the sheet starts from nothing and `opening_balances_recorded` is false."""
+    """Assets, liabilities and equity on `as_of` (shop wide).
+
+    On or after the opening date: the opening snapshot plus every record from that date up to `as_of`, because the
+    snapshot replaces the days before it. Before the opening date: the records booked up to `as_of`, with the snapshot
+    left out (it had not been taken yet) and `before_opening` true so the caller can say which sheet it is holding.
+    Never an empty sheet because of the opening date: a sheet that answers every account with zero and calls itself
+    `balanced` is worse than a wrong one, because nothing on the screen says a figure is missing. Equity is the
+    owner's opening equity plus the profit made since (before any payroll estimate). Without opening balances the
+    sheet starts from nothing, and `opening_balances_recorded` says whether the snapshot is part of this sheet."""
     op = current_opening(db)
-    start = op["as_of"] if op else date(2000, 1, 1)
-    entries = journal(db, start, as_of) if start <= as_of else []
+    applies = bool(op and op["as_of"] <= as_of)  # the snapshot only speaks for the days from its own date on
+    before_opening = bool(op) and not applies
+    start = op["as_of"] if applies else date(2000, 1, 1)
+    entries = journal(db, start, as_of)
     tb = trial_balance(entries)
     bal = {r["code"]: D(str(r["balance"])) for r in tb["accounts"]}
     assets = {k: bal.get(k, ZERO) for k in ("1000", "1010", "1050", "1100", "1110", "1200", "1300")}
@@ -724,7 +732,8 @@ def balance_sheet(db: Session, as_of: date) -> dict:
     def rows(d, sign=1):
         return [{"code": k, "name_en": ACCOUNTS[k][0], "name_ar": ACCOUNTS[k][1], "amount": money_float(v)} for k, v in d.items()]
 
-    return {"as_of": as_of.isoformat(), "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+    return {"as_of": as_of.isoformat(), "opening_balances_recorded": applies, "before_opening": before_opening,
+            "opening_as_of": op["as_of"].isoformat() if op else None,
             "assets": rows(assets), "total_assets": money_float(total_assets),
             "liabilities": rows(liabilities), "total_liabilities": money_float(total_liab),
             "equity": {"opening_equity": money_float(equity_opening), "profit_since_opening": money_float(profit),
@@ -780,6 +789,7 @@ def reconciliation(db: Session, as_of: date) -> dict:
     claims = sum((D(str(c.company_share)) - D(str(c.reversed_amount)) - D(str(c.settled_amount)) for c in db.query(SaleClaim).all()), ZERO)
     ins_diff = ledger_ins - claims
     return {"as_of": as_of.isoformat(), "opening_balances_recorded": bs["opening_balances_recorded"],
+            "opening_as_of": bs["opening_as_of"], "before_opening": bs["before_opening"],
             "payables": {"ledger": money_float(ledger_ap), "suppliers": money_float(subsidiary), "difference": money_float(diff),
                          "matches": diff == ZERO, "unapplied_supplier_credit": money_float(unapplied),
                          "difference_without_unapplied_credit": money_float(diff + unapplied)},
