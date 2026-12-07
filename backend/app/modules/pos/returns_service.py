@@ -32,7 +32,9 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.services import D, money_float, money_round, movement_cost, restore_tablets, tablets_per_box, unit_size
+from app.shared.services import (
+    D, money_ar, money_float, money_round, movement_cost, restore_tablets, tablets_per_box, unit_size,
+)
 from app.modules.pos import insurance_service
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.delivery_service import expected_cash, remitted_total
@@ -748,10 +750,10 @@ def _drawer_preview(db: Session, current_user: User, sale: Sale, method: str, ne
     now = D(shift_figures(db, shift)["expected_cash"])
     after = money_round(now - net)
     if after < 0:
-        message_ar = f"المرتجع {net:,.2f} ج.م والدرج هيبقى سالب بـ {abs(after):,.2f} ج.م"
+        message_ar = f"المرتجع {money_ar(net)} ج.م والدرج هيبقى سالب بـ {money_ar(abs(after))} ج.م"
         message_en = f"The refund is {net:,.2f} EGP and the drawer will be {abs(after):,.2f} EGP negative."
     else:
-        message_ar = f"المرتجع {net:,.2f} ج.م والدرج هيبقى {after:,.2f} ج.م"
+        message_ar = f"المرتجع {money_ar(net)} ج.م والدرج هيبقى {money_ar(after)} ج.م"
         message_en = f"The refund is {net:,.2f} EGP and the drawer will hold {after:,.2f} EGP."
     return {
         "shift_id": shift.id,

@@ -99,8 +99,9 @@ class RefundDrawerPreviewTests(unittest.TestCase):
         self.assertEqual(drawer["cash_out"], 68.0)
         self.assertEqual(drawer["expected_cash_after"], 116.0)
         self.assertFalse(drawer["goes_negative"])
-        self.assertIn("68.00", drawer["message_ar"])
-        self.assertIn("116.00", drawer["message_ar"])
+        self.assertIn("٦٨٫٠٠", drawer["message_ar"])  # the Arabic sentence carries Arabic-Indic money, like the screens
+        self.assertIn("١١٦٫٠٠", drawer["message_ar"])
+        self.assertIn("68.00", drawer["message_en"])  # English stays Latin
         with SessionLocal() as db:  # a preview writes nothing
             self.assertEqual(db.query(SaleReturn).filter(SaleReturn.sale_id == sale["id"]).count(), 0)
         self.assertEqual(self.ret(sale).status_code, 200)
@@ -115,7 +116,7 @@ class RefundDrawerPreviewTests(unittest.TestCase):
         self.assertEqual(drawer["cash_out"], 68.0)
         self.assertEqual(drawer["expected_cash_after"], -20.0)
         self.assertTrue(drawer["goes_negative"])
-        self.assertEqual(drawer["message_ar"], "المرتجع 68.00 ج.م والدرج هيبقى سالب بـ 20.00 ج.م")
+        self.assertEqual(drawer["message_ar"], "المرتجع ٦٨٫٠٠ ج.م والدرج هيبقى سالب بـ ٢٠٫٠٠ ج.م")
         r = self.ret(sale)  # no refusal, no manager approval: the shop owes the customer
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["refund_method"], "cash")
@@ -135,6 +136,12 @@ class RefundDrawerPreviewTests(unittest.TestCase):
         self.assertEqual(row["expected_cash"], -20.0)
         self.assertEqual(row["counted_cash"], 0.0)
         self.assertEqual(row["status"], "closed")
+        # counted - expected is +20.00 and it stays that way; the row explains it instead of bending the arithmetic
+        self.assertEqual(row["difference"], 20.0)
+        self.assertEqual(
+            row["negative_drawer_note_ar"],
+            "الدرج كان متوقع يبقى سالب بـ ٢٠٫٠٠ ج.م قبل الإقفال (مرتجع كاش أكبر من النقد اللي في الدرج)، "
+            "والكاشير عدّ ٠٫٠٠ ج.م، فالفرق ٢٠٫٠٠ ج.م لصالح الدرج.")
 
 
 if __name__ == "__main__":

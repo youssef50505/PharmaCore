@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app.models import AuditLog, Branch, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleReturn, Shift, ShiftCorrection, StatutorySettlement, SupplierPayment, User
 from app.core.errors import ApiError
 from app.core.permissions import can_see_expected_cash, has_role, is_owner
-from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round
+from app.shared.services import D, build_excel_report, build_pdf_report, money_ar, money_float, money_round
 from app.modules.pos.shift_read_model import (
     person_name as _name, shift_figures as _figures,
     credit_down_payment, credit_return_cash_parts, is_split, refund_rails, return_cash_part, return_rails,
@@ -160,6 +160,26 @@ def _expenses_side(db: Session, day: date, lo: datetime, hi: datetime, branch_id
     }
 
 
+def negative_drawer_note(expected: Decimal, counted: Decimal, diff: Decimal) -> tuple[str, str]:
+    """The one line a row needs when the drawer was already expected to be short before it was counted.
+
+    The arithmetic is right as it stands - counted minus a negative expected is a positive difference - but a row that
+    says "expected -20.00, counted 0.00, difference +20.00" reads like a surplus nobody can explain. The figure stays
+    exactly as counted; this sentence says why it looks that way (#1489)."""
+    head = (f"الدرج كان متوقع يبقى سالب بـ {money_ar(abs(expected))} ج.م قبل الإقفال "
+            f"(مرتجع كاش أكبر من النقد اللي في الدرج)")
+    counted_part = f"والكاشير عدّ {money_ar(counted)} ج.م"
+    if diff >= 0:
+        tail_ar, tail_en = f"فالفرق {money_ar(diff)} ج.م لصالح الدرج", "in the drawer"
+    else:
+        tail_ar, tail_en = f"فالفرق {money_ar(abs(diff))} ج.م على الدرج", "short of the drawer"
+    ar = f"{head}، {counted_part}، {tail_ar}."
+    en = (f"The drawer was already expected to be {abs(expected):,.2f} EGP negative before closing (a cash refund "
+          f"larger than the cash in it), the cashier counted {counted:,.2f} EGP, so the difference of "
+          f"{abs(diff):,.2f} EGP is {tail_en}.")
+    return ar, en
+
+
 def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
     """The day's drawer rows, what the counted drawers add up to, and the corrections recorded on them."""
     shq = (
@@ -213,6 +233,10 @@ def _drawer_side(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
             var_sum += diff
         else:
             open_count += 1
+        if D(row["expected_cash"]) < 0 and row["counted_cash"] is not None:
+            note_ar, note_en = negative_drawer_note(
+                D(row["expected_cash"]), D(row["counted_cash"]), D(row["difference"] or 0))
+            row["negative_drawer_note_ar"], row["negative_drawer_note_en"] = note_ar, note_en
         rows.append(row)
 
     # Coverage includes shifts opened before midnight. Keep the drawer-count
