@@ -65,6 +65,7 @@ describe('FinancePage exports and expense branch', () => {
     const user = userEvent.setup();
     await screen.findByText(/HYPERLINK/);
     await user.type(screen.getByLabelText('Description'), 'Cleaning');
+    await user.type(screen.getByLabelText('Amount'), '120');  // the amount box opens empty (#1868)
     await user.click(screen.getByRole('button', { name: /Save Expense/ }));
     await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST' && c.url.includes('/api/finance/expenses'))).toBe(true));
     const post = calls.find((c) => c.init?.method === 'POST' && c.url.includes('/api/finance/expenses'))!;

@@ -69,8 +69,9 @@ export const MedicinesPage: React.FC = () => {
     package_size: '',
     strips_per_box: '1',
     tablets_per_strip: '1',
-    purchase_price: '0',
-    selling_price: '0',
+    // no money default: a price nobody typed is a price nobody decided (#1868)
+    purchase_price: '',
+    selling_price: '',
     min_stock: '15',
     storage_requirements: 'Room temp (<25°C)',
     requires_prescription: false,
@@ -160,8 +161,8 @@ export const MedicinesPage: React.FC = () => {
       package_size: '',
     strips_per_box: '1',
     tablets_per_strip: '1',
-      purchase_price: '50',
-      selling_price: '70',
+      purchase_price: '',
+      selling_price: '',
       min_stock: '15',
       storage_requirements: 'Room temp (<25°C)',
       requires_prescription: false,
@@ -214,7 +215,9 @@ export const MedicinesPage: React.FC = () => {
     const sp = parseMoney(form.selling_price);
     const countBad = [spb, tps, mst, qty0].find((r) => 'error' in r);
     if (countBad && 'error' in countBad) { notify(countErrorText(countBad.error, pick), 'error'); return; }
-    if (pp === null || sp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
+    // neither box opens with a number: 0 in the cost box would print a 100% margin on a cost nobody knows (#1868)
+    if (pp === null) { notify(pick('Type the purchase price.', 'اكتب سعر الشراء.'), 'error'); return; }
+    if (sp === null) { notify(pick('Type the selling price. A medicine cannot be saved without the price it is sold at.', 'اكتب سعر البيع. مينفعش نحفظ دواء من غير السعر اللي بيتباع بيه.'), 'error'); return; }
     const stripsPerBox = (('value' in spb ? spb.value : 0)) || 1;
     const tabletsPerStrip = (('value' in tps ? tps.value : 0)) || 1;
     const minStock = 'value' in mst ? mst.value : 0;
@@ -748,11 +751,11 @@ export const MedicinesPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Purchase Price (EGP) *', 'سعر الشراء (ج.م) *')}</label>
-                <input type="text" inputMode="decimal" dir="ltr" required value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="decimal" dir="ltr" required data-testid="purchase-price" value={form.purchase_price} onChange={(e) => setForm({ ...form, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Selling Price (EGP) *', 'سعر البيع (ج.م) *')}</label>
-                <input type="text" inputMode="decimal" dir="ltr" required value={form.selling_price} onChange={(e) => setForm({ ...form, selling_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input type="text" inputMode="decimal" dir="ltr" required data-testid="selling-price" value={form.selling_price} onChange={(e) => setForm({ ...form, selling_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Min Stock Threshold', 'حد المخزون الأدنى')}</label>

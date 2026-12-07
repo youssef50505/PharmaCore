@@ -38,10 +38,11 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     const required = dlg.querySelectorAll('input[required]');
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
-    // add-form defaults: strips 1, purchase 50, selling 70, min stock 15
+    // the money boxes open empty (#1868): the price typed here is the price that is saved
+    const priceBox = (id: string) => dlg.querySelector(`[data-testid="${id}"]`) as HTMLInputElement;
     fireEvent.change(within(dlg).getAllByDisplayValue('1')[0], { target: { value: '٢' } }); // strips per box (tablets per strip also defaults to 1)
-    fireEvent.change(within(dlg).getByDisplayValue('50'), { target: { value: '٦٥٫٥' } });
-    fireEvent.change(within(dlg).getByDisplayValue('70'), { target: { value: '٨٠' } });
+    fireEvent.change(priceBox('purchase-price'), { target: { value: '٦٥٫٥' } });
+    fireEvent.change(priceBox('selling-price'), { target: { value: '٨٠' } });
     fireEvent.change(within(dlg).getByDisplayValue('15'), { target: { value: '٢٠' } });
     fireEvent.change(dlg.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed, never invented (#1462)
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
@@ -59,6 +60,9 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     const required = dlg.querySelectorAll('input[required]');
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
+    // the price boxes are required and open empty (#1868), so fill them or the browser blocks the submit
+    fireEvent.change(dlg.querySelector('[data-testid="purchase-price"]') as HTMLInputElement, { target: { value: '10' } });
+    fireEvent.change(dlg.querySelector('[data-testid="selling-price"]') as HTMLInputElement, { target: { value: '15' } });
     fireEvent.change(within(dlg).getByDisplayValue('25'), { target: { value: '٢٥' } });
     fireEvent.change(dlg.querySelector('[data-testid="batch-number"]') as HTMLInputElement, { target: { value: 'LOT-1' } });  // the printed lot is typed, never invented (#1462)
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
@@ -71,9 +75,11 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     const required = dlg.querySelectorAll('input[required]');
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
-    fireEvent.change(within(dlg).getByDisplayValue('50'), { target: { value: 'abc' } });
+    fireEvent.change(dlg.querySelector('[data-testid="purchase-price"]') as HTMLInputElement, { target: { value: 'abc' } });
+    // the selling box is required: a value there keeps the browser's own validation out of the way of the price check
+    fireEvent.change(dlg.querySelector('[data-testid="selling-price"]') as HTMLInputElement, { target: { value: '15' } });
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
-    expect(await screen.findByText('اكتب السعر بالأرقام، زي 12.50.')).toBeInTheDocument();
+    expect(await screen.findByText('اكتب سعر الشراء.')).toBeInTheDocument();
     expect(posts).toHaveLength(0);
   });
 });

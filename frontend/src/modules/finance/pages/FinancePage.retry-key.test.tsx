@@ -51,6 +51,7 @@ describe('FinancePage expense retry after a dropped connection', () => {
     const writes = setup();
     const desc = await screen.findByLabelText('Description');
     fireEvent.change(desc, { target: { value: 'Electricity' } });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '120' } });  // the amount box opens empty (#1868)
     fireEvent.submit(desc.closest('form')!);
     await waitFor(() => expect(writes).toHaveLength(1));
     await waitFor(() => expect(screen.getByRole('button', { name: /Save Expense/i })).toBeEnabled());

@@ -43,6 +43,8 @@ class MedicineCreate(_Base):
     dosage_form: str = Field(default="Tablet", max_length=60)
     strength: str = Field(default="", max_length=60)
     package_size: str = Field(default="", max_length=80)
+    # no default: a cost the pharmacy never typed is unknown, and 0 would read as "arrived free" and print a 100%
+    # margin on a cost nobody knows. Until the cost can be stored as unknown it stays required (#1868)
     purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     min_stock: int = Field(default=15, ge=0, le=MAX_UNITS)

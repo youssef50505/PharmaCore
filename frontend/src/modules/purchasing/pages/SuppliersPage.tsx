@@ -57,13 +57,14 @@ export const SuppliersPage: React.FC = () => {
   const canManage = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
-  const [payForm, setPayForm] = useState({ amount: '1000', payment_method: 'bank_transfer', reference_no: '', notes: '' });
+  const [payForm, setPayForm] = useState({ amount: '', payment_method: 'bank_transfer', reference_no: '', notes: '' });
   const blankPoForm = {
     supplier_id: '',
     branch_id: (selectedBranchId || branches[0]?.id || 1) as number,
     notes: '',
     tax_amount: '',
-    items: [{ medicine_id: '', quantity_ordered: '20', unit_cost: '50' }],
+    // quantity is required (an order with no quantity is not an order); the cost is optional and left empty (#1868)
+    items: [{ medicine_id: '', quantity_ordered: '', unit_cost: '' }],
   };
   const [poForm, setPoForm] = useState(blankPoForm);
   const [receiveLines, setReceiveLines] = useState<any[]>([]);
@@ -929,7 +930,7 @@ export const SuppliersPage: React.FC = () => {
                 ))}
                 <button
                   type="button"
-                  onClick={() => setPoForm({ ...poForm, items: [...poForm.items, { medicine_id: '', quantity_ordered: '15', unit_cost: '40' }] })}
+                  onClick={() => setPoForm({ ...poForm, items: [...poForm.items, { medicine_id: '', quantity_ordered: '', unit_cost: '' }] })}
                   className="text-xs font-bold text-teal-700 hover:underline cursor-pointer"
                 >
                   {lang === 'ar' ? '+ إضافة صنف آخر' : '+ Add another item'}

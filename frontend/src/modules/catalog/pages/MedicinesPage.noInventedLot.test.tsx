@@ -35,6 +35,9 @@ describe('Catalogue forms never invent a lot number (#1462)', () => {
     const required = dlg.querySelectorAll('input[required]');
     fireEvent.change(required[0], { target: { value: 'TestMed' } });
     fireEvent.change(required[1], { target: { value: 'اختبار' } });
+    // the price boxes open empty (#1868): type them so the only thing left to refuse is the missing lot
+    fireEvent.change(dlg.querySelector('[data-testid="purchase-price"]') as HTMLInputElement, { target: { value: '10' } });
+    fireEvent.change(dlg.querySelector('[data-testid="selling-price"]') as HTMLInputElement, { target: { value: '15' } });
     fireEvent.click(within(dlg).getByRole('button', { name: /save/i }));
     await new Promise((r) => setTimeout(r, 50));
     expect(posts.filter((p) => p.url.includes('/api/medicines') && !p.url.includes('batches'))).toHaveLength(0);

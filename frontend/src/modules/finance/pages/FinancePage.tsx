@@ -28,7 +28,7 @@ export const FinancePage: React.FC = () => {
     branch_id: 0, // 0 = not chosen: the default is worked out from the live branch list (see expBranchId)
     category: 'utilities',
     description: '',
-    amount: '500',
+    amount: '',  // no money default: the amount is what the paper says (#1868)
     payment_method: 'cash',
   });
 
@@ -148,7 +148,7 @@ export const FinancePage: React.FC = () => {
         await apiRequest('/api/finance/expenses', { method: 'POST', headers: { 'Idempotency-Key': retryKeyFor(expenseKeys.current, body) }, body });
         delete expenseKeys.current[body];
         notify(tr('Expense recorded', 'تم تسجيل المصروف'));
-        setExpForm({ ...expForm, description: '', amount: '500' });
+        setExpForm({ ...expForm, description: '', amount: '' });
         load();
       } catch (err: any) {
         notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
