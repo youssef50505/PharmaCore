@@ -164,6 +164,49 @@ class PerLineTaxTreatment(unittest.TestCase):
             finally:
                 db.close()
 
+
+    def test_a_return_refunds_off_the_sale_and_never_off_the_catalogue(self):
+        """A line sold before this change has no treatment snapshot, and a line sold after one does. Both refund their
+        share of what the customer actually paid; neither multiplies anything by the shop's rate as it stands today.
+        """
+        r = self._sell([{"medicine_id": self.plain_id, "quantity": 1},
+                        {"medicine_id": self.exempt_id, "quantity": 1}])
+        self.assertEqual(r.status_code, 200, r.text)
+        sale = r.json(); sale = sale.get("sale", sale)
+        paid = Decimal(str(sale["total_amount"]))
+        from app.models import SaleItem
+        db = SessionLocal()
+        try:
+            line = db.query(SaleItem).filter(SaleItem.sale_id == sale["id"],
+                                             SaleItem.medicine_id == self.exempt_id).first()
+            # the pre-change shape: no snapshot at all
+            line.tax_treatment = None; line.tax_reason_code = None; line.tax_rate_pct = None; line.tax_amount = None
+            db.commit()
+            line_id = line.id
+        finally:
+            db.close()
+        # the shop's rate moves after the sale: nothing about that sale may follow it
+        db = SessionLocal()
+        try:
+            db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first().value = "30"
+            db.commit()
+        finally:
+            db.close()
+        try:
+            got = self.c.post(f"/api/sales/{sale['id']}/return-preview", headers=self.h,
+                              json={"items": [{"sale_item_id": line_id, "quantity": 1, "unit": "box"}]})
+            self.assertEqual(got.status_code, 200, got.text)
+            refund = Decimal(str(got.json()["refund_amount"]))
+            share = (paid * Decimal("100") / Decimal("200")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            self.assertEqual(refund, share, "the refund did not come off the sale's own figures")
+        finally:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first().value = "14"
+                db.commit()
+            finally:
+                db.close()
+
     def _rows(self, sale_id):
         from app.models import SaleItem
         db = SessionLocal()

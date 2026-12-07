@@ -273,6 +273,10 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
         return out
 
     def full_refund_of(it) -> Decimal:
+        # A share of what the customer actually paid (total_amount, which already carries the invoice discount and the
+        # tax), pro-rated by the line's net. This is deliberately not a recomputation: a line sold before per-line VAT
+        # (#1683) has no treatment snapshot, and multiplying it by today's shop rate would refund a tax the customer
+        # never paid. The sale's own stored figures are the only authority here - do not "fix" this into a rate read.
         if lines_sum <= 0:
             return Decimal("0")
         return money_round(paid_total * D(it.line_total) / lines_sum)
