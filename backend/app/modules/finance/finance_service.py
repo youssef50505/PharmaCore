@@ -262,6 +262,25 @@ def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: O
     return {"expenses": [_expense_row(e) for e in rows], "count": len(rows)}
 
 
+def _check_cash_source(payload: ExpenseCreate, current_user: User) -> None:
+    """Where a cash expense came from, said out loud.
+
+    Three answers, and silence is not one of them: a drawer (`shift_id`), or the safe (`shift_id: null`, sent on
+    purpose). Leaving the key out used to book the money against whichever drawer happened to be open - a guess
+    that shows up in the day's figures as if someone had said it (#1990). The safe is the owner's money, not the
+    drawer's: a cashier who could book cash against the safe could take money out without it touching a drawer
+    count or showing in a closing at all.
+    """
+    if payload.payment_method != "cash":
+        return
+    if "shift_id" not in payload.model_fields_set:
+        raise ApiError(409, "shift_required",
+                       "A cash expense must say where the cash came from: the open drawer it left, or the safe.")
+    if payload.shift_id is None and not is_owner(current_user):
+        raise ApiError(403, "safe_expense_owner_only",
+                       "A cash expense from the safe is the owner's call: name the open drawer you paid from.")
+
+
 def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:
     if payload.category not in EXPENSE_CATEGORIES:
         raise ApiError(400, "expense_category_invalid", "Unknown expense category")
@@ -325,6 +344,10 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
         _enforce_cash_threshold(db, payload, current_user)
         drawer = None
         if payload.payment_method == "cash":
+            # The drawer is what puts a cash expense inside a drawer count. Guessing it from whichever drawer
+            # happens to be open books the money where nobody said it went, and the day's "cash expenses outside
+            # any shift" figure then describes a guess instead of a fact (#1990). Non-cash never carries a drawer.
+            _check_cash_source(payload, current_user)
             if payload.shift_id:
                 drawer = db.query(Shift).filter(Shift.id == payload.shift_id, Shift.branch_id == payload.branch_id,
                                                 Shift.status == "open").first()
@@ -410,6 +433,7 @@ def _update_expense_locked(expense_id, payload, db, current_user, if_match, requ
     if not if_match_ok(if_match, expense_etag(exp)):
         raise ApiError(412, "expense_changed_elsewhere", PRECONDITION_DETAIL)
     _check_expense(db, payload, keep_branch_id=exp.branch_id)
+    _check_cash_source(payload, current_user)
     _assert_not_payroll_expense(db, exp)
     _assert_drawer_open(db, exp, payload.payment_method)
     assert_expense_day_open(db, exp.expense_date)  # the old date and the new one must both be in open months

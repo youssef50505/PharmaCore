@@ -308,6 +308,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "return_request_amount_changed": "The return prices at a different amount than the one the owner approved, so nothing was paid; reject it and ask for a fresh return (409).",
     "refund_method_invalid": "Refund method is not cash, card, instapay or wallet (400).",
     "branch_required": "The request needs a branch and none was given (400).",
+    "safe_expense_owner_only": "A cash expense booked against the safe instead of a drawer is the owner's to record (403).",
     "refund_price_forbidden": "Only the owner or a pharmacist may change the refund price (403).",
     "return_batch_required": "The medicine has no batch in the branch, give a batch number and expiry date (400).",
     "held_invoice_not_found": "No such held invoice (404).",

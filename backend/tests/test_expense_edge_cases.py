@@ -18,7 +18,8 @@ from app.models import Expense  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from app.core import clock
 
-BASE = {"branch_id": 1, "category": "rent", "description": "Rent", "amount": 10, "payment_method": "cash"}
+BASE = {"branch_id": 1, "category": "rent", "description": "Rent", "amount": 10, "payment_method": "cash",
+        "shift_id": None}  # said on purpose: the safe. A cash expense that leaves the key out is refused (#1990)
 
 
 class ExpenseEdgeCases(unittest.TestCase):

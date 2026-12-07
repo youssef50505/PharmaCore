@@ -31,18 +31,23 @@ class ExpenseRowShiftId(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             cls.branch = db.query(User).filter(User.username == "cashier").first().branch_id
+            cls.cashier_id = db.query(User).filter(User.username == "cashier").first().id
             db.commit()
         finally:
             db.close()
         cls.c = TestClient(app)
         cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "cashier": ("cashier", "cash123")})
+        # the cashier may use the finance page: the safe rule is about the person, not the permission
+        g = cls.c.put(f"/api/users/{cls.cashier_id}/permissions", headers=cls.h["admin"],
+                      json={"allow": ["finance"], "deny": []})
+        assert g.status_code == 200, g.text
         r = cls.c.post("/api/registers", headers=cls.h["admin"], json={"branch_id": cls.branch, "name": "Drawer A"})
         assert r.status_code == 200, r.text
         reg = cls.c.get("/api/registers", headers=cls.h["admin"], params={"branch_id": cls.branch}).json()[0]
         # with no drawer open the cash can only have come from the safe: this is the row the closing figure counts.
         e = cls.c.post("/api/finance/expenses", headers=cls.h["admin"],
                        json={"branch_id": cls.branch, "category": "other", "description": "من الخزنة",
-                             "amount": 25, "payment_method": "cash"})
+                             "amount": 25, "payment_method": "cash", "shift_id": None})
         assert e.status_code == 200, e.text
         s = cls.c.post("/api/shifts/open", headers=cls.h["cashier"],
                        json={"branch_id": cls.branch, "register_id": reg["id"], "opening_cash": 100})
@@ -74,3 +79,19 @@ class ExpenseRowShiftId(unittest.TestCase):
         rows = {row["description"]: row for row in r.json()["expenses"]}
         self.assertEqual(rows["من الدرج"]["shift_id"], self.shift_id)
         self.assertIsNone(rows["من الخزنة"]["shift_id"])
+
+    def test_a_cash_expense_that_does_not_say_where_it_came_from_is_refused(self):
+        before = len(self.rows())
+        r = self.c.post("/api/finance/expenses", headers=self.h["admin"],
+                        json={"branch_id": self.branch, "category": "other", "description": "صامت",
+                              "amount": 10, "payment_method": "cash"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "shift_required", r.json())
+        self.assertEqual(len(self.rows()), before, "a refused expense leaves no row")
+
+    def test_only_the_owner_books_cash_against_the_safe(self):
+        r = self.c.post("/api/finance/expenses", headers=self.h["cashier"],
+                        json={"branch_id": self.branch, "category": "other", "description": "من الخزنة",
+                              "amount": 10, "payment_method": "cash", "shift_id": None})
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json()["code"], "safe_expense_owner_only", r.json())

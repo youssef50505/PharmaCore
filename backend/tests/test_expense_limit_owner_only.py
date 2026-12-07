@@ -50,6 +50,10 @@ class ExpenseLimitIsTheOwnersTests(unittest.TestCase):
             cls.branch_id = db.query(Branch).first().id
         finally:
             db.close()
+        # cash leaves a drawer, so the manager books from one they hold (#1990)
+        r = cls.c.post("/api/shifts/open", json={"branch_id": cls.branch_id, "opening_cash": 0}, headers=cls.h["granted"])
+        assert r.status_code == 200, r.text
+        cls.granted_drawer = r.json()["id"]
 
     @classmethod
     def tearDownClass(cls):
@@ -66,7 +70,9 @@ class ExpenseLimitIsTheOwnersTests(unittest.TestCase):
     def post(self, role, amount, description):
         return self.c.post("/api/finance/expenses", headers=self.h[role], json={
             "branch_id": self.branch_id, "category": "other", "description": description,
-            "amount": amount, "payment_method": "cash"})
+            "amount": amount, "payment_method": "cash",
+            # the owner may book cash against the safe; anyone else must name a drawer they hold
+            "shift_id": None if role == "admin" else self.granted_drawer})
 
     def test_the_grant_is_real(self):
         me = self.c.get("/api/auth/me", headers=self.h["granted"])

@@ -39,6 +39,7 @@ class ExpenseBankMethodTests(unittest.TestCase):
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
         r = cls.c.post("/api/shifts/open", json={"branch_id": cls.branch, "opening_cash": 100}, headers=cls.h)
         assert r.status_code == 200, r.text
+        cls.drawer = r.json()["id"]
 
     @classmethod
     def tearDownClass(cls):
@@ -53,9 +54,10 @@ class ExpenseBankMethodTests(unittest.TestCase):
         return Decimal(str(figures["expected_cash"]))
 
     def pay(self, method: str, amount: float, description: str) -> int:
+        # the drawer is named. A cash expense that leaves it out is refused (#1990)
         r = self.c.post("/api/finance/expenses", headers=self.h,
                         json={"branch_id": self.branch, "category": "rent", "description": description,
-                              "amount": amount, "payment_method": method})
+                              "amount": amount, "payment_method": method, "shift_id": self.drawer})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["id"]
 
@@ -75,7 +77,7 @@ class ExpenseBankMethodTests(unittest.TestCase):
         self.assertNotIn("1000", lines, "a bank expense must not touch the cash drawer")
         self.assertEqual(self.expected_cash(), before, "the drawer's expected cash does not move for money paid by bank")
 
-    def test_a_cash_expense_still_comes_out_of_the_drawer(self):
+    def test_a_cash_expense_booked_to_a_drawer_comes_out_of_it(self):
         before = self.expected_cash()
         lines = self.entry_lines(self.pay("cash", 50.00, "cash bill"))
         self.assertEqual(lines["1000"][1], Decimal("50.00"))

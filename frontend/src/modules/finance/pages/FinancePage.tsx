@@ -173,11 +173,21 @@ export const FinancePage: React.FC = () => {
       try {
         // A cash expense with more than one drawer open has to say which drawer it left: otherwise the day's books
         // carry "cash expenses outside any shift" with no expense and no person behind the number (#1990).
-        if (expForm.payment_method === 'cash' && drawers.length > 1 && !expForm.shift_id) {
-          notify(tr('More than one drawer is open. Choose the drawer this cash came out of.',
-                    'في أكتر من درج مفتوح. اختار الدرج اللي اتدفع منه الكاش.'), 'error');
-          setSaving(false);
-          return;
+        if (expForm.payment_method === 'cash' && !expForm.shift_id) {
+          // cash leaves a drawer. The owner may send it to the safe on purpose; anyone else must name a drawer,
+          // and with no drawer open there is nothing to name - the server refuses it too (#1990).
+          if (!isOwnerRole(user?.role)) {
+            notify(tr('No open drawer to book this cash against. Open a shift first, or let the owner record it from the safe.',
+                      'مفيش درج مفتوح يتسجل عليه الكاش ده. افتح شيفت الأول، أو خلّي المالك يسجلها من الخزنة.'), 'error');
+            setSaving(false);
+            return;
+          }
+          if (drawers.length > 1) {
+            notify(tr('More than one drawer is open. Choose the drawer this cash came out of.',
+                      'في أكتر من درج مفتوح. اختار الدرج اللي اتدفع منه الكاش.'), 'error');
+            setSaving(false);
+            return;
+          }
         }
         const body = JSON.stringify({
           ...expForm,
@@ -422,7 +432,9 @@ export const FinancePage: React.FC = () => {
             </div>
             {expForm.payment_method === 'cash' && (
               <select aria-label={tr('Drawer', 'الدرج')} value={expForm.shift_id} onChange={(e) => setExpForm({ ...expForm, shift_id: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                <option value="">{drawers.length > 1 ? tr('Choose the drawer the cash came from', 'اختار الدرج اللي اتدفع منه') : tr('No drawer (the safe)', 'بدون درج (الخزنة)')}</option>
+                <option value="">{isOwnerRole(user?.role)
+                  ? tr('No drawer (the safe)', 'بدون درج (الخزنة)')
+                  : tr('Choose the drawer the cash came from', 'اختار الدرج اللي اتدفع منه')}</option>
                 {drawers.map((s) => (
                   <option key={s.id} value={String(s.id)}>{`#${s.id} — ${s.responsible || s.opened_by || ''}`.trim()}</option>
                 ))}

@@ -371,6 +371,8 @@
 | `shift_close_forbidden` | The user may not close the shift (403). |
 | `shift_not_your_drawer` | Only the opener, a member of that shift, or the owner closing it deliberately with a reason may close the drawer; anyone else is refused and the attempt is audited (403). |
 | `expense_not_your_drawer` | A cash expense that names a drawer (`shift_id`) must name one the user holds: opener, member, or the owner; anyone else is refused so another person's drawer count is never lowered (403, #1307). |
+| `shift_required` | A cash expense must say where the cash came from: `shift_id` names the open drawer it left, or `shift_id: null` sent on purpose names the safe. Leaving the key out used to book the money against whichever drawer was open (409, #1990). |
+| `safe_expense_owner_only` | A cash expense booked against the safe instead of a drawer is the owner's to record: a cashier who could do it would take money out without touching a drawer count or a closing (403, #1990). |
 | `close_reason_required` | The owner is closing a drawer they did not hold and has not written why; the page asks for it in its own box, apart from a count that does not match (409). |
 | `shift_owner_only` | Only the owner may do this on a shift (403). |
 | `shift_corrections_forbidden` | The user may not see shift corrections (403). |

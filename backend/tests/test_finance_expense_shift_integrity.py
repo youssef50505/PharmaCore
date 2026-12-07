@@ -73,7 +73,8 @@ class FinanceExpenseShiftIntegrityTests(unittest.TestCase):
 
     def test_closed_shift_cash_expense_cannot_be_edited_or_deleted(self):
         sid, eid = self.open_and_close_shift_with_expense()
-        r = self.c.put(f"/api/finance/expenses/{eid}", headers={**self.h["admin"], "If-Match": self.etag(eid)}, json=self.body(80))
+        r = self.c.put(f"/api/finance/expenses/{eid}", headers={**self.h["admin"], "If-Match": self.etag(eid)},
+                       json=self.body(80, shift_id=sid))
         self.assertEqual(r.status_code, 409, r.text)
         r = self.c.delete(f"/api/finance/expenses/{eid}", headers={**self.h["admin"], "If-Match": self.etag(eid)})
         self.assertEqual(r.status_code, 409, r.text)
@@ -92,7 +93,9 @@ class FinanceExpenseShiftIntegrityTests(unittest.TestCase):
         finally:
             db.close()
         # the old row stays on its day (150 + 150 > 200 is NOT reached on that day: only the row itself is there)
-        payload = self.body(190)
+        # a cash expense names the drawer it left: the shift holder's own
+        sid = self.c.post("/api/shifts/open", json={"opening_cash": 1000}, headers=self.h["shift"]).json()["id"]
+        payload = self.body(190, shift_id=sid)
         r = self.c.put(f"/api/finance/expenses/{eid}", headers=self.h["shift"], json=payload)
         self.assertEqual(r.status_code, 200, r.text)  # 190 <= 200 on its own day, today's 150 must not count
         self.assertEqual(old, next(e["expense_date"] for e in self.c.get("/api/finance/expenses?days=30", headers=self.h["admin"]).json()["expenses"] if e["id"] == eid))
@@ -108,7 +111,8 @@ class FinanceExpenseShiftIntegrityTests(unittest.TestCase):
             db.close()
         sid = self.c.post("/api/shifts/open", json={"opening_cash": 1000}, headers=self.h["shift"]).json()["id"]
         eid = self.c.post("/api/finance/expenses", headers=self.h["admin"], json=self.body(50, shift_id=sid)).json()["id"]
-        r = self.c.put(f"/api/finance/expenses/{eid}", headers={**self.h["admin"], "If-Match": self.etag(eid)}, json=self.body(50, branch_id=other_id))
+        r = self.c.put(f"/api/finance/expenses/{eid}", headers={**self.h["admin"], "If-Match": self.etag(eid)},
+                       json=self.body(50, branch_id=other_id, shift_id=sid))
         self.assertEqual(r.status_code, 200, r.text)
         db = SessionLocal()
         try:

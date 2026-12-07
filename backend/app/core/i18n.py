@@ -206,6 +206,8 @@ EXACT: dict[str, str] = {
     "Unknown group": "مجموعة غير معروفة.",
     "Unknown role.": "دور غير معروف.",
     "Username already exists.": "اسم المستخدم مستخدم بالفعل.",
+    "A cash expense must say where the cash came from: the open drawer it left, or the safe.": "المصروف الكاش لازم يقول الكاش خرج منين: الدرج المفتوح اللي اتدفع منه، أو الخزنة.",
+    "A cash expense from the safe is the owner's call: name the open drawer you paid from.": "المصروف الكاش من الخزنة قرار المالك: حدد الدرج المفتوح اللي دفعت منه.",
     "You cannot change your own permissions.": "مينفعش تغير صلاحيات نفسك.",
     "You cannot change your own role or deactivate yourself.": "مينفعش تغير دورك أو توقف نفسك.",
     "At least one active admin is required.": "لازم يكون في مدير نشط واحد على الأقل.",
