@@ -1,3 +1,7 @@
+import { unitPrice } from '@/modules/pos/lib/posMath';
+import type { Unit } from '@/modules/pos/lib/posMath';
+import type { MedicineItem } from '@/shared/types';
+
 /** A JSON `Response`, the shape every mocked `fetch` in the component tests returns. */
 export const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -12,9 +16,10 @@ export const linePriceAnswer = (
   const medicineId = Number(params.get('medicine_id'));
   const quantity = Number(params.get('quantity') || 0);
   const unit = params.get('unit') || 'box';
-  const med = medicines.find((m) => m.id === medicineId) || medicines[0];
-  const perBox = Math.max(1, med.strips_per_box || 1) * Math.max(1, med.tablets_per_strip || 1);
-  const size = unit === 'box' ? perBox : unit === 'strip' ? Math.max(1, med.tablets_per_strip || 1) : 1;
-  const unitPrice = Math.round(((med.selling_price * size) / perBox) * 100) / 100;
-  return json(200, { unit_price: unitPrice, line_total: Math.round(unitPrice * quantity * 100) / 100 });
+  // The price rule is posMath's, not a second copy of it. A copy here would agree with the till until one of the two
+  // was edited, and then every component test that mocks this endpoint would keep passing while the screen priced a
+  // line differently - a test that cannot fail.
+  const med = (medicines.find((m) => m.id === medicineId) || medicines[0]) as unknown as MedicineItem;
+  const price = unitPrice(med, unit as Unit);
+  return json(200, { unit_price: price, line_total: Math.round(price * quantity * 100) / 100 });
 };
