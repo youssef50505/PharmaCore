@@ -67,7 +67,7 @@ describe('VatReturnPanel', () => {
   it('warns loudly when a month has taxable sales and no tax collected (#2076)', async () => {
     setup({ vatBody: vat({ taxable_sales: 15300.95, tax_collected: 0, net_tax_due: 0, input_vat_recorded: false, input_vat: null, net_vat_payable: null }) });
     const warn = await screen.findByTestId('vat-warning-tax-rate');
-    expect(warn.textContent).toContain('نسبة الضريبة مش مضبوطة');
+    expect(warn.textContent).toContain('نسبة الضريبة غير مضبوطة');
     expect(warn.textContent).toContain(formatEGP(15300.95, 'ar'));
     // the zero is never printed as a quiet, complete return
     expect(screen.getByTestId('vat-tax-collected').textContent).toContain(formatEGP(0, 'ar'));
@@ -82,7 +82,7 @@ describe('VatReturnPanel', () => {
   it('warns that input VAT is missing when stock was bought and none was recorded', async () => {
     setup({ vatBody: vat({ input_vat_recorded: false, input_vat: null, net_vat_payable: null }), purchased: 5000 });
     const warn = await screen.findByTestId('vat-warning-input');
-    expect(warn.textContent).toContain('ضريبة مدخلة');
+    expect(warn.textContent).toContain('ضريبة مدخلات');
     // the box starts on the softer sentence and hardens once the month's purchases come back with a figure
     await waitFor(() => expect(screen.getByTestId('vat-warning-input').textContent).toContain(formatEGP(5000, 'ar')));
   });
@@ -149,10 +149,10 @@ describe('VatReturnPanel', () => {
     setup({ vatBody: vat({ tax_rate: 14, taxable_sales: 100, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
       input_vat: 0, input_vat_recorded: true, net_vat_payable: 28, refund_gap: 0 }) });
     const warn = await screen.findByTestId('vat-warning-not-closed');
-    expect(warn.textContent).toContain('مش مقفول');
+    expect(warn.textContent).toContain('غير مغلق');
     expect(warn.textContent).toContain(formatEGP(14, 'ar'));
     // the number is replaced, never printed beside the warning as if it were fileable
-    expect(screen.getByTestId('vat-net-payable').textContent).toContain('مش مقفول');
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain('غير مغلق');
     expect(screen.getByTestId('vat-net-payable').textContent).not.toContain(formatEGP(28, 'ar'));
   });
 
@@ -168,7 +168,7 @@ describe('VatReturnPanel', () => {
     setup({ vatBody: vat({ taxable_sales: 100, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
       input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
     expect(await screen.findByTestId('vat-check-rate-missing')).toBeInTheDocument();
-    expect(screen.getByTestId('vat-checks-unrun').textContent).toContain('مش متفحّصة');
+    expect(screen.getByTestId('vat-checks-unrun').textContent).toContain('لم تُفحص');
     expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
   });
 

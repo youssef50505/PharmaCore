@@ -266,7 +266,7 @@ export const VatReturnPanel: React.FC = () => {
 
           {closed && (
             <div className="text-slate-600" data-testid="vat-sheet-closed">
-              {pick('This accounting month is closed in the books', 'الشهر ده مقفول في الدفاتر')}
+              {pick('This accounting month is closed in the books', 'هذا الشهر مقفول في الدفاتر')}
               {` — ${formatDate(closed.closed_at as string, lang)}`}
             </div>
           )}
@@ -275,7 +275,7 @@ export const VatReturnPanel: React.FC = () => {
             <div className="text-amber-900" data-testid="vat-sheet-close-undated">
               {pick(
                 'A close is recorded for this month with no date on it, so the month is not closed: this return is not a closed month.',
-                'في إقفال مسجل للشهر ده من غير تاريخ، يعني الشهر مش مقفول: الإقرار ده مش شهر مقفول.',
+                'يوجد إقفال مسجل لهذا الشهر دون تاريخ، ولا يُحسب الشهر مقفولًا إلا بتاريخ الإقفال.',
               )}
             </div>
           )}
@@ -283,16 +283,16 @@ export const VatReturnPanel: React.FC = () => {
           {taxRateBroken && shown && (
             <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-tax-rate">
               <div className="font-bold">
-                {pick('The tax rate is not set: this return is incomplete', 'نسبة الضريبة مش مضبوطة: الإقرار ده ناقص')}
+                {pick('The tax rate is not set: this return is incomplete', 'نسبة الضريبة غير مضبوطة: هذا الإقرار ناقص')}
               </div>
               <div>
                 {pick(
                   `Taxable sales of ${money(shown.taxable_sales)} and no tax collected on them. A taxable sale that collected nothing means the tax rate in Settings is not set, so the return must not be filed as it is.`,
-                  `مبيعات خاضعة للضريبة بمبلغ ${money(shown.taxable_sales)} ومفيش ضريبة محصلة عليها. ده معناه إن نسبة الضريبة في الإعدادات مش متظبطة، والإقرار ده مينفعش يتقدم كده.`,
+                  `مبيعات خاضعة للضريبة بمبلغ ${money(shown.taxable_sales)} ولم تُحصَّل عليها ضريبة. وهذا يعني أن نسبة الضريبة في الإعدادات غير مضبوطة، ولا يمكن تقديم هذا الإقرار بهذه الصورة.`,
                 )}
               </div>
               <div className="text-rose-800">
-                {pick('Set the tax rate in Settings, then sell the month again before filing.', 'ظبّط نسبة الضريبة في الإعدادات، وبعدها راجع الشهر قبل التقديم.')}
+                {pick('Set the tax rate in Settings, then sell the month again before filing.', 'اضبط نسبة الضريبة في الإعدادات، ثم راجع الشهر قبل التقديم.')}
               </div>
             </div>
           )}
@@ -300,17 +300,17 @@ export const VatReturnPanel: React.FC = () => {
           {showInputWarning && shown && (
             <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-input">
               <div className="font-bold">
-                {pick('No input VAT on this month’s purchases', 'مفيش ضريبة مدخلة مسجلة على مشتريات الشهر')}
+                {pick('No input VAT on this month’s purchases', 'لا توجد ضريبة مدخلات مسجلة على مشتريات الشهر')}
               </div>
               <div>
                 {boughtSomething
                   ? pick(
                     `You received ${money(purchased)} of stock from suppliers this month and none of it carries input VAT, so the net due below is higher than it should be by the suppliers' tax.`,
-                    `اتستلم مشتريات بقيمة ${money(purchased)} في الشهر ومفيش ضريبة مدخلة مسجلة عليها، فالصافي المستحق تحت أعلى من الحقيقي بمقدار ضريبة الموردين.`,
+                    `استُلمت مشتريات بقيمة ${money(purchased)} خلال الشهر ولم تُسجَّل عليها ضريبة مدخلات، لذا فإن الصافي المستحق أدناه أعلى من حقيقته بمقدار ضريبة الموردين.`,
                   )
                   : pick(
                     'No input VAT was entered for this month. If supplier invoices arrived, record their tax on the purchase orders, otherwise the net due below is higher than it should be.',
-                    'مفيش ضريبة مدخلة اتسجلت عن الشهر. لو وصلت فواتير موردين، سجّل ضريبتها على أوامر الشراء، وإلا الصافي المستحق تحت أعلى من الحقيقي.',
+                    'لم تُسجَّل ضريبة مدخلات عن هذا الشهر. إذا وردت فواتير موردين، فسجِّل ضريبتها على أوامر الشراء، وإلا فإن الصافي المستحق أدناه أعلى من حقيقته.',
                   )}
               </div>
             </div>
@@ -319,16 +319,16 @@ export const VatReturnPanel: React.FC = () => {
           {closingBroken && shown && expectedTax !== null && (
             <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-not-closed">
               <div className="font-bold">
-                {pick('This return does not close: do not file it', 'الإقرار ده مش مقفول: متقدمهوش')}
+                {pick('This return does not close: do not file it', 'الإقرار غير مغلق: لا يُقدَّم')}
               </div>
               <div>
                 {pick(
                   `Net output tax is ${money(shown.net_tax_due)}, but the taxable base of ${money(shown.taxable_sales)} at ${ratePct}% carries ${money(expectedTax)}. The tax and the base are not on the same sales, so the figures above cannot be filed as they are.`,
-                  `صافي ضريبة المخرجات ${money(shown.net_tax_due)}، لكن الأساس الخاضع ${money(shown.taxable_sales)} بنسبة ${ratePct}% عليه ${money(expectedTax)}. الضريبة والأساس مش على نفس المبيعات، فالأرقام فوق مينفعش تتقدم كده.`,
+                  `صافي ضريبة المخرجات ${money(shown.net_tax_due)}، بينما الأساس الخاضع ${money(shown.taxable_sales)} بنسبة ${ratePct}% يستوجب ${money(expectedTax)}. الضريبة والأساس لا يعودان إلى المبيعات نفسها، فلا يمكن تقديم الأرقام أعلاه بهذه الصورة.`,
                 )}
               </div>
               <div className="text-rose-800">
-                {pick('Check the returned invoices and the tax rate in Settings, then read the month again.', 'راجع فواتير المرتجعات ونسبة الضريبة في الإعدادات، وبعدها اقرا الشهر تاني.')}
+                {pick('Check the returned invoices and the tax rate in Settings, then read the month again.', 'راجع فواتير المرتجعات ونسبة الضريبة في الإعدادات، ثم أعد قراءة الشهر.')}
               </div>
             </div>
           )}
@@ -336,12 +336,12 @@ export const VatReturnPanel: React.FC = () => {
           {refundGap !== null && refundGap !== 0 && shown && (
             <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-refund-gap">
               <div className="font-bold">
-                {pick('Some refunds are not in any of the figures below', 'في مرتجعات مش داخلة في أي رقم تحت')}
+                {pick('Some refunds are not in any of the figures below', 'توجد مرتجعات غير داخلة في أي رقم أدناه')}
               </div>
               <div>
                 {pick(
                   `Refunds of ${money(refundGap)} came back with no treatment recorded, so they are in none of the sales figures on this paper. The taxable base may be higher than it should be by that much.`,
-                  `في مرتجعات بقيمة ${money(refundGap)} اترجعت من غير ما تتسجل معالجتها، فهي مش داخلة في أي رقم من أرقام المبيعات في الورقة دي. الأساس الخاضع ممكن يكون أعلى من الحقيقي بالمبلغ ده.`,
+                  `مرتجعات بقيمة ${money(refundGap)} رُجِّعت دون تسجيل معالجتها، فهي غير داخلة في أي رقم من أرقام المبيعات في هذه الورقة. وقد يكون الأساس الخاضع أعلى من حقيقته بهذا المبلغ.`,
                 )}
               </div>
             </div>
@@ -351,7 +351,7 @@ export const VatReturnPanel: React.FC = () => {
             <div className="text-slate-600" data-testid="vat-input-wiped">
               {pick(
                 'The input VAT of this month was taken back in full by supplier credit notes, so it nets to zero.',
-                'الضريبة المدخلة عن الشهر اتخصمت بالكامل بإشعارات خصم الموردين، فصافيها صفر.',
+                'خُصمت ضريبة المدخلات عن الشهر بالكامل بإشعارات خصم الموردين، فصافيها صفر.',
               )}
             </div>
           )}
@@ -359,7 +359,7 @@ export const VatReturnPanel: React.FC = () => {
           {(closingUnchecked || refundUnchecked) && (
             <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 text-slate-800 space-y-1" data-testid="vat-checks-unrun">
               <div className="font-bold">
-                {pick('Checks that did not run on this return', 'فحوص مش اتعملت على الإقرار ده')}
+                {pick('Checks that did not run on this return', 'فحوص لم تُجرَ على هذا الإقرار')}
               </div>
               <ul className="list-disc ps-5 space-y-1">
                 {closingUnchecked && (
@@ -367,11 +367,11 @@ export const VatReturnPanel: React.FC = () => {
                     {ratePct === null
                       ? pick(
                         'The tax is not checked against the base: the server sent no shop tax rate, so this paper does not show that it closes.',
-                        'الضريبة مش متفحّصة على الأساس: السيرفر مبعتش نسبة الضريبة، فالورقة دي مش بتبيّن إنها مقفولة.',
+                        'لم تُفحص الضريبة على الأساس: لم يُرسل الخادم نسبة ضريبة المحل، فلا تُثبت هذه الورقة أن الإقرار مغلق.',
                       )
                       : pick(
                         'The tax is not checked against the base: the shop tax rate is 0%, so there is no rate to check with.',
-                        'الضريبة مش متفحّصة على الأساس: نسبة الضريبة 0%، فمفيش نسبة أفحص بيها.',
+                        'لم تُفحص الضريبة على الأساس: نسبة ضريبة المحل 0%، فلا توجد نسبة يُفحص بها.',
                       )}
                   </li>
                 )}
@@ -379,7 +379,7 @@ export const VatReturnPanel: React.FC = () => {
                   <li data-testid="vat-check-refund-missing">
                     {pick(
                       'The refunds are not checked for ones that landed in no figure: the server sent no refund gap.',
-                      'المرتجعات مش متفحّصة على اللي منها مش داخل في أي رقم: السيرفر مبعتش فرق المرتجعات.',
+                      'لم تُفحص المرتجعات بحثًا عن مرتجعات غير داخلة في أي رقم: لم يُرسل الخادم فرق المرتجعات.',
                     )}
                   </li>
                 )}
@@ -421,12 +421,10 @@ export const VatReturnPanel: React.FC = () => {
                     ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح المحل)')
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
-                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : (netFigure ?? 0) > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
-                  {netFigure === null ? notRecorded : (
-                    <span className="amount tabular-nums">
-                      {closingBroken ? pick('Not closed', 'مش مقفول') : money(netFigure)}
-                    </span>
-                  )}
+                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
+                  <span className="amount tabular-nums">
+                    {closingBroken ? pick('Not closed', 'غير مغلق') : money(netFigure)}
+                  </span>
                 </td>
               </tr>
             </tbody>
@@ -435,7 +433,7 @@ export const VatReturnPanel: React.FC = () => {
           <div className="text-slate-500">
             {pick(
               'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
-              'المبالغ بالجنيه المصري بمنزلتين عشريتين. محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
+              'المبالغ بالجنيه المصري بمنزلتين عشريتين، محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
             )}
           </div>
 
