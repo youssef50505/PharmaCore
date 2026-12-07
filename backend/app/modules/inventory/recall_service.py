@@ -10,7 +10,8 @@ from app.core.errors import ApiError
 from app.core.database import WRITE_LOCK
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
-from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, SaleReturnItem, User
+from app.models import (BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, Sale, SaleItem, SaleReturn,
+                        SaleReturnItem, StockTransfer, User)
 from app.shared.search import normalize_digits
 from app.shared.stock import _size_in_tablets, tablets_per_box
 from app.models.base import local_now
@@ -218,6 +219,38 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
         # the part of `returned` that no invoice line below can account for: what reconciles the header with the list
         "returned_without_invoice": _shape(returned_without_invoice, per_box),
     }
+    # Units of this lot that were shipped and have not arrived yet sit on no shelf, so the sheet did not count them at
+    # all: a lot of 5 with 2 in transit read as "3, complete" and the pharmacy reported that figure to the supplier
+    # (#1796). The sheet counts the units the lot is answerable for, so the in-transit ones get a line per receiving
+    # branch with the transfer number, and the header adds them beside what is still on a shelf. Whether they are
+    # sellable or not is a different question: a recalled lot is answerable for them either way.
+    transit: dict = {}
+    for t in (db.query(StockTransfer)
+              .filter(StockTransfer.medicine_id == r.medicine_id,
+                      func.lower(StockTransfer.batch_number) == _norm(r.batch_number),
+                      StockTransfer.status == "in_transit")
+              .order_by(StockTransfer.id.asc()).all()):
+        # a shipment this person has no end of is not theirs to read: a branch sees what it sent and what it is owed
+        if not (in_own_branch(current_user, t.to_branch_id) or in_own_branch(current_user, t.from_branch_id)):
+            continue
+        row = transit.setdefault(t.to_branch_id, {"to_branch_id": t.to_branch_id, "transfer_numbers": [], "tablets": 0})
+        row["transfer_numbers"].append(t.transfer_number)
+        row["tablets"] += _line_tablets(t.quantity, t.unit,
+                                        (per_box, int(getattr(r.medicine, "tablets_per_strip", 1) or 1)), r.medicine)
+    transit_branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_(set(transit) or {0})).all()}
+    out["in_transit"] = [
+        {
+            **row,
+            "to_branch_name_en": transit_branches[row["to_branch_id"]].name_en if row["to_branch_id"] in transit_branches else "",
+            "to_branch_name_ar": transit_branches[row["to_branch_id"]].name_ar if row["to_branch_id"] in transit_branches else "",
+            **_shape(row["tablets"], per_box),
+        }
+        for row in transit.values()
+    ]
+    transit_tablets = sum(row["tablets"] for row in transit.values())
+    out["units_in_transit"] = _shape(transit_tablets, per_box)
+    # the figure the sheet is read for: on a shelf plus on its way, never one without the other
+    out["units_accounted_now"] = _shape(boxes_now * per_box + loose_now + transit_tablets, per_box)
     return out
 
 
