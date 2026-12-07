@@ -121,7 +121,8 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "eta_rin": _text(20),  # the ETA registration number; the payload builder is the one that checks its 9 digits
     "eta_start_at": _text(32),  # the date the shop started issuing e-invoices
     "eta_pos_serial": _text(60),
-    "eta_primary_branch_id": _text(20),  # which branch's stored identity is the primary one (#2025)
+    "eta_primary_branch_id": _int(1, 1000000),  # which branch owns the unsuffixed ETA keys (#2025); digits only, so a
+    # value the builder cannot parse is refused here instead of silently falling back to branch 1
     "eta_branch_code": _text(20),
     "eta_branch_governorate": _text(60),
     "eta_branch_region_city": _text(100),

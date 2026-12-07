@@ -55,6 +55,27 @@ class SettingsTests(unittest.TestCase):
                     {"pharmacy_name_en": "   "}, {"auto_logout_minutes": "1"}, {"Bad Key!": "x"}):
             self.assertEqual(self.put(bad).status_code, 422, bad)
 
+    def test_the_eta_primary_branch_is_a_setting_the_api_writes_and_the_builder_reads(self):
+        """#2025: the key the builder reads has to be a key the settings API can write, and the value it writes has to
+        be the value the builder resolves. A branch named here owns the unsuffixed ETA keys; every other branch does
+        not inherit them, and a value that is not a branch id is refused instead of silently reading as branch 1."""
+        from types import SimpleNamespace
+
+        from app.modules.finance import einvoice_config
+
+        other = 424242
+        r = self.put({"eta_primary_branch_id": f"  {other}  ", "eta_branch_code": "BR-9"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.get()["eta_primary_branch_id"], str(other), "the stored value is not the one written")
+        saved = self.get()
+        self.assertEqual(einvoice_config.primary_branch_id(saved), other)
+        self.assertEqual(einvoice_config.load_config(saved, SimpleNamespace(id=other)).branch_code, "BR-9",
+                         "the named primary branch did not pick up the shared identity")
+        self.assertEqual(einvoice_config.load_config(saved, SimpleNamespace(id=other + 1)).branch_code, "",
+                         "another branch inherited the primary branch's identity")
+        for bad in ("main branch", "0", "-3", "1.5"):
+            self.assertEqual(self.put({"eta_primary_branch_id": bad}).status_code, 422, bad)
+
     def test_good_values_saved_and_normalised(self):
         r = self.put({"wallet_fee_pct": "1.50", "near_expiry_days": " 90 ", "pharmacy_name_en": "  PharmaCore Test  ", "alert_expiry": "0"})
         self.assertEqual(r.status_code, 200, r.text)
