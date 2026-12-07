@@ -7,11 +7,12 @@ import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PayslipButton } from '@/modules/hr/components/PayslipButton';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
-interface Run { month: string; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_advance_count?: number; no_pay_nothing_due_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number; reason?: 'advance' | 'nothing_due' }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
+interface Run { month: string; locked?: boolean; unpaid_after_lock?: number; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_advance_count?: number; no_pay_nothing_due_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number; reason?: 'advance' | 'nothing_due' }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
 
 const lastMonth = () => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
-/** Owner-only payroll run: net pay per employee for a locked month, and one button that pays everyone still unpaid. */
+/** Owner-only payroll run: net pay per employee, and one button that pays everyone still unpaid. An open month reads live
+ *  figures and can be paid mid-month; a locked month reads its frozen figures and names what stayed unpaid on it. */
 export const PayrollRunPage: React.FC = () => {
   const { pick, money, notify, lang } = useApp();
   const nextSignal = useAbortSignal();
@@ -93,8 +94,18 @@ export const PayrollRunPage: React.FC = () => {
           <div className="text-xs font-bold text-slate-700 flex gap-4 flex-wrap">
             <span>{pick('Total net', 'إجمالي الصافي')}: {money(data.total_net)}</span>
             <span>{pick('Paid', 'المدفوع')}: {money(data.total_paid)}</span>
-            <span>{pick('Still to pay', 'المتبقي')}: {money(data.unpaid_total)} ({data.unpaid_count})</span>
+            {data.locked ? (
+              // the month is locked: what is left is not "still to pay" on a moving sheet, it is a named due on that month
+              <span data-testid="unpaid-after-lock">{pick('Unpaid, still due on this month', 'مستحق غير مدفوع على الشهر ده')}: {money(data.unpaid_after_lock ?? data.unpaid_total)} ({data.unpaid_count})</span>
+            ) : (
+              <span>{pick('Still to pay', 'المتبقي')}: {money(data.unpaid_total)} ({data.unpaid_count})</span>
+            )}
           </div>
+          {data.locked === false && (
+            <div data-testid="payroll-open-month" className="text-xs rounded-xl bg-sky-50 border border-sky-200 text-sky-800 p-3">
+              {pick('This month is still open, so these figures are live: they move with attendance until the month is locked. You can pay now, and paying does not lock the month.', 'الشهر لسه مفتوح، والأرقام دي حيّة: بتتغير مع الحضور لحد ما تقفل الشهر. تقدر تصرف دلوقتي، والصرف مش بيقفل الشهر.')}
+            </div>
+          )}
           {(data.no_pay_advance_count ?? 0) > 0 && (
             <div role="note" className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-3">
               {pick(`${data.no_pay_advance_count} employee(s) have nothing to pay this month because advance installments cover their pay: `,

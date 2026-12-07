@@ -20,8 +20,9 @@ class RunIn(BaseModel):
 
 @router.get("/api/payroll/run")
 def run_status(month: str = Query(pattern=MONTH), db: Session = Depends(get_db), current_user: User = Depends(owner_only)):
-    """Net pay per employee from the locked snapshot and whether it was paid. 409 payroll_month_not_locked if the month is open."""
-    return payroll_run.run_status(db, month)
+    """Net pay per employee and whether it was paid. An open month is computed live, so it can be read and paid before
+    its last day; `locked` says which figures were returned."""
+    return payroll_run.run_status(db, month, current_user)
 
 
 @router.post("/api/payroll/run")

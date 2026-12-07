@@ -331,6 +331,7 @@ EXACT: dict[str, str] = {
     "This branch is deactivated and takes no new expenses.": "هذا الفرع موقوف. مينفعش تتسجل عليه مصروفات جديدة.",
     "This month is not over yet. Close it after its last day.": "الشهر ده لسه ما خلصش. اقفله بعد آخر يوم فيه.",
     "month_not_finished": "الشهر ده لسه ما خلصش.",
+    "payroll_month_not_locked": "اقفل شهر الرواتب الأول عشان المبالغ تتثبت.",
     "Your account is not linked to a branch.": "حسابك مش مربوط بفرع.",
     # inventory: stock adjustments, stocktake, stock counts, shortages
     "Matching batch not found in this branch.": "مفيش تشغيلة مطابقة في الفرع ده.",
