@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Download, FileSpreadsheet, History, Upload } from 'lucide-react';
 import { apiDownload } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatNum } from '@/shared/i18n/i18n';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import {
@@ -71,7 +71,7 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
       case 'empty':
         return pick('The file is empty.', 'الملف فاضي.');
       case 'too_big':
-        return pick(`The file is larger than ${num(MAX_FILE_BYTES / (1024 * 1024))} MB.`, `الملف أكبر من ${num(MAX_FILE_BYTES / (1024 * 1024))} ميجابايت.`);
+        return pick(`The file is larger than ${formatSize(MAX_FILE_BYTES, lang)}.`, `الملف أكبر من ${formatSize(MAX_FILE_BYTES, lang)}.`);
       default:
         return '';
     }
@@ -258,7 +258,7 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
               <button type="button" onClick={() => fileRef.current?.click()} className="px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer">
                 {pick('Choose file', 'اختار ملف')}
               </button>
-              <p className="text-xs text-slate-500 mt-2">{pick('or drop a CSV or .xlsx file here (up to 10 MB)', 'أو اسحب ملف CSV أو .xlsx هنا (لحد ١٠ ميجا)')}</p>
+              <p className="text-xs text-slate-500 mt-2">{pick(`or drop a CSV or .xlsx file here (up to ${formatSize(MAX_FILE_BYTES, 'en')})`, `أو اسحب ملف CSV أو .xlsx هنا (لحد ${formatSize(MAX_FILE_BYTES, 'ar')})`)}</p>
               {file && (
                 <p className="mt-2 text-sm font-semibold text-slate-800" dir="auto" data-testid="chosen-file">
                   {file.name}

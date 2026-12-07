@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, DatabaseBackup, FileUp, Loader2, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatNum } from '@/shared/i18n/i18n';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { isRefusal } from '@/shared/api/refusal';
@@ -128,7 +128,7 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
               <DatabaseBackup size={16} className="text-slate-400 shrink-0" />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-mono text-slate-300 truncate" dir="ltr">{b.filename}</p>
-                <p className="text-[11px] text-slate-500">{formatNum(b.size_kb, lang)} KB</p>
+                <p className="text-[11px] text-slate-500">{formatSize(b.size_kb * 1024, lang)}</p>
               </div>
               <button onClick={() => { setConfirming(b.filename); setConfirmText(''); }}
                 className="text-xs font-bold text-teal-400 hover:text-teal-300 px-2 py-1"

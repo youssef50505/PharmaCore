@@ -171,6 +171,30 @@ export function formatNum(value: number | undefined | null, lang: Lang = 'en', m
   return Number(value || 0).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { maximumFractionDigits: maxFractionDigits });
 }
 
+/**
+ * A file or database size, in one place so every screen words it the same way.
+ *
+ * Before this, four screens each did their own: the health panel printed "MB" with two decimals, the backup page
+ * printed "ك.ب" with none, the first-run restore printed a Latin "KB" inside an Arabic sentence, and the desktop
+ * panel had its own local helper. The same backup could read three different ways depending on the page.
+ *
+ * Digits stay Latin in both languages: a size is a technical figure and reads the same in Arabic and English. Only the
+ * unit is translated.
+ */
+export function formatSize(bytes: number | undefined | null, lang: Lang = 'en'): string {
+  const n = Math.max(Number(bytes || 0), 0);
+  const units = lang === 'ar' ? ['ب', 'ك.ب', 'م.ب', 'ج.ب'] : ['B', 'KB', 'MB', 'GB'];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  // Whole bytes need no decimals; anything scaled keeps at most two, and drops a trailing zero pair.
+  const digits = unit === 0 ? 0 : value < 10 ? 2 : value < 100 ? 1 : 0;
+  return `${formatNum(value, 'en', digits)} ${units[unit]}`;
+}
+
 /** Compact day/month in the same digit style as formatEGP ('٢٧/١١' in Arabic). For tight ranges like chart spans. */
 export function formatDayMonth(value: string | Date, lang: Lang = 'en'): string {
   const d = value instanceof Date ? value : new Date(typeof value === 'string' && value.length === 10 ? `${value}T00:00:00` : value);

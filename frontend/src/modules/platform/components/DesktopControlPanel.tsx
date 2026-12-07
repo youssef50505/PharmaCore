@@ -21,7 +21,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatDate, formatNum } from '@/shared/i18n/i18n';
 import {
   DesktopBackupEntry,
   DesktopConfig,
@@ -73,16 +73,6 @@ const STATUS_STYLES: Record<DesktopEngineStatus['state'], { badge: string; ar: s
     en: 'Error',
   },
 };
-
-function formatFileSize(bytes: number, lang: 'ar' | 'en'): string {
-  if (bytes >= 1024 * 1024) {
-    return `${formatNum(bytes / (1024 * 1024), lang, 2)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${formatNum(bytes / 1024, lang, 1)} KB`;
-  }
-  return `${formatNum(bytes, lang)} B`;
-}
 
 export const DesktopControlPanel: React.FC = () => {
   const { lang, notify } = useApp();
@@ -1193,7 +1183,7 @@ export const DesktopControlPanel: React.FC = () => {
                     {L('آخر نسخة محلية:', 'Latest local backup:')}
                   </span>{' '}
                   <code dir="ltr" className="font-mono text-slate-700">{backups[0].name}</code>{' '}
-                  <span>({formatFileSize(backups[0].sizeBytes, lang)})</span>
+                  <span>({formatSize(backups[0].sizeBytes, lang)})</span>
                   {' • '}
                   <span>{formatDate(backups[0].modifiedAt, lang, true)}</span>
                 </div>

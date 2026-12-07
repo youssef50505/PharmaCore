@@ -2,10 +2,10 @@ import React, { useRef, useState } from 'react';
 import { CheckCircle2, Download, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { apiDownload } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatNum } from '@/shared/i18n/i18n';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
-import {
+import { MAX_FILE_BYTES,
   applyContactsImport,
   checkContactsFile,
   ContactsImportKind,
@@ -35,7 +35,7 @@ export const ContactsImportDialog: React.FC<{
 
   const fileError = (code: string): string => {
     if (code === 'old_excel') return pick('Old .xls files are not supported. Save the sheet as .xlsx or CSV and try again.', 'ملفات .xls القديمة مش مدعومة. احفظ الشيت كـ .xlsx أو CSV وجرّب تاني.');
-    if (code === 'too_big') return pick('The file is larger than 10 MB.', 'الملف أكبر من 10 ميجا.');
+    if (code === 'too_big') return pick(`The file is larger than ${formatSize(MAX_FILE_BYTES, 'en')}.`, `الملف أكبر من ${formatSize(MAX_FILE_BYTES, 'ar')}.`);
     if (code === 'empty') return pick('The file is empty.', 'الملف فاضي.');
     return pick('Upload a .csv or .xlsx file.', 'ارفع ملف .csv أو .xlsx.');
   };
