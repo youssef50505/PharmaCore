@@ -105,9 +105,11 @@ class StockLossPnlTieTests(unittest.TestCase):
         self.assertEqual(self.ties("purchase receipt", lambda: self.receive(5, 50.0, "TIE-B2")), Decimal("0.00"))
         # stock lost by a manual adjustment: the shelf loses 100 and the month's profit loses 100
         self.assertEqual(self.ties("adjustment out", lambda: adjust("adjustment_out", 2, "broken")), Decimal("-100.00"))
-        # stock found on the shelf: valued at the cost stamp of the batch it lands on, and the two figures still move
-        # together (a batch with no cost stamp carries no value, so this one adds nothing to either)
-        self.assertEqual(self.ties("adjustment in", lambda: adjust("adjustment_in", 1, "found")), Decimal("0.00"))
+        # stock found on the shelf: valued at the cost stamp of the batch it lands on, so one box at 50.00 adds 50.00
+        # to the month's profit on both sides - the ledger credits 6900 and the profit and loss reads that credit as a
+        # negative expense (#1516). Before that fix a gain reached the shelf and neither figure, so this path tied at
+        # zero because nothing was booked on either side.
+        self.assertEqual(self.ties("adjustment in", lambda: adjust("adjustment_in", 1, "found")), Decimal("50.00"))
         # the shelf holds 10 - 2 + 1 = 9 boxes: a count of 8 is short by one, then a count of 9 is over by one again
         self.assertEqual(self.ties("stocktake short", lambda: stocktake(8)), Decimal("-50.00"))
         self.assertEqual(self.ties("stocktake over", lambda: stocktake(9)), Decimal("50.00"))
