@@ -160,7 +160,9 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                 debt = ZERO  # nothing was collected and no debt exists: the whole refund leaves custody
             door_out = min(max(ZERO, amount - debt), held)
             door_released[sale.id] = door_released.get(sale.id, ZERO) + door_out
-        tax = refund_tax(ret, sale, sale_items)
+        # a stand-alone return invoice has no sale to read a line tax from, so the tax it hands back is the figure
+        # stored on the return itself: one place, and the ledger cannot book a VAT the till did not refund (#2074)
+        tax = refund_tax(ret, sale, sale_items) if sale is not None else D(ret.tax_amount or 0)
         cost = _return_cost(ret, sale_items, meds)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None
