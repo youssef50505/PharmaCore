@@ -294,7 +294,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     for item_id, value in wanted.items():
         it = items_by_id.get(item_id)
         if not it:
-            raise ApiError(400, "return_item_not_on_invoice", "Item does not belong to this invoice.")
+            raise ApiError(400, "return_item_not_on_invoice", "الصنف ده مش على الفاتورة، اختار صنف منها (Item does not belong to this invoice.)")
         line_unit = getattr(it, "unit", None) or "box"
         line_size = size_of(it, line_unit)
         line_tabs = int(it.quantity) * line_size
@@ -482,7 +482,7 @@ def _wanted_lines(payload: SaleReturnCreate) -> dict:
     wanted: dict = {}
     for line in payload.items:
         if line.quantity <= 0:
-            raise ApiError(400, "return_quantity_invalid", "A return line needs at least one unit.")
+            raise ApiError(400, "return_quantity_invalid", "سطر المرتجع لازم فيه وحدة واحدة على الأقل، زوّد الكمية (A return line needs at least one unit.)")
         unit = (getattr(line, "unit", "") or "").strip().lower()
         if unit not in ("", "box", "strip", "tablet"):
             raise ApiError(400, "return_unit_invalid", "A return is in boxes, strips or tablets.")
@@ -970,7 +970,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     .first()
                 )
                 if not batch:
-                    raise ApiError(400, "return_batch_required", f"{med.name_en} has no batch here. Give a batch number and expiry date.")
+                    raise ApiError(400, "return_batch_required", f"مفيش دفعة لـ{med.name_en} في الفرع ده، اكتب رقم الدفعة وتاريخ الانتهاء ({med.name_en} has no batch here. Give a batch number and expiry date.)")
             if batch.expiry_date and batch.expiry_date <= clock.today():
                 raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
             plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line))))
@@ -1110,9 +1110,9 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     ret = (db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
            .filter(SaleReturn.id == return_id).first())
     if not ret:
-        raise ApiError(404, "return_not_found", "Return not found.")
+        raise ApiError(404, "return_not_found", "مفيش مرتجع بالرقم ده، راجع رقم المرتجع (Return not found.)")
     if not in_own_branch(current_user, ret.branch_id):
-        raise ApiError(404, "return_not_found", "Return not found.")  # another branch's receipt is not visible to staff
+        raise ApiError(404, "return_not_found", "مفيش مرتجع بالرقم ده، راجع رقم المرتجع (Return not found.)")  # another branch's receipt is not visible to staff
     from fastapi import Response
     from app.modules.finance.einvoice_service import return_receipt_eta
     from app.shared.services import build_return_receipt_pdf, get_settings_dict
@@ -1198,17 +1198,17 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
     """The owner approves a return above the limit: the return the pharmacist asked for is executed, in their name,
     and the audit names the owner who approved it."""
     if not is_owner(current_user):
-        raise ApiError(403, "return_request_decide_forbidden", "Only the owner decides on a return above the limit.")
+        raise ApiError(403, "return_request_decide_forbidden", "الطلب ده فوق الحد، صاحب الصيدلية بس اللي يقرر، كلّم المالك (Only the owner decides on a return above the limit.)")
     with WRITE_LOCK:
         req = (db.query(ReturnApprovalRequest).filter(ReturnApprovalRequest.id == request_id)
                .with_for_update().first())
         if not req:
-            raise ApiError(404, "return_request_not_found", "Return request not found.")
+            raise ApiError(404, "return_request_not_found", "مفيش طلب مرتجع بالرقم ده، راجع طلبات الموافقة (Return request not found.)")
         if req.status != "pending":
-            raise ApiError(400, "return_request_decided", "This return request was already decided.")
+            raise ApiError(400, "return_request_decided", "الطلب ده اتقرر خلاص، اعمل طلب مرتجع جديد لو لسه محتاج (This return request was already decided.)")
         requester = db.get(User, req.requested_by)
         if requester is None:
-            raise ApiError(409, "return_request_requester_missing", "The person who asked for this return no longer exists.")
+            raise ApiError(409, "return_request_requester_missing", "اللي طلب المرتجع ده مش موجود في النظام، اعمل المرتجع من التيل باسمك (The person who asked for this return no longer exists.)")
         if req.sale_id:
             # a return against an invoice: priced by the invoice itself, so what the owner signs is the cash that leaves
             # the drawer, and create_return refuses if that figure moved
@@ -1269,16 +1269,16 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
 def reject_return_approval_request(db: Session, current_user: User, request_id: int, note: str) -> dict:
     """The owner refuses a return above the limit. Nothing moves: no stock, no cash, no day figure."""
     if not is_owner(current_user):
-        raise ApiError(403, "return_request_decide_forbidden", "Only the owner decides on a return above the limit.")
+        raise ApiError(403, "return_request_decide_forbidden", "الطلب ده فوق الحد، صاحب الصيدلية بس اللي يقرر، كلّم المالك (Only the owner decides on a return above the limit.)")
     if not (note or "").strip():
-        raise ApiError(400, "return_request_note_required", "Say why the return is refused.")
+        raise ApiError(400, "return_request_note_required", "اكتب سبب رفض المرتجع (Say why the return is refused.)")
     with WRITE_LOCK:
         req = (db.query(ReturnApprovalRequest).filter(ReturnApprovalRequest.id == request_id)
                .with_for_update().first())
         if not req:
-            raise ApiError(404, "return_request_not_found", "Return request not found.")
+            raise ApiError(404, "return_request_not_found", "مفيش طلب مرتجع بالرقم ده، راجع طلبات الموافقة (Return request not found.)")
         if req.status != "pending":
-            raise ApiError(400, "return_request_decided", "This return request was already decided.")
+            raise ApiError(400, "return_request_decided", "الطلب ده اتقرر خلاص، اعمل طلب مرتجع جديد لو لسه محتاج (This return request was already decided.)")
         req.status, req.decided_by, req.decided_at = "rejected", current_user.id, clock.now()
         req.decision_note = note.strip()[:255]
         log_audit(db, "RETURN_APPROVAL_REJECTED", "return_approval_request", str(req.id),
