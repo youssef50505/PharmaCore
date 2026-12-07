@@ -244,6 +244,34 @@ def _is_figure(cell) -> bool:
     return bool(_FIGURE.match(str(cell)))
 
 
+_FIGURE_CELL = re.compile(r"^\s*[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*"
+                          r"(?:%|[A-Za-z]{1,8}|[\u0600-\u06FF][\u0600-\u06FF.\s]{0,5})?\s*$")
+
+
+def _is_figure_cell(cell) -> bool:
+    """A cell that is a figure with at most a short unit after it: "3", "204.00", "1 box", "312.00 EGP".
+
+    Looser than `_is_figure`, which also decides the larger type: here the question is only whether a column is read
+    against the end of the line, and a unit word does not stop it being a column of figures. A compound cell
+    ("100000.00 / 99688.00") is not one, and neither is a date.
+    """
+    return bool(_FIGURE_CELL.match(str(cell)))
+
+
+def _numeric_columns(headers, rows) -> List[bool]:
+    """Which columns carry figures: most of the filled cells in the column are figures, and there is at least one.
+
+    Most, not all: a totals row prints its figure with the currency ("313.20 EGP") and a paid/change row prints two
+    figures in one cell, and neither should drop a money column out of alignment.
+    """
+    flags = []
+    for i in range(len(headers)):
+        cells = [r[i] for r in rows if i < len(r) and str(r[i]).strip()]
+        figures = sum(1 for c in cells if _is_figure_cell(c))
+        flags.append(figures > 0 and figures * 2 > len(cells))
+    return flags
+
+
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
                      extra: Optional[List] = None, arabic_face: bool = False,
                      after: Optional[List] = None) -> bytes:
@@ -293,8 +321,19 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     if extra:
         elements.extend(extra)
         elements.append(Spacer(1, 8))
-    head = [para(h, head_style) for h in headers]
-    body = [[para(c, num_style if _is_figure(c) else cell_style) for c in r] for r in rows]
+    # A column of figures is read against the end of the line, so its header is set from that same end. A header set
+    # from the other end stops short of its numbers, and the empty band it leaves at the edge of the table reads as a
+    # column with nothing in it.
+    end = TA_LEFT if rtl else TA_RIGHT
+    numeric = _numeric_columns(headers, rows)
+    head_styles = [ParagraphStyle(f"h{i}", parent=head_style, alignment=end) if numeric[i] else head_style
+                   for i in range(len(headers))]
+    num_end = ParagraphStyle("ne", parent=num_style, alignment=end)
+    cell_end = ParagraphStyle("ce", parent=cell_style, alignment=end)
+    head = [para(h, head_styles[i]) for i, h in enumerate(headers)]
+    body = [[para(c, ((num_end if _is_figure(c) else cell_end) if (i < len(numeric) and numeric[i]) else
+                      (num_style if _is_figure(c) else cell_style)))
+             for i, c in enumerate(r)] for r in rows]
     if rtl:
         head.reverse()
         for r in body:
