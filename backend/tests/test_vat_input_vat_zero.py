@@ -117,7 +117,8 @@ class VatInputVatZero(unittest.TestCase):
         self.assertEqual(0.0, body["input_vat"], body)
         self.assertEqual("no_tax_entered", body["input_vat_zero_reason"], body)
         self.assertEqual(0, body["supplier_credit_notes"], body)
-        self.assertFalse(body["input_vat_recorded"], body)
+        # the order was recorded, so the month is recorded: its zero is a real zero, not an unentered figure (#2181)
+        self.assertTrue(body["input_vat_recorded"], body)
 
     def test_credit_notes_that_take_the_whole_tax_back_are_named_and_counted(self):
         po_id = self._order("IV-PO-2", date(2023, 4, 10), tax=100)

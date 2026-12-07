@@ -315,6 +315,24 @@ describe('VatReturnPanel', () => {
     expect(screen.queryByTestId('vat-input-wiped')).toBeNull();
   });
 
+  it('prints "not recorded" instead of 0.00 when the month\'s purchases were never entered (#2181)', async () => {
+    // the server sends null, not zero: zero on a return that goes to the tax authority reads as "nothing to deduct"
+    setup({ vatBody: vat({ input_vat_recorded: false, input_vat: null, net_vat_payable: null }), purchased: null });
+    await screen.findByTestId('vat-print-sheet');
+    const inputRow = screen.getByTestId('vat-input-vat');
+    expect(inputRow.textContent).toContain('غير مسجل');
+    expect(inputRow.textContent).not.toContain(formatEGP(0, 'ar'));
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain('غير مسجل');
+  });
+
+  it('prints a recorded zero as a zero, not as missing data (#2181)', async () => {
+    // an order was received and its tax really was zero: the difference between "not entered" and "entered, zero"
+    setup({ vatBody: vat({ input_vat_recorded: true, input_vat: 0, net_vat_payable: 28 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.getByTestId('vat-input-vat').textContent).toContain(formatEGP(0, 'ar'));
+    expect(screen.queryByTestId('vat-not-recorded')).toBeNull();
+  });
+
   it('never calls the VAT endpoint for a non-owner', async () => {
     const urls = setup({ role: 'pharmacist' });
     await new Promise((r) => setTimeout(r, 50));

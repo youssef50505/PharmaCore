@@ -384,7 +384,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
         "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
         # entered, and saying otherwise would read as "nobody filled this in"
-        "input_vat_recorded": input_vat_gross > 0, "input_vat": input_vat_reported,
+        # "recorded" is about what was entered, not what is left: an order received with no tax on it is a recorded
+        # purchase with a real zero, and the reason field below says which zero it is (#2181, #2281)
+        "input_vat_recorded": orders_in_month > 0, "input_vat": input_vat_reported,
         # why the input VAT is zero, and how many credit notes are behind it: `not_recorded` / `no_tax_entered` /
         # `wiped_by_credit_notes`, or null when the figure is not zero (#2281)
         "input_vat_zero_reason": input_vat_zero_reason, "supplier_credit_notes": notes_applied,
