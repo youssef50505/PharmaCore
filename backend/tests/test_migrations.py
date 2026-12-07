@@ -33,8 +33,18 @@ class MigrationTests(unittest.TestCase):
         engine.dispose()
 
     def test_single_head_is_the_latest_revision(self):
-        heads = ScriptDirectory.from_config(cfg()).get_heads()
-        self.assertEqual(len(heads), 1, heads)  # not pinned to a name: every new revision would otherwise touch this line
+        # not pinned to a name: every new revision would otherwise touch this line
+        script = ScriptDirectory.from_config(cfg())
+        heads = script.get_heads()
+        if len(heads) != 1:
+            # A second head is never a typo in one file: it is two revisions sharing one down_revision, and
+            # `alembic upgrade head` stops with "multiple heads" while every other test that migrates a private
+            # database keeps passing. Name the files, so the fix is a one-line re-point rather than a hunt.
+            named = "\n".join(f"  {h}  ->  {script.get_revision(h).path}" for h in heads)
+            self.fail(
+                f"alembic has {len(heads)} heads, so `upgrade head` is ambiguous. "
+                f"Two revisions share a down_revision:\n{named}"
+            )
 
     def test_upgrade_creates_all_application_tables(self):
         # Migrate a private, empty database. The app engine is shared with other test modules when
