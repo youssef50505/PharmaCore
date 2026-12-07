@@ -347,10 +347,20 @@ def test_return_to_supplier_never_pushes_the_balance_below_zero(api):
     assert api.supplier_balance(supplier) == 0.0
 
 
-def test_return_without_a_supplier_still_clears_the_stock(api):
+def test_return_without_a_supplier_is_refused_and_keeps_the_stock(api):
+    """#1787: a return has to say who the stock goes back to.
+
+    Without a supplier the return used to book a credit against nobody and clear the batch. Now it is refused, the
+    stock stays where it is, and the message says what to do instead (dispose, which records the loss).
+    """
     batch = api.batch(expiry_offset=-1, quantity=3)
+    losses = len(api.losses(api.main))
+    moves = api.movements(batch)
     r = api.act(batch, "return_supplier")
-    assert r.status_code == 200 and api.row(batch) == (0, "returned")
+    assert r.status_code == 400 and r.json()["code"] == "batch_no_supplier", r.text
+    assert api.row(batch) == (3, "expired")
+    assert len(api.losses(api.main)) == losses
+    assert api.movements(batch) == moves
 
 
 def test_action_is_not_limited_to_expired_batches(api):
@@ -390,7 +400,8 @@ def test_second_dispose_is_refused_and_books_nothing(api):
 
 
 def test_dispose_then_return_is_refused_and_keeps_the_first_outcome(api):
-    batch = api.batch(expiry_offset=-1, quantity=5)
+    supplier = api.supplier(balance=100.0)  # a return needs one now (#1787), or the refusal would be about that
+    batch = api.batch(expiry_offset=-1, quantity=5, supplier_id=supplier)
     assert api.act(batch, "dispose").status_code == 200
     r = api.act(batch, "return_supplier")
     assert r.status_code == 400 and r.json()["code"] == "batch_empty"
@@ -398,7 +409,8 @@ def test_dispose_then_return_is_refused_and_keeps_the_first_outcome(api):
 
 
 def test_return_then_dispose_is_refused_and_books_no_loss(api):
-    batch = api.batch(expiry_offset=-1, quantity=5)
+    supplier = api.supplier(balance=100.0)
+    batch = api.batch(expiry_offset=-1, quantity=5, supplier_id=supplier)
     assert api.act(batch, "return_supplier").status_code == 200
     losses = api.losses(api.main)
     r = api.act(batch, "dispose")
@@ -497,7 +509,8 @@ def test_who_can_dispose(api, role, allowed):
 
 @pytest.mark.parametrize("role,allowed", [("admin", True), ("pharmacist", True), ("assistant", False), ("delivery", False)])
 def test_who_can_return_to_supplier(api, role, allowed):
-    batch = api.batch(expiry_offset=-1, quantity=6)
+    supplier = api.supplier(balance=100.0)
+    batch = api.batch(expiry_offset=-1, quantity=6, supplier_id=supplier)
     r = api.act(batch, "return_supplier", role=role)
     assert r.status_code == (200 if allowed else 403), r.text
     assert api.row(batch) == ((0, "returned") if allowed else (6, "expired"))
