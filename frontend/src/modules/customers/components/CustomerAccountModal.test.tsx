@@ -63,7 +63,7 @@ describe('CustomerAccountModal', () => {
     expect(posts[0].body.amount).toBe(50);
   });
 
-  it('builds an A4 print sheet of the statement and calls window.print', async () => {
+  it('prints the statement as its own document, and never prints the page it sits on', async () => {
     setup();
     await screen.findByText('INV-3');
     await userEvent.click(screen.getByTestId('print-statement'));
@@ -79,8 +79,16 @@ describe('CustomerAccountModal', () => {
     expect(sheet.querySelector('form')).toBeNull();
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
     await userEvent.click(screen.getByRole('button', { name: 'Print' }));
-    expect(printSpy).toHaveBeenCalledTimes(1);
+    // the page the pharmacist is looking at is not what goes to the printer
+    expect(printSpy).not.toHaveBeenCalled();
+    const frame = document.querySelector('iframe[data-print-document]') as HTMLIFrameElement | null;
+    expect(frame).not.toBeNull();
+    const printedDoc = frame?.contentDocument?.documentElement.outerHTML || '';
+    expect(printedDoc).toContain('Customer statement of account');
+    expect(printedDoc).toContain('INV-3');
+    expect(printedDoc).not.toContain('Take payment');
     printSpy.mockRestore();
+    frame?.remove();
     await userEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.queryByTestId('statement-print')).toBeNull();
     expect(screen.getByText('PAY-1')).toBeInTheDocument();
