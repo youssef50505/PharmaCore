@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.modules.platform.backups import run_scheduled_backup_if_due
 from app.modules.platform.license_guard import LicenseGuardMiddleware
+from app.core.version import app_version
 from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_handlers
 from app.core.requestctx import RequestContextMiddleware, current_request_id
 from app.core.concurrency import bootstrap_lock
@@ -158,7 +159,7 @@ async def lifespan(app: FastAPI):
 _docs_on = api_docs_enabled(os.getenv("PHARMACORE_API_DOCS"), os.getenv("PHARMACORE_STRICT_CONFIG"))
 app = FastAPI(
     title="PharmaCore — Complete Pharmacy Management System API",
-    version="2.0.10",
+    version=app_version(),
     lifespan=lifespan,
     docs_url="/docs" if _docs_on else None,
     redoc_url="/redoc" if _docs_on else None,

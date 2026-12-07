@@ -4,6 +4,7 @@ import { LoginView } from '@/modules/auth/components/LoginView';
 import { SetupWizard } from '@/modules/dashboard/components/SetupWizard';
 import { apiRequest } from '@/shared/api/api';
 import { Layout } from '@/app/Layout';
+import { ServerVersionGate } from '@/app/ServerVersionGate';
 const DashboardPage = lazy(() => import('@/modules/dashboard/pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const MedicinesPage = lazy(() => import('@/modules/catalog/pages/MedicinesPage').then((m) => ({ default: m.MedicinesPage })));
 const POSPage = lazy(() => import('@/modules/pos/pages/POSPage').then((m) => ({ default: m.POSPage })));
@@ -149,9 +150,13 @@ const AppRouter: React.FC = () => {
 };
 
 export default function App() {
+  // The server's build is compared to this one before a single screen renders: a till that opens and only then meets
+  // a refused sale has already cost the shop its first customer of the day.
   return (
-    <AppProvider>
-      <AppRouter />
-    </AppProvider>
+    <ServerVersionGate>
+      <AppProvider>
+        <AppRouter />
+      </AppProvider>
+    </ServerVersionGate>
   );
 }

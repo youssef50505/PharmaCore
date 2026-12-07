@@ -1,4 +1,5 @@
 import { DELIVERY_ERRORS } from './deliveryErrors';
+import { writeRefusal } from './serverVersion';
 import { ERROR_MESSAGES } from '@/shared/api/errorMessages';
 import { INVENTORY_ERRORS } from './inventoryErrors';
 const API_BASE = '';
@@ -86,6 +87,11 @@ export async function apiRequest<T = any>(
     ...(options.headers as Record<string, string> | undefined),
   };
   const method = (options.method || 'GET').toUpperCase();
+  // The release gate, checked before anything is sent: a write never leaves the till while the server's build is
+  // still being compared to this one, and never at all once the comparison failed. A sale that answers 422 after the
+  // shop opened is the failure this prevents.
+  const refusal = writeRefusal();
+  if (method !== 'GET' && refusal) throw new Error(say(refusal.ar, refusal.en));
   const cleanPath = path.split('?')[0];
   if (['PUT', 'PATCH', 'DELETE'].includes(method) && !Object.keys(headers).some((k) => k.toLowerCase() === 'if-match')) {
     const tag = etags.get(cleanPath);

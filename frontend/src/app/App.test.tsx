@@ -5,6 +5,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import App from '@/app/App';
+import { CLIENT_VERSION } from '@/shared/api/serverVersion';
 
 function jsonResponse(status: number, body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -15,6 +16,8 @@ function jsonResponse(status: number, body: unknown) {
 
 function mockFetch(setupState: () => Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn((url: string) => {
+    // the release gate asks the server which build it is before anything renders
+    if (url.includes('/api/health')) return Promise.resolve(jsonResponse(200, { status: 'ok', version: CLIENT_VERSION }));
     if (url.includes('/api/auth/me')) return Promise.resolve(jsonResponse(401, {}));
     if (url.includes('/api/setup/state')) return setupState();
     return Promise.resolve(jsonResponse(200, {}));
