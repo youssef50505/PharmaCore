@@ -89,6 +89,23 @@ def drawers_open_at(db: Session, shift: Shift, start, end) -> list:
     )
 
 
+def drawer_counted(db: Session, branch_id: int, ts, shift_id) -> bool:
+    """Whether a cash row is counted by a drawer, for the surfaces that list rows instead of one drawer's figures.
+
+    It names a drawer, or exactly one drawer of its branch was open when it was written - the same rule
+    `untagged_cash_counts` applies inside a shift (#2228). Two drawers open means office cash and no drawer counted
+    it, which is what the daily closing reports as cash outside the drawers.
+    """
+    if shift_id is not None:
+        return True
+    if ts is None:
+        return False
+    open_at = (db.query(Shift.id)
+               .filter(Shift.branch_id == branch_id, Shift.opened_at <= ts,
+                       or_(Shift.closed_at.is_(None), Shift.closed_at >= ts)).all())
+    return len(open_at) == 1
+
+
 def untagged_cash_counts(drawers: list, ts) -> bool:
     """Whether a cash row with no shift_id belongs to the one drawer that was open when it was written.
 
