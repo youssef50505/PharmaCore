@@ -86,8 +86,9 @@ def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple) -> str:
     multiples take the singular too, so only the last two digits decide. English has one plural for everything above
     one, so it is passed as a pair.
 
-    The digits are the caller's business and are printed as given: this fixes the word, not the numeral. An Arabic
-    sheet already prints its counts with Latin digits, and flipping that is its own decision (#1716 note).
+    The digits follow the sheet: Arabic-Indic in Arabic, Latin in English, so a counted row never reads "3 فواتير"
+    beside a money cell that says ١٥٬٣٠٠٫٩٥. The English pair stays Latin for the same reason (#1716, decided
+    2026-12-07).
 
     ar_forms: (singular, dual, few, many) - (فاتورة, فاتورتان, فواتير, فاتورة)
     en_forms: (singular, plural) - (invoice, invoices)
@@ -98,7 +99,7 @@ def document_count(n, lang: str, *, ar_forms: tuple, en_forms: tuple) -> str:
         return f"{n} {singular if n == 1 else plural}"
     singular, dual, few, many = ar_forms
     if n == 1:
-        return f"{n} {singular}"
+        return f"{document_digits('1', lang)} {singular}"
     if n == 2:
         return dual
-    return f"{n} {few if 3 <= n % 100 <= 10 else many}"
+    return f"{document_digits(str(n), lang)} {few if 3 <= n % 100 <= 10 else many}"

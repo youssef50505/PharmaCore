@@ -14,25 +14,29 @@ INVOICE_EN = ("invoice", "invoices")
 
 
 def test_arabic_takes_all_four_forms():
-    assert document_count(1, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "1 فاتورة"
+    assert document_count(1, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "١ فاتورة"
     assert document_count(2, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "فاتورتان"
-    assert document_count(3, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "3 فواتير"
-    assert document_count(10, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "10 فواتير"
-    assert document_count(11, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "11 فاتورة"
-    assert document_count(99, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "99 فاتورة"
+    assert document_count(3, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "٣ فواتير"
+    assert document_count(10, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "١٠ فواتير"
+    assert document_count(11, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "١١ فاتورة"
+    assert document_count(99, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "٩٩ فاتورة"
 
 
 def test_only_the_last_two_digits_decide_above_a_hundred():
     """مائة فاتورة, and 103 فواتير - the hundreds do not change the noun's form."""
-    assert document_count(100, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "100 فاتورة"
-    assert document_count(103, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "103 فواتير"
-    assert document_count(1000, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "1000 فاتورة"
+    assert document_count(100, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "١٠٠ فاتورة"
+    assert document_count(103, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "١٠٣ فواتير"
+    assert document_count(1000, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "١٠٠٠ فاتورة"
 
 
-def test_the_numeral_is_left_alone():
-    """#1716 is the noun's agreement. The sheet prints its counts with Latin digits today and that stays: changing
-    it would flip a pinned expectation (test_report_exports) and is a separate decision."""
-    assert document_count(3, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN).startswith("3 ")
+def test_the_numeral_follows_the_sheet():
+    """Decided 2026-12-07: Arabic-Indic on the Arabic sheet, Latin on the English one, so a counted row does not mix
+    two digit systems beside money cells that are already Arabic-Indic. This moves a pinned expectation in
+    test_report_exports on purpose, it does not correct a test that was wrong."""
+    assert document_count(3, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "٣ فواتير"
+    assert document_count(3, "en", ar_forms=INVOICE, en_forms=INVOICE_EN) == "3 invoices"
+    for lang, expected in (("ar", "١٢"), ("en", "12")):
+        assert document_count(12, lang, ar_forms=INVOICE, en_forms=INVOICE_EN).startswith(expected + " ")
 
 
 def test_english_keeps_its_own_two_forms_and_latin_digits():
@@ -42,7 +46,7 @@ def test_english_keeps_its_own_two_forms_and_latin_digits():
 
 
 def test_zero_counts_as_the_many_form_not_a_dual():
-    assert document_count(0, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "0 فاتورة"
+    assert document_count(0, "ar", ar_forms=INVOICE, en_forms=INVOICE_EN) == "٠ فاتورة"
 
 
 def test_no_sheet_builds_a_counted_row_by_hand():

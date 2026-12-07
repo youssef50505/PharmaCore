@@ -206,14 +206,14 @@ class ExportRequest:
     def limited_note(self, n: int, en_forms: tuple, ar_forms: tuple) -> str:
         return self.pick(
             f"Showing the latest {SALES_EXPORT_CAP} of {n} {en_forms[1]}; the total covers all of them",
-            f"معروض آخر {SALES_EXPORT_CAP} من "
+            f"معروض آخر {document_digits(str(SALES_EXPORT_CAP), 'ar')} من "
             f"{document_count(n, 'ar', ar_forms=ar_forms, en_forms=en_forms)}، والإجمالي يشمل الكل")
 
     def cut_note(self, shown: int, n: int, en_forms: tuple, ar_forms: tuple) -> str:
         """A list cut at `shown` rows says so (an export must never drop rows silently)."""
         return self.pick(
             f"Showing the latest {shown} of {n} {en_forms[1]}",
-            f"معروض آخر {shown} من "
+            f"معروض آخر {document_digits(str(shown), 'ar')} من "
             f"{document_count(n, 'ar', ar_forms=ar_forms, en_forms=en_forms)}")
 
 
