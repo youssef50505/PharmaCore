@@ -1,10 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { probeHealth, readHealth, type ProbeFn } from './discovery';
+import { compareServerVersion, versionMismatchMessage } from './versionGate';
 
 /**
  * Watches the LAN server for a POS terminal and says in one word whether the counter can sell:
  *
- *   online    /api/health answered 200 {status: ok}
+ *   online    /api/health answered 200 {status: ok} and the server runs this build's version
+ *   version_mismatch  the server is up and healthy but on another version (or declares none): the counter must not
+ *             sell, so the shell keeps the selling screen closed instead of letting the first sale fail with 422
  *   degraded  the API answers but its database does not (503, PostgreSQL stopped or restarting)
  *   offline   nothing PharmaCore answers (server PC off, cable out, wrong address), after `offlineAfter` misses in a row
  *   unknown   not checked yet
@@ -15,7 +18,7 @@ import { probeHealth, readHealth, type ProbeFn } from './discovery';
  * (`reportFailure`) so the state does not wait for the next check.
  */
 
-export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline';
+export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline' | 'version_mismatch';
 
 export interface ServerSnapshot {
   state: ServerState;
@@ -27,6 +30,10 @@ export interface ServerSnapshot {
   latencyMs: number | null;
   detail: string;
   target: string;
+  /** The version the server declared in its last answer, null when it declared none. */
+  serverVersion: string | null;
+  /** The version of this build, as the shell was started with. */
+  clientVersion: string;
 }
 
 export interface ServerMonitorOptions {
@@ -38,6 +45,12 @@ export interface ServerMonitorOptions {
   timeoutMs?: number;
   probe?: ProbeFn;
   now?: () => number;
+  /**
+   * Version of this build. A LAN terminal passes the app version, and a server on anything else is refused.
+   * Empty means "not configured": local-engine mode and unit tests build the monitor without it, and main.ts
+   * always passes it (tests/versionGate.test.ts holds that wiring).
+   */
+  clientVersion?: string;
 }
 
 export class ServerMonitor extends EventEmitter {
@@ -48,6 +61,7 @@ export class ServerMonitor extends EventEmitter {
   private readonly timeoutMs: number;
   private readonly probe: ProbeFn;
   private readonly now: () => number;
+  private readonly clientVersion: string;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private checking: Promise<ServerSnapshot> | null = null;
@@ -62,7 +76,8 @@ export class ServerMonitor extends EventEmitter {
     this.timeoutMs = Math.max(100, options.timeoutMs ?? 2500);
     this.probe = options.probe ?? probeHealth;
     this.now = options.now ?? Date.now;
-    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', target: '' };
+    this.clientVersion = (options.clientVersion ?? '').trim();
+    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', target: '', serverVersion: null, clientVersion: this.clientVersion };
   }
 
   snapshot(): ServerSnapshot {
@@ -123,7 +138,14 @@ export class ServerMonitor extends EventEmitter {
     this.snap.lastCheckAt = at;
     this.snap.target = target;
     const verdict = readHealth(res.status, res.body);
-    if (verdict.isPharmaCore && verdict.healthy) {
+    this.snap.serverVersion = verdict.version ?? null;
+    // A build that was not told its own version cannot gate (local engine, unit tests); a LAN terminal always is.
+    const gate = this.clientVersion ? compareServerVersion(verdict.version, this.clientVersion) : 'ok';
+    if (verdict.isPharmaCore && verdict.healthy && gate !== 'ok') {
+      this.snap.lastOkAt = at;
+      this.snap.consecutiveFailures = 0;
+      this.transition('version_mismatch', versionMismatchMessage(verdict.version ?? null, this.clientVersion), res.latencyMs);
+    } else if (verdict.isPharmaCore && verdict.healthy) {
       this.transition('online', 'ok', res.latencyMs);
       this.snap.lastOkAt = at;
       this.snap.consecutiveFailures = 0;
@@ -158,9 +180,11 @@ export class ServerMonitor extends EventEmitter {
   private schedule(): void {
     if (!this.running) return;
     if (this.timer) clearTimeout(this.timer);
-    const healthy = this.snap.state === 'online';
+    // A version mismatch is a definite answer from a live server, not a lost packet: re-check on the normal
+    // interval so a fixed server is noticed within seconds, and never let it slide into the failure backoff.
+    const steady = this.snap.state === 'online' || this.snap.state === 'version_mismatch';
     const failures = this.snap.consecutiveFailures;
-    const delay = healthy
+    const delay = steady
       ? this.intervalMs
       : Math.min(this.maxBackoffMs, 1000 * 2 ** Math.min(Math.max(failures - 1, 0), 10));
     this.timer = setTimeout(() => {

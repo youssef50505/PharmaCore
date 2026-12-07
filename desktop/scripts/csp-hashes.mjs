@@ -10,7 +10,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, '.csp-build');
 execFileSync(process.execPath, [path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'), 'src/security/csp.ts', '--outDir', out, '--module', 'commonjs', '--target', 'es2022', '--ignoreConfig', '--skipLibCheck', '--esModuleInterop', '--types', 'node'], { cwd: root, stdio: 'inherit' });
 const { withFreshCsp } = createRequire(import.meta.url)(path.join(out, 'csp.js'));
-for (const page of ['splash.html', 'setup-wizard.html', 'engine-error.html']) {
+for (const page of ['splash.html', 'setup-wizard.html', 'engine-error.html', 'version-mismatch.html']) {
   const file = path.join(root, 'assets', page);
   const before = fs.readFileSync(file, 'utf8');
   const after = withFreshCsp(before);

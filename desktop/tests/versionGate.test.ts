@@ -25,6 +25,8 @@ describe('compareServerVersion', () => {
   });
 });
 
+// "مسؤول النظام" (system administrator) is the intended addressee, not a typo for the product's usual "المدير":
+// a shared LAN server is updated by whoever runs it, which is not always the owner.
 describe('versionMismatchMessage', () => {
   it('names both versions and says who can fix it', () => {
     const m = versionMismatchMessage('2.0.11', '2.0.10');
@@ -44,10 +46,17 @@ describe('versionMismatchMessage', () => {
 });
 
 describe('wiring', () => {
-  it('main.ts gives the monitor this build version and swaps in the mismatch page', () => {
+  it('the shell builds the monitor with this build version and passes it to startup as the gate', () => {
     const main = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'main.ts'), 'utf-8');
-    expect(main).toContain('clientVersion: appVersion');
-    expect(main).toContain('loadVersionMismatch');
+    expect(main).toContain('createLanGate({ getTarget:');
+    expect(main).toContain('serverGate: serverMonitor');
+  });
+
+  it('the gate is the monitor, told this build version, and it swaps in the mismatch page', () => {
+    const gate = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'lifecycle', 'lanMonitor.ts'), 'utf-8');
+    expect(gate).toContain('clientVersion: opts.appVersion');
+    expect(gate).toContain('loadVersionMismatch');
+    expect(gate).toContain('loadApp');
   });
 
   it('the mismatch page is a real asset that the window manager loads by file', () => {

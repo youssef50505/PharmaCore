@@ -6,6 +6,7 @@ import { IPC_CHANNELS } from '../shared/channels';
 import { installCrashRecovery } from './crashRecovery';
 import { VERSION_ARG_PREFIX } from '../shared/versionArg';
 import { isAllowedExternalUrl } from '../security/navigation';
+import { versionMismatchMessage } from '../server/versionGate';
 import { DesktopEngineStatus, DesktopUpdateState, WindowBounds } from '../shared/types';
 
 export { isAllowedExternalUrl };
@@ -240,6 +241,22 @@ export class WindowManager {
   get currentUrl(): string {
     const win = this.window;
     return win ? win.webContents.getURL() : '';
+  }
+
+  /**
+   * The POS is refused: this terminal and the server are not on the same build. The page carries the numbers as
+   * query parameters, so it needs no IPC and can be rendered on its own.
+   */
+  async loadVersionMismatch(serverVersion: string | null, clientVersion: string): Promise<void> {
+    const win = this.createWindow();
+    this.showingSplash = true;
+    await win.loadFile(path.join(this.opts.assetsDir, 'version-mismatch.html'), {
+      query: {
+        message: versionMismatchMessage(serverVersion, clientVersion),
+        server: serverVersion ?? '',
+        client: clientVersion,
+      },
+    });
   }
 
   async loadApp(loopbackPort: number): Promise<void> {

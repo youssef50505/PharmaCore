@@ -107,7 +107,7 @@ describe('content security policy', () => {
     expect(APP_CSP).toContain("object-src 'none'");
     expect(APP_CSP).toContain("frame-ancestors 'none'");
   });
-  for (const page of ['splash.html', 'setup-wizard.html', 'engine-error.html']) {
+  for (const page of ['splash.html', 'setup-wizard.html', 'engine-error.html', 'version-mismatch.html']) {
     it(`${page} pins its inline script by hash (run node scripts/csp-hashes.mjs if this fails)`, () => {
       const html = fs.readFileSync(path.join(assetsDir, page), 'utf8');
       expect(declaredLocalPageCsp(html)).toBe(expectedLocalPageCsp(html));

@@ -1,0 +1,42 @@
+<!doctype html>
+<html dir="rtl" lang="ar">
+<head>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-aWyhEzopZY251jxCjol3+EuVQnTKJthSYgAHzMiak3c='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmaCore ERP</title>
+  <style>
+    :root { --bg:#061318; --surface:#0c1f27; --border:#1e3f4d; --teal:#14b8a6; --text:#eef7f8; --muted:#93b4bf; --warn:#fbbf24; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:radial-gradient(circle at 20% 15%, #0f3a40 0%, var(--bg) 58%); color:var(--text); font-family:"Segoe UI",Tahoma,system-ui,sans-serif; }
+    main { width:100%; max-width:720px; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:28px; box-shadow:0 24px 60px rgba(0,0,0,.5); }
+    h1 { margin:0 0 6px; font-size:22px; }
+    p.message { line-height:1.9; margin:14px 0 18px; font-size:16px; }
+    .versions { display:flex; flex-wrap:wrap; gap:12px; margin:0 0 18px; }
+    .versions div { flex:1 1 200px; border:1px solid var(--border); border-radius:12px; padding:12px 14px; background:#0a1a21; }
+    .versions span { display:block; color:var(--muted); font-size:13px; margin-bottom:4px; }
+    .versions b { font-size:20px; font-variant-numeric:tabular-nums; direction:ltr; display:inline-block; }
+    .note { color:var(--muted); font-size:14px; line-height:1.8; margin:0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>مش ممكن نبدأ البيع على الجهاز ده</h1>
+    <p class="message" id="message"></p>
+    <div class="versions">
+      <div><span>إصدار السيرفر</span><b id="server">—</b></div>
+      <div><span>إصدار البرنامج</span><b id="client">—</b></div>
+    </div>
+    <p class="note">البرنامج بيعيد الفحص تلقائيًا كل كام ثانية، وأول ما يبقى الإصدارين متساويين شاشة البيع بتفتح لوحدها. بياناتك لم تتغير.</p>
+  </main>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var text = function (id, value) { document.getElementById(id).textContent = value; };
+      text('message', params.get('message') || '');
+      text('server', params.get('server') || '—');
+      text('client', params.get('client') || '—');
+    })();
+  </script>
+</body>
+</html>

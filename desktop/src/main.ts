@@ -2,7 +2,7 @@ import path from 'node:path';
 import { app, Notification } from 'electron';
 import { BackupScheduler } from './backup/scheduler';
 import { exportBackupToDisk } from './backup/localBackup';
-import { followEngineStatus } from './lifecycle/lanMonitor';
+import { createLanGate, followEngineStatus } from './lifecycle/lanMonitor';
 import { createShutdown } from './lifecycle/shutdown';
 import { createEngineAlertHandler } from './window/notifier';
 import { ConfigStore, getActiveApiTarget } from './config/store';
@@ -62,7 +62,7 @@ if (!app.requestSingleInstanceLock()) {
     const updater = new DesktopUpdater({ defaultFeedUrl: DEFAULT_UPDATE_FEED_URL });
     sidecar = new SidecarManager({ isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, repoRoot, appVersion, dirs, secretKey, logger: desktopLogger, backendLogger });
     // Watches the LAN server only while this PC is a terminal; the proxy answers fast when it is down.
-    serverMonitor = new ServerMonitor({ getTarget: () => getActiveApiTarget(configStore.loadConfig()) });
+    serverMonitor = createLanGate({ getTarget: () => getActiveApiTarget(configStore.loadConfig()), appVersion, getWindow: () => windowManager, getLoopbackPort: () => trust.getLoopbackPort() });
     loopback = new LoopbackServer({
       monitor: serverMonitor,
       frontendDist,
@@ -165,7 +165,7 @@ if (!app.requestSingleInstanceLock()) {
     desktopLogger.info(`Loopback server listening on http://127.0.0.1:${port}`);
     backups.start();
     await startOrSetUp({
-      configStore, stateStore, sidecar, windowManager, loopbackPort: port, isPackaged: app.isPackaged, env: process.env,
+      configStore, stateStore, sidecar, windowManager, loopbackPort: port, isPackaged: app.isPackaged, env: process.env, serverGate: serverMonitor,
       log: (m) => desktopLogger.info(m),
     });
   });
