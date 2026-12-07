@@ -22,7 +22,7 @@ const SALE: SaleRecord = {
 
 const IDENTITY = { seller_name: 'صيدلية النور', address: 'El Geish, 12, Ismailia, Ismailia', rin: '774552901', branch_code: '0', pos_serial: 'POS-1' };
 
-const slipHtml = () => {
+const renderSlip = () => {
   localStorage.setItem('pharmacore_lang', 'ar');
   const { container } = render(
     <AppProvider>
@@ -37,8 +37,10 @@ const slipHtml = () => {
       />
     </AppProvider>
   );
-  return container.querySelector('.print-area')!.innerHTML;
+  return container;
 };
+
+const slipHtml = () => renderSlip().querySelector('.print-area')!.innerHTML;
 
 const cssOf = (paper: 80 | 58) => buildThermalReceiptDocument(slipHtml(), 'ar', paper);
 
@@ -109,5 +111,32 @@ describe('the paper keeps clear of the head and the QR keeps its size', () => {
       expect(ruleOf(css, '.w-24')).toContain('max-width: 24mm');
       expect(ruleOf(css, '.h-24')).toContain('max-height: 24mm');
     }
+  });
+});
+
+describe('Arabic is never set in a monospace family', () => {
+  const MONO = ['monospace', 'courier', 'courier new', 'consolas', 'monaco', 'menlo', 'dejavu sans mono', 'mono'];
+  const ARABIC = /[\u0600-\u06FF]/;
+
+  it('the document\'s own font stack does not fall back to a monospace family for Arabic', () => {
+    for (const paper of [80, 58] as const) {
+      const rule = ruleOf(cssOf(paper), 'html, body');
+      const stack = /font-family:\s*([^;]+);/.exec(rule);
+      expect(stack, 'the document sets no font stack').not.toBeNull();
+      const families = stack![1].split(',').map((f) => f.trim().replace(/^['"]|['"]$/g, '').toLowerCase());
+      // the first family that can actually be there on the shop's printer decides; a monospace one renders every
+      // Arabic letter at a fixed advance, which is what printed «ص يدل ية» instead of «صيدلية» (#1826)
+      const firstMono = families.findIndex((f) => MONO.includes(f));
+      expect(firstMono, `the ${paper}mm document reaches for ${families[firstMono]} before any Arabic-capable family`)
+        .toBe(-1);
+    }
+  });
+
+  it('keeps font-mono for Latin and figures only', () => {
+    const container = renderSlip();
+    const mono = [...container.querySelectorAll('.font-mono')];
+    expect(mono.length).toBeGreaterThan(0); // the UUID and the invoice number are Latin and stay monospace
+    const arabicOnMono = mono.filter((el) => ARABIC.test(el.textContent || '')).map((el) => (el.textContent || '').trim());
+    expect(arabicOnMono).toEqual([]);
   });
 });

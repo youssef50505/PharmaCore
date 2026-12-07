@@ -218,7 +218,10 @@ export function buildThermalReceiptDocument(
     width: ${paperWidthMm}mm;
     background: #ffffff;
     color: #000000;
-    font-family: 'Cairo', 'Courier New', Courier, monospace, sans-serif;
+    /* Arabic is never set in a monospace family: a monospace gives every Arabic letter the same advance, so a
+       word prints broken («ص يدل ية» instead of «صيدلية», #1826). Mono is for the Latin and numeric lines only,
+       and those ask for it themselves with .font-mono. */
+    font-family: 'Cairo', 'Noto Naskh Arabic', 'Noto Sans Arabic', 'Segoe UI', Tahoma, 'DejaVu Sans', Arial, sans-serif;
     font-size: ${baseFontPx}px;
     line-height: 1.35;
     -webkit-print-color-adjust: exact;
