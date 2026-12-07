@@ -188,9 +188,13 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         staff = db.query(User).filter(User.branch_id == b.id, User.is_active == True).count()
         if staff:
             raise ApiError(400, "branch_has_staff", f"لا يمكن إيقاف فرع به {staff} موظف نشط. انقل الموظفين لفرع آخر أولاً.")
-        # loose tablets of opened boxes are stock too: a branch holding only loose tablets still has stock
+        # loose tablets of opened boxes are stock too: a branch holding only loose tablets still has stock.
+        # Counted in tablets, through the same rule the branch page, the valuation and the low-stock alert use:
+        # adding boxes to loose tablets printed 5 for 2 boxes of a 24-tablet pack plus 3 loose ones, which is 51.
+        _per_box, tablets_sql = _tablets_sql()
         units = (
-            db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0) + func.coalesce(func.sum(MedicineBatch.loose_units), 0))
+            db.query(func.coalesce(func.sum(tablets_sql), 0))
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
             .filter(MedicineBatch.branch_id == b.id, MedicineBatch.status == "active",
                     or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
             .scalar()
@@ -201,7 +205,7 @@ def _update_branch_locked(branch_id, payload, db, current_user, if_match):
         if on_road:
             raise ApiError(400, "branch_has_in_transit", f"لا يمكن إيقاف فرع به {on_road} تحويل في الطريق. استلم التحويلات أو الغيها أولاً.")
         if units:
-            raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({int(units)} وحدة). حوّل المخزون لفرع آخر أولاً.")
+            raise ApiError(400, "branch_has_stock", f"لا يمكن إيقاف فرع به مخزون ({int(units)} قرص). حوّل المخزون لفرع آخر أولاً.")
     changed = {k: v for k, v in data.items() if v is not None and getattr(b, k) != v}
     diff = "; ".join(f"{k}: {getattr(b, k)} -> {changed[k]}" for k in sorted(changed))
     for k, v in changed.items():

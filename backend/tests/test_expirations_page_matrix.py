@@ -305,7 +305,9 @@ def test_dispose_clears_stock_and_books_the_loss_once(api):
     losses_before = len(api.losses(api.main))
     r = api.act(batch, "dispose", reason="expired on shelf")
     assert r.status_code == 200, r.text
-    assert r.json() == {"status": "disposed", "cleared_quantity": 10}
+    # the answer names its units since #1631: ten boxes, no loose tablets, and the tablets the ledger moved
+    assert r.json() == {"status": "disposed", "cleared_quantity": 10, "cleared_boxes": 10,
+                        "cleared_loose_tablets": 0, "cleared_tablets": 10}
     assert api.row(batch) == (0, "disposed")
 
     moves = api.movements(batch)
@@ -329,7 +331,8 @@ def test_return_to_supplier_books_no_loss_and_lowers_the_balance(api):
     losses_before = len(api.losses())
     r = api.act(batch, "return_supplier", reason="credit note")
     assert r.status_code == 200, r.text
-    assert r.json() == {"status": "returned", "cleared_quantity": 10}
+    assert r.json() == {"status": "returned", "cleared_quantity": 10, "cleared_boxes": 10,
+                        "cleared_loose_tablets": 0, "cleared_tablets": 10}
     assert api.row(batch) == (0, "returned")
     assert api.movements(batch)[-1] == ("return_supplier", -10, 12.5, "credit note")
     assert len(api.losses()) == losses_before  # sent back, not written off
