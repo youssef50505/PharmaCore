@@ -7,7 +7,7 @@ import { ExpirationsPage } from '@/modules/inventory/pages/ExpirationsPage';
 import { json } from '@/test/helpers';
 
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
-const ROW = { id: 11, medicine_id: 11, batch_number: 'A-1', quantity: 4, expiry_date: '2026-01-01', days_left: -30, medicine_name_en: 'Aspirin', medicine_name_ar: 'أسبرين', branch_name_en: 'Main', branch_name_ar: 'الرئيسي', cost_value: 10 };
+const ROW = { id: 11, medicine_id: 11, batch_number: 'A-1', quantity: 4, expiry_date: '2026-01-01', days_left: -30, medicine_name_en: 'Aspirin', medicine_name_ar: 'أسبرين', branch_name_en: 'Main', branch_name_ar: 'الرئيسي', supplier_name: 'Ibnsina', cost_value: 10 };
 
 describe('ExpirationsPage dispose and return (Arabic text)', () => {
   beforeEach(() => {
@@ -40,7 +40,7 @@ describe('ExpirationsPage dispose and return (Arabic text)', () => {
   });
 
   it('returns to the supplier in Arabic with an Arabic confirm and toast', async () => {
-    await run('ar', 'مرتجع للمورد', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.', 'تم إرجاع التشغيلة للمورد', 'return_supplier');
+    await run('ar', 'مرتجع للمورد', 'تأكيد إرجاع التشغيلة دي للمورد؟ هيتسجل إشعار دائن على حساب المورد.', 'تم إرجاع التشغيلة للمورد', 'return_supplier');
   });
 
   it('keeps the English confirm and toast unchanged in English', async () => {

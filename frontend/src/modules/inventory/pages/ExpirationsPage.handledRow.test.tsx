@@ -9,7 +9,8 @@ import { json } from '@/test/helpers';
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' };
 const row = (id: number, name: string) => ({
   id, medicine_id: id, batch_number: `A-${id}`, quantity: 4, expiry_date: '2026-01-01', days_left: -30,
-  medicine_name_en: name, medicine_name_ar: name, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', cost_value: 10,
+  medicine_name_en: name, medicine_name_ar: name, branch_name_en: 'Main', branch_name_ar: 'الرئيسي',
+  supplier_name: 'Ibnsina', cost_value: 10,
 });
 const FIRST = row(11, 'Aspirin');
 const SECOND = row(12, 'Ibuprofen');

@@ -741,6 +741,16 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
         # that names a count has to name them too, or the credit note and the disposal expense read as one price
         # per box for a quantity that does not cover their own amount
         loose_note = f" + {loose} loose tablets" if loose else ""
+        if action == "return_supplier" and not batch.supplier_id:
+            # everything a supplier return books hangs off the supplier: the credit note, the payable it settles and
+            # the reference on the movement. With none, this cleared the shelf and booked nothing - the stock left,
+            # no credit note, no expense and no entry, so the value was in no report at all (#1787). Disposal is the
+            # action that records the loss, so say that instead of silently emptying the row.
+            raise ApiError(
+                400,
+                "batch_no_supplier",
+                "This batch has no supplier to return it to. Dispose of it instead: the disposal records the loss.",
+            )
         if qty <= 0 and loose <= 0:
             raise ApiError(400, "batch_empty", "Batch already has zero stock.")
 

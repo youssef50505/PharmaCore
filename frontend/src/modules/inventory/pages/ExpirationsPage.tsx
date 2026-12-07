@@ -62,7 +62,8 @@ export const ExpirationsPage: React.FC = () => {
     const msg =
       action === 'dispose'
         ? pick('Confirm disposing this batch? Quantity will be set to 0 and logged as loss.', 'تأكيد إعدام التشغيلة دي؟ الكمية هتبقى صفر وهتتسجل كخسارة.')
-        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
+        : pick('Confirm returning this batch to the supplier? A credit note will be booked against their account.',
+               'تأكيد إرجاع التشغيلة دي للمورد؟ هيتسجل إشعار دائن على حساب المورد.');
     if (!confirm(msg)) return;
     return guard(async () => {
       try {
@@ -184,7 +185,16 @@ export const ExpirationsPage: React.FC = () => {
           <tbody className="divide-y divide-slate-100">
             {list.map((b: any) => (
               <tr key={b.id} className="hover:bg-slate-50">
-                <td className="px-2.5 xl:px-4 py-3 font-bold text-slate-900">{pick(b.medicine_name_en, b.medicine_name_ar)}</td>
+                <td className="px-2.5 xl:px-4 py-3 font-bold text-slate-900">
+                  <span className="block">{pick(b.medicine_name_en, b.medicine_name_ar)}</span>
+                  {/* the supplier decides whether the batch can go back to one at all, so it is on the row before
+                      anyone clicks: a lot with none says so, and points at the action that records its loss (#1787) */}
+                  <span className={`block text-[11px] font-semibold ${b.supplier_name ? 'text-slate-500' : 'text-rose-600'}`}>
+                    {b.supplier_name
+                      ? `${lang === 'ar' ? 'المورد' : 'Supplier'}: ${b.supplier_name}`
+                      : (lang === 'ar' ? 'بدون مورد — الإعدام يسجّل الخسارة' : 'No supplier — disposal records the loss')}
+                  </span>
+                </td>
                 <td className="px-2.5 xl:px-4 py-3 text-xs text-slate-600">{pick(b.branch_name_en, b.branch_name_ar)}</td>
                 <td className="px-2.5 xl:px-4 py-3 font-mono text-xs whitespace-nowrap">{b.batch_number}</td>
                 <td className="px-2.5 xl:px-4 py-3 text-xs whitespace-nowrap">
@@ -214,7 +224,13 @@ export const ExpirationsPage: React.FC = () => {
                     <div className="inline-flex items-center justify-end gap-1.5">
                       <button
                         onClick={() => handleAction(b.id, 'return_supplier')}
-                        className="px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        disabled={!b.supplier_name}
+                        title={!b.supplier_name
+                          ? (lang === 'ar' ? 'التشغيلة دي مالهاش مورد: سجّل الإعدام عشان الخسارة تتسجل' : 'This batch has no supplier: dispose of it so the loss is recorded')
+                          : undefined}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${
+                          b.supplier_name ? 'bg-blue-50 text-blue-700 hover:bg-blue-100 cursor-pointer' : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                        }`}
                       >
                         <Undo2 className="w-3.5 h-3.5 shrink-0" />
                         {lang === 'ar' ? 'مرتجع للمورد' : 'Return'}
