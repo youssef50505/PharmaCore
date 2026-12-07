@@ -229,27 +229,6 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
     return out
 
 
-def _supplier_return_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Goods that went back to the supplier: the mirror of the receipt, one entry per credit note.
-
-    The receipt debits 1200 with the goods and 2100 with the tax, and credits 2000 with both. A return gives each of
-    those back: 2000 debited with goods + tax, 1200 credited with the goods, 2100 credited with the tax. One entry per
-    credit-note row, so a retried request cannot book it twice.
-    """
-    out: list[dict] = []
-    q = db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi)
-    for n in q.all():
-        v = _dec(n.amount)
-        tax = _dec(getattr(n, "tax_amount", 0) or 0)
-        if branch_id:
-            batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first() if n.batch_id else None
-            if batch and batch.branch_id != branch_id:
-                continue
-        out.append(_entry(n.created_at.date(), "supplier_returns", f"Credit note {n.credit_number}",
-                          [("2000", v + tax, ZERO), ("1200", ZERO, v), ("2100", ZERO, tax)]))
-    return out
-
-
 def _supplier_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """Money paid to suppliers, out of the account the payment left."""
     out: list[dict] = []
@@ -265,14 +244,23 @@ def _supplier_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
 
 
 def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Supplier credit notes, which carry no branch."""
-    out: list[dict] = []
-    if not branch_id:  # credit notes carry no branch
-        for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
-            a = _dec(n.amount)
-            out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
-                              [("2000", a, ZERO), ("1200", ZERO, a)]))
+    """Goods returned to a supplier: the mirror of the receipt, one entry per credit note.
 
+    The receipt debits 1200 with the goods and 2100 with the tax and credits 2000 with both, so a return gives each of
+    them back: 2000 debited with goods + tax, 1200 credited with the goods, 2100 credited with the tax. One entry per
+    credit-note row, so a retried request cannot book it twice. A note has no branch of its own; it belongs to the
+    branch of the batch it took the stock out of, which is what a branch's books need to match the shop's.
+    """
+    out: list[dict] = []
+    for n in db.query(SupplierCreditNote).filter(SupplierCreditNote.created_at >= lo, SupplierCreditNote.created_at < hi).all():
+        if branch_id:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first() if n.batch_id else None
+            if not batch or batch.branch_id != branch_id:
+                continue
+        a = _dec(n.amount)
+        tax = _dec(getattr(n, "tax_amount", 0) or 0)
+        out.append(_entry(n.created_at.date(), "supplier_credit", f"Credit note {n.credit_number}",
+                          [("2000", a + tax, ZERO), ("1200", ZERO, a), ("2100", ZERO, tax)]))
     return out
 
 
@@ -580,7 +568,6 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_remittance_entries(db, lo, hi, branch_id))
     out.extend(_purchase_entries(db, first, last, branch_id))
     out.extend(_supplier_payment_entries(db, lo, hi, branch_id))
-    out.extend(_supplier_return_entries(db, lo, hi, branch_id))
     out.extend(_supplier_credit_entries(db, lo, hi, branch_id))
     out.extend(_customer_payment_entries(db, lo, hi, branch_id))
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))

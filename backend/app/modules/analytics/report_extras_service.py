@@ -191,11 +191,18 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         if day and first <= day <= last and po.tax_amount:
             input_vat += D(po.tax_amount)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
-    # payable drops by it, so it is no longer input VAT this pharmacy paid
+    # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
+    # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
+    input_vat_gross = input_vat
     for n in db.query(SupplierCreditNote).all():
         day = n.created_at.date() if n.created_at else None
-        if day and first <= day <= last and n.tax_amount:
-            input_vat -= D(n.tax_amount)
+        if not (day and first <= day <= last and n.tax_amount):
+            continue
+        if branch_id:
+            batch = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first() if n.batch_id else None
+            if not batch or batch.branch_id != branch_id:
+                continue
+        input_vat -= D(n.tax_amount)
     days_total = money_float(input_vat)
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
@@ -203,7 +210,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "refunded_sales": money_float(t["refund_total"] - t["refund_tax"]),
         "net_taxable_sales": money_float(t["revenue"]),
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
-        "net_tax_due": money_float(t["tax"]), "input_vat_recorded": input_vat > 0, "input_vat": days_total,
+        "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
+        # entered, and saying otherwise would read as "nobody filled this in"
+        "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
         "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
     }
 

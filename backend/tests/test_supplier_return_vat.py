@@ -131,11 +131,12 @@ class SupplierReturnVatTests(unittest.TestCase):
         db = SessionLocal()
         try:
             entries = [e for e in journal(db, day - timedelta(days=1), day + timedelta(days=1))
-                       if e["source"] == "supplier_returns"]
+                       if e["source"] == "supplier_credit"]
         finally:
             db.close()
-        self.assertTrue(entries, "a return to the supplier is a ledger event like the receipt it reverses")
-        lines = {a: (float(d), float(c)) for a, d, c in entries[0]["lines"]}
+        mine = [e for e in entries if _ret["credit_number"] in e["memo"]]
+        self.assertTrue(mine, f"a return to the supplier is a ledger event like the receipt it reverses: {entries}")
+        lines = {a: (float(d), float(c)) for a, d, c in mine[0]["lines"]}
         self.assertEqual(lines.get("2000"), (500.0 + 70.0, 0.0), f"payable down by goods and tax: {lines}")
         self.assertEqual(lines.get("1200"), (0.0, 500.0), f"inventory out at the goods value: {lines}")
         self.assertEqual(lines.get("2100"), (0.0, 70.0), f"the tax comes back off input VAT: {lines}")
@@ -174,7 +175,7 @@ class SupplierReturnVatTests(unittest.TestCase):
                                    msg="the whole order's tax, and not a piaster more")
             day = clock.today()
             entries = [e for e in journal(db, day - timedelta(days=1), day + timedelta(days=1))
-                       if e["source"] == "supplier_returns" and po["po_number"] in "" or True]
+                       if e["source"] == "supplier_credit"]
             returns = [e for e in entries if e["memo"].startswith("Credit note")]
             self.assertGreaterEqual(len(returns), 2, "one entry per credit note")
             for e in returns:
@@ -182,6 +183,53 @@ class SupplierReturnVatTests(unittest.TestCase):
                                        msg=f"every entry balances: {e}")
         finally:
             db.close()
+
+
+    def test_a_full_return_leaves_no_input_vat_behind(self):
+        """All ten boxes back: the tax the order booked is given back in full, so the month nets to zero - not below."""
+        month = clock.today().isoformat()[:7]
+        before = float(self.call("GET", f"/api/reports/vat?month={month}").json()["input_vat"])
+        _sid, _po, _ret = self._order_receive_return(10)
+        v = self.call("GET", f"/api/reports/vat?month={month}").json()
+        self.assertAlmostEqual(float(v["input_vat"]) - before, 0.0, places=2,
+                               msg="140 of tax on the order, all of it given back: nothing left to claim")
+        self.assertTrue(v["input_vat_recorded"],
+                        "the tax was entered on the order; a full return does not make it unentered")
+
+    def test_a_return_in_one_branch_does_not_change_another_branchs_report(self):
+        """A credit note belongs to the branch its batch came from, not to every branch's tax return."""
+        month = clock.today().isoformat()[:7]
+        other = 2 if self.branch_id != 2 else 3
+        before = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"])
+        self._order_receive_return(5)
+        after = float(self.call("GET", f"/api/reports/vat?month={month}&branch_id={other}").json()["input_vat"])
+        self.assertAlmostEqual(after, before, places=2, msg="another branch's return is not this branch's tax")
+
+    def test_the_branch_books_add_up_to_the_shops(self):
+        """Every branch's ledger summed must be the shop's ledger: one set of books, not two that disagree."""
+        self._order_receive_return(5)
+        day = clock.today()
+        db = SessionLocal()
+        try:
+            shop = [e for e in journal(db, day - timedelta(days=1), day + timedelta(days=1))
+                    if e["source"] == "supplier_credit"]
+            per_branch = []
+            for b in (1, 2, 3):
+                per_branch.extend(e for e in journal(db, day - timedelta(days=1), day + timedelta(days=1), b)
+                                  if e["source"] == "supplier_credit")
+        finally:
+            db.close()
+
+        def totals(entries):
+            out = {"1200": [0.0, 0.0], "2000": [0.0, 0.0], "2100": [0.0, 0.0]}
+            for e in entries:
+                for acct, d, c in e["lines"]:
+                    out.setdefault(acct, [0.0, 0.0])
+                    out[acct][0] += float(d)
+                    out[acct][1] += float(c)
+            return out
+        self.assertEqual(totals(per_branch), totals(shop),
+                         "the branches together are the shop, on the return entry as on the rest")
 
 
 if __name__ == "__main__":
