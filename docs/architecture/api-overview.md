@@ -25,7 +25,7 @@
 | `POST /api/sales` | بيع جديد (FEFO، خصومات بحدود الدور، idempotency) — يتطلب شيفت مفتوح للفرع | أي مستخدم مع شيفت مفتوح |
 | `GET /api/sales` | قائمة المبيعات | أي مستخدم |
 | `GET /api/sales/line-price` | سعر الوحدة اللي هيتحصّل فعلاً لبند معيّن (نفس تخصيص FEFO ونفس تقريب السيرفر) — الكاشير بياخد السعر منه بدل ما يحسب بنفسه | admin, pharmacist, cashier, shift_manager |
-| `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) | admin, pharmacist |
+| `POST /api/sales/{id}/refund` | مرتجع للفاتورة كلها (الطريقة القديمة) — **مفيش جسم جزئي**: أي مفتاح غير `reason` بيترفض 422 بالاسم، والـ`reason` بيتسجل في الـaudit؛ المرتجع الجزئي مكانه `/returns` | admin, pharmacist |
 | `POST /api/sales/{sale_id}/returns` | مرتجع جزئي: كميات لكل بند مع معاينة المبلغ قبل التأكيد | admin, pharmacist, cashier |
 | `POST /api/sales/{sale_id}/return-preview` | تقسيم المرتجع قبل تسجيله بنفس حساب التسجيل (حصة التأمين، إلغاء المديونية، الصافي للعميل) — قراءة فقط، مفيش كتابة | admin, pharmacist, cashier |
 | `POST /api/returns` | مرتجع بدون ربط بفاتورة: الكمية والقيمة لا تتجاوزان صافي المبيعات السابقة لنفس الدواء والفرع؛ والمبالغ فوق حد اعتماد الدرج تتطلب تنفيذ المالك | admin, pharmacist, cashier |
