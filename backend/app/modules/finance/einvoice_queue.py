@@ -182,6 +182,48 @@ def previous_uuid_for(db: Session, sale, cfg=None) -> str:
     return (chain.last_uuid if chain is not None else "") or ""
 
 
+def enqueue_sale_receipt(db: Session, sale, now: Optional[datetime] = None) -> Optional[EtaOutbox]:
+    """Queue one sale's receipt right away, with the chain value it will be sent with.
+
+    The receipt's UUID is the hash of a document that carries the POS chain, so it cannot be known before the row
+    exists. Deciding it here, when the sale is made, is what lets the paper the customer takes home print the UUID
+    ETA will receive (#1772) instead of one that changes a minute later.
+    """
+    from app.shared.services import get_settings_dict
+
+    now = now or clock.now()
+    settings = get_settings_dict(db)
+    cfg = load_config(settings, getattr(sale, "branch", None))
+    start = parse_start(settings)
+    if not cfg.enabled or start is None:
+        return None
+    if getattr(sale, "created_at", None) is not None and sale.created_at < start:
+        return None  # a sale from before eta_start_at is never sent by accident
+    existing = stored_receipt(db, sale_id=sale.id)
+    if existing is not None:
+        return existing
+    return _store(
+        db, cfg=cfg, branch_id=sale.branch_id, kind="sale", sale_id=sale.id, return_id=None,
+        receipt_number=sale.invoice_number,
+        build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
+        now=now,
+    )
+
+
+def enqueue_sale_receipt_quietly(db: Session, sale, now: Optional[datetime] = None) -> None:
+    """The same, for the sale path: a receipt that cannot be queued must never fail the sale.
+
+    The sale is already committed when this runs. Whatever goes wrong - settings, a build the branch cannot issue, a
+    database error - is logged and rolled back, and the paper then prints no QR and says the invoice was not
+    submitted: a wrong UUID on the customer's paper is worse than a paper that admits it (#1772).
+    """
+    try:
+        enqueue_sale_receipt(db, sale, now)
+    except Exception:  # noqa: BLE001 - the sale already happened; nothing here may undo or block it
+        db.rollback()
+        log.warning("ETA: the receipt for sale %s was not queued at sale time", getattr(sale, "id", "?"), exc_info=True)
+
+
 def return_items_for(ret, sale) -> Optional[list]:
     """The lines the return receipt is built from: the return's own items, or every line for a whole-invoice refund."""
     items = list(getattr(ret, "items", None) or [])

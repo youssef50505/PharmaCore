@@ -72,3 +72,37 @@ def test_a_box_is_never_two_boxs():
     assert sold_unit_qty(one) == "1 box"
     strips = SimpleNamespace(sold_unit="strip", sold_quantity=3, quantity=3, unit="box", tablets_per_strip=10)
     assert sold_unit_qty(strips) == "3 strips (30 tablets)"
+
+
+def test_the_sale_queues_its_receipt_so_the_paper_prints_the_real_uuid(db):  # noqa: F811
+    """#1772: the row is created when the sale is made, so the paper carries the UUID ETA will receive."""
+    first = _sale(db, 1)
+    second = _sale(db, 2)
+    q.enqueue_sale_receipt(db, first)
+    q.enqueue_sale_receipt(db, second)
+    row2 = _row(db, second.id)
+    printed = receipt_eta(second, SETTINGS, db=db)
+    assert printed["uuid"] == row2.uuid, "the paper prints the UUID the outbox holds"
+    assert row2.uuid in printed["qr"]
+    assert row2.previous_uuid == _row(db, first.id).uuid, "the second receipt chains to the first"
+    assert db.get(Sale, second.id).eta_uuid == row2.uuid
+
+
+def test_a_sale_with_no_queued_receipt_prints_no_qr(db):  # noqa: F811
+    """The honest blank: no row means no UUID, never one we cannot stand behind."""
+    sale = _sale(db, 3)
+    eta = receipt_eta(sale, SETTINGS, db=db)
+    assert eta["uuid"] == ""
+    assert eta["qr"] == ""
+
+
+def test_a_receipt_that_cannot_be_built_never_fails_the_sale(db, monkeypatch):  # noqa: F811
+    """The sale is already committed; a broken builder is logged and the paper says 'not submitted'."""
+    sale = _sale(db, 4)
+
+    def boom(*a, **k):
+        raise RuntimeError("the signer exploded")
+
+    monkeypatch.setattr(q, "build_sale_receipt", boom)
+    q.enqueue_sale_receipt_quietly(db, sale)  # must not raise
+    assert db.query(EtaOutbox).filter(EtaOutbox.sale_id == sale.id).count() == 0

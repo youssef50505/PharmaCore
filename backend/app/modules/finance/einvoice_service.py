@@ -165,10 +165,11 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
         if stored is not None:
             eta.update(stored)
             return eta
+        # No row: the sale path could not queue it (or it is blocked). Print no UUID and no QR, and let the block say
+        # the invoice was not submitted. A UUID we cannot stand behind is worse than an honest blank (#1772).
+        return eta
     try:
-        # Not queued yet: build with the chain value the outbox will use, or the printed UUID is one ETA never gets.
-        doc = build_sale_receipt(sale, cfg, settings,
-                                 previous_uuid=previous_uuid_for(db, sale, cfg) if db is not None else "")
+        doc = build_sale_receipt(sale, cfg, settings, previous_uuid="")
     except (ReceiptBuildError, ValueError, KeyError):
         # the branch cannot issue an e-receipt for this sale; the paper still prints, with no QR and "not submitted"
         eta["uuid"] = (getattr(sale, "eta_uuid", "") or "").strip()

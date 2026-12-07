@@ -886,6 +886,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         )
         db.commit()
         db.refresh(sale)
+        # The e-receipt's UUID is decided here, in the sale's own transaction boundary, because the paper printed at
+        # the counter has to carry the UUID ETA will receive (#1772). Best effort: this never fails the sale, and a
+        # receipt that cannot be queued leaves the paper saying the invoice was not submitted.
+        from app.modules.finance.einvoice_queue import enqueue_sale_receipt_quietly
+        enqueue_sale_receipt_quietly(db, sale)
         # a fresh invoice has no returns, so the checkout answer must not pay a query per line to prove it
         out = serialize_sale(sale, current_user, returns_known=False)
         if customer:
