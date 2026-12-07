@@ -118,6 +118,18 @@ def customer_write_offs(customer_id: int, db: Session = Depends(get_db), current
     return account_service.list_write_offs(db, customer_id, current_user)
 
 
+@router.get("/api/customers/aging")
+def customers_aging(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Receivables by age, in the same buckets as the supplier payables aging: current / 1-30 / 31-60 / 61-90 / 90+."""
+    return account_service.customer_aging(db, current_user)
+
+
+@router.get("/api/customers/{customer_id}/open-invoices")
+def customer_open_invoices(customer_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """What is still open on each invoice, and how many days late it is - the number a payment is applied to."""
+    return account_service.open_invoices(db, customer_id, current_user)
+
+
 @router.get("/api/customers/{customer_id}/statement")
 def customer_statement(
     customer_id: int,

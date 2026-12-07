@@ -86,6 +86,91 @@ def _open_invoices(db: Session, customer_id: int) -> list:
     return out
 
 
+_BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
+
+
+def _age_bucket(days: int) -> str:
+    """The receivable bucket for an invoice `days` old. Same edges as the supplier side in purchases_service, which
+    buckets by due date because a supplier carries payment terms; a customer has none, so the age of the invoice is
+    what the owner chases."""
+    if days <= 0:
+        return "current"
+    if days <= 30:
+        return "1-30"
+    if days <= 60:
+        return "31-60"
+    if days <= 90:
+        return "61-90"
+    return "90+"
+
+
+def _open_invoice_rows(db: Session, c: Customer, today: date):
+    """(rows, buckets) for one customer, built from `_open_invoices` - one replay, three readers.
+
+    `paid` is what the invoice no longer asks for, less the part a return took off it: total - returned - open. It is
+    arithmetic, not a stored column, because the stored `amount_paid` never followed a cross-invoice allocation.
+    """
+    rows, buckets = [], {k: Decimal("0") for k in _BUCKET_KEYS}
+    for sale, open_amount in _open_invoices(db, c.id):
+        returned = Decimal("0")
+        for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all():
+            returned += D(r.debt_part) if r.debt_part is not None else Decimal("0")
+        total = D(sale.total_amount)
+        days = (today - sale.created_at.date()).days if sale.created_at else 0
+        buckets[_age_bucket(days)] += open_amount
+        rows.append({"sale_id": sale.id, "invoice_number": sale.invoice_number,
+                     "date": sale.created_at.date().isoformat() if sale.created_at else None,
+                     "total": money_float(total), "returned": money_float(returned),
+                     "paid": money_float(total - returned - open_amount),
+                     "open": money_float(open_amount), "days_overdue": max(0, days)})
+    return rows, buckets
+
+
+def open_invoices(db: Session, customer_id: int, user: User) -> dict:
+    """What is still open on each of the customer's invoices, and how late it is (#1723).
+
+    Before this the only per-invoice number anywhere was `total - amount_paid`, which ignores the returns and the
+    allocations that came off the same invoice: the owner could see a debt of 550.00 and no way to say which invoice
+    it belonged to. `_open_invoices` is the same replay a payment is applied from, so this is the figure the money
+    actually follows - not a second opinion.
+    """
+    _require_staff(user)
+    c = _customer(db, customer_id)
+    rows, buckets = _open_invoice_rows(db, c, clock.today())
+    return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
+            "invoices": rows,
+            "total_open": money_float(sum((D(r["open"]) for r in rows), Decimal("0"))),
+            "aging": {k: money_float(v) for k, v in buckets.items()}}
+
+
+def customer_aging(db: Session, user: User) -> list:
+    """Receivables by age, in the same buckets as the supplier payables aging (#1723).
+
+    The supplier side buckets by due date; a customer carries no payment terms, so the bucket is the age of the
+    invoice. Same keys, same edges, so the two reports read side by side.
+    """
+    _require_staff(user)
+    today = clock.today()
+    out = []
+    for c in db.query(Customer).all():
+        if D(c.debt_balance) <= Decimal("0"):
+            continue
+        rows, buckets = _open_invoice_rows(db, c, today)
+        if not rows:
+            continue
+        open_total = sum((D(r["open"]) for r in rows), Decimal("0"))
+        dates = [r["date"] for r in rows if r["date"]]
+        out.append({"customer_id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "",
+                    "debt_balance": money_float(D(c.debt_balance)),
+                    "open_total": money_float(open_total),
+                    "buckets": {k: money_float(v) for k, v in buckets.items()},
+                    "overdue_total": money_float(open_total - buckets["current"]),
+                    "max_days_overdue": max([r["days_overdue"] for r in rows] or [0]),
+                    "oldest_invoice": min(dates) if dates else None})
+    out.sort(key=lambda e: e["open_total"], reverse=True)
+    return out
+
+
 def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
     """The customer pays part or all of their debt. Cash goes into the drawer, so a cash payment needs an open shift."""
     _require_staff(user)
@@ -403,11 +488,16 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
             continue
         lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc, "description_ar": desc_ar,
                       "debit": money_float(debit), "credit": money_float(credit), "balance": money_float(balance)})
+    # the running balance above is the replay the customer reads; this is the per-invoice answer to "which invoice
+    # is still open", from the same rows a payment is applied from
+    open_rows, open_buckets = _open_invoice_rows(db, c, clock.today())
     return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
             "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "opening_balance": money_float(opening), "lines": lines,
             "closing_balance": money_float(balance), "current_debt_balance": money_float(D(c.debt_balance)),
-            "unreconciled": money_float(unexplained_part(db, c, moves))}
+            "unreconciled": money_float(unexplained_part(db, c, moves)),
+            "open_invoices": open_rows,
+            "aging": {k: money_float(v) for k, v in open_buckets.items()}}
 
 
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
