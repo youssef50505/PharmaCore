@@ -36,9 +36,15 @@ KNOWN_REFUND_DAY_COPIES = {
 
 
 def _refund_day_offenders(app_dir: Path) -> tuple[set, int]:
-    """Files under `app/` that write the refund-day rule themselves, and how many files were read."""
+    """Files under `app/` that write the refund-day rule themselves, and how many files were read.
+
+    The one home for the rule, `app/shared/refund_days.py`, is not an offender: it is where the rule belongs, and
+    the pack guard treats `shared/pack_cost.py` the same way.
+    """
     offenders, scanned = set(), 0
     for path in app_dir.rglob("*.py"):
+        if path.parent.name == "shared" and path.name == "refund_days.py":
+            continue  # the one home
         scanned += 1
         text = path.read_text(encoding="utf-8")
         if _REFUND_MOVEMENT.search(text) and _FIRST_REFUND.search(text):
@@ -74,6 +80,16 @@ class RefundDayOnePlaceTests(unittest.TestCase):
 
             found, scanned = _refund_day_offenders(Path(tmp) / "app")
             self.assertEqual((found, scanned), (set(), 1), "a clean tree has no offenders")
+
+            # the home itself writes the rule, because that is where the rule lives: never an offender
+            (Path(tmp) / "app" / "shared").mkdir()
+            (Path(tmp) / "app" / "shared" / "refund_days.py").write_text(
+                "from sqlalchemy import func\n\n\ndef first_refund(db, StockMovement):\n"
+                "    return (db.query(StockMovement.reference_id, func.min(StockMovement.created_at))\n"
+                "            .filter(StockMovement.reference_type == \"REFUND\")\n"
+                "            .group_by(StockMovement.reference_id).subquery())\n")
+            found, scanned = _refund_day_offenders(Path(tmp) / "app")
+            self.assertEqual((found, scanned), (set(), 1), "the one home is not an offender and is not scanned")
 
             # a new copy: the rule written by hand again, the way all six sites write it
             (app / "fresh.py").write_text(
