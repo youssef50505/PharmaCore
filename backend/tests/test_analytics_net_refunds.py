@@ -107,6 +107,58 @@ class AnalyticsNetOfRefundsTests(unittest.TestCase):
         self.assertEqual(k["top_staff"][0]["total"], 86.0)  # today: 200 sold, 114 refunded
         self.assertGreaterEqual(k["top_staff"][0]["invoices"], 0)
 
+    def test_customer_books_take_the_whole_invoice_back_once_and_skip_the_return_settled_one(self):
+        """The customer books' whole-invoice refund path, which had no test of its own before this.
+
+        An invoice of 114 refunded in full with a REFUND movement comes off that customer's revenue net of the 14 tax
+        inside it, and counts as one refunded invoice. An invoice settled through a return is booked per return on
+        each return's day, so this path has to skip it. The rule itself lives in shared/refund_days.py now; this pins
+        what the report reads from it.
+        """
+        from app.models import Customer, SaleReturn
+        from app.modules.analytics.reports_customer_books import _subtract_whole_invoice_refunds
+        noon = clock.now().replace(hour=12, minute=0, second=0, microsecond=0)
+        midnight = noon.replace(hour=0, minute=0)
+        lo, hi = midnight - timedelta(days=6), midnight + timedelta(days=1)
+        db = SessionLocal()
+        try:
+            admin = db.query(User).filter(User.username == "admin").first()
+            br = db.query(Branch).order_by(Branch.id).first()
+            med = db.query(Medicine).order_by(Medicine.id).first()
+            cust = Customer(name_en="Books", name_ar="كتب", phone="01000000009")
+            db.add(cust)
+            db.flush()
+            whole = Sale(invoice_number="AN-CB1", branch_id=br.id, cashier_id=admin.id, customer_id=cust.id,
+                         subtotal=100, tax_amount=14, total_amount=114, status="refunded",
+                         created_at=noon - timedelta(days=3))
+            settled = Sale(invoice_number="AN-CB2", branch_id=br.id, cashier_id=admin.id, customer_id=cust.id,
+                           subtotal=50, tax_amount=0, total_amount=50, status="refunded",
+                           created_at=noon - timedelta(days=2))
+            db.add_all([whole, settled])
+            db.flush()
+            db.add_all([
+                StockMovement(medicine_id=med.id, branch_id=br.id, movement_type="refund", quantity_change=1,
+                              reference_type="REFUND", reference_id=whole.id, created_at=noon),
+                StockMovement(medicine_id=med.id, branch_id=br.id, movement_type="refund", quantity_change=1,
+                              reference_type="REFUND", reference_id=settled.id, created_at=noon),
+                SaleReturn(sale_id=settled.id, branch_id=br.id, user_id=admin.id, refund_amount=50, created_at=noon),
+            ])
+            db.commit()
+            books: dict = {}
+            _subtract_whole_invoice_refunds(db, books, lo, hi, br.id)
+            book = books[cust.id]
+            # the class shares one database: take the fixture back out so the other tests keep their numbers
+            db.query(SaleReturn).filter(SaleReturn.sale_id == settled.id).delete()
+            db.query(StockMovement).filter(StockMovement.reference_type == "REFUND",
+                                           StockMovement.reference_id.in_((whole.id, settled.id))).delete()
+            db.query(Sale).filter(Sale.id.in_((whole.id, settled.id))).delete()
+            db.delete(cust)
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(float(book["revenue"]), -100.0)  # 114 back, less the 14 tax inside it
+        self.assertEqual(book["refunded_invoices"], 1)    # the return-settled invoice is not a whole refund
+
     def test_per_medicine_and_category_take_the_refund_back(self):
         d = self.c.get(f"/api/reports/analytics?date_from={self.yesterday}&date_to={self.today}", headers=self.h).json()
         top = d["most_sold"][0]
