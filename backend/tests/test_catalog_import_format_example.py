@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
-from app.models import Medicine, MedicineBatch, User  # noqa: E402
+from app.models import Branch, Medicine, MedicineBatch, User  # noqa: E402
 from app.modules.catalog.importing import service  # noqa: E402
 from app.modules.catalog.importing.schema import ImportOptions  # noqa: E402
 
@@ -32,6 +32,9 @@ class FormatExampleTests(unittest.TestCase):
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
         db = SessionLocal()
+        # The example now carries opening stock, and a lot belongs to a branch: without one the import refuses the lot
+        # on the foreign key, which is the schema saying a batch cannot float outside a branch.
+        db.add(Branch(id=1, code="MAIN", name_en="Main", name_ar="الرئيسي"))
         db.add(User(username="owner", full_name_en="O", full_name_ar="م", password_hash=hash_password("x" * 12), role="admin"))
         db.commit()
         db.close()
