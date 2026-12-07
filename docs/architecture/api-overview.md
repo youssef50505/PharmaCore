@@ -31,6 +31,8 @@
 | `POST /api/returns` | مرتجع بدون ربط بفاتورة: الكمية والقيمة لا تتجاوزان صافي المبيعات السابقة لنفس الدواء والفرع؛ والمبالغ فوق حد اعتماد الدرج تتطلب تنفيذ المالك | admin, pharmacist, cashier |
 | `GET /api/returns` | قائمة المرتجعات | admin, pharmacist, cashier |
 | `GET /api/sales/{id}/receipt/pdf` | إيصال PDF | أي مستخدم |
+| `POST /api/insurance/companies/{company_id}/settlements` | تحصيل من شركة تأمين: `amount, method (bank\|cash\|cheque), reference, note, branch_id, shift_id`. بيتوزّع على أقدم المطالبات المفتوحة، ومش أكتر من المستحق الصافي. الدفتر بيسجل مدين 1010 (تحويل/شيك) أو 1000 (كاش) ودائن 1110 | admin |
+| `POST /api/insurance/companies/{company_id}/settlements/{settlement_id}/void` | عكس تسوية ماوصلتش فعلاً (شيك رجع): `reason` **مطلوب**. المبلغ بيرجع على المطالبة (`settled_amount` ينزل و`outstanding` يزيد)، والدفتر بيطلّع سطر البنك/الدرج لأنه بيتقرا من التسويات غير الملغية، والصف بيفضل بسبب العكس وكاتبه. 409 `period_closed` لو شهر التسوية مقفول، 409 `settlement_already_voided`، 409 `settlement_drawer_closed` لو الدرج اللي استلم الكاش اتقفل، 400 `void_reason_required` | admin |
 | `POST /api/held-invoices` | تعليق فاتورة (سلة محفوظة عند الكاشير): لا تحجز مخزون ولا تلمس الدرج أو الدفاتر، والسعر يتحقق تاني عند الاستكمال | admin, pharmacist, cashier, shift_manager |
 | `GET /api/held-invoices` | الفواتير المعلقة: فرع المستخدم، والمالك بيشوف كل الفروع. فلتر `branch_id` و`shift_id` | أي مستخدم |
 | `POST /api/held-invoices/{id}/resume` | استكمال فاتورة معلقة: ترجع السلة بأسعار النهارده مع بيان السطور اللي سعرها اتغيّر | admin, pharmacist, cashier, shift_manager |
@@ -538,6 +540,10 @@
 | `insurance_needs_customer` | An insured sale needs a registered customer (400). |
 | `insured_sale_use_returns` | An insured invoice is refunded through returns so the company share is reversed too (400). |
 | `policy_dates_invalid` | The policy end date is before its start date (400). |
+| `settlement_not_found` | The settlement does not exist on this insurance company (404). |
+| `settlement_already_voided` | The settlement was already reversed once (409). |
+| `void_reason_required` | A reversal was sent without the reason it happened (400). |
+| `settlement_drawer_closed` | The cash drawer that took the settlement is closed, so its counted sheet cannot change (409). |
 | `policy_expired` | The policy is outside its validity dates (400). |
 | `policy_inactive` | The policy or its company is not active (400). |
 | `settlement_exceeds_outstanding` | The settlement is more than the company owes (400). |

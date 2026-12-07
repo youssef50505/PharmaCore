@@ -280,7 +280,7 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     sq = sq.order_by(ClaimSettlement.id).all()
     if df or dt:
         # what the settlements inside this window allocated: the card and the list under it are the same money
-        tot["settled"] = sum((D(a.amount) for s in sq for a in s.allocations), Decimal("0"))
+        tot["settled"] = sum((D(a.amount) for s in sq if s.voided_at is None for a in s.allocations), Decimal("0"))
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}
@@ -290,7 +290,56 @@ def settlement_out(s: ClaimSettlement) -> dict:
     return {"id": s.id, "company_id": s.company_id, "amount": money_float(D(s.amount)), "method": s.method, "reference": s.reference or "",
             "note": s.note or "", "created_at": s.created_at.isoformat() if s.created_at else None,
             "branch_id": s.branch_id, "shift_id": s.shift_id,
+            "voided_at": s.voided_at.isoformat() if s.voided_at else None, "void_reason": s.void_reason or "",
+            "voided_by_user_id": s.voided_by_user_id,
             "allocations": [{"claim_id": a.claim_id, "amount": money_float(D(a.amount))} for a in s.allocations]}
+
+
+def void_settlement(db: Session, company_id: int, settlement_id: int, payload, user: User) -> dict:
+    """Reverse a settlement the shop recorded and then did not receive: a bounced cheque, a recalled transfer.
+
+    The claim gets the allocated money back (`settled_amount` down, so `outstanding` rises), the bank or drawer leg
+    goes with it because every reader counts settlements by `voided_at IS NULL`, and the row stays with its reason and
+    its author. A closed month is refused: reversing money in a month whose figures are already filed would rewrite a
+    closed page, so the owner reopens it first (the rule the statutory remittances follow).
+    """
+    from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
+
+    _require_owner(user)
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise ApiError(400, "void_reason_required", "A reversal must say why: the reason is what the audit trail and the books explain the missing money with.")
+    with WRITE_LOCK:
+        company = db.get(InsuranceCompany, company_id)
+        if not company:
+            raise ApiError(404, "insurance_company_not_found", "Insurance company not found.")
+        s = db.get(ClaimSettlement, settlement_id)
+        if s is None or s.company_id != company_id:
+            raise ApiError(404, "settlement_not_found", "Settlement not found.")
+        if s.voided_at is not None:
+            raise ApiError(409, "settlement_already_voided", "This settlement was already reversed.")
+        day = s.created_at.date() if s.created_at else None
+        assert_expense_day_open(db, day, "The month of this settlement is closed. Reopen it (with a reason) before reversing the money.")
+        if s.shift_id is not None:
+            shift = db.get(Shift, s.shift_id)
+            # the drawer's expected cash counted this settlement; taking it back out of a closed drawer would rewrite
+            # a sheet that was already counted and signed, which is the defect #1982 names.
+            if shift is not None and shift.status != "open":
+                raise ApiError(409, "settlement_drawer_closed", "The drawer that took this cash is closed. Reopen the drawer or reverse it from the safe side; a counted sheet is not rewritten.")
+        claims = {c.id: c for c in db.query(SaleClaim).filter(SaleClaim.company_id == company_id).with_for_update().all()}
+        for a in s.allocations:
+            c = claims.get(a.claim_id)
+            if c is None:
+                continue
+            c.settled_amount = money_float(max(Decimal("0"), D(c.settled_amount) - D(a.amount)))
+        s.voided_at = clock.now()
+        s.void_reason = reason
+        s.voided_by_user_id = user.id
+        log_audit(db, "CLAIM_SETTLEMENT_VOIDED", "insurance_company", str(company_id),
+                  f"Reversed settlement #{s.id}: {money_float(D(s.amount)):.2f} EGP by {s.method} - {reason}", user=user)
+        db.commit()
+        db.refresh(s)
+        return settlement_out(s)
 
 
 def _settlement_drawer(db: Session, method: str, branch_id, shift_id):

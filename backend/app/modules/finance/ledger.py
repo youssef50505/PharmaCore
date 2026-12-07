@@ -331,7 +331,8 @@ def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
 def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """Insurance company settlements, in the account the money arrived in."""
     out: list[dict] = []
-    sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
+    sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi,
+                                           ClaimSettlement.voided_at.is_(None))
     if branch_id:
         # a settlement names a branch only when the cash went into that branch's drawer: that branch's cash account has
         # to see it, because the drawer's expected cash counts it. Everything else (a transfer, a cheque, the safe, or

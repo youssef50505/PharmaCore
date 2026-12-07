@@ -64,7 +64,8 @@ def _cash_received(db: Session, effects: list, since: datetime, until: datetime,
     # a settlement names a branch only when the cash went into that branch's drawer (the ledger's rule), so a branch
     # view counts those and leaves out a transfer, a cheque or cash that went to the safe
     stl = db.query(func.coalesce(func.sum(ClaimSettlement.amount), 0.0)).filter(
-        ClaimSettlement.created_at >= since, ClaimSettlement.created_at < until)
+        ClaimSettlement.created_at >= since, ClaimSettlement.created_at < until,
+        ClaimSettlement.voided_at.is_(None))
     if branch_id:
         stl = stl.filter(ClaimSettlement.branch_id == branch_id)
     total += D(str(stl.scalar() or 0))

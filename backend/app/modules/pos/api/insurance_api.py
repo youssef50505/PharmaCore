@@ -9,7 +9,7 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models import User
 from app.modules.pos import insurance_service
-from app.modules.pos.schemas import ClaimSettlementIn, CustomerPolicyIn, InsuranceCompanyIn
+from app.modules.pos.schemas import ClaimSettlementIn, ClaimSettlementVoidIn, CustomerPolicyIn, InsuranceCompanyIn
 
 router = APIRouter()
 
@@ -39,6 +39,14 @@ def company_statement(company_id: int, date_from: Optional[str] = Query(None, al
 @router.post("/api/insurance/companies/{company_id}/settlements")
 def settle_company(company_id: int, payload: ClaimSettlementIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return insurance_service.settle(db, company_id, payload, current_user)
+
+
+@router.post("/api/insurance/companies/{company_id}/settlements/{settlement_id}/void")
+def void_settlement(company_id: int, settlement_id: int, payload: ClaimSettlementVoidIn, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_user)):
+    """A settlement that never really arrived: the claim gets the money back and the bank or drawer leg goes with it.
+    409 period_closed when its month is closed, 409 settlement_already_voided, 400 void_reason_required."""
+    return insurance_service.void_settlement(db, company_id, settlement_id, payload, current_user)
 
 
 @router.get("/api/customers/{customer_id}/policies")

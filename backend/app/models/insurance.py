@@ -77,6 +77,11 @@ class ClaimSettlement(Base):
     # drawer's expected cash, exactly as they were counted then.
     branch_id = Column(Integer, nullable=True, index=True)  # the drawer's branch (plain column, like sales.shift_id)
     shift_id = Column(Integer, nullable=True, index=True)   # the drawer that took the cash (NULL: the safe, or an older row)
+    # A settlement the shop recorded and then did not receive: the cheque bounced, the transfer was recalled. The row
+    # is never deleted - the reversal keeps its reason and its author - and the claim gets the money back.
+    voided_at = Column(DateTime, nullable=True, index=True)
+    void_reason = Column(String(255), default="")
+    voided_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     company = relationship("InsuranceCompany")
     allocations = relationship("ClaimSettlementAllocation", cascade="all, delete-orphan", order_by="ClaimSettlementAllocation.id")

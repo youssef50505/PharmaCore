@@ -64,6 +64,13 @@ class CustomerPolicyIn(BaseModel):
     is_active: bool = True
 
 
+class ClaimSettlementVoidIn(BaseModel):
+    """Reversing a settlement that never really arrived. The reason is required: it is what the audit row and the
+    owner's books explain the missing money with. A blank or missing reason is refused by the service with 400
+    `void_reason_required`, so the caller gets one code and one Arabic sentence instead of a pydantic field error."""
+    reason: str = Field(default="", max_length=255)
+
+
 class ClaimSettlementIn(BaseModel):
     amount: float = Field(gt=0, le=100_000_000, allow_inf_nan=False)
     method: str = Field(default="bank", max_length=40)
