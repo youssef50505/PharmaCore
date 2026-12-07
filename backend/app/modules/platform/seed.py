@@ -779,7 +779,7 @@ def seed_database(db: Session) -> dict:
         "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
         "currency": "EGP",
         "currency_symbol_ar": "ج.م",
-        "tax_rate": "14",
+        "tax_rate": "0",
         "near_expiry_days": "60",
         "default_min_stock": "15",
         "auto_logout_minutes": "60",
