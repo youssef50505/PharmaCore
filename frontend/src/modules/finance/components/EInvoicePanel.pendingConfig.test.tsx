@@ -1,16 +1,35 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AppProvider } from '@/shared/state/AppContext';
 import { EInvoicePanel } from '@/modules/finance/components/EInvoicePanel';
 import { json } from '@/test/helpers';
 
 const admin = { id: 1, username: 'owner', full_name_en: 'O', full_name_ar: 'م', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['finance'] } };
 
+const waitingRows = (page: number, pageSize = 25, total = 60) => {
+  const start = (page - 1) * pageSize;
+  const count = Math.max(0, Math.min(pageSize, total - start));
+  return {
+    items: Array.from({ length: count }, (_, i) => ({
+      sale_id: start + i + 1, invoice_number: `INV-${start + i + 1}`, sale_date: '2026-11-1' + ((start + i) % 9),
+      total_amount: 100 + start + i,
+    })),
+    total, page, page_size: pageSize,
+  };
+};
+
+const fetchSpy = vi.fn();
+
 function setup(lang: 'en' | 'ar', status: Record<string, unknown>) {
-  vi.stubGlobal('fetch', vi.fn((url: string) => {
+  fetchSpy.mockClear();
+  vi.stubGlobal('fetch', fetchSpy.mockImplementation((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, admin));
     if (url.includes('/api/einvoice/status')) return Promise.resolve(json(200, status));
+    if (url.includes('/api/einvoice/pending-config')) {
+      const page = Number(new URL(url, 'http://x').searchParams.get('page') || '1');
+      return Promise.resolve(json(200, waitingRows(page)));
+    }
     if (url.includes('/api/einvoice/queue')) return Promise.resolve(json(200, { items: [] }));
     return Promise.resolve(json(200, {}));
   }));
@@ -46,10 +65,30 @@ describe('EInvoicePanel pending_config', () => {
     expect(screen.getByTestId('eta-pending-config-chip')).toHaveTextContent('مستنية إعداد: 60');
   });
 
+  it('names the waiting sales with invoice number, date and amount', async () => {
+    setup('en', unconfigured);
+    const list = await screen.findByTestId('eta-pending-config-list');
+    expect(list).toHaveTextContent('INV-1');
+    expect(list).toHaveTextContent('2026-11-11');
+    expect(list).toHaveTextContent('100.00');
+    expect(list).toHaveTextContent('1-25 / 60');
+    expect(list).not.toHaveTextContent('INV-26'); // the second page, not on the first
+  });
+
+  it('pages to the next twenty-five without leaving the panel', async () => {
+    setup('en', unconfigured);
+    const list = await screen.findByTestId('eta-pending-config-list');
+    fireEvent.click(within(list).getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(screen.getByTestId('eta-pending-config-list')).toHaveTextContent('INV-26'));
+    expect(screen.getByTestId('eta-pending-config-list')).toHaveTextContent('26-50 / 60');
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('/api/einvoice/pending-config?page=2'))).toBe(true);
+  });
+
   it('shows nothing when no sale is waiting for the setup', async () => {
     setup('en', { ...unconfigured, counts: { pending_config: 0, queued: 2 } });
     await screen.findByText('ETA e-receipts');
     expect(screen.queryByTestId('eta-pending-config')).toBeNull();
     expect(screen.queryByTestId('eta-pending-config-chip')).toBeNull();
+    expect(screen.queryByTestId('eta-pending-config-list')).toBeNull();
   });
 });
