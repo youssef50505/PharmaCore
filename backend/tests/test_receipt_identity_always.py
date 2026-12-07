@@ -149,7 +149,7 @@ class ReceiptIdentityTests(unittest.TestCase):
         finally:
             db.close()
         receipt_rows = receipt_identity_rows(eta, "ar")
-        statement_rows = pharmacy_identity(settings, branch, "ar")
+        statement_rows = _identity(settings, branch, "ar")
         shared = ["البائع", "العنوان", "رقم التسجيل الضريبي (RIN)"]
         receipt_shared = [row for row in receipt_rows if row[0] in shared]
         statement_shared = [row for row in statement_rows if row[0] in shared]
@@ -201,3 +201,14 @@ class ReceiptIdentityTests(unittest.TestCase):
         self.assertGreaterEqual(len(lines), 2, lines)
         self.assertRegex(lines[0], r"[\u0600-\u06FF]", lines)
         self.assertEqual(receipt_eta_notice_lines(eta, "en")[0], receipt_eta_notice(eta)[0])
+
+
+def _identity(settings, branch=None, lang="en"):
+    """The identity block, with the ETA config resolved the way the documents resolve it.
+
+    shared/pdf.py takes the config from its caller because shared/ may not import a module at all
+    (tests/test_architecture_layout.py reads every import, local ones included), so a test that asks the block
+    directly has to hand the config in too - otherwise it asks a different question than the paper does.
+    """
+    from app.modules.finance.einvoice_config import load_config_or_none
+    return pharmacy_identity(settings, branch, lang, eta_cfg=load_config_or_none(settings, branch))

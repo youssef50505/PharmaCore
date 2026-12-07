@@ -136,3 +136,15 @@ def load_config(settings: Mapping[str, str], branch: Any = None, env: Mapping[st
         model_framework=(env.get("PHARMACORE_ETA_MODEL_FRAMEWORK") or "1").strip(),
         signer_command=(env.get("PHARMACORE_ETA_SIGNER_COMMAND") or "").strip(),
     )
+
+
+def load_config_or_none(settings: Mapping[str, str], branch: Any = None) -> Optional[EtaConfig]:
+    """The branch's ETA config, or None when the settings do not name one.
+
+    A document that only wants the pharmacy's address must still print when the ETA block is half-filled, so the
+    callers that print paper use this instead of catching ValueError at every call site.
+    """
+    try:
+        return load_config(settings, branch)
+    except ValueError:
+        return None

@@ -197,7 +197,7 @@ def _branch_code_text(value) -> str:
     return "" if code in ("", "0") else code
 
 
-def pharmacy_identity(settings: dict, branch=None, lang: str = "en") -> List[tuple]:
+def pharmacy_identity(settings: dict, branch=None, lang: str = "en", eta_cfg=None) -> List[tuple]:
     """The pharmacy's own identity block: the single source for every document that leaves the building.
 
     A purchase order, a credit note and a customer statement all print this block, so the pharmacy's name, address,
@@ -210,12 +210,10 @@ def pharmacy_identity(settings: dict, branch=None, lang: str = "en") -> List[tup
     out rather than printed as an empty field, exactly as on the receipt.
     """
     labels = _DOCUMENT_LABELS["ar" if lang == "ar" else "en"]
-    from app.modules.finance.einvoice_config import load_config  # local: shared must not import a module at load
-
-    try:
-        cfg = load_config(settings, branch)
-    except ValueError:
-        cfg = None
+    # The ETA config arrives from the caller: shared/ may not import app.modules at all, not even inside a function
+    # (tests/test_architecture_layout.py reads every import, local ones included). Modules call
+    # einvoice_config.load_config_or_none and hand the result in.
+    cfg = eta_cfg
     # the document's own language picks the name: an English credit note to a supplier does not open with the Arabic
     # trade name (the receipt is Arabic-first because the customer is standing at the counter)
     name = ((settings.get("pharmacy_name_ar") or "") if lang == "ar"

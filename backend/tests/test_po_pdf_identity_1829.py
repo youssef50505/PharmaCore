@@ -113,7 +113,7 @@ class PrintedPurchaseOrderIdentityTests(unittest.TestCase):
         po = self.po(self.order())
         settings = {"pharmacy_name_en": "Al Nour Pharmacy", "tax_number": "774552901"}
         rows = po_document_identity(po, "en", settings)
-        buyer = pharmacy_identity(settings, po.branch, "en")
+        buyer = _identity(settings, po.branch, "en")
         self.assertEqual(rows[:len(buyer)], buyer, f"the buyer block has to be the shared one: {rows}")
 
     def test_the_buyer_block_prints_the_address_and_the_phone(self):
@@ -207,3 +207,14 @@ class PrintedPurchaseOrderIdentityTests(unittest.TestCase):
         body = self.pdf(self.order())
         self.assertGreater(len(body), 5000)
         self.pdf(self.order(), "ar")
+
+
+def _identity(settings, branch=None, lang="en"):
+    """The identity block, with the ETA config resolved the way the documents resolve it.
+
+    shared/pdf.py takes the config from its caller because shared/ may not import a module at all
+    (tests/test_architecture_layout.py reads every import, local ones included), so a test that asks the block
+    directly has to hand the config in too - otherwise it asks a different question than the paper does.
+    """
+    from app.modules.finance.einvoice_config import load_config_or_none
+    return pharmacy_identity(settings, branch, lang, eta_cfg=load_config_or_none(settings, branch))
