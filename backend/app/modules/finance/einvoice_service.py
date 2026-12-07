@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import Request
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.errors import ApiError
@@ -95,6 +95,42 @@ def list_queue(db: Session, status: Optional[str], limit: int, branch_id: Option
             }
             for r in rows
         ]
+    }
+
+
+def pending_config_sales(db: Session, page: int, page_size: int, branch_id: Optional[int],
+                         current_user: User) -> dict:
+    """The sales whose receipt has not been built yet because the shop is not configured to send.
+
+    `list_queue` lists `EtaOutbox` rows, and a row is only written once a receipt is built - which cannot happen
+    before the setup is done. So the queue is empty exactly while the most sales are waiting, and `einvoice_status`
+    counted them on `Sale.eta_status` with nothing able to name them. This names them, read-only and paged: the
+    count on the status screen and this total are the same predicate, so they cannot disagree.
+    """
+    eff_branch_id = _resolve_branch(current_user, branch_id)
+    settled = [k for k in ETA_STATUS_BUCKETS if k != "pending_config"]
+    # the same bucket the status counts: no value at all, an empty one, "pending_config", or a value outside the
+    # known buckets (the status folds those into pending_config too)
+    waiting = or_(Sale.eta_status.is_(None), ~func.trim(Sale.eta_status).in_(settled))
+    q = db.query(Sale).filter(waiting)
+    if eff_branch_id is not None:
+        q = q.filter(Sale.branch_id == eff_branch_id)
+    total = q.count()
+    rows = (q.order_by(Sale.created_at.desc(), Sale.id.desc())
+            .offset((page - 1) * page_size).limit(page_size).all())
+    return {
+        "items": [
+            {
+                "sale_id": r.id,
+                "invoice_number": r.invoice_number,
+                "sale_date": r.created_at.date().isoformat() if r.created_at else None,
+                "total_amount": float(r.total_amount or 0),
+            }
+            for r in rows
+        ],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
     }
 
 

@@ -38,6 +38,18 @@ def list_queue(
     return svc.list_queue(db, status, limit, branch_id, current_user)
 
 
+@router.get("/api/einvoice/pending-config")
+def list_pending_config(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=100),
+    branch_id: Optional[int] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(EINVOICE_ROLES)),
+):
+    """The sales waiting for the e-invoice setup, named and paged. Read-only: the fix is the setup, not the row."""
+    return svc.pending_config_sales(db, page, page_size, branch_id, current_user)
+
+
 @router.post("/api/einvoice/queue/{outbox_id}/reissue")
 def reissue_receipt(
     outbox_id: int,

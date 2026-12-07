@@ -46,6 +46,21 @@ export const EInvoicePanel: React.FC = () => {
     return () => { stale = true; };
   }, [load]);
 
+  // The sales waiting for the setup: the queue below lists receipts that already exist, so before the setup it is
+  // empty while every sale waits. They are named here, read-only and a page at a time.
+  const waitingTotal = status?.counts?.pending_config || 0;
+  const [waiting, setWaiting] = useState<any>(null);
+  const [waitingPage, setWaitingPage] = useState(1);
+  useEffect(() => {
+    if (!waitingTotal) { setWaiting(null); return; }
+    let stale = false;
+    const qs = selectedBranchId ? `&branch_id=${selectedBranchId}` : '';
+    apiRequest<any>(`/api/einvoice/pending-config?page=${waitingPage}&page_size=25${qs}`)
+      .then((w) => { if (!stale) setWaiting(w); })
+      .catch(() => { if (!stale) setWaiting(null); });
+    return () => { stale = true; };
+  }, [waitingTotal, waitingPage, selectedBranchId]);
+
   const act = async (path: string, done: string) => {
     setBusy(true);
     try {
@@ -78,6 +93,48 @@ export const EInvoicePanel: React.FC = () => {
           {tr('Not ready to send. Missing: ', 'مش جاهز للإرسال. الناقص: ')}{(status.missing || []).join(', ')}
         </div>
       )}
+      {status && (status.counts?.pending_config || 0) > 0 && (
+        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900" role="status" data-testid="eta-pending-config">
+          {status.configured
+            ? tr(`${status.counts.pending_config} sale(s) are waiting for their e-receipt and are not in the list below: a receipt is created when sending runs, not at the till.`,
+                 `${status.counts.pending_config} بيعة مستنية إيصالها الإلكتروني ومش في القايمة تحت: الإيصال بيتعمل لما الإرسال يشتغل، مش على الكاشير.`)
+            : tr(`${status.counts.pending_config} sale(s) are waiting for the e-invoice setup and are not in the list below: a receipt is only created once the shop is configured. What is missing is named above.`,
+                 `${status.counts.pending_config} بيعة مستنية إعداد الفاتورة الإلكترونية ومش في القايمة تحت: الإيصال بيتعمل بعد ما الصيدلية تتظبط. الناقص مكتوب فوق.`)}
+        </div>
+      )}
+      {waitingTotal > 0 && waiting && (waiting.items || []).length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2 space-y-1" data-testid="eta-pending-config-list">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-white/70 text-slate-500">
+                <tr>
+                  <th className="text-start p-1.5 font-semibold">{tr('Invoice', 'الإيصال')}</th>
+                  <th className="text-start p-1.5 font-semibold">{tr('Date', 'التاريخ')}</th>
+                  <th className="text-start p-1.5 font-semibold">{tr('Amount', 'المبلغ')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(waiting.items || []).map((r: any) => (
+                  <tr key={r.sale_id} className="border-t border-amber-100 text-slate-700">
+                    <td className="p-1.5 font-mono" dir="ltr">{r.invoice_number}</td>
+                    <td className="p-1.5" dir="ltr">{r.sale_date}</td>
+                    <td className="p-1.5" dir="ltr">{Number(r.total_amount).toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-amber-900">
+            <button type="button" disabled={waitingPage <= 1} onClick={() => setWaitingPage((p) => Math.max(1, p - 1))}
+              className="px-2 py-1 rounded-lg border border-amber-300 disabled:opacity-40">{tr('Previous', 'السابق')}</button>
+            <span dir="ltr">
+              {(waitingPage - 1) * (waiting.page_size || 25) + 1}-{Math.min(waitingPage * (waiting.page_size || 25), waiting.total)} / {waiting.total}
+            </span>
+            <button type="button" disabled={waitingPage * (waiting.page_size || 25) >= waiting.total} onClick={() => setWaitingPage((p) => p + 1)}
+              className="px-2 py-1 rounded-lg border border-amber-300 disabled:opacity-40">{tr('Next', 'التالي')}</button>
+          </div>
+        </div>
+      )}
       {status && status.configured && !status.enabled && (
         <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700">{tr('Sending is switched off in settings.', 'الإرسال مقفول من الإعدادات.')}</div>
       )}
@@ -108,6 +165,11 @@ export const EInvoicePanel: React.FC = () => {
         {Object.keys(STATUS_LABEL).map((k) => (
           <span key={k} className={`px-3 py-1.5 rounded-full font-bold ${STATUS_CLS[k]}`}>{tr(STATUS_LABEL[k][0], STATUS_LABEL[k][1])}: {counts[k] || 0}</span>
         ))}
+        {(status?.counts?.pending_config || 0) > 0 && (
+          <span className="px-3 py-1.5 rounded-full font-bold bg-amber-50 text-amber-700" data-testid="eta-pending-config-chip">
+            {tr('Waiting for setup', 'مستنية إعداد')}: {status.counts.pending_config}
+          </span>
+        )}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
