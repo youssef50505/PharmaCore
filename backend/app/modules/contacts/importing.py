@@ -40,6 +40,8 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "allergies": ("allergies", "الحساسية"),
     "chronic_conditions": ("chronic conditions", "chronic_conditions", "chronic", "الامراض المزمنة", "الأمراض المزمنة"),
     "notes": ("notes", "note", "ملاحظات"),
+    # the credit limit a migrated card had in the old system (#1713); owner only, like the customer form
+    "credit_limit": ("credit limit", "credit_limit", "credit", "limit", "حد الائتمان", "حد ائتمان"),
 }
 
 _ARABIC_INDIC = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
@@ -218,7 +220,8 @@ class RowOutcome:
     name: str = ""
 
 
-def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names: set[str]) -> tuple[list[RowOutcome], list[dict]]:
+def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names: set[str],
+              may_set_credit_limit: bool = True) -> tuple[list[RowOutcome], list[dict]]:
     """Per-row plan against the database state. `existing_names` is lowercase-trimmed names (en and ar mixed)."""
     outcomes: list[RowOutcome] = []
     to_create: list[dict] = []
@@ -243,6 +246,10 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
         if outcome is not None:
             outcomes.append(outcome)
             continue
+        outcome, credit_limit = _credit_limit_for_row(kind, v, row.line, may_set_credit_limit)
+        if outcome is not None:
+            outcomes.append(outcome)
+            continue
         # compare the number itself: a stored "0100 123 4567" or "+201012345678" is the same line as 01001234567
         phone_id = phone_key(phone)
         name_key = " ".join(name_en.lower().split())
@@ -258,7 +265,7 @@ def plan_rows(kind: str, table: Table, existing_phones: set[str], existing_names
             continue
         seen_phones.add(phone_id)
         seen_names.update((name_key, name_key_ar))
-        to_create.append(_record_for_row(kind, v, name_en, name_ar, phone))
+        to_create.append(_record_for_row(kind, v, name_en, name_ar, phone, credit_limit))
         if zero_restored:
             outcomes.append(RowOutcome(
                 row.line, "create",
@@ -296,7 +303,29 @@ def _phone_for_row(kind: str, v: dict, line: int):
     return None, phone, zero_restored
 
 
-def _record_for_row(kind: str, v: dict, name_en: str, name_ar: str, phone: str) -> dict:
+def _credit_limit_for_row(kind: str, v: dict, line: int, may_set: bool):
+    """The limit the row carries, or the error that stops it. Returns (outcome, amount or None).
+
+    A limit is the owner's to set, on this path as on the customer form: a pharmacist importing a sheet cannot hand
+    a customer credit the owner never allowed (#1713). An empty cell is no limit, not zero."""
+    raw = clean_text(v.get("credit_limit", ""))
+    if kind != "customers" or raw == "":
+        return None, None
+    if not may_set:
+        return RowOutcome(line, "error", "Only the owner may set a customer credit limit.",
+                          "حد الائتمان بيتحدد من المالك بس."), None
+    try:
+        amount = float(normalize_digits(raw).replace(",", ""))
+    except ValueError:
+        return RowOutcome(line, "error", "The credit limit must be a number.",
+                          "حد الائتمان لازم يكون رقم."), None
+    if amount < 0 or amount > 100_000_000:
+        return RowOutcome(line, "error", "The credit limit must be between 0 and 100,000,000.",
+                          "حد الائتمان لازم يكون بين 0 و100,000,000."), None
+    return None, round(amount, 2)
+
+
+def _record_for_row(kind: str, v: dict, name_en: str, name_ar: str, phone: str, credit_limit=None) -> dict:
     """The record this row would create: the shared fields, then the ones only this kind keeps."""
     rec = {"name_en": name_en, "name_ar": name_ar, "phone": phone}
     for f in ("email", "address", "notes"):
@@ -306,6 +335,8 @@ def _record_for_row(kind: str, v: dict, name_en: str, name_ar: str, phone: str) 
         for f in ("allergies", "chronic_conditions"):
             if v.get(f):
                 rec[f] = v[f]
+        if credit_limit is not None:
+            rec["credit_limit"] = credit_limit
     else:
         for f in ("contact_person", "tax_id", "payment_terms"):
             if v.get(f):

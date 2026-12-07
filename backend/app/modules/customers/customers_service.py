@@ -207,6 +207,10 @@ def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_create_forbidden", "Your role cannot add customers.")
     data = payload.model_dump()
+    # the limit is the owner's to set, on this path as on the update path (#1713): the create call used to drop the
+    # field in silence, so the customer sold on unlimited credit while the caller believed it was capped
+    if data.get("credit_limit") is not None and not is_owner(current_user):
+        raise ApiError(403, "credit_limit_owner_only", "بس المالك يقدر يحدد حد الائتمان بتاع العميل. (Only the owner may set a customer credit limit.)")
     data["name_en"] = _clean_name(data["name_en"])
     data["phone"] = _clean_phone(data["phone"])
     data["address"] = _clean_address(data["address"])

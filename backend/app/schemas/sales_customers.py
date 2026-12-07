@@ -83,6 +83,9 @@ class CustomerCreate(_Base):
     chronic_conditions: str = Field(default="", max_length=255)
     notes: str = ""
     next_refill_date: Optional[date] = None
+    # a limit the caller sets when the card is opened, so a migration or an integration does not have to create the
+    # customer and then set the limit in a second call (owner only, exactly like the update path, #1713)
+    credit_limit: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class CustomerUpdate(_Base):
