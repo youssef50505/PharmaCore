@@ -16,6 +16,7 @@ from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.modules.analytics.report_export import pct_of
+from app.modules.analytics.reports_figures import margin_pct
 from app.modules.purchasing.purchases_service import po_tax_share
 from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
@@ -135,7 +136,7 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
     payroll_monthly, payroll_unrecorded = cur["payroll_monthly"], cur["payroll_unrecorded"]
 
     def margin(profit: Decimal, revenue: Decimal) -> float:
-        return float(pct_of(profit, revenue))
+        return margin_pct(profit, revenue)
 
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),

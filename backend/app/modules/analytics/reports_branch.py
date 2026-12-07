@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.permissions import can_see_profit
 from app.models import Branch, User
 from app.modules.analytics.report_export import pct_of, report_period
-from app.modules.analytics.reports_figures import net_figures
+from app.modules.analytics.reports_figures import margin_pct, net_figures
 from app.modules.finance.accounting import pct_change, sale_effects
 from app.shared.services import D, money_float
 
@@ -39,7 +39,7 @@ def _branch_comparison_row(branch, cur: dict, prev: dict, show_profit: bool) -> 
     }
     if show_profit:
         row["total_profit"] = money_float(cur["profit"])
-        row["margin_pct"] = float(pct_of(cur["profit"], cur["sales"]))
+        row["margin_pct"] = margin_pct(cur["profit"], cur["revenue"])
         row["profit_change_pct"] = pct_change(cur["profit"], prev["profit"])
     return row
 
@@ -54,8 +54,9 @@ def branch_comparison(date_from: Optional[date], date_to: Optional[date], db: Se
     show_profit = can_see_profit(current_user)
     rows = []
     for b in db.query(Branch).filter(~Branch.code.like("~deleted~%")).order_by(Branch.id).all():
-        c = cur.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
-        p = prev.get(b.id, {"sales": Decimal("0"), "profit": Decimal("0"), "count": 0})
+        blank = {"sales": Decimal("0"), "revenue": Decimal("0"), "profit": Decimal("0"), "count": 0}
+        c = cur.get(b.id, blank)
+        p = prev.get(b.id, blank)
         rows.append(_branch_comparison_row(b, c, p, show_profit))
     total_sales = sum((D(r["total_sales"]) for r in rows), Decimal("0"))
     for r in rows:

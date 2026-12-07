@@ -6,7 +6,7 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import date, datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -19,13 +19,30 @@ from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, money_float
 
 
+def margin_pct(profit, revenue) -> float:
+    """Profit as a share of the revenue it was made on - both sides net of VAT.
+
+    One definition, one base: a margin cannot move because the shop's tax rate moved, and every screen that prints
+    one prints this one (#2196). It was computed three ways - net profit over gross sales in the branch comparison
+    and the daily export (43.9% where the P&L said 50.0%), net over net in the P&L - so the same day carried two
+    margins. `share_pct` is not this: a share of sales is not a margin.
+    """
+    revenue = D(revenue)
+    if not revenue:
+        return 0.0
+    return float((D(profit) / revenue * D(100)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
 def net_figures(rows: list[dict]) -> dict:
     """Sales (gross, with tax), profit and invoice count from accounting rows. A refund counts negative on the day
     it was made; the sale keeps counting on its sale day (docs/accounting-rules.md)."""
     t = acct_totals(rows)
     # invoices: sales made, minus invoices refunded in full (a partial return does not cancel the invoice)
     cancelled = sum(r["count"] for r in rows if r["sign"] < 0 and r.get("whole"))
-    return {"sales": t["sales_total"] - t["refund_total"], "profit": t["revenue"] - t["cogs"], "count": t["invoices"] - cancelled}
+    # `revenue` is the base every margin is taken on (net of VAT); `sales` is what the customer paid, tax included
+    revenue, cogs = t.get("revenue", Decimal("0")), t.get("cogs", Decimal("0"))
+    return {"sales": t.get("sales_total", Decimal("0")) - t.get("refund_total", Decimal("0")), "revenue": revenue,
+            "profit": revenue - cogs, "count": t.get("invoices", 0) - cancelled}
 
 def sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     return net_figures(sale_effects(db, start, end, branch_id))
