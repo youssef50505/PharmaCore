@@ -59,9 +59,13 @@ async function addItem(page: Page, q = 'Panadol') {
 
 /** The toolbar, the card that holds it, and the column that scrolls - the three boxes the ticket measured. */
 const boxes = (page: Page) => page.evaluate(() => {
-  const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement | null;
+  // Found by the invoice label itself, not by a test id: the ticket has to fail on the code before the fix with the
+  // toolbar's real position, not with "the hook is missing". The label span exists on both versions.
+  const label = Array.from(document.querySelectorAll('span'))
+    .find((el) => el.children.length === 0 && /أصناف الفاتورة|Invoice items/.test(el.textContent || '')) as HTMLElement | undefined;
+  const toolbar = label?.parentElement as HTMLElement | null;
   if (!toolbar) return null;
-  const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+  const card = toolbar.parentElement as HTMLElement;
   const column = card.parentElement as HTMLElement;
   const t = toolbar.getBoundingClientRect();
   const c = column.getBoundingClientRect();
@@ -111,8 +115,10 @@ test.describe('the invoice toolbar stays in view (#1748)', () => {
 
       // and it stays pinned when the column itself scrolls, as long as the card is still on screen
       const pinned = await page.evaluate(() => {
-        const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement;
-        const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+        const label = Array.from(document.querySelectorAll('span'))
+          .find((el) => el.children.length === 0 && /أصناف الفاتورة|Invoice items/.test(el.textContent || '')) as HTMLElement;
+        const toolbar = label.parentElement as HTMLElement;
+        const card = toolbar.parentElement as HTMLElement;
         const column = card.parentElement as HTMLElement;
         const cardTopInColumn = Math.round(card.getBoundingClientRect().top - column.getBoundingClientRect().top + column.scrollTop);
         column.scrollTop = cardTopInColumn + 40;
