@@ -55,6 +55,8 @@ COVERED_ROUTERS = ["shifts.py", "advances.py", "leaves.py", "rota.py",
                    "controlled_service.py",
                    # suppliers and purchase orders
                    "purchases_service.py", "suppliers_service.py", "supplier_prices_service.py", "purchases_api.py",
+                   # the return and credit-note details moved out of suppliers_service; keep them in the scan
+                   "supplier_returns.py",
                    "settings_service.py",
                    "sessions_service.py",
                    "quick_switch_service.py",

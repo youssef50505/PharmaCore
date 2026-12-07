@@ -206,7 +206,8 @@ class PrintedCreditNoteTests(unittest.TestCase):
         that still printed boxes. The cells are read where the document hands them to the renderer, because the
         PDF's subsetted font holds glyph ids rather than text.
         """
-        import app.modules.purchasing.suppliers_service as service
+        # the credit-note document moved to supplier_returns; the spy has to sit where the document is built
+        import app.modules.purchasing.supplier_returns as service
         seen = {}
         real = service.build_pdf_report
 
