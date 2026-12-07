@@ -22,7 +22,7 @@ from openpyxl import load_workbook  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
-from app.modules.analytics import report_export  # noqa: E402
+from app.modules.analytics import report_export, report_export_core  # noqa: E402
 from app.modules.analytics.report_export import SHEET_BUILDERS  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -122,7 +122,7 @@ class ExportMatrixTests(unittest.TestCase):
         self.assertTrue(r.content.startswith(b"%PDF"))
 
     def test_sales_cap_note_for_owner_and_restricted_role_keeps_columns_aligned(self):
-        with mock.patch.object(report_export, "SALES_EXPORT_CAP", 1):
+        with mock.patch.object(report_export_core, "SALES_EXPORT_CAP", 1):
             owner = self.grid(self.export("admin", "sales", "en"))
             ph = self.grid(self.export("pharmacist", "sales", "en"))
         for grid, label in ((owner, "owner"), (ph, "pharmacist")):
@@ -132,7 +132,7 @@ class ExportMatrixTests(unittest.TestCase):
         self.assertEqual(len(ph[-1]), len(self.header_row(ph)))
 
     def test_cap_note_total_still_covers_every_invoice(self):
-        with mock.patch.object(report_export, "SALES_EXPORT_CAP", 1):
+        with mock.patch.object(report_export_core, "SALES_EXPORT_CAP", 1):
             capped = self.grid(self.export("admin", "sales", "en"))
         full = self.grid(self.export("admin", "sales", "en"))
         total_row = lambda g: next(r for r in g if r and str(r[0]).startswith(("Total", "TOTAL", "Grand")))  # noqa: E731

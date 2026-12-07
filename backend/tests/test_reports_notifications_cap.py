@@ -19,7 +19,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.guards import export_guard  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Notification  # noqa: E402
-from app.modules.analytics import report_export  # noqa: E402
+from app.modules.analytics import report_export_core  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -53,7 +53,7 @@ class NotificationsExportCapTests(unittest.TestCase):
         return [[c for c in row] for row in load_workbook(io.BytesIO(r.content)).active.iter_rows(values_only=True)]
 
     def test_cut_list_carries_a_note_in_both_languages(self):
-        with mock.patch.object(report_export, "NOTIFICATIONS_EXPORT_CAP", 3):
+        with mock.patch.object(report_export_core, "NOTIFICATIONS_EXPORT_CAP", 3):
             en = " ".join(str(c) for row in self.rows("en") for c in row if c)
             ar = " ".join(str(c) for row in self.rows("ar") for c in row if c)
         self.assertIn("Showing the latest 3 of 5", en)
