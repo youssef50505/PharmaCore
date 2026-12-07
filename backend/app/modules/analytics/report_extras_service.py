@@ -21,7 +21,7 @@ from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
                                                   withheld_parts, withheld_total)
 from app.modules.finance import ledger as finance_ledger
-from app.modules.finance import vat
+from app.modules.finance import period_close, vat
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturnItem, Shift,
@@ -124,9 +124,9 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
     }
 
 
-def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
-    _owner(current_user)
-    check_branch(db, branch_id)
+def pl_figures(db: Session, month: Optional[str], branch_id: Optional[int] = None) -> dict:
+    """Every figure the profit and loss presents for a month, worked out once: the screen, the paper and the close all
+    read this, so a closed month can report the same numbers it was closed with."""
     first, last, label = _month_bounds(month)
     cur = _pnl_numbers(db, first, last, branch_id)
     pfirst = (first - timedelta(days=1)).replace(day=1)
@@ -168,6 +168,31 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
             "net_profit_change_pct": pct_change(cur["net"], prev["net"]),
         },
     }
+
+
+def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
+    """A whole month that was closed reports the figures it was closed with, with today's figures named in
+    `after_close` when they disagree. An open month, part of a month, and one branch's view all stay live: the close is
+    the whole pharmacy's month, and only the month that was filed must not move."""
+    _owner(current_user)
+    check_branch(db, branch_id)
+    live = pl_figures(db, month, branch_id)
+    closed = period_close.closed_month_of(date.fromisoformat(live["date_from"]), date.fromisoformat(live["date_to"]), branch_id)
+    stored = period_close.closed_figures(db, closed, "pl")
+    if not stored:
+        return live
+    out = dict(live)
+    out.update(stored)
+    out["closed"] = True
+    out["closed_at"] = period_close.closed_at(db, closed)
+    after = {}
+    for k in ("revenue", "cogs", "gross_profit", "total_expenses", "net_profit"):
+        if k in stored:
+            delta = D(str(live.get(k, 0))) - D(str(stored[k]))
+            if delta:
+                after[k] = money_float(delta)
+    out["after_close"] = after
+    return out
 
 
 def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
