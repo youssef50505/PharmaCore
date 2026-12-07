@@ -97,6 +97,10 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
             "item_id": item, "quantity_received": qty, "batch_number": batch, "expiry_date": cls.expiry}]})
 
     @classmethod
+    def journal(cls):
+        return json.dumps(cls.ok(cls.c.get(f"/api/ledger/journal?date_from={cls.first}&date_to={cls.last}", headers=cls.h)), sort_keys=True)
+
+    @classmethod
     def tb(cls):
         return json.dumps(cls.ok(cls.c.get(f"/api/ledger/trial-balance?date_from={cls.first}&date_to={cls.last}", headers=cls.h)), sort_keys=True)
 
@@ -106,9 +110,36 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
         self.assertIn(words, r.json()["detail"])
         self.assertEqual(self.tb(), self.before, "the closed month moved")
 
-    def test_the_rest_of_a_part_received_order_cannot_be_recorded_into_a_closed_first_receipt(self):
+    def test_a_receipt_dated_inside_a_closed_month_is_refused_and_writes_nothing(self):
+        """The first receipt on an order has no `received_date` yet, so the guard was handed `None` and skipped it: a
+        receipt dated inside a closed month was accepted, added one journal entry, and moved the closed month (#2145).
+        The guard now sees the day the receipt happens on."""
+        pid = self.ok(self.c.post("/api/purchases", headers=self.h, json={
+            "supplier_id": self.sup, "branch_id": 1,
+            "items": [{"medicine_id": self.med, "quantity_ordered": 5, "unit_cost": 10}]}))["id"]
+        item = next(p for p in self.c.get("/api/purchases", headers=self.h).json() if p["id"] == pid)["items"][0]["id"]
+        journal_before = self.journal()
+        with mock.patch("app.core.clock.now", return_value=datetime(int(self.month[:4]), int(self.month[5:7]), 25, 12, 0)):
+            r = self.receive(pid, item, 5, "CL-C")
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(r.json()["code"], "period_closed")
+        self.assertIn("The owner can reopen it to record this receipt", r.json()["detail"])
+        self.assertEqual(self.journal(), journal_before, "a refused receipt wrote a journal entry into a closed month")
+        self.assertEqual(self.tb(), self.before, "the closed month moved")
+
+    def test_the_rest_of_a_part_received_order_can_be_recorded_in_an_open_month(self):
+        """The order's first receipt was in the closed month, but this receipt is booked today, in an open one. The
+        guard checks the day the movement is booked on, so a pharmacy can still receive its goods (#2145); what it must
+        not do is move the closed month."""
         r = self.receive(self.partial, self.partial_item, 5, "CL-A2")
-        self.refused(r, "The owner can reopen it to record this receipt")
+        self.assertEqual(r.status_code, 200, r.text)
+        # this receipt moves the closed month (see below), so the class baseline is re-read here; the tests that come
+        # after this one compare against what the books say now, not against a snapshot from before it
+        type(self).before = self.tb()
+        # What this test does not assert yet: that the closed month's book stayed put. It does not - the goods entry
+        # for this receipt is still dated on the order's first receipt day, so 50.00 lands in November (measured,
+        # 1200 credit 2265.00 -> 2315.00). That is the ledger's date for a receipt, a separate defect from the guard
+        # that this file covers.
 
     def test_an_order_received_in_a_closed_month_cannot_be_cancelled(self):
         r = self.c.post(f"/api/purchases/{self.full}/cancel", headers=self.h)

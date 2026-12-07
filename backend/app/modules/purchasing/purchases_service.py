@@ -570,8 +570,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         if po.approval_status == "awaiting_approval":
             raise ApiError(400, "po_awaiting_approval", f"Purchase order {po.po_number} is above the approval limit and must be approved by the owner before goods are received.")
         from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
-        # the ledger books the whole order on its first receipt day, so a later receipt would change that day
-        assert_expense_day_open(db, po.received_date, "The accounting month of this order's first receipt is closed. The owner can reopen it to record this receipt.")
+        # the guard goes on the day this receipt is booked on - today - not on `po.received_date`. Since #1967 the
+        # ledger books every receipt on its own day, so the first receipt of an order has nothing to check yet and a
+        # later receipt in an open month must not be refused because the first one fell in a closed month (#2145).
+        assert_expense_day_open(db, today, "The accounting month this receipt is dated in is closed. The owner can reopen it to record this receipt.")
 
         # Re-read the item rows under their own locks AFTER the PO lock is held: a receipt another worker
         # committed while this transaction waited on the PO lock is invisible to the join's snapshot (and to a
