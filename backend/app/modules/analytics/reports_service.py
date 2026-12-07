@@ -201,14 +201,20 @@ def vat_report(branch_id: Optional[int], date_from: Optional[date], date_to: Opt
     check_branch(db, branch_id)
     d_start, d_end = report_period(ANALYTICS_DEFAULT_DAYS, date_from, date_to)
     lo, hi = month_bounds(d_start, d_end)
-    book = period_totals(vat_book(db, lo, hi, branch_id))
-    return {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
+    raw = vat_book(db, lo, hi, branch_id)
+    book = period_totals(raw)
+    out = {"period": {"from": d_start.isoformat(), "to": d_end.isoformat(), "days": (d_end - d_start).days + 1},
             "lines": book["lines"],
             "taxable_turnover": float(book["turnover"]["shop"]),
             "exempt_turnover": float(book["turnover"]["exempt"]),
             "zero_rated_turnover": float(book["turnover"]["zero"]),
             "output_vat": float(book["vat"]),
             "owner_manual": {"lines": book["manual"]["lines"], "turnover": float(book["manual"]["turnover"])}}
+    # A refund with no REFUND stock movement is dated by the rule's fallback, not by the drawer. The count is printed
+    # only when there is one: zero is the healthy reading and the shop should not see a new field for it.
+    if raw.get("refunds_without_stock_movement"):
+        out["refunds_without_stock_movement"] = raw["refunds_without_stock_movement"]
+    return out
 
 
 def sales_by_customer_report(branch_id: Optional[int], date_from: Optional[date], date_to: Optional[date],

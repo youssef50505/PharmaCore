@@ -11,9 +11,11 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Sale, SaleItem, SaleReturn, SaleReturnItem
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D
 from app.shared.values import line_net_after_discount, refund_net_by_treatment, refund_tax
 
@@ -45,6 +47,11 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
     # nothing to the base: adding it and subtracting it again would take it off twice (measured -100.00 on a 100.00
     # invoice), and adding it alone reports turnover and VAT for goods the shop no longer sold (#2121, #2133). The
     # return side below is what takes a partial return out of the bucket it was sold under.
+    # The day a refund belongs to is the sale's first REFUND stock movement, or the sale day when none was recorded
+    # (`app/shared/refund_days.py`, #2179). It has one home so the book and the reports cannot date a refund
+    # differently (#2175, #2176).
+    first_refund = first_refund_subquery(db)
+    refund_at = refund_day(first_refund)
     q = (db.query(Sale).options(joinedload(Sale.items))
          .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
     if branch_id:
@@ -58,8 +65,9 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
     has_return = ({sid for (sid,) in db.query(SaleReturn.sale_id)
                    .filter(SaleReturn.sale_id.in_(refunded)).distinct().all() if sid} if refunded else set())
     for sale in sold:
-        if sale.status == "refunded" and sale.id not in has_return:
-            continue
+        # ...and a refunded invoice stays in the month it was sold in: the reversal is booked on the day the money
+        # went back, below (#2202). No refund is undated - the rule falls back to the sale day - so no invoice is
+        # dropped from the book.
         nets = line_net_after_discount(sale)
         if not nets:
             continue
@@ -101,8 +109,50 @@ def vat_book(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int] =
             bucket[treatment] += value
         refund_vat[day] = refund_vat.get(day, Decimal("0")) + refund_tax(ret, ret.sale, sale_items)
 
+    # a whole-invoice refund (`POST /api/sales/{id}/refund`) writes no SaleReturn row, so nothing above speaks for
+    # it. Dropping the sale from the book made a February refund rewrite November: the sale vanished from the month
+    # it was sold in and no month carried the reversal, so the monthly report and the treatment book printed two
+    # different Novembers (#2202). The sale keeps its month; the reversal lands on the day its drawer paid it back.
+    back_q = (db.query(Sale, refund_at.label("paid_at")).options(joinedload(Sale.items))
+              .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+              .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
+                      not_settled_by_returns(db)))
+    if branch_id:
+        back_q = back_q.filter(Sale.branch_id == branch_id)
+    backs = back_q.all()
+    if backs:
+        for sale, paid_at in backs:
+            # `not_settled_by_returns` keeps out every invoice a return row already speaks for: that row took the
+            # goods out of the bucket they were sold under, on the return's own day.
+            nets = line_net_after_discount(sale)
+            if not nets:
+                continue
+            day = _day(paid_at)
+            bucket = refunds.setdefault(day, {t: Decimal("0") for t in TREATMENTS})
+            line_tax = Decimal("0")
+            for it in sale.items:
+                net = nets.get(it.id)
+                if net is None:
+                    continue
+                bucket[it.tax_treatment if it.tax_treatment in bucket else "shop"] += net
+                line_tax += D(str(it.tax_amount or 0))
+            refund_vat[day] = refund_vat.get(day, Decimal("0")) + (line_tax if line_tax > 0
+                                                                  else D(str(getattr(sale, "tax_amount", 0) or 0)))
+
+    # A refunded invoice the drawer never took a REFUND stock movement for is dated by the rule's fallback, the sale
+    # day. The fallback is not a fix, it is the mark of a defect (a refund paid back without putting the goods back on
+    # the shelf), so the book counts them and the report prints the count. Zero is the healthy reading and the key is
+    # left out then, so a shop with no such row sees nothing new.
+    undated_q = (db.query(func.count(Sale.id))
+                 .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+                 .filter(Sale.status == "refunded", first_refund.c.at.is_(None),
+                         Sale.created_at >= lo, Sale.created_at < hi))
+    if branch_id:
+        undated_q = undated_q.filter(Sale.branch_id == branch_id)
+
     return {"sales": sales, "refunds": refunds, "sales_vat": sales_vat, "refund_vat": refund_vat,
-            "lines": lines, "manual": {"lines": manual_lines, "turnover": manual_turnover}}
+            "lines": lines, "manual": {"lines": manual_lines, "turnover": manual_turnover},
+            "refunds_without_stock_movement": int(undated_q.scalar() or 0)}
 
 
 def period_totals(book: dict) -> dict:
