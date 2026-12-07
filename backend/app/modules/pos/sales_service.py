@@ -433,6 +433,14 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         # two different facts: a shop with no rate records the line with no rate at all, and a stated zero records a
         # line priced at zero (#2281).
         sent_tax = None if payload.tax_rate is None else D(payload.tax_rate)
+        # A desktop build that shipped before the rate was carried (v2.0.10, tag 4b40d05d) sends `tax_rate: 0` on every
+        # sale as a placeholder - it is not a statement that the sale is untaxed. A shop that charges a rate would
+        # refuse every sale from that till, and the desktop loads its own frontend with no auto-update, so the fix
+        # cannot reach it. The rule that changes is not "zero is accepted": it is that a zero from a client that does
+        # not know the rate is not a zero-rate declaration, so it is read as "left out" and the line says so.
+        legacy_zero_tax = sent_tax is not None and sent_tax == 0 and shop_tax > 0
+        if legacy_zero_tax:
+            sent_tax = None
         if sent_tax is None:
             tax_rate_pct = shop_tax if shop_tax > 0 else None
         elif shop_tax > 0 and sent_tax != shop_tax:
@@ -940,6 +948,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     )
 
         sale.total_cost = money_float(total_cost)
+
+        if legacy_zero_tax:
+            # One line per sale under a fixed code, so it can be grepped and removed once the tills carry the rate.
+            log_audit(db, "tax_rate_zero_from_legacy_client", "sale", str(sale.id),
+                      f"Invoice {invoice_number}: the till sent tax_rate 0 and the shop charges {_rate_text(shop_tax)}%; "
+                      f"the shop's rate was applied.", user=current_user)
 
         unpaid = Decimal("0")
         if customer:
