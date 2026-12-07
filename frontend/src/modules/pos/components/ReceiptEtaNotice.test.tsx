@@ -10,22 +10,29 @@ describe('ReceiptEtaNotice', () => {
     expect(container.querySelector('.eta-notice')).toBeNull();
   });
 
-  it('says sending is switched off, not that the receipt is missing', () => {
-    render(<ReceiptEtaNotice eta={{ state: 'disabled', etaStatus: 'pending_config' }} />);
-    expect(screen.getByText(/switched off in settings/i)).toBeTruthy();
+  it("says sending is switched off, in the slip's own language only", () => {
+    // one paper, one language: an Arabic slip carries the Arabic sentence and no English block above it
+    const ar = render(<ReceiptEtaNotice eta={{ state: 'disabled', etaStatus: 'pending_config' }} lang="ar" />);
     expect(screen.getByText(/مقفول من الإعدادات/)).toBeTruthy();
+    expect(screen.queryByText(/switched off in settings/i)).toBeNull();
+    expect(ar.container.querySelector('.eta-notice')?.getAttribute('dir')).toBe('rtl');
+    ar.unmount();
+    const en = render(<ReceiptEtaNotice eta={{ state: 'disabled', etaStatus: 'pending_config' }} lang="en" />);
+    expect(screen.getByText(/switched off in settings/i)).toBeTruthy();
+    expect(screen.queryByText(/مقفول من الإعدادات/)).toBeNull();
+    expect(en.container.querySelector('.eta-notice')?.getAttribute('dir')).toBe('ltr');
     expect(screen.queryByText(/Missing:/)).toBeNull();
   });
 
   it('names the missing setting on its own Latin line under the Arabic', () => {
     const { container } = render(
-      <ReceiptEtaNotice eta={{ state: 'missing', detail: 'tax_number', etaStatus: 'pending_config' }} />,
+      <ReceiptEtaNotice eta={{ state: 'missing', detail: 'tax_number', etaStatus: 'pending_config' }} lang="ar" />,
     );
-    expect(screen.getByText(/not configured/i)).toBeTruthy();
     expect(screen.getByText(/ناقص إعداد/)).toBeTruthy();
+    expect(screen.queryByText(/not configured/i)).toBeNull();
     const key = screen.getByText('Missing: tax_number');
     expect(key.getAttribute('dir')).toBe('ltr');
-    expect(key.parentElement?.getAttribute('dir')).toBe('ltr');
+    expect(key.parentElement?.getAttribute('dir')).toBe('rtl');
     // the Arabic sentence itself never carries the Latin key
     expect(screen.getByText(/ناقص إعداد/).textContent).not.toContain('tax_number');
     expect(container.querySelector('.eta-notice')).toBeTruthy();

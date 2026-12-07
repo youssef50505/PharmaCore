@@ -3,7 +3,7 @@ import { printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
+import { formatDateLong, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
 import { na } from '@/shared/i18n/na';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
@@ -177,12 +177,27 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
                 )}
                 <div className="font-extrabold text-base text-slate-900">
-                  {shop.pharmacy_name_en || 'PharmaCore Pharmacy'}
-                  {shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ' • صيدلية فارما كور'}
+                  {/* the pharmacy's own language first: an Arabic slip leads with its Arabic name */}
+                  {lang === 'ar'
+                    ? (shop.pharmacy_name_ar || 'صيدلية فارما كور') + (shop.pharmacy_name_en ? ` • ${shop.pharmacy_name_en}` : '')
+                    : (shop.pharmacy_name_en || 'PharmaCore Pharmacy') + (shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : '')}
                 </div>
                 <div className="text-slate-500 mt-0.5">{pick(sale.branch_name_en, sale.branch_name_ar)}</div>
+                {/* The pharmacy's tax number and phone, printed only when the settings hold them: a slip without a
+                    tax number is a slip, not a slip with an empty "Tax No.:" line. No address here - the stored
+                    address is the branch's, not the pharmacy's. */}
+                {(shop.tax_number || shop.phone) && (
+                  <div className="flex flex-wrap items-center justify-center gap-x-3 text-[11px] text-slate-500 mt-0.5">
+                    {shop.tax_number ? (
+                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shop.tax_number}</span></span>
+                    ) : null}
+                    {shop.phone ? (
+                      <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shop.phone}</span></span>
+                    ) : null}
+                  </div>
+                )}
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
-                <div className="text-[11px] text-slate-400">{formatDate(sale.created_at, lang, true)}</div>
+                <div className="text-[11px] text-slate-400">{formatDateLong(sale.created_at, lang)} {formatTime(sale.created_at, lang)}</div>
               </div>
               {/* Above the lines, where the e-invoice block belongs: a paper that is not an e-receipt says so
                   before the customer reads a total, not in a footnote under it. */}
@@ -223,20 +238,28 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     : soldUnit === 'strip' ? (soldQty === 1 ? L('شريط', 'strip') : L('شريط', 'strips'))
                     : (soldQty === 1 ? L('علبة', 'box') : L('علبة', 'boxes'));
                   return (
-                  <div key={it.id} className="flex justify-between gap-2">
-                    <div>
-                      <div className="font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {/* the unit is named on every line, box included: "5 × 20.00" leaves the customer unable to
-                            tell a box of 20 from a strip of 10, and the return voucher already names all three */}
-                        {qtyText} {unitText}{' '}
-                        {it.sold_unit === 'strip' && it.sold_quantity != null
-                          ? `(${formatNum(it.quantity, lang)} ${L('قرص', 'tablets')}) `
-                          : ''}
-                        × <span className="amount">{money(soldPrice)}</span> ({L('تشغيلة', 'Batch')}: {it.batch_number})
+                  <div key={it.id}>
+                    <div className="flex justify-between gap-2">
+                      <div className="min-w-0 font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
+                      <div className="whitespace-nowrap font-bold leading-[1.7]">
+                        <span className="amount">{money(it.line_total)}</span>
                       </div>
                     </div>
-                    <div className="font-bold"><span className="amount">{money(it.line_total)}</span></div>
+                    {/* the qty line and the batch line run the full slip width: kept inside the name column they were
+                        squeezed to about 40mm, where "3 boxes × EGP 96.00" wrapped onto two lines and a long batch
+                        number broke. A 13px .amount also needs the extra line height, or Chromium's print path clips
+                        the top of the glyphs. The unit is named on every line, box included: "5 × 20.00" leaves the
+                        customer unable to tell a box of 20 from a strip of 10, and the return voucher names all three. */}
+                    <div className="text-[10px] leading-[1.7] text-slate-400">
+                      {qtyText} {unitText}{' '}
+                      {it.sold_unit === 'strip' && it.sold_quantity != null
+                        ? `(${formatNum(it.quantity, lang)} ${L('قرص', 'tablets')}) `
+                        : ''}
+                      × <span className="amount">{money(soldPrice)}</span>
+                    </div>
+                    <div className="text-[10px] leading-[1.7] text-slate-400">
+                      {L('تشغيلة', 'Batch')}: <span dir="ltr" className="whitespace-nowrap">{it.batch_number}</span>
+                    </div>
                   </div>
                   );
                 })}
@@ -249,12 +272,16 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 {sale.discount_amount > 0 && (
                   <div className="flex justify-between text-emerald-700">
                     <span>{t('discount')}</span>
-                    <span>-<span className="amount">{money(sale.discount_amount)}</span></span>
+                    {/* the discount reads as an accounting deduction, not as a minus glued to the currency: "-EGP
+                        36.45" looked like a currency symbol with a dash in front of it */}
+                    <span className="whitespace-nowrap">(<span className="amount">{money(sale.discount_amount)}</span>)</span>
                   </div>
                 )}
-                <div className="flex justify-between text-sm font-extrabold pt-1">
-                  <span>{t('total')}</span>
-                  <span><span className="amount">{money(sale.total_amount)}</span></span>
+                {/* the one line the customer looks for: label and amount on one line at 80mm, so it is the row that
+                    gives up a size, not the row that wraps */}
+                <div className="flex justify-between gap-2 text-[13px] font-extrabold pt-1">
+                  <span className="whitespace-nowrap">{t('total')}</span>
+                  <span className="whitespace-nowrap"><span className="amount">{money(sale.total_amount)}</span></span>
                 </div>
                 {sale.insurance && (
                   <>
