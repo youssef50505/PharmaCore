@@ -99,9 +99,11 @@ class InputVatTests(unittest.TestCase):
         self.assertEqual(v["net_vat_payable"], -42.67)
         r = self.c.get("/api/reports/vat?month=2019-04", headers=self.h)
         v = r.json()
-        # April entered no purchases at all, so the report says so: null, not 0.00. A zero on a tax return reads as
-        # "nothing to deduct", which is a different answer from "nobody filled this in" (#2181)
+        # a month with no purchase order recorded sends no input VAT at all, not a zero: `null` is the unentered
+        # figure, and the net payable is unchanged by it (#2281)
+        # the payable is unstated too, for the same reason: nothing was netted against a figure nobody entered
         self.assertEqual((v["input_vat"], v["input_vat_recorded"], v["net_vat_payable"]), (None, False, None))
+        self.assertEqual(v["input_vat_zero_reason"], "not_recorded")
 
     def test_receive_adds_the_tax_to_the_supplier_balance_on_the_first_receipt(self):
         db = SessionLocal()

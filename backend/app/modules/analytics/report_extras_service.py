@@ -28,6 +28,8 @@ from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, S
                             Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
+from app.shared.values import line_net_after_discount, refund_net_by_sale_item
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.vat_book import TREATMENTS, vat_book
@@ -200,6 +202,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # against 14.00 of tax - 7% on a 14% sale.
     book = vat_book(db, lo, hi, branch_id)
     split = {t: Decimal("0") for t in TREATMENTS}
+    # what came off each treatment, kept beside the net: the paper prints gross, the refunds, then net, and a reader
+    # who only sees the net beside a refund total subtracts the refund a second time (#2267)
+    refund_split = {t: Decimal("0") for t in TREATMENTS}
     days = []
     for d in sorted(by_day):
         dt = totals(by_day[d])
@@ -222,8 +227,12 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             part["shop"] -= unexplained
         for k, v in part.items():
             split[k] += v
+        for k in split:
+            refund_split[k] += back.get(k, Decimal("0"))
+        refund_split["shop"] += unexplained
         days.append({"date": d.isoformat(),
                      "taxable_sales": money_float(part["shop"]),
+                     "gross_taxable_sales": money_float(part["shop"] + back.get("shop", Decimal("0")) + unexplained),
                      "exempt_sales": money_float(part["exempt"]),
                      "zero_rated_sales": money_float(part["zero"]),
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
@@ -234,18 +243,19 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
+    orders_in_month = 0
     for po in pq.all():
         day = po.received_date or po.order_date
         if day and first <= day <= last:
-            # the order is in the month whether or not its tax is above zero: "nobody entered the purchases" and
-            # "the purchases carried no tax" are two different answers to the return (#2181)
-            received_orders += 1
+            orders_in_month += 1
             if po.tax_amount:
                 # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
                 input_vat += po_tax_share(po)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
+    input_vat_gross = input_vat
+    notes_applied = 0
     for n in db.query(SupplierCreditNote).all():
         day = n.created_at.date() if n.created_at else None
         if not (day and first <= day <= last and n.tax_amount):
@@ -262,8 +272,25 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             if branch_of_note != branch_id:
                 continue
         input_vat -= D(n.tax_amount)
+        notes_applied += 1
     days_total = money_float(input_vat)
-    recorded = received_orders > 0
+    # Zero input VAT has three causes and the paper may not pick one of them (#2281): no purchase was recorded at all
+    # (nobody entered anything - a gap, and the figure is `null`, not 0.00), the month's orders were recorded with no
+    # tax on them (a fact about the invoices), or the supplier's credit notes took the tax back (a fact, but only when
+    # notes exist). The reason travels as a named field so the sheet prints the cause instead of inferring it from the
+    # value, the way a return that names its own figure has to.
+    if not orders_in_month:
+        input_vat_zero_reason = "not_recorded"
+        input_vat_reported = None
+    elif input_vat_gross == 0:
+        input_vat_zero_reason = "no_tax_entered"
+        input_vat_reported = 0.0
+    elif days_total == 0 and notes_applied:
+        input_vat_zero_reason = "wiped_by_credit_notes"
+        input_vat_reported = 0.0
+    else:
+        input_vat_zero_reason = None
+        input_vat_reported = days_total
     # the rate the month was actually charged at, read from the lines that were charged - the settings table keeps one
     # value with no history, so reading it would answer "what is the rate today" and print it against an old month
     # (#2210). A month with a missing or mixed rate answers null and says which, because a guard that reassures is
@@ -276,6 +303,51 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     taxable_lines = [(t, r) for t, r in line_q.all() if (t or "shop") == "shop"]
     rates_seen = sorted({float(r) for _t, r in taxable_lines if r is not None})
     without_rate = sum(1 for _t, r in taxable_lines if r is None)
+    # the net of those lines, on the same per-line basis the base above is built from (`line_net_after_discount`), so
+    # the sheet prints a figure beside the count and not a count alone: a return whose 98% of the base carries no
+    # rate must say so with its money, not its row count (#2160). Taken as sold - a return takes its share off the
+    # base above, not off this figure.
+    without_rate_net = Decimal("0")
+    if without_rate:
+        rate_less: set = set()
+        sold_q = (db.query(Sale).options(joinedload(Sale.items))
+                  .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
+        if branch_id:
+            sold_q = sold_q.filter(Sale.branch_id == branch_id)
+        for sale in sold_q.all():
+            nets = line_net_after_discount(sale)
+            for it in sale.items:
+                if (it.tax_treatment or "shop") == "shop" and it.tax_rate_pct is None:
+                    without_rate_net += nets.get(it.id, Decimal("0"))
+                    rate_less.add(it.id)
+        # the returns that came off those lines come off this figure too, line by line, the same way they come off the
+        # base above: a sheet whose two figures are on two different footings is the defect this whole paper is fixing
+        # (#2160). Returns entered with the invoice first, then the whole-invoice refunds no return speaks for.
+        if rate_less:
+            rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
+                  .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
+            if branch_id:
+                rq = rq.filter(SaleReturn.branch_id == branch_id)
+            returns = rq.all()
+            named = {ri.sale_item_id for ret in returns for ri in ret.items if ri.sale_item_id}
+            sale_items = ({i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(named)).all()}
+                          if named else {})
+            for ret in returns:
+                for item_id, net in refund_net_by_sale_item(ret, ret.sale, sale_items).items():
+                    if item_id in rate_less:
+                        without_rate_net -= net
+            first_refund = first_refund_subquery(db)
+            refund_at = refund_day(first_refund)
+            back_q = (db.query(Sale).options(joinedload(Sale.items))
+                      .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
+                              not_settled_by_returns(db)))
+            if branch_id:
+                back_q = back_q.filter(Sale.branch_id == branch_id)
+            for sale in back_q.all():
+                nets = line_net_after_discount(sale)
+                for it in sale.items:
+                    if it.id in rate_less:
+                        without_rate_net -= nets.get(it.id, Decimal("0"))
     if not taxable_lines:
         tax_rate, tax_rate_reason = None, "no_taxable_lines"
     elif without_rate:
@@ -292,10 +364,15 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     refund_gap_vat = D(str(t["refund_tax"])) - sum(book["refund_vat"].values(), Decimal("0"))
     return {
         "tax_rate": tax_rate, "tax_rate_reason": tax_rate_reason, "tax_rates_seen": rates_seen,
-        "lines_without_rate": without_rate,
+        "lines_without_rate": without_rate, "lines_without_rate_net": money_float(without_rate_net),
         "refund_gap": money_float(refund_gap), "refund_gap_vat": money_float(refund_gap_vat),
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "taxable_sales": money_float(split["shop"]),
+        # the same base before the returns: `gross_taxable_sales - refunded_sales == taxable_sales` on a month whose
+        # returns came out of the taxable bucket, which is the month this paper is printed for. A refund taken off an
+        # exempt line is not a taxable refund, and subtracting the whole refund total from this figure would overstate
+        # the gross; the split above is what keeps that honest (#2267).
+        "gross_taxable_sales": money_float(split["shop"] + refund_split["shop"]),
         # the part of the month's sales that carries no VAT at all: it was missing from the answer entirely, so a
         # mixed month could not state its own exemption even after the taxable figure was read from the lines (#1915)
         "exempt_sales": money_float(split["exempt"]),
@@ -307,13 +384,15 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         "tax_collected": money_float(t["sales_tax"]), "tax_refunded": money_float(t["refund_tax"]),
         "net_tax_due": money_float(t["tax"]), # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its tax
         # entered, and saying otherwise would read as "nobody filled this in"
-        # "recorded" is about what was entered, not what is left: an order whose goods all came back still had its
-        # tax entered, so the month answers a number. A month with no order at all answers null, not a zero - the
-        # number and the flag used to disagree, and the paper printed "0.00" beside a warning that said the figure
-        # was missing (#2181).
-        "input_vat_recorded": recorded,
-        "input_vat": money_float(days_total) if recorded else None,
-        "net_vat_payable": money_float(t["tax"] - input_vat) if recorded else None, "days": days,
+        # "recorded" is about what was entered, not what is left: an order received with no tax on it is a recorded
+        # purchase with a real zero, and the reason field below says which zero it is (#2181, #2281)
+        "input_vat_recorded": orders_in_month > 0, "input_vat": input_vat_reported,
+        # why the input VAT is zero, and how many credit notes are behind it: `not_recorded` / `no_tax_entered` /
+        # `wiped_by_credit_notes`, or null when the figure is not zero (#2281)
+        "input_vat_zero_reason": input_vat_zero_reason, "supplier_credit_notes": notes_applied,
+        # a net netted against purchases nobody entered is not a figure: when the input VAT is unrecorded the paper
+        # cannot print a final payable either, or it says "not known" and "28.00" in the same breath (#2281)
+        "net_vat_payable": None if input_vat_reported is None else money_float(t["tax"] - input_vat), "days": days,
     }
 
 
