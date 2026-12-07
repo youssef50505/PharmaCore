@@ -12,7 +12,7 @@ sys.path.insert(0, str(BACKEND))
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
-from sqlalchemy import inspect, text  # noqa: E402
+from sqlalchemy import create_engine, inspect, text  # noqa: E402
 
 from app.core.database import engine  # noqa: E402
 
@@ -38,8 +38,26 @@ class EnvReviewTests(unittest.TestCase):
         # the shop rate, and the seeded catalogue carries its medicines exempt. The guard is right: dropping the columns
         # would lose the reason those lines were not taxed. So a walker that steps below 0085 says so first, which is
         # what the guard's own message asks for, and this test walks the whole ladder.
+        #
+        # The reset runs on both connections on purpose: when the whole suite shares one process, the app's engine and
+        # the engine alembic builds from DATABASE_URL can be two different databases, and resetting only the one the
+        # test happens to hold leaves the guard reading the other. Both are idempotent.
         with engine.begin() as conn:
             conn.execute(text("UPDATE medicines SET tax_treatment = 'shop', tax_reason_code = 'shop_default'"))
+            # A sale line's treatment is history, not a default: the walker is stepping below the revision that records
+            # it, so the record goes to NULL - which is exactly what a line sold before that revision carries, and what
+            # the guard skips. Setting it to 'shop' would be inventing a classification the shop never made.
+            if inspect(conn).has_table("sale_items"):
+                conn.execute(text("UPDATE sale_items SET tax_treatment = NULL, tax_reason_code = NULL"))
+        _own = create_engine(os.environ["DATABASE_URL"])
+        try:
+            if inspect(_own).has_table("medicines"):
+                with _own.begin() as conn:
+                    conn.execute(text("UPDATE medicines SET tax_treatment = 'shop', tax_reason_code = 'shop_default'"))
+                    if inspect(conn).has_table("sale_items"):
+                        conn.execute(text("UPDATE sale_items SET tax_treatment = NULL, tax_reason_code = NULL"))
+        finally:
+            _own.dispose()
         with engine.begin() as conn:
             conn.execute(text("DROP INDEX IF EXISTS ix_supplier_payments_branch_id"))
             # 0085 refuses to drop the treatment columns while a row carries a treatment that is not the shop rate,
