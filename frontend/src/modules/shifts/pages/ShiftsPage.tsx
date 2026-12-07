@@ -424,7 +424,7 @@ export const ShiftsPage: React.FC = () => {
                 <>
               <div className="flex gap-2 flex-wrap items-end">
                 <select aria-label={ar ? 'نوع المصروف' : 'Cash-out category'} value={co.category} onChange={(e) => setCo({ ...co, category: e.target.value })} className="px-3 py-2 max-lg:min-h-[44px] rounded-xl border border-slate-200 bg-white text-xs">
-                  {Object.keys(coCats).map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
+                  {Object.keys(coCats).filter((k) => k !== 'purchases').map((k) => <option key={k} value={k}>{ar ? coCats[k][1] : coCats[k][0]}</option>)}
                 </select>
                 <input aria-label={ar ? 'سبب المصروف' : 'Cash-out description'} placeholder={ar ? 'السبب (مثلا فاتورة كهرباء)' : 'Reason (e.g. electricity bill)'} value={co.description} maxLength={255} onChange={(e) => setCo({ ...co, description: e.target.value })} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs flex-1 min-w-[160px]" />
                 <input max={1000000} inputMode="decimal" aria-label={ar ? 'مبلغ المصروف' : 'Cash-out amount'} type="text" placeholder={ar ? 'المبلغ' : 'Amount'} value={co.amount} onChange={(e) => { if (cashOk(e.target.value)) setCo({ ...co, amount: e.target.value }); }} className="max-lg:min-h-[44px] px-3 py-2 rounded-xl border border-slate-200 text-xs w-28" />

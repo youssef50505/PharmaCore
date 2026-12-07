@@ -26,7 +26,9 @@ from app.models import (
 )
 from app.shared.services import D, money_float, money_round
 
-CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport", "purchases", "hawader"}
+# "purchases" is not here: stock bought for the pharmacy is received against its purchase order, which is what creates
+# the batch and moves the inventory. A drawer payment for it paid for goods the stock ledger never saw.
+CASH_OUT_CATEGORIES = {"utilities", "maintenance", "other", "rent", "marketing", "supplies", "transport", "hawader"}
 CORRECTION_TYPES = {"cash_adjustment", "drawer_short", "drawer_over", "other"}
 DEFAULT_CASH_OUT_THRESHOLD = "200"
 

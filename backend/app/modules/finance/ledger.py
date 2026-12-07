@@ -56,6 +56,11 @@ ACCOUNTS = {
     "6400": ("Marketing", "التسويق", "expense"),
     "6500": ("Maintenance", "الصيانة", "expense"),
     "6600": ("Cash drawer shortage", "عجز الصندوق", "expense"),
+    # Three costs that used to sit together in "other expenses", each on its own line so the owner can see where the
+    # money went without opening the rows one by one (owner's decision on the drawer categories).
+    "6700": ("Supplies", "مستلزمات", "expense"),
+    "6800": ("Transport and delivery", "مواصلات وتوصيل", "expense"),
+    "6810": ("Backup and IT", "نسخ احتياطي ودعم فني", "expense"),
     "6900": ("Other expenses", "مصروفات أخرى", "expense"),
 }
 # A supplier payment written as an expense row is a payable paid down, never a cost of the month: the purchase that
@@ -63,9 +68,13 @@ ACCOUNTS = {
 # 2000 is the account the supplier payments module credits, so the two ways of recording the same money land together.
 SUPPLIER_PAYMENT_CATEGORY = "supplier_payment"
 EXPENSE_ACCOUNT = {"salaries": "6100", "rent": "6200", "utilities": "6300", "marketing": "6400", "maintenance": "6500",
+                   "supplies": "6700", "transport": "6800", "backup": "6810",
                    # a debt the owner gave up collecting (issue #1484)
                    "bad_debt": "6110",
                    SUPPLIER_PAYMENT_CATEGORY: "2000"}
+# Buying stock is not an expense and not a drawer payment: it is a receipt. Both spellings the screens used are refused
+# by name, so the answer says where the purchase belongs instead of "unknown category".
+PURCHASE_CATEGORIES = {"purchase", "purchases"}
 # Where a category the chart does not name is booked. The write path says so in the audit rather than letting a cost
 # sit in miscellaneous with nobody told.
 DEFAULT_EXPENSE_ACCOUNT = "6900"

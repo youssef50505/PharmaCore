@@ -15,6 +15,7 @@ from app.core.permissions import (
 )
 from app.core.security import log_audit
 from app.modules.finance import ledger as finance_ledger
+from app.core.i18n import PURCHASE_NEEDS_RECEIPT
 from app.models import (
     CashOutRequest, Expense, Shift, User,
 )
@@ -38,6 +39,8 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
     """Record money paid out of the drawer. It lowers the expected cash, so the closing count does not show a shortage."""
     if not can_manage_drawer(current_user):
         raise ApiError(403, "drawer_forbidden", "You are not allowed to record drawer payments.")
+    if payload.category in finance_ledger.PURCHASE_CATEGORIES:
+        raise ApiError(400, "purchase_needs_receipt", PURCHASE_NEEDS_RECEIPT)
     if payload.category not in CASH_OUT_CATEGORIES:
         raise ApiError(400, "cash_out_category_invalid", "Unknown category.")
     amount = money_round(D(payload.amount))  # what is stored is what is compared with the limit
