@@ -257,15 +257,28 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
         cfg = load_config(settings, branch)
     except ValueError:
         return eta
-    stored = _stored_eta(stored_receipt(db, return_id=getattr(ret, "id", None)), cfg)
-    if stored is not None:
-        eta.update(stored)
+    row = stored_receipt(db, return_id=getattr(ret, "id", None))
+    status = (getattr(row, "status", "") or "").strip().lower()
+    # The paper says what actually happened to the document, in three different papers (#1837): the identity is printed
+    # only for a return ETA has. A row that is still in the outbox is "waiting to be sent", a blocked or failed row is
+    # "not sent" with the reason, and no row at all is "not known" - never "sent". Absence of a row is not evidence of
+    # submission, and the old code read it as if the document existed because it could be rebuilt.
+    if row is not None and status in ("submitted", "valid"):
+        stored = _stored_eta(row, cfg)
+        if stored is not None:
+            eta.update(stored)
+            return eta
+    if row is not None and status in ("blocked", "failed"):
+        eta.update(state="blocked", state_detail=(getattr(row, "last_error", "") or "").strip())
+        logger.info("ETA: return %s is %s - the voucher prints no UUID or QR (#1837)", getattr(ret, "id", "?"), status)
         return eta
-    # No stored row means the return's own document does not exist yet: the paper prints no UUID and no QR, and the
-    # block says the return is not submitted. A temporary UUID is what put a QR naming a document nobody had on the
-    # customer's voucher, with a different one on every reprint (#1772, on the return path).
+    if row is not None:
+        eta.update(state="queued")
+        logger.info("ETA: return %s is queued and not sent yet - the voucher prints no UUID or QR (#1837)",
+                    getattr(ret, "id", "?"))
+        return eta
     eta.update(state="pending")
-    logger.info("ETA: return %s has no stored e-receipt yet - the voucher prints no UUID or QR (#1772, #1837)",
+    logger.info("ETA: return %s has no outbox row at all - the voucher prints no UUID or QR (#1772, #1837)",
                 getattr(ret, "id", "?"))
     return eta
 
