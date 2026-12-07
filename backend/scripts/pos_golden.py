@@ -58,6 +58,15 @@ def _money(v) -> str:
 # and the shop's wallet fee setting.
 CASES: list[dict] = [
     {
+        "name": "box line at a recorded 0%",
+        "why": "a shop that recorded 0% sells untaxed - 68.00 and no tax. That is a real shop in Egypt (under the "
+               "registration threshold), and it is the case the till's rounding has to keep exact at zero",
+        "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
+        "cart": [{"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0}],
+        "payment": {"method": "cash", "tax_rate": 0.0},
+        "shop_rate": 0.0,
+    },
+    {
         "name": "box line at 14% VAT",
         "why": "tax on the discounted net, added to the total",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
@@ -370,6 +379,9 @@ def build_fixture() -> dict:
     cases: list[dict] = []
     for case, ids in zip(CASES, ids_by_case):
         set_setting("wallet_fee_pct", str(case.get("wallet_fee_pct", 1.0)))
+        # The shop's recorded rate is a setting, not something the till picks: a case that wants a shop at 0% says so,
+        # and the till still sends 0 in `payment.tax_rate`, which the server reads as "the shop's rate" (#2165).
+        set_setting("tax_rate", str(case.get("shop_rate", 14.0)))
         want_customer = case.get("customer") == "points"
         want_policy = policy_id if case.get("insurance_pct") is not None else None
         # the probe asks the server what the basket is worth; the tender is then sized from that answer
