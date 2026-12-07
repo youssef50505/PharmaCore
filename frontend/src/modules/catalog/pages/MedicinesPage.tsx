@@ -12,6 +12,7 @@ import {
   X,
   Trash2,
   FileSpreadsheet,
+  AlertTriangle,
 } from 'lucide-react';
 import { apiDownload, apiRequest, MEDICINES_PAGE_SIZE } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
@@ -49,6 +50,10 @@ export const MedicinesPage: React.FC = () => {
   const guard = useSubmitGuard();
 
   const [modalOpen, setModalOpen] = useState(false);
+  // Barcodes that fail the GS1 check digit (#1737): the old form invented codes shaped like Egyptian GTINs with no
+  // check digit, so the owner resolves each one - keep the number, or replace it with a generated in-store code.
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [review, setReview] = useState<{ count: number; medicines: any[] } | null>(null);
   const [editing, setEditing] = useState<MedicineItem | null>(null);
   const [batchMed, setBatchMed] = useState<MedicineItem | null>(null);
   const [historyMed, setHistoryMed] = useState<MedicineItem | null>(null);
@@ -153,6 +158,32 @@ export const MedicinesPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [search, category, lowStockOnly, selectedBranchId]);
+
+  const loadReview = async () => {
+    try {
+      setReview(await apiRequest<{ count: number; medicines: any[] }>('/api/medicines/barcode-review'));
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const openReview = async () => {
+    setReviewOpen(true);
+    await loadReview();
+  };
+
+  const resolveBarcode = async (id: number, action: 'kept' | 'replaced') => {
+    try {
+      await apiRequest(`/api/medicines/${id}/barcode-review`, { method: 'POST', body: JSON.stringify({ action }) });
+      notify(action === 'kept'
+        ? pick('Kept as it is.', 'اتساب زي ما هو.')
+        : pick('Replaced with an in-store barcode.', 'اتبدّل بباركود داخلي.'), 'success');
+      await loadReview();
+      await load();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
 
   const openNew = () => {
     setPhotoData(null);
@@ -466,6 +497,13 @@ export const MedicinesPage: React.FC = () => {
           {canManage && (
             <>
               <button
+                onClick={openReview}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                {pick('Review barcodes', 'مراجعة الباركود')}
+              </button>
+              <button
                 onClick={() => setShowImport(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
@@ -682,6 +720,56 @@ export const MedicinesPage: React.FC = () => {
       </div>
 
       {/* Add / Edit Medicine Modal */}
+      {reviewOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+            <div className="flex items-center justify-between p-4 border-b border-slate-200">
+              <div>
+                <h3 className="font-bold text-slate-800">{pick('Barcodes to review', 'باركودات تحتاج مراجعة')}</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {pick(`${review?.count ?? 0} medicine(s) whose barcode fails the GS1 check digit`,
+                    `${review?.count ?? 0} دواء باركوده مش مطابق لرقم التحقق (GS1)`)}
+                </p>
+              </div>
+              <button onClick={() => setReviewOpen(false)} className="text-slate-500 hover:text-slate-700 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-4 space-y-2">
+              {review === null && <div className="text-sm text-slate-500">{pick('Loading...', 'بيتحمّل...')}</div>}
+              {review?.count === 0 && (
+                <div className="text-sm text-slate-600">
+                  {pick('Nothing to review: every barcode carries a valid check digit.',
+                    'مفيش حاجة للمراجعة: كل الباركودات مطابقة.')}
+                </div>
+              )}
+              {review?.medicines?.map((m) => (
+                <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-800 truncate">{lang === 'ar' ? (m.name_ar || m.name_en) : m.name_en}</div>
+                    <div className="font-mono text-xs text-slate-600 break-all">{m.barcode}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => resolveBarcode(m.id, 'kept')}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                    >
+                      {pick('Keep it', 'احتفظ بيه')}
+                    </button>
+                    <button
+                      onClick={() => resolveBarcode(m.id, 'replaced')}
+                      className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {pick('Replace with in-store', 'بدّله بكود داخلي')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {modalOpen && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
