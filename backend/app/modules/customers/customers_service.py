@@ -259,9 +259,7 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, customer_etag(cust)):
         raise ApiError(412, "customer_changed_elsewhere", PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
-    # a null is "not sent" for the debt and "empty" for the free text; only the credit limit and the refill date mean something when null
-    if data.get("debt_balance", 0) is None:
-        data.pop("debt_balance")
+    # a null is "empty" for the free text; only the credit limit and the refill date mean something when null
     for k in ("name_ar", "email", "allergies", "chronic_conditions", "notes"):
         if k in data and data[k] is None:
             data[k] = ""
@@ -271,6 +269,16 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
         data.pop("allergies", None)
         data.pop("chronic_conditions", None)
         data.pop("notes", None)
+    # the balance is not a field an edit can move, whoever is editing: a hand edit cleared the card and left the
+    # statement unable to explain it (#1484). A payment and a write-off both leave a document and an author; a
+    # migrated card's first-day figure goes in as its own one-time opening balance.
+    if "debt_balance" in data:
+        raise ApiError(
+            400, "debt_balance_readonly",
+            "رصيد المديونية مش بيتعدل من كارت العميل. سجّل دفعة، أو إعدام دين بسبب، أو رصيد افتتاحي للعميل القديم. "
+            "(The debt balance is not edited on the customer card. Record a payment, write the debt off with a "
+            "reason, or post the old customer's opening balance as an opening balance.)",
+        )
     if "credit_limit" in data and not is_owner(current_user):
         raise ApiError(403, "credit_limit_owner_only", "بس المالك يقدر يحدد حد الائتمان بتاع العميل. (Only the owner may set a customer credit limit.)")
     if "name_en" in data:
@@ -283,24 +291,17 @@ def _update_customer_locked(customer_id, payload, db, current_user, if_match):
             raise _shared_phone_error(owner)
     if "address" in data and data["address"] is not None:
         data["address"] = _clean_address(data["address"], 1)
-    old_debt = D(cust.debt_balance)
     old_limit = D(cust.credit_limit) if cust.credit_limit is not None else None
     for k, v in data.items():
         setattr(cust, k, v)
-    # a hand edit of the debt is money moved without a sale or a payment behind it, so the audit keeps both figures
     detail = f"Updated fields: {', '.join(data.keys())}"
-    debt_changed = "debt_balance" in data and D(cust.debt_balance) != old_debt
-    if debt_changed:
-        others = ", ".join(k for k in data if k != "debt_balance")
-        detail = (f"Debt balance changed by hand: {money_float(old_debt):.2f} -> {money_float(D(cust.debt_balance)):.2f} EGP"
-                  + (f" (other fields: {others})" if others else ""))
     new_limit = D(cust.credit_limit) if cust.credit_limit is not None else None
     limit_changed = "credit_limit" in data and new_limit != old_limit
     if limit_changed:
         fmt = lambda v: "unlimited" if v is None else f"{money_float(v):.2f} EGP"
         detail += f" Credit limit changed: {fmt(old_limit)} -> {fmt(new_limit)}."
     log_audit(db, "CUSTOMER_UPDATED", "customer", str(cust.id), detail, user=current_user,
-              severity="warning" if (debt_changed or limit_changed) else "info")
+              severity="warning" if limit_changed else "info")
     db.commit()
     db.refresh(cust)
     return row_with_etag(cust, customer_etag(cust))

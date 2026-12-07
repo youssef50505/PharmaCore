@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, Shift, ShiftMember, User  # noqa: E402
+from app.models import Customer, Medicine, Shift, ShiftMember, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -79,7 +79,9 @@ class CustomersQaEdges(unittest.TestCase):
     # TC-CUST-04
     def test_payment_amount_must_be_positive(self):
         a = self.mk()
-        self.c.put(f"/api/customers/{a['id']}", headers=self.admin, json={"debt_balance": 50})
+        with SessionLocal() as db:  # the card cannot carry a balance by hand any more; the row can
+            db.get(Customer, a["id"]).debt_balance = 50
+            db.commit()
         for amt in (0, -1):
             r = self.c.post(f"/api/customers/{a['id']}/payments", headers=self.admin, json={"amount": amt, "method": "card", "branch_id": 1})
             self.assertIn(r.status_code, (400, 422), r.text)
@@ -174,7 +176,9 @@ class CustomersQaEdges(unittest.TestCase):
     # TC-CUST-11
     def test_loyalty_points_follow_payments_exactly(self):
         a = self.mk()
-        self.c.put(f"/api/customers/{a['id']}", headers=self.admin, json={"debt_balance": 100})
+        with SessionLocal() as db:  # the card cannot carry a balance by hand any more; the row can
+            db.get(Customer, a["id"]).debt_balance = 100
+            db.commit()
         r = self.c.post(f"/api/customers/{a['id']}/payments", headers=self.admin, json={"amount": 19.99, "method": "card", "branch_id": 1}).json()
         self.assertEqual(r["loyalty_points_earned"], 0)
         r = self.c.post(f"/api/customers/{a['id']}/payments", headers=self.admin, json={"amount": 40, "method": "card", "branch_id": 1}).json()

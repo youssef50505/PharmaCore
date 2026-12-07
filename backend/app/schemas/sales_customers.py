@@ -100,6 +100,9 @@ class CustomerUpdate(_Base):
     allergies: Optional[str] = Field(default=None, max_length=255)
     chronic_conditions: Optional[str] = Field(default=None, max_length=255)
     notes: Optional[str] = None
+    # Not editable: the balance moves through a sale, a payment, a return or a write-off, each of which leaves a
+    # document and an author. The field stays in the model only so a caller that sends it is refused by name
+    # (`debt_balance_readonly`) instead of having it dropped in silence, the way credit_limit used to be (#1484).
     debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     credit_limit: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # null clears the limit (owner only)
     next_refill_date: Optional[date] = None

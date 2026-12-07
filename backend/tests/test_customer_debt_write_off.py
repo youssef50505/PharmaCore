@@ -169,11 +169,18 @@ class CustomerDebtWriteOffTests(unittest.TestCase):
 
         edited = self.new_customer("Hand Edited", "01001110006")
         self.credit_sale(edited)
+        # the state a hand edit used to leave behind cannot be created through the API any more: the update path
+        # refuses the field, so the balance stays explained and no warning is raised. The scan still reports the
+        # historic entries an older build wrote, which is why it is left in place.
+        with SessionLocal() as db:
+            owed = float(db.get(Customer, edited).debt_balance)
         r = self.c.put(f"/api/customers/{edited}", headers=self.h["admin"], json={"debt_balance": 0})
-        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.json()["code"], "debt_balance_readonly")
+        with SessionLocal() as db:
+            self.assertAlmostEqual(float(db.get(Customer, edited).debt_balance), owed, places=2)
         rows = self.integrity()
-        self.assertIn(edited, rows["customers_balance_hand_edited"]["sample_ids"])
-        self.assertEqual(rows["customers_balance_hand_edited"]["severity"], "warning")
+        self.assertNotIn(edited, rows["customers_balance_hand_edited"]["sample_ids"])
         self.assertNotIn(edited, rows["customers_balance_unexplained"]["sample_ids"])
 
     def test_a_written_off_debt_is_not_a_finding(self):

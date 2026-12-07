@@ -214,6 +214,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "customer_merge_inactive_card": "One of the two cards is inactive; there is nothing to join (409).",
     "customer_delete_forbidden": "This role cannot remove customers (403).",
     "customer_debt_forbidden": "Only the owner or a pharmacist may change a customer debt balance (403).",
+    "debt_balance_readonly": "The customer's debt balance is not edited by hand; a payment, a write-off or an "
+                             "opening balance moves it (400).",
     "credit_limit_owner_only": "Only the owner may set a customer credit limit (403).",
     "credit_limit_exceeded": "The credit sale would take the customer over their credit limit (400).",
     "price_changed": "The price the till showed is not the catalogue price any more (409).",
