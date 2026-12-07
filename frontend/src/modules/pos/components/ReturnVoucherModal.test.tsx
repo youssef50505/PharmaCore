@@ -57,6 +57,13 @@ const setup = (ret: ReturnVoucherData | null = RET, onClose = vi.fn()) => {
   return onClose;
 };
 
+// The voucher is printed as its own thermal document, never as the app screen it sits on (#2192).
+vi.mock('@/shared/lib/print', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/lib/print')>();
+  return { ...actual, printPage: vi.fn(), printHtmlDocument: vi.fn() };
+});
+import { printHtmlDocument, printPage } from '@/shared/lib/print';
+
 describe('ReturnVoucherModal', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -122,6 +129,22 @@ describe('ReturnVoucherModal', () => {
     expect(htmlArg).toContain('RET-00012');
     expect(htmlArg).toContain('width: 54mm;');
     expect(optsArg).toEqual({ deviceName: 'XP-58', copies: 1, paperWidthMm: 58, openDrawer: true });
+  });
+
+  it('a failed thermal job prints the voucher document, not the app screen', async () => {
+    const bridge = makeBridge({ printReceiptHtml: vi.fn(async () => ({ ok: false, error: 'printer offline' })) });
+    window.pharmacoreDesktop = bridge;
+    const pagePrint = vi.spyOn(window, 'print').mockImplementation(() => {});
+    vi.mocked(printHtmlDocument).mockClear();
+    vi.mocked(printPage).mockClear();
+    const user = userEvent.setup();
+    setup();
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(printHtmlDocument).toHaveBeenCalledTimes(1));
+    const doc = vi.mocked(printHtmlDocument).mock.calls[0][0];
+    expect(doc).toContain('@page { size: 80mm auto; margin: 0; }');
+    expect(printPage).not.toHaveBeenCalled();
+    expect(pagePrint).not.toHaveBeenCalled();
   });
 
   it('keeps the drawer shut for a non-cash refund', async () => {

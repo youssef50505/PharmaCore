@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { printDocumentUnavailable, printFailureNotice, printHtmlDocument } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
@@ -92,6 +92,18 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
       onPrint(copies);
       return;
     }
+    const firstCopy = receiptRef.current?.firstElementChild;
+    const innerHtml = firstCopy ? firstCopy.outerHTML : receiptRef.current?.innerHTML || '';
+    // The paper is the receipt, never the screen it is shown on: a failed silent job used to call the page's own
+    // print dialog, and the customer got the top bar and the modal's buttons on a thermal slip. Print the thermal
+    // document instead - the same one the printer would have received.
+    const printTheReceipt = (paperWidthMm: 80 | 58) => {
+      if (!innerHtml) return false;
+      const doc = buildThermalReceiptDocument(innerHtml, lang, paperWidthMm);
+      if (!doc.trim()) return false;
+      printHtmlDocument(doc);
+      return true;
+    };
     const bridge = getDesktopBridge();
     if (bridge) {
       try {
@@ -103,8 +115,6 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           const cashTendered =
             sale.payment_method === 'cash' || (sale.payments ?? []).some((p) => p.method === 'cash');
           const openDrawer = Boolean(cfg.autoOpenCashDrawer && cashTendered);
-          const firstCopy = receiptRef.current?.firstElementChild;
-          const innerHtml = firstCopy ? firstCopy.outerHTML : receiptRef.current?.innerHTML || '';
           if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
             const doc = buildThermalReceiptDocument(innerHtml, lang, paperWidthMm);
             const res = await bridge.printReceiptHtml(doc, {
@@ -115,22 +125,23 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
             });
             if (res.ok) return;
             // The thermal job may already have reached the printer, so a second silent job could print the receipt twice.
-            // Let the cashier decide in the print dialog instead.
+            // Let the cashier decide in the print dialog instead - with the receipt document, not the app.
             notify(printFailureNotice(res.error, lang), 'info');
-            printPage(lang);
+            if (!printTheReceipt(paperWidthMm)) notify(printDocumentUnavailable(lang), 'error');
             return;
           }
           if (typeof bridge.printSilent === 'function') {
             const res = await bridge.printSilent({ deviceName: cfg.printerName || undefined, copies });
             if (res.ok) return;
             notify(printFailureNotice(res.error, lang), 'info');
+            if (printTheReceipt(paperWidthMm)) return;
           }
         }
       } catch {
-        // fall back to printPage(lang)
+        // fall through to the dialog
       }
     }
-    printPage(lang);
+    if (!printTheReceipt(80)) notify(printDocumentUnavailable(lang), 'error');
   };
 
   triggerPrintRef.current = () => void triggerPrint();

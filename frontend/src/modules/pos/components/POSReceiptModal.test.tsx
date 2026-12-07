@@ -6,6 +6,24 @@ import { AppProvider } from '@/shared/state/AppContext';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
 import { DesktopBridge } from '@/shared/lib/desktop';
 import { SaleRecord } from '@/shared/types';
+import { printHtmlDocument, printPage } from '@/shared/lib/print';
+
+// The receipt is printed as its own thermal document; the page's own print dialog must stay out of it.
+vi.mock('@/shared/lib/print', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/lib/print')>();
+  return { ...actual, printPage: vi.fn(), printHtmlDocument: vi.fn() };
+});
+
+// A document that cannot be built (empty) must be refused, not replaced by the app.
+const docState = vi.hoisted(() => ({ empty: false }));
+vi.mock('@/shared/lib/desktop', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/shared/lib/desktop')>();
+  return {
+    ...actual,
+    buildThermalReceiptDocument: (...args: Parameters<typeof actual.buildThermalReceiptDocument>) =>
+      docState.empty ? '' : actual.buildThermalReceiptDocument(...args),
+  };
+});
 
 const SAMPLE_SALE: SaleRecord = {
   id: 101,
@@ -248,10 +266,12 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     expect(optsArg.openDrawer).toBe(false);
   });
 
-  it('does not send a second silent job when the thermal print fails: it opens the print dialog instead', async () => {
+  it('a failed thermal job prints the receipt document, never the app screen', async () => {
     const bridge = makeBridge({ printReceiptHtml: vi.fn(async () => ({ ok: false, error: 'spooler busy' })) });
     window.pharmacoreDesktop = bridge;
-    const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
+    const pagePrint = vi.spyOn(window, 'print').mockImplementation(() => {});
+    vi.mocked(printHtmlDocument).mockClear();
+    vi.mocked(printPage).mockClear();
     const user = userEvent.setup();
 
     render(
@@ -261,9 +281,63 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     );
 
     await user.click(screen.getByRole('button', { name: /^Print$/i }));
-    await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(printHtmlDocument).toHaveBeenCalledTimes(1));
     expect(bridge.printReceiptHtml).toHaveBeenCalledTimes(1);
     expect(bridge.printSilent).not.toHaveBeenCalled();
+
+    const doc = vi.mocked(printHtmlDocument).mock.calls[0][0];
+    // the paper is the receipt: thermal page size and the sale's own number
+    expect(doc).toContain('@page { size: 80mm auto; margin: 0; }');
+    expect(doc).toContain('INV-2026-0042');
+    // and the app around it never reaches the printer
+    expect(doc).not.toContain('print-toolbar');
+    expect(doc).not.toContain('Open drawer');
+    expect(doc).not.toContain('Export PDF');
+    expect(printPage).not.toHaveBeenCalled();
+    expect(pagePrint).not.toHaveBeenCalled();
+  });
+
+  it('refuses with a named message when the thermal document cannot be built, instead of printing the app', async () => {
+    const bridge = makeBridge({ printReceiptHtml: vi.fn(async () => ({ ok: false, error: 'spooler busy' })) });
+    window.pharmacoreDesktop = bridge;
+    const pagePrint = vi.spyOn(window, 'print').mockImplementation(() => {});
+    vi.mocked(printHtmlDocument).mockClear();
+    vi.mocked(printPage).mockClear();
+    docState.empty = true;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(screen.getByText(/could not be prepared for printing/i)).toBeTruthy());
+    expect(printHtmlDocument).not.toHaveBeenCalled();
+    expect(printPage).not.toHaveBeenCalled();
+    expect(pagePrint).not.toHaveBeenCalled();
+    docState.empty = false;
+  });
+
+  it('with no desktop bridge the browser path also prints the receipt document, not the page', async () => {
+    window.pharmacoreDesktop = undefined;
+    const pagePrint = vi.spyOn(window, 'print').mockImplementation(() => {});
+    vi.mocked(printHtmlDocument).mockClear();
+    vi.mocked(printPage).mockClear();
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{}} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+    await waitFor(() => expect(printHtmlDocument).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(printHtmlDocument).mock.calls[0][0]).toContain('INV-2026-0042');
+    expect(printPage).not.toHaveBeenCalled();
+    expect(pagePrint).not.toHaveBeenCalled();
   });
 });
 

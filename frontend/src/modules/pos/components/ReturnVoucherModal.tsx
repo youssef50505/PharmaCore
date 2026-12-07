@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer } from 'lucide-react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { printDocumentUnavailable, printFailureNotice, printHtmlDocument } from '@/shared/lib/print';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { buildThermalReceiptDocument, getDesktopBridge } from '@/shared/lib/desktop';
@@ -60,6 +60,16 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
   const methodLabel = REFUND_LABELS[ret.refund_method] ? L(REFUND_LABELS[ret.refund_method].ar, REFUND_LABELS[ret.refund_method].en) : ret.refund_method;
 
   const triggerPrint = async () => {
+    const firstCopy = voucherRef.current?.firstElementChild;
+    const innerHtml = firstCopy ? firstCopy.outerHTML : voucherRef.current?.innerHTML || '';
+    // The voucher is the paper: a failed silent job must not hand the customer the app's own screen.
+    const printTheVoucher = (paperWidthMm: 80 | 58) => {
+      if (!innerHtml) return false;
+      const doc = buildThermalReceiptDocument(innerHtml, lang, paperWidthMm);
+      if (!doc.trim()) return false;
+      printHtmlDocument(doc);
+      return true;
+    };
     const bridge = getDesktopBridge();
     if (bridge) {
       try {
@@ -68,8 +78,6 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
           const paperWidthMm: 80 | 58 = cfg.paperWidthMm === 58 ? 58 : 80;
           // A cash refund hands money OUT of the drawer, so the drawer opens for cash refunds only.
           const openDrawer = Boolean(cfg.autoOpenCashDrawer && (ret.rails ? (ret.rails.cash || 0) > 0 : ret.refund_method === 'cash'));
-          const firstCopy = voucherRef.current?.firstElementChild;
-          const innerHtml = firstCopy ? firstCopy.outerHTML : voucherRef.current?.innerHTML || '';
           if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
             setPrinting(true);
             try {
@@ -86,13 +94,14 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
             } finally {
               setPrinting(false);
             }
+            if (printTheVoucher(paperWidthMm)) return;
           }
         }
       } catch {
-        // fall back to printPage(lang)
+        // fall through to the dialog
       }
     }
-    printPage(lang);
+    if (!printTheVoucher(80)) notify(printDocumentUnavailable(lang), 'error');
   };
 
   return (
