@@ -65,6 +65,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   drawer_forbidden: { ar: 'مينفعش تشتغل على الدرج ده.', en: "You cannot work from that drawer." },
   drawer_not_responsible: { ar: 'انت مش المسؤول عن الدرج ده.', en: "You are not responsible for that drawer." },
   handover_same_user: { ar: 'التسليم لازم يكون لشخص تاني غير اللي مسلّم الدرج.', en: "A handover needs a different person from the one handing the drawer over." },
+  held_invoice_decided: { ar: 'الفاتورة المعلقة دي اترجعت أو اتلغت أو انتهت مدتها. حدّث قائمة المعلقة واختار واحدة تانية.', en: "This held invoice was already resumed, discarded or expired. Refresh the list and pick another." },
   idempotency_key_invalid: { ar: 'مفتاح العملية مش صالح. اعمل تحديث للصفحة وحاول تاني.', en: "The request key is not valid. Reload the page and try again." },
   month_invalid: { ar: 'الشهر مش صالح.', en: "That month is not valid." },
   period_already_closed: { ar: 'الفترة دي مقفولة خلاص.', en: "That period is already closed." },
