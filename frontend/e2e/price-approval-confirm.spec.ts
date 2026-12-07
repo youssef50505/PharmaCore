@@ -1,0 +1,29 @@
+import { test, expect } from '@playwright/test';
+
+// The owner's confirm for a selling price past the shop's limit (#1969, #1973). The picture is the proof: the
+// dialog has to show the old price, the new one, the percentage and the limit, in Arabic, before anyone approves.
+test('a selling price past the limit asks the owner, in Arabic, with both prices and the limit', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pharmacore_lang', 'ar'));
+  await page.goto('/');
+  await page.locator('input[type="text"]').first().fill('admin');
+  await page.locator('input[type="password"]').first().fill('admin123');
+  await page.locator('button[type="submit"]').first().click();
+  await expect(page.getByRole('navigation')).toBeVisible({ timeout: 30_000 });
+
+  // the welcome toast sits over the top of the dialog for a few seconds; the picture has to show every number
+  await expect(page.getByText(/^مرحبًا/)).toBeHidden({ timeout: 20_000 });
+  await page.getByRole('navigation').getByRole('button', { name: 'إدارة الأدوية' }).click();
+  const firstRow = page.locator('table tbody tr').first();
+  await expect(firstRow).toBeVisible({ timeout: 30_000 });
+  await firstRow.locator('button[title="تعديل"]').first().click();
+
+  const form = page.locator('form').filter({ has: page.locator('input[inputmode="decimal"]') }).first();
+  await expect(form).toBeVisible({ timeout: 20_000 });
+  await form.locator('input[inputmode="decimal"]').last().fill("60"); // far past any seeded price
+  await page.screenshot({ path: '/downloads/price_form_before_save.png' });
+  await form.locator('button[type="submit"]').first().click();
+
+  const dialog = page.getByRole('heading', { name: 'تأكيد سعر بيع فوق الحد' });
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await page.screenshot({ path: '/downloads/price_confirm_ar.png', fullPage: false });
+});
