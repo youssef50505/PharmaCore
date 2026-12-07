@@ -54,3 +54,73 @@ def test_a_submitted_receipt_carries_the_full_seller_address(db):  # noqa: F811
         assert part in address, f"{part} is on the document ETA receives, so it belongs on the paper"
     assert receipt_eta_notice(eta) == ("", "")
     assert receipt_identity_rows(eta), "a submitted e-receipt still prints its identity block"
+
+
+# --- the slip, not the PDF ---------------------------------------------------
+# The till prints the HTML slip; /api/einvoice/sales/{id}/payload is what feeds it. It answers the same question as
+# the paper, from the same outbox row, so the two cannot disagree (#1780).
+
+def _payload(db, sale_id):
+    from types import SimpleNamespace
+
+    from app.models import User
+    from app.modules.finance.einvoice_service import sale_payload
+
+    user = db.get(User, 1)
+    return sale_payload(db, sale_id, SimpleNamespace(client=None, url=""), user)
+
+
+def test_the_slip_is_told_sending_is_off_and_gets_no_qr(db, monkeypatch):  # noqa: F811
+    from app.models import SystemSetting
+
+    db.query(SystemSetting).filter(SystemSetting.key == "eta_enabled").update({"value": "false"})
+    db.commit()
+    sale = _sale(db, 11)
+    out = _payload(db, sale.id)
+    assert out["state"] == "disabled"
+    assert out["qr_tlv"] == "" and out["qr_content"] == "" and out["eta_uuid"] == ""
+    assert out["payload"] is None
+
+
+def test_the_slip_is_told_which_setting_is_missing(db, monkeypatch):  # noqa: F811
+    from app.models import SystemSetting
+
+    db.query(SystemSetting).filter(SystemSetting.key == "tax_number").update({"value": ""})
+    db.commit()
+    sale = _sale(db, 12)
+    out = _payload(db, sale.id)
+    assert out["state"] == "missing"
+    assert "tax_number" in out["state_detail"]
+    assert out["qr_tlv"] == "", "a shop that cannot submit prints no code for the customer to scan"
+
+
+def test_the_slip_prints_the_uuid_the_outbox_actually_holds(db):  # noqa: F811
+    """The screen, the paper and the outbox print one UUID - the one ETA was given, never a fresh hash."""
+    from app.models import EtaOutbox
+    from app.modules.finance import einvoice_queue as q
+
+    sale = _sale(db, 13)
+    q.enqueue_sale_receipt(db, sale)
+    row = db.query(EtaOutbox).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").one()
+    out = _payload(db, sale.id)
+    assert out["state"] == "ok"
+    assert out["eta_uuid"] == row.uuid
+    assert out["qr_tlv"] and row.uuid in out["qr_tlv"]
+    assert out["payload"]["header"]["uuid"] == row.uuid
+
+
+def test_a_sale_with_nothing_in_the_outbox_is_not_submitted_on_the_slip(db):  # noqa: F811
+    sale = _sale(db, 14)
+    out = _payload(db, sale.id)
+    assert out["state"] == "pending"
+    assert out["qr_tlv"] == "" and out["eta_uuid"] == ""
+
+
+def test_the_missing_setting_prints_on_its_own_line_not_inside_the_arabic(db):  # noqa: F811
+    """An inspector reads this paper: a Latin key spliced into an RTL sentence breaks the line's direction."""
+    from app.shared.pdf import receipt_eta_detail
+
+    eta = receipt_eta(_sale(db, 15), NO_RIN, db=db)
+    assert "tax_number" not in receipt_eta_notice(eta)[1]
+    assert receipt_eta_detail(eta).startswith("Missing: tax_number")
+    assert receipt_eta_detail({**eta, "state": "disabled"}) == ""

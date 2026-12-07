@@ -24,6 +24,8 @@ export interface POSReceiptModalProps {
   onClose: () => void;
   onPrint?: (copies: number) => void;
   qrSlot?: React.ReactNode;
+  /** the e-invoice notice for a slip that is not a submitted e-receipt (#1780); replaces the QR, never joins it */
+  etaNotice?: React.ReactNode;
   extraActions?: React.ReactNode;
 }
 
@@ -33,6 +35,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   onClose,
   onPrint,
   qrSlot,
+  etaNotice,
   extraActions,
 }) => {
   const { lang, t, pick, money, notify } = useApp();
@@ -170,6 +173,9 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{formatDate(sale.created_at, lang, true)}</div>
               </div>
+              {/* Above the lines, where the e-invoice block belongs: a paper that is not an e-receipt says so
+                  before the customer reads a total, not in a footnote under it. */}
+              {etaNotice}
               <div className="text-center text-[11px] font-bold border-b border-dashed border-slate-300 pb-2" dir="auto">
                 {sale.order_type === 'delivery'
                   ? `${L('نوع الطلب: توصيل', 'Order type: Delivery')}${

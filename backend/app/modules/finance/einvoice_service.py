@@ -276,19 +276,44 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         "eta_status": eta_status,
         "preview": True,
     }
+    # What the till prints comes from here, so the screen answers the same question the paper does (#1780): a branch
+    # whose sending is off, or whose credentials are incomplete, gets no QR to print - a code that resolves to
+    # nothing on the portal is worse than a paper that says the invoice was not submitted.
+    if cfg is None or not cfg.enabled:
+        # Still names what is missing: an owner who switches sending on later should learn from the screen what is
+        # left to fill, but the state stays "switched off" so nothing prints as an e-receipt meanwhile.
+        absent = cfg.missing_for_submission() if cfg is not None else []
+        return {**base, "state": "disabled", "state_detail": "", "ready": False,
+                "problems": [f"missing setting: {m}" for m in absent],
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
+    missing = cfg.missing_for_submission()
+    if missing:
+        return {**base, "state": "missing", "state_detail": ", ".join(missing), "ready": False,
+                "problems": [f"missing setting: {m}" for m in missing],
+                "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
     try:
         doc = build_sale_receipt(sale, cfg, settings, previous_uuid=previous_uuid_for(db, sale, cfg))
     except ReceiptBuildError as exc:
-        return {**base, "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
+        return {**base, "state": "missing", "state_detail": ", ".join(exc.problems) or "settings",
+                "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
                 "payload": None, "qr_content": "", "qr_tlv": ""}
     qr = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    # A receipt that is not in the outbox yet has no UUID ETA will ever know: the paper prints the notice instead of
+    # a QR for a document nobody sent (#1772). Only a queued or accepted row may put a code on the paper.
+    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), cfg)
+    if stored is None:
+        return {**base, "state": "pending", "state_detail": "", "ready": True,
+                "problems": validate_receipt(doc), "eta_uuid": "",
+                "payload": json.loads(to_wire_json(doc)), "qr_content": "", "qr_tlv": ""}
     return {
         **base,
+        "state": "ok",
+        "state_detail": "",
         "ready": True,
         "problems": validate_receipt(doc),
-        "eta_uuid": (sale.eta_uuid or "").strip() or doc["header"]["uuid"],
+        "eta_uuid": stored["uuid"],
         "payload": json.loads(to_wire_json(doc)),
-        "qr_content": qr,
-        # The POS page renders this field as the receipt QR; it now carries the ETA portal link.
-        "qr_tlv": qr,
+        "qr_content": stored["qr"],
+        # The POS page renders this field as the receipt QR; it carries the UUID the outbox actually holds.
+        "qr_tlv": stored["qr"],
     }

@@ -396,9 +396,24 @@ def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
         return ("E-invoice: switched off in settings. This paper is NOT an e-receipt.",
                 "الإيصال الإلكتروني مقفول من الإعدادات. الورقة دي مش فاتورة إلكترونية.")
     if state == "missing":
-        return (f"E-invoice: not configured - missing {detail or 'settings'}. Nothing was submitted.",
-                f"الإيصال الإلكتروني ناقص إعداد - الناقص: {detail or 'إعدادات'}. مفيش حاجة اتبعتت.")
+        # The setting's own name stays out of the Arabic sentence: a Latin key inside RTL text breaks the line's
+        # direction and makes a paper an inspector reads look sloppy. It prints on its own line below
+        # (receipt_eta_detail) where it reads left to right as the key it is.
+        return ("E-invoice: not configured. Nothing was submitted.",
+                "الإيصال الإلكتروني: ناقص إعداد. مفيش حاجة اتبعتت.")
     return ("E-invoice: not submitted yet.", "الإيصال الإلكتروني لسه ما اتبعتش.")
+
+
+def receipt_eta_detail(eta: dict[str, str]) -> str:
+    """The Latin line under the notice: which settings are missing, in the names the settings screen uses.
+
+    It is kept apart from the sentence so it prints as one left-to-right line on an 80mm slip as well as on the
+    A4 page, instead of being spliced into the middle of an Arabic sentence (#1780).
+    """
+    if str(eta.get("state", "") or "").strip().lower() != "missing":
+        return ""
+    detail = str(eta.get("state_detail", "") or "").strip()
+    return f"Missing: {detail}" if detail else "Missing: settings"
 
 
 def receipt_identity_rows(eta: dict[str, str]) -> List[tuple[str, str]]:
@@ -446,13 +461,18 @@ def _identity_paragraph(text: str, style, use_font: bool):
     return Paragraph(_escape(value), style)
 
 
-def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
+                    notice_eta: Optional[dict[str, str]] = None) -> List:
     """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
     style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
     ar_style = ParagraphStyle("etana", parent=style)
     lines = [_identity_paragraph(notice[0], style, use_font)]
     if notice[1]:
         lines.append(_identity_paragraph(notice[1], ar_style, use_font))
+    detail = receipt_eta_detail(notice_eta) if notice_eta is not None else ""
+    if detail:
+        detail_style = ParagraphStyle("etand", fontName=base_font, fontSize=7.4, leading=9.4, alignment=0)
+        lines.append(_identity_paragraph(detail, detail_style, use_font))
     box = Table([[lines]], colWidths=[532])
     box.setStyle(TableStyle([
         ("BOX", (0, 0), (-1, -1), 1.1, colors.HexColor("#B91C1C")),
@@ -467,7 +487,7 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
     """Identity table plus the QR, above the item table on a receipt - or a boxed notice when it is not an e-receipt."""
     notice = receipt_eta_notice(eta)
     if notice[0]:
-        return _eta_notice_box(notice, base_font, bold_font, align, use_font)
+        return _eta_notice_box(notice, base_font, bold_font, align, use_font, eta)
     rows = receipt_identity_rows(eta)
     qr = receipt_qr_drawing(eta.get("qr", ""))
     if not rows and qr is None:
