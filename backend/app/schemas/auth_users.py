@@ -30,9 +30,13 @@ class UserCreate(_Base):
     full_name_ar: str = Field(min_length=1, max_length=120)
     email: str = Field(default="", max_length=120)
     phone: str = Field(default="", max_length=40)
-    role: str = Field(default="pharmacist", max_length=30)
+    # the least a selling account needs: a default of "pharmacist" handed out profit and stock powers to anyone created
+    # in a hurry (issue 1868)
+    role: str = Field(default="assistant", max_length=30)
     branch_id: Optional[int] = None
-    salary: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # no default: a salary is a figure someone writes, and None means "nobody wrote one" so the service can refuse it
+    # for a staff account instead of quietly paying 0 (issue 1868)
+    salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     insured_salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     insurance_employer_pct: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     allowance: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)

@@ -63,7 +63,8 @@ describe('EmployeesPage creating an account', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /add employee/i }));
     const salary = screen.getByLabelText('Monthly Salary (EGP)');
-    expect(salary).toHaveValue('10000');
+    // no default salary: a prefilled 10000 was a real wage nobody decided on (issue 1868)
+    expect(salary).toHaveValue('');
     await user.clear(salary);
     await user.type(salary, '7500');
     await user.type(screen.getByLabelText('Username'), 'newbie');

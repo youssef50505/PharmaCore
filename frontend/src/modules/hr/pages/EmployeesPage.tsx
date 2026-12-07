@@ -97,9 +97,13 @@ export const EmployeesPage: React.FC = () => {
     full_name_ar: '',
     email: '',
     phone: '',
-    role: 'pharmacist',
+    // the least a selling account needs: a form that opens on 'pharmacist' hands out profit and stock powers to
+    // whoever fills it in a hurry (issue 1868)
+    role: 'assistant',
     branch_id: branches[0]?.id || 1,
-    salary: '10000',
+    // empty on purpose: a salary typed by the owner, never a figure the form put there. A prefilled 10000 is a real
+    // wage that reaches the payroll without anyone deciding it (issue 1868)
+    salary: '',
     shift_schedule: 'Morning (09:00 - 17:00)',
     weekly_off: 'Friday',
   });
@@ -149,7 +153,11 @@ export const EmployeesPage: React.FC = () => {
     return guard(async () => {
       // the API refuses a salary from a non-owner manager, so the field is not sent at all in that case
       const salary = isOwner ? parseMoney(String(form.salary)) : 0;
-      if (isOwner && (salary == null || salary < 0)) { notify(countErrorText('invalid', pick), 'error'); return; }
+      if (isOwner && salary == null) {
+        notify(ar ? 'المرتب مطلوب — مفيش مرتب افتراضي، والمرتب بيدخل الـpayroll' : 'Salary is required - there is no default, and it reaches the payroll', 'error');
+        return;
+      }
+      if (isOwner && salary < 0) { notify(countErrorText('invalid', pick), 'error'); return; }
       const { salary: _salaryField, ...rest } = form;
       try {
         await apiRequest('/api/users', {

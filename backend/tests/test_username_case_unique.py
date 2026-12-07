@@ -35,7 +35,8 @@ class UsernameCaseTests(unittest.TestCase):
         engine.dispose()
 
     def body(self, name):
-        return {"username": name, "password": "longenough1", "full_name_en": "X", "full_name_ar": "س", "role": "pharmacist", "branch_id": 1}
+        return {"username": name, "password": "longenough1", "full_name_en": "X", "full_name_ar": "س", "role": "pharmacist",
+                "branch_id": 1, "salary": 5000}  # a staff account carries a written salary (1868)
 
     def test_case_variant_refused_new_name_accepted(self):
         for name in ("Admin", "ADMIN", "admin"):

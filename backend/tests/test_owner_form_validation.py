@@ -34,7 +34,8 @@ class FormValidationTests(unittest.TestCase):
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
     def user(self, **kw):
-        d = {"username": "newemp", "password": "longenough1", "full_name_en": "New Emp", "full_name_ar": "موظف جديد", "role": "pharmacist", "branch_id": 1}
+        d = {"username": "newemp", "password": "longenough1", "full_name_en": "New Emp", "full_name_ar": "موظف جديد",
+             "role": "pharmacist", "branch_id": 1, "salary": 5000}  # a staff account carries a written salary (1868)
         d.update(kw)
         return d
 
