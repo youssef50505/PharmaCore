@@ -102,11 +102,34 @@ def _brackets(v: str) -> str:
         raise ValueError("the last bracket must be open-ended (up_to null)")
     return json.dumps(out, separators=(",", ":"))
 
+def _logo(value: str) -> str:
+    """The receipt logo: an image data URL or empty. Length is already capped by MAX_VALUE_LEN before this runs."""
+    v = value.strip()
+    if v and not v.startswith("data:image/"):
+        raise ValueError("must be an image data URL or empty")
+    return v
+
+
 VALIDATORS: dict[str, Callable[[str], str]] = {
     "pharmacy_name_en": _text(120, required=True),
     "pharmacy_name_ar": _text(120, required=True),
     "phone": _text(30),
     "tax_number": _text(40),
+    # ETA e-invoice. `einvoice_config.py` reads every one of these, so the closed whitelist has to know them: without
+    # them the settings screen answers 422 and the payload can never become ready (caught by #2110's CI).
+    "eta_enabled": _choice("true", "false"),
+    "eta_rin": _text(20),  # the ETA registration number; the payload builder is the one that checks its 9 digits
+    "eta_start_at": _text(32),  # the date the shop started issuing e-invoices
+    "eta_pos_serial": _text(60),
+    "eta_branch_code": _text(20),
+    "eta_branch_governorate": _text(60),
+    "eta_branch_region_city": _text(100),
+    "eta_branch_street": _text(200),
+    "eta_branch_building": _text(20),
+    "eta_branch_postal_code": _text(20),
+    "eta_activity_code": _text(20),
+    "eta_sale_receipt_type": _text(20),
+    "eta_return_receipt_type": _text(20),
     "receipt_footer_en": _text(300),
     "receipt_footer_ar": _text(300),
     "near_expiry_days": _int(1, 365),
@@ -121,6 +144,9 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "currency_symbol_ar": _text(10, required=True),
     "wallet_fee_pct": _decimal(Decimal("0"), Decimal("100")),
     "tax_rate": _decimal(Decimal("0"), Decimal("100")),
+    "pharmacy_logo": _logo,  # an image data URL; the UI writes it, so the whitelist must know it
+    "attendance_auto_checkout": _choice("true", "false"),
+    "attendance_auto_checkout_grace_min": _int(0, 240),
     "working_hours": _text(60),
     "shift_difference_threshold": _decimal(Decimal("0"), Decimal("1000000")),
     "assistant_can_purchase": _choice("true", "false"),
@@ -175,7 +201,10 @@ def validate_settings(incoming: dict[str, str]) -> tuple[dict[str, str], dict[st
             continue
         check = VALIDATORS.get(key)
         if check is None:
-            clean[key] = value
+            # An unknown key used to be stored as-is: the API answered "updated" for a name nothing reads
+            # (`vat_rate` for the real `tax_rate`), so the owner believed the setting was in force. Say the name
+            # and the names that exist instead.
+            errors[key] = f"unknown setting; allowed: {', '.join(sorted(VALIDATORS))}"
             continue
         try:
             clean[key] = check(value)

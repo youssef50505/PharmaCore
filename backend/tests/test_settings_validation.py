@@ -78,7 +78,16 @@ class SettingsTests(unittest.TestCase):
     def test_other_pages_keep_working(self):
         self.assertEqual(self.put({"assistant_can_purchase": "true"}).status_code, 200)
         self.assertEqual(self.put({"pharmacy_logo": "data:image/png;base64,AAAA"}).status_code, 200)
-        self.assertEqual(self.put({"brand_new_flag": "x"}).status_code, 200)
+
+    def test_an_unknown_setting_is_refused_and_the_message_names_it_and_the_allowed_ones(self):
+        """A key nothing reads used to be stored and answered with 200, so `vat_rate` looked like it set the tax
+        rate while the till kept charging 0.00. The refusal has to say which key was wrong and which exist."""
+        r = self.put({"brand_new_flag": "x"})
+        self.assertEqual(r.status_code, 422, r.text)
+        body = r.text
+        self.assertIn("brand_new_flag", body)
+        self.assertIn("tax_rate", body)
+        self.assertIn("unknown setting", body)
 
     def test_cashier_cannot_write(self):
         self.assertEqual(self.put({"phone": "1"}, role="cashier").status_code, 403)
@@ -86,3 +95,59 @@ class SettingsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NumberOrStringTests(unittest.TestCase):
+    """The natural shape of a rate is a number. `{"tax_rate": 14}` and `{"tax_rate": "14"}` are the same request."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        cls.h = login_headers(cls.c, {"admin": ("admin", "admin123")})
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_a_number_and_its_string_are_the_same_setting(self):
+        for value in (14, "14", 14.0, "14.0"):
+            r = self.c.put("/api/settings", headers=self.h["admin"], json={"settings": {"tax_rate": value}})
+            self.assertEqual(r.status_code, 200, f"{value!r}: {r.text[:200]}")
+            stored = self.c.get("/api/settings", headers=self.h["admin"]).json()
+            stored = stored.get("settings", stored)
+            self.assertEqual(float(stored["tax_rate"]), 14.0, f"{value!r} stored as {stored['tax_rate']!r}")
+
+    def test_the_range_is_checked_whatever_the_shape(self):
+        for value in (101, "101", -1, "-1", "abc"):
+            r = self.c.put("/api/settings", headers=self.h["admin"], json={"settings": {"tax_rate": value}})
+            self.assertEqual(r.status_code, 422, f"{value!r} was accepted: {r.text[:200]}")
+
+
+class EveryEinvoiceSettingIsWritableTests(unittest.TestCase):
+    """The e-invoice builder reads its settings from the settings table.
+
+    If the closed whitelist does not know one of them, the settings screen answers 422 and the payload can never
+    become ready - that is exactly how #2110 went red. This reads the builder's own key list, so a new ETA setting
+    cannot land without a validator.
+    """
+
+    def test_every_key_the_builder_reads_can_be_written(self):
+        import pathlib
+        import re
+
+        from app.modules.platform.settings_rules import VALIDATORS
+
+        src = (pathlib.Path(__file__).resolve().parent.parent
+               / "app" / "modules" / "finance" / "einvoice_config.py").read_text()
+        keys = set(re.findall(r'_setting\(settings, "([a-z0-9_]+)"', src))
+        keys |= set(re.findall(r'settings\.get\(\s*"(eta_[a-z0-9_]+)"', src))
+        self.assertTrue(keys, "the scan found no keys, so it proves nothing")
+        self.assertEqual(sorted(k for k in keys if k not in VALIDATORS), [],
+                         "a key the e-invoice reads has no validator, so PUT /api/settings would refuse it")
