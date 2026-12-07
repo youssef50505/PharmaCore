@@ -409,7 +409,8 @@ def _row_values(row: dict, idx: int, barcode: str, name_en: str, existing):
     p_dec = _csv_number(row, idx, "purchase_price")
     s_dec = _csv_number(row, idx, "selling_price")
     m_dec = _csv_number(row, idx, "min_stock")
-    p_price = float(p_dec) if p_dec is not None else float(existing.purchase_price if existing else 0)
+    p_price = (float(p_dec) if p_dec is not None else
+               (float(existing.purchase_price) if existing is not None and existing.purchase_price is not None else None))
     s_price = float(s_dec) if s_dec is not None else float(existing.selling_price if existing else 0)
     if m_dec is None:
         m_stock = 15
@@ -487,13 +488,13 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
             else:
                 batch = MedicineBatch(
                     medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry, quantity=qty,
-                    initial_quantity=qty, purchase_price=med.purchase_price, selling_price=med.selling_price,
+                    initial_quantity=qty, purchase_price=_batch_cost(med.purchase_price, med), selling_price=med.selling_price,
                     status="expired" if expiry <= clock.today() else "active")
                 db.add(batch)
                 db.flush()
             db.add(StockMovement(
                 medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-                **movement_cost(med.purchase_price, med), reason="Opening stock from CSV import", user_id=current_user.id))
+                **movement_cost(_batch_cost(med.purchase_price, med), med), reason="Opening stock from CSV import", user_id=current_user.id))
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
                   user=current_user, severity="warning")
@@ -618,10 +619,22 @@ def _barcode_taken(db: Session, barcode: str, exclude_id: Optional[int] = None) 
 MEDICINES_WRITE_LOCK_KEY = 0x4D454449  # "MEDI": serializes medicine and batch creation across workers
 
 
+def _batch_cost(cost, med: Medicine):
+    """The cost a batch is booked at. A batch carries a figure, so a medicine whose cost nobody knows has to be given
+    one first, and the message says so in the words of the person holding the box (#1868)."""
+    if cost is not None:
+        return cost
+    if med.purchase_price is not None:
+        return med.purchase_price
+    raise ApiError(400, "batch_cost_required",
+                   "Set the medicine's purchase price first: a batch is booked at a cost, and this medicine has none yet.",
+                   detail_ar="سجّل سعر الشراء للدواء الأول. التشغيلة بتتسجل بتكلفة، والتكلفة دي لسه مش معروفة للدواء ده.")
+
+
 def _with_price_warning(med: Medicine, out: dict) -> dict:
     """A selling price below the purchase cost is legal (clearance) but almost always a typo:
     tell the caller with a machine-readable warning key; nothing is refused."""
-    if D(med.purchase_price) > 0 and D(med.selling_price) < D(med.purchase_price):
+    if med.purchase_price is not None and D(med.purchase_price) > 0 and D(med.selling_price) < D(med.purchase_price):
         out["warning"] = "selling_below_cost"
     return out
 
@@ -673,7 +686,7 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         dosage_form=payload.dosage_form.strip(),
         strength=payload.strength.strip(),
         package_size=payload.package_size.strip(),
-        purchase_price=money_float(D(payload.purchase_price)),
+        purchase_price=None if payload.purchase_price is None else money_float(D(payload.purchase_price)),
         selling_price=money_float(D(payload.selling_price)),
         min_stock=payload.min_stock,
         storage_requirements=payload.storage_requirements.strip(),
@@ -915,7 +928,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         expiry_date=payload.expiry_date,
         quantity=payload.quantity,
         initial_quantity=payload.quantity,
-        purchase_price=money_float(D(payload.purchase_price)),
+        purchase_price=money_float(D(_batch_cost(payload.purchase_price, med))),
         selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
         status="active",  # an expired batch cannot reach this line: refused above
     )

@@ -86,7 +86,7 @@ export const MedicinesPage: React.FC = () => {
     batch_number: '',
     expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
     quantity: '30',
-    purchase_price: '0',
+    purchase_price: '',
   });
 
   // Paged list: the first page loads on every filter change, "load more" appends the next one.
@@ -191,7 +191,7 @@ export const MedicinesPage: React.FC = () => {
       package_size: m.package_size,
       strips_per_box: String(m.strips_per_box || 1),
       tablets_per_strip: String(m.tablets_per_strip || 1),
-      purchase_price: String(m.purchase_price),
+      purchase_price: m.purchase_price == null ? '' : String(m.purchase_price),
       selling_price: String(m.selling_price),
       min_stock: String(m.min_stock),
       storage_requirements: m.storage_requirements,
@@ -215,8 +215,11 @@ export const MedicinesPage: React.FC = () => {
     const sp = parseMoney(form.selling_price);
     const countBad = [spb, tps, mst, qty0].find((r) => 'error' in r);
     if (countBad && 'error' in countBad) { notify(countErrorText(countBad.error, pick), 'error'); return; }
-    // neither box opens with a number: 0 in the cost box would print a 100% margin on a cost nobody knows (#1868)
-    if (pp === null) { notify(pick('Type the purchase price.', 'اكتب سعر الشراء.'), 'error'); return; }
+    // neither box opens with a number: 0 in the cost box would print a 100% margin on a cost nobody knows, so an
+    // empty cost is sent as unknown (null) and the screen says so instead of showing a figure. Text that is not a
+    // number is a typo, not "unknown", and is refused (#1868)
+    if (form.purchase_price.trim() !== '' && pp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
+    if (form.selling_price.trim() !== '' && sp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
     if (sp === null) { notify(pick('Type the selling price. A medicine cannot be saved without the price it is sold at.', 'اكتب سعر البيع. مينفعش نحفظ دواء من غير السعر اللي بيتباع بيه.'), 'error'); return; }
     const stripsPerBox = (('value' in spb ? spb.value : 0)) || 1;
     const tabletsPerStrip = (('value' in tps ? tps.value : 0)) || 1;
@@ -247,7 +250,7 @@ export const MedicinesPage: React.FC = () => {
             package_size: form.package_size,
             strips_per_box: stripsPerBox,
             tablets_per_strip: tabletsPerStrip,
-            purchase_price: pp,
+            purchase_price: pp,  // null = unknown: the API stores it as unknown, never as 0
             selling_price: sp,
             min_stock: minStock,
             storage_requirements: form.storage_requirements,
@@ -266,7 +269,7 @@ export const MedicinesPage: React.FC = () => {
             ...form,
             strips_per_box: stripsPerBox,
             tablets_per_strip: tabletsPerStrip,
-            purchase_price: pp,
+            purchase_price: pp,  // null = unknown: the API stores it as unknown, never as 0
             selling_price: sp,
             min_stock: minStock,
             initial_quantity: initialQty,  // the parsed count, not Number(raw): Number('٢٥') is NaN and JSON sends null
@@ -303,7 +306,7 @@ export const MedicinesPage: React.FC = () => {
     const bp = parseMoney(batchForm.purchase_price);
     if ('error' in bq) { notify(countErrorText(bq.error, pick), 'error'); return; }
     if ('value' in bq && bq.value < 1) { notify(pick('The quantity must be at least 1.', 'الكمية لازم تكون 1 على الأقل.'), 'error'); return; }
-    if (bp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
+    if (batchForm.purchase_price.trim() !== '' && bp === null) { notify(pick('Type the price in digits, like 12.50.', 'اكتب السعر بالأرقام، زي 12.50.'), 'error'); return; }
     const batchQty = 'value' in bq ? bq.value : 0;
     return guard(async () => {
     try {
@@ -469,11 +472,11 @@ export const MedicinesPage: React.FC = () => {
                     <div className="text-[11px] text-slate-500" title={pick('Official public price', 'سعر الجمهور الرسمي')}>
                       {pick('Official', 'جمهور')}: {m.official_price == null ? na(null) : money(m.official_price)}
                     </div>
-                    {m.purchase_price !== undefined && (
-                      <div className="text-[11px] text-slate-400">
-                        {money(m.purchase_price)} ({formatPct(m.margin_percent, lang)})
-                      </div>
-                    )}
+                    <div className="text-[11px] text-slate-400">
+                      {m.purchase_price == null
+                        ? pick('Cost unknown', 'التكلفة غير معروفة')
+                        : <>{money(m.purchase_price)} ({formatPct(m.margin_percent, lang)})</>}
+                    </div>
                   </td>
                   <td className="px-1 xl:px-4 py-3 text-center">
                     <span
@@ -526,7 +529,7 @@ export const MedicinesPage: React.FC = () => {
                                 batch_number: '',
                                 expiry_date: localIsoDate(new Date(Date.now() + 365 * 86400000)),
                                 quantity: '30',
-                                purchase_price: String(m.purchase_price),
+                                purchase_price: m.purchase_price == null ? '' : String(m.purchase_price),
                               });
                             }}
                             title={pick('Add Batch', 'إضافة تشغيلة')}
@@ -845,7 +848,7 @@ export const MedicinesPage: React.FC = () => {
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-600">{pick('Unit Cost (EGP)', 'سعر الوحدة (ج.م)')}</label>
-                  <input required type="text" inputMode="decimal" dir="ltr" value={batchForm.purchase_price} onChange={(e) => setBatchForm({ ...batchForm, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                  <input type="text" inputMode="decimal" dir="ltr" value={batchForm.purchase_price} onChange={(e) => setBatchForm({ ...batchForm, purchase_price: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-3">

@@ -48,12 +48,14 @@ class MoneyFieldNoDefault(unittest.TestCase):
                         json=medicine("6221001900001", "No Selling Price", purchase_price=10))
         self.assertEqual(r.status_code, 422, r.text)
 
-    def test_medicine_without_purchase_price_is_refused_not_stored_as_zero(self):
-        """An unknown cost is not 0: 0 prints a 100% margin on a cost nobody knows, so the medicine is not saved."""
+    def test_medicine_without_purchase_price_stores_unknown_not_zero(self):
+        """An unknown cost is not 0: it is stored as NULL, and the margin is not printed, because 0 would read as
+        "arrived free" and print a 100% margin on a cost nobody knows."""
         r = self.c.post("/api/medicines", headers=self.h,
                         json=medicine("6221001900002", "No Purchase Price", selling_price=12.5))
-        self.assertEqual(r.status_code, 422, r.text)
-        self.assertIn("purchase_price", r.text)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNone(r.json()["purchase_price"])
+        self.assertIsNone(r.json()["margin_percent"])
 
     def test_expense_without_amount_is_refused(self):
         """An expense of nothing is not an expense: the API refuses it rather than recording a 0 row."""

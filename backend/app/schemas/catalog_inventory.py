@@ -43,9 +43,9 @@ class MedicineCreate(_Base):
     dosage_form: str = Field(default="Tablet", max_length=60)
     strength: str = Field(default="", max_length=60)
     package_size: str = Field(default="", max_length=80)
-    # no default: a cost the pharmacy never typed is unknown, and 0 would read as "arrived free" and print a 100%
-    # margin on a cost nobody knows. Until the cost can be stored as unknown it stays required (#1868)
-    purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # left out it is unknown (stored NULL), never 0: 0 reads as "arrived free" and prints a 100% margin on a cost
+    # nobody knows (#1868)
+    purchase_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     min_stock: int = Field(default=15, ge=0, le=MAX_UNITS)
     storage_requirements: str = Field(default="Room temp (<25°C)", max_length=160)
@@ -117,7 +117,8 @@ class BatchCreate(_Base):
     manufacture_date: Optional[date] = None
     expiry_date: date
     quantity: int = Field(gt=0, le=MAX_UNITS)
-    purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # left out, the batch takes the medicine's own cost; when that is unknown too the service says what to do (#1868)
+    purchase_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
     _trim = field_validator("batch_number", mode="after")(_strip_required)

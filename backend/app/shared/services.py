@@ -146,8 +146,13 @@ def _medicine_stock(batches, sellable_batches, med: Medicine, today) -> dict:
     }
 
 
-def _margin_percent(med: Medicine) -> float:
-    """Selling price against purchase price, one decimal; 0 when the medicine has no selling price."""
+def _margin_percent(med: Medicine) -> Optional[float]:
+    """Selling price against purchase price, one decimal; 0 when the medicine has no selling price.
+
+    None when the cost is unknown: a 100% margin on a cost nobody knows is a number the screen and the report would be
+    wrong to print (#1868)."""
+    if med.purchase_price is None:
+        return None
     if med.selling_price > 0:
         return float(
             ((D(med.selling_price) - D(med.purchase_price)) / D(med.selling_price) * Decimal("100")).quantize(

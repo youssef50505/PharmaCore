@@ -575,7 +575,8 @@ def _low_stock_sheet(req: ExportRequest) -> Sheet:
         # the SQL compares whole tablets; the column shows box-equivalents (whole boxes down) as before
         [m.barcode, req.name(m), req.medicine_category(m.category),
          str(int(tablets or 0) // (max(1, m.strips_per_box or 1) * max(1, m.tablets_per_strip or 1))),
-         str(m.min_stock), f"{m.purchase_price:.2f}"]
+         str(m.min_stock), (f"{m.purchase_price:.2f}" if m.purchase_price is not None
+                             else ("غير معروفة" if req.ar else "unknown"))]  # an unknown cost is said, not printed as 0
         for m, tablets in meds
     ]
     if not can_see_profit(req.user):

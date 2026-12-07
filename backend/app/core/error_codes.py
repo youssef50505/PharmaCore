@@ -40,6 +40,7 @@ STATUS_CODES: dict[int, str] = {
 SPECIFIC_CODES: dict[str, str] = {
     # envelope
     "validation_error": "Request body, query or path failed validation (see `errors`).",
+    "batch_cost_required": "A batch is booked at a cost and the medicine has no purchase price yet (400).",
     "limit_out_of_range": "Pagination `limit` query parameter is outside the allowed range (400).",
     "value_out_of_range": "A number in the request is too large for the database, such as a huge id or offset (400).",
     "conflict_concurrent_change": "A unique/foreign-key conflict from two racing requests (409).",

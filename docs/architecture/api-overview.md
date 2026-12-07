@@ -325,6 +325,7 @@
 | `idempotency_request_in_progress` | Another request with the same Idempotency-Key is still running (409). |
 | `active_user_mismatch` | The screen belongs to a different signed-in user than the session header (409). |
 | `page_forbidden` | The role has no access to this menu page (403). |
+| `batch_cost_required` | A batch is booked at a cost and the medicine has no purchase price yet (400). |
 | `branch_forbidden` | The user may only work in their own branch (403). |
 | `branch_invalid` | Branch is unknown or inactive (400). |
 | `branch_not_found` | No such branch. |

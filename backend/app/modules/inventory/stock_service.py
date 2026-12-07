@@ -187,7 +187,9 @@ def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> l
                 "on_order_qty": incoming,  # boxes an approved open purchase order already brings
                 "suggested_order_qty": suggested_qty,
                 "cover_target_days": COVER_DAYS + lead,  # the window the suggestion covers (cover + lead time)
-                "estimated_cost": money_float(D(suggested_qty) * D(r.purchase_price)),
+                # an unknown cost has no estimate: the row says nothing rather than quoting a figure nobody knows
+                "estimated_cost": (None if r.purchase_price is None
+                                   else money_float(D(suggested_qty) * D(r.purchase_price))),
                 **_best_fields(quotes.get(r.id), suggested_qty),
             }
         )

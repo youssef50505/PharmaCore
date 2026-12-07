@@ -79,7 +79,8 @@ describe('MedicinesPage numeric fields on an Arabic keyboard', () => {
     // the selling box is required: a value there keeps the browser's own validation out of the way of the price check
     fireEvent.change(dlg.querySelector('[data-testid="selling-price"]') as HTMLInputElement, { target: { value: '15' } });
     fireEvent.click(within(dlg).getByRole('button', { name: /حفظ|Save/ }));
-    expect(await screen.findByText('اكتب سعر الشراء.')).toBeInTheDocument();
+    // text that is not a number is a typo, not "unknown": the empty box is what means unknown (#1868)
+    expect(await screen.findByText('اكتب السعر بالأرقام، زي 12.50.')).toBeInTheDocument();
     expect(posts).toHaveLength(0);
   });
 });

@@ -86,6 +86,8 @@ class PurchaseOrderItem(Base):
     # always carried boxes, so the line records it explicitly instead of leaving the number to be read as strips
     unit = Column(String(10), nullable=False, server_default="box", default="box")
     quantity_received = Column(Integer, default=0)
+    # required: an order line is the liability itself (po_received_value builds the payable on it), so an order cannot
+    # be placed at a price nobody knows. The price a supplier sets at delivery is a separate change (#1868)
     unit_cost = Column(Price, nullable=False)
     batch_number = Column(String(80), default="")
     manufacture_date = Column(Date, nullable=True)
