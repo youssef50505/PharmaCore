@@ -80,24 +80,24 @@ class SaleReplayPackUnitsTests(unittest.TestCase):
         try:
             rows = db.query(SaleItem).filter(SaleItem.sale_id == sale_id).all()
             self.assertTrue(rows, "the sale recorded no line at all")
-            rates = {float(r.tax_rate_pct) for r in rows}
-            self.assertEqual(len(rates), 1, f"the lines disagree about the rate: {rates}")
-            treatments = {(r.tax_treatment, r.tax_reason_code) for r in rows}
-            self.assertEqual(len(treatments), 1, f"the lines disagree about the treatment: {treatments}")
-            return rates.pop(), treatments.pop()
+            return [(float(r.tax_rate_pct), r.tax_treatment, r.tax_reason_code) for r in rows]
         finally:
             db.close()
 
     def assert_recorded_tax(self, sale_id):
         """The sale must record the treatment it was sold under: the shop's 14% on a taxable medicine, or an explicit
         exemption with its reason. A sale that merely succeeds can hide a line that silently kept a 0% it never chose."""
-        rate, (treatment, reason) = self.stored_rate(sale_id)
-        if treatment == "exempt":
-            self.assertEqual(rate, 0.0, "an exempt line recorded a rate")
-            self.assertTrue(reason, "an exempt line recorded no reason code")
-        else:
-            self.assertEqual(rate, float(self.SHOP_TAX_RATE),
-                             "a taxable line did not record the shop's own rate")
+        lines = self.stored_rate(sale_id)
+        self.assertTrue(lines, "the sale recorded no line at all")
+        # Each line is checked against its own treatment: a cart may mix an exempt line and a taxable one, and those
+        # two recording different rates is the rule working, not the lines disagreeing.
+        for rate, treatment, reason in lines:
+            if treatment == "exempt":
+                self.assertEqual(rate, 0.0, "an exempt line recorded a rate")
+                self.assertTrue(reason, "an exempt line recorded no reason code")
+            else:
+                self.assertEqual(rate, float(self.SHOP_TAX_RATE),
+                                 "a taxable line did not record the shop's own rate")
 
     def sales_with_key(self, key):
         db = SessionLocal()
