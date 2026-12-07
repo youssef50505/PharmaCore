@@ -46,8 +46,10 @@ class VatInputNotRecorded(unittest.TestCase):
             # the demo orders are not this file's subject and cannot be deleted (items point at them): they are
             # parked as pending, which is a state no receipt reads
             db.query(PurchaseOrder).update({"status": "pending"})
+            # Declared, not defaulted: the catalogue default is exempt, and this drill needs a taxable sale.
             med = Medicine(name_en="VAT-INPUT", name_ar="صنف", barcode="VI-01", purchase_price=40,
-                           selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                           selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                           tax_treatment="shop", tax_reason_code="shop_default")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="VI-B1", quantity=500,
