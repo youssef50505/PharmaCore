@@ -1033,7 +1033,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User):
         return serialize_sale(sale, current_user)
 
 
-def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):
+def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lang: Optional[str] = None):
     # The branch is loaded because the printed seller block needs its address and its ETA identity.
     sale = (db.query(Sale).options(joinedload(Sale.items), joinedload(Sale.branch))
             .filter(Sale.id == sale_id).first())
@@ -1042,8 +1042,11 @@ def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User):
     if not in_own_branch(current_user, sale.branch_id):
         raise ApiError(404, "sale_not_found", "Sale not found.")  # another branch's receipt is not visible to staff
     settings = get_settings_dict(db)
+    # The paper's language: what the request asked for, then the shop's default, then English - the same order the
+    # return receipt resolves it in (#1828). A request for a language the paper cannot speak is refused by the route.
+    paper_lang = "ar" if str(lang or settings.get("default_language") or "en").strip().lower() == "ar" else "en"
     from app.modules.finance.einvoice_service import receipt_eta
-    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db))
+    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db), lang=paper_lang)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

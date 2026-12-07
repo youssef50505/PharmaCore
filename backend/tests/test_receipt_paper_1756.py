@@ -138,7 +138,11 @@ def test_the_receipt_page_carries_the_identity_block_and_the_qr():
     assert "POS serial" in printed and "POS-1" in printed
     assert "E-receipt UUID" in printed and eta["uuid"] in printed
     assert "Buyer ID" in printed and "29001011234567" in printed
-    assert qr.width == qr.height == 92.0
+    # the QR cell now carries the code and its caption: the code is still the same 92pt square, and the words under it
+    # are the ones the till's slip prints (#1826/#1827 repointed this assertion; it used to be the bare drawing)
+    qr_cell = qr if isinstance(qr, list) else [qr]
+    assert qr_cell[0].width == qr_cell[0].height == 92.0
+    assert qr_cell[1].getPlainText() == "E-invoice — ETA"
     # and the page builds with the block in it
     assert build_sale_receipt_pdf(s, SETTINGS, eta=eta).startswith(b"%PDF")
 

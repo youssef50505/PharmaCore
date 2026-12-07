@@ -4,6 +4,7 @@ re-exports every name here, so existing imports keep working."""
 import io
 import re
 import sys
+import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import List, Optional
@@ -16,11 +17,12 @@ from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase import pdfmetrics, ttfonts
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
+from app.shared.print_format import document_datetime, document_digits, document_money
 from app.shared.values import D
 
 
@@ -43,11 +45,60 @@ def _register_fonts() -> bool:
             pdfmetrics.registerFont(TTFont("PCSans", str(font_dir / "DejaVuSans.ttf")))
             pdfmetrics.registerFont(TTFont("PCSans-Bold", str(font_dir / "DejaVuSans-Bold.ttf")))
             pdfmetrics.registerFontFamily("PCSans", normal="PCSans", bold="PCSans-Bold")
+            _install_logical_tounicode()
             _FONT_READY = True
         except Exception:
             _FONT_READY = False
     return _FONT_READY
 
+
+
+def _install_logical_tounicode() -> None:
+    """Point the PDF's ToUnicode map at the Arabic letters, not the shaped forms.
+
+    The shaper hands reportlab Arabic Presentation Forms-B (U+FE70..U+FEFF) and the lam-alef ligatures, and reportlab
+    writes its ToUnicode CMap straight from those codes, so anything that reads the text back out of the PDF - a copy
+    from the receipt, a screen reader, or a test that extracts the page - gets U+FEFB and friends instead of "لا", and
+    plain Arabic never appears. NFKC takes every presentation form back to the letters it stands for, so the CMap
+    points at the logical characters. The glyphs on the page are untouched: this only changes the map from the drawn
+    code back to text. Measured on an Arabic receipt: pdftotext returned "ﺇﻳﺼﺎﻝ ﺑﻴﻊ" before and "إيصال بيع" now.
+    """
+    if getattr(ttfonts, "_pc_logical_tounicode", False):
+        return
+
+    def _utf16(text: str) -> str:
+        return text.encode("utf-16-be").hex().upper()
+
+    def make(fontname: str, subset) -> str:
+        cmap = [
+            "/CIDInit /ProcSet findresource begin",
+            "12 dict begin",
+            "begincmap",
+            "/CIDSystemInfo",
+            "<< /Registry (%s)" % fontname,
+            "/Ordering (%s)" % fontname,
+            "/Supplement 0",
+            ">> def",
+            "/CMapName /%s def" % fontname,
+            "/CMapType 2 def",
+            "1 begincodespacerange",
+            "<00> <%02X>" % (len(subset) - 1),
+            "endcodespacerange",
+            "%d beginbfchar" % len(subset),
+        ] + [
+            "<%02X> <%s>" % (i, _utf16(unicodedata.normalize("NFKC", chr(v))))
+            for i, v in enumerate(subset)
+        ] + [
+            "endbfchar",
+            "endcmap",
+            "CMapName currentdict /CMap defineresource pop",
+            "end",
+            "end",
+        ]
+        return "\n".join(cmap)
+
+    ttfonts.makeToUnicodeCMap = make
+    ttfonts._pc_logical_tounicode = True
 
 def shape_ar(text: str) -> str:
     """Join Arabic letters and put mixed Arabic/Latin text into visual order for the PDF."""
@@ -233,68 +284,165 @@ def sold_unit_price_text(it) -> str:
     return f"{two:.2f}"
 
 
-def _sale_receipt_rows(sale) -> List[List[str]]:
-    """The receipt's table rows (the PDF builder and the tests share them)."""
+# The paper's own words (#1828). English is what the market prints today and stays byte-identical; Arabic is the
+# same table in the pharmacy's language, with print_format's digits, separators and dates.
+_RECEIPT_LABELS = {
+    "en": {
+        "title": "{pharmacy} — Sales Receipt",
+        "headers": ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"],
+        "subtotal": "Subtotal", "discount": "Discount", "tax": "Tax", "total": "TOTAL",
+        "wallet_fee": "Wallet fee", "insurer_share": "Insurer share", "customer_share": "Customer share",
+        "customer_paid_change": "Customer paid / Change", "paid_change": "Paid / Change",
+        "on_account": "On account", "collected": "Collected at the door", "to_collect": "To collect at the door",
+        "refunded_cash": "Refunded in cash", "debt_cancelled": "Debt cancelled",
+        "invoice": "Invoice", "date": "Date", "payment": "Payment", "status": "Status", "egp": "EGP",
+    },
+    "ar": {
+        "title": "{pharmacy} — إيصال بيع",
+        "headers": ["الصنف", "التشغيلة", "الكمية", "السعر (ج.م)", "الإجمالي (ج.م)"],
+        "subtotal": "المجموع", "discount": "الخصم", "tax": "الضريبة", "total": "الإجمالي",
+        "wallet_fee": "رسم المحفظة", "insurer_share": "حصة التأمين", "customer_share": "حصة العميل",
+        "customer_paid_change": "دفع العميل / الباقي", "paid_change": "المدفوع / الباقي",
+        "on_account": "على الحساب", "collected": "المحصّل عند التسليم", "to_collect": "المطلوب عند التسليم",
+        "refunded_cash": "المرتجع نقدًا", "debt_cancelled": "دين ملغي",
+        "invoice": "فاتورة", "date": "التاريخ", "payment": "الدفع", "status": "الحالة", "egp": "ج.م",
+    },
+}
+
+# How a payment rail reads on Arabic paper. A method the table does not know prints as stored, never as a guess.
+_AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "wallet": "محفظة",
+               "credit": "آجل", "insurance": "تأمين"}
+_AR_STATUS = {"completed": "مكتمل", "refunded": "مرتجع", "cancelled": "ملغي", "held": "معلّق",
+              "pending": "قيد الانتظار"}
+# plural first: "strips" must not be read as "strip" and left half translated
+_AR_UNIT_PHRASES = (("tablets", "أقراص"), ("tablet", "قرص"), ("strips", "شرائط"), ("strip", "شريط"),
+                    ("boxes", "علبة"), ("boxs", "علبة"), ("box", "علبة"))
+
+
+def _paper_money(value, lang: str) -> str:
+    """A money cell on the receipt: Arabic-Indic digits and the Arabic separators on Arabic paper, 68.00 otherwise."""
+    return document_money(value, lang) if lang == "ar" else f"{value:.2f}"
+
+
+def _paper_price(text: str, lang: str) -> str:
+    """A unit price that can carry four decimals (a tablet share of a box): the digits change, the precision does not."""
+    return document_digits(str(text), lang).replace(".", "\u066b") if lang == "ar" else str(text)
+
+
+def _paper_qty(it, lang: str) -> str:
+    """The count and its unit in the paper's language, with the tablet count beside a strip exactly as in English."""
+    text = sold_unit_qty(it)
+    if lang != "ar":
+        return text
+    for word, arabic in _AR_UNIT_PHRASES:
+        text = re.sub(rf"\b{word}\b", arabic, text)
+    return document_digits(text, lang)
+
+
+def sale_payment_label(sale, lang: str = "en") -> str:
+    """How the bill was paid, in the paper's language: every rail of a split tender, not only the largest."""
+    label = payment_label(sale)
+    if lang != "ar":
+        return label
+    return " + ".join(_AR_METHODS.get(part.strip().lower(), part.strip()) for part in label.split("+"))
+
+
+def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
+    """The receipt's table rows (the PDF builder and the tests share them). English is the default and unchanged."""
+    L = _RECEIPT_LABELS[lang]
     rows = [
         [
-            it.medicine_name_en,
+            (it.medicine_name_ar or it.medicine_name_en) if lang == "ar" else it.medicine_name_en,
             it.batch_number or "-",
-            sold_unit_qty(it),
-            sold_unit_price_text(it),
-            f"{it.line_total:.2f}",
+            _paper_qty(it, lang),
+            _paper_price(sold_unit_price_text(it), lang),
+            _paper_money(it.line_total, lang),
         ]
         for it in sale.items
     ]
-    rows.append(["", "", "", "Subtotal", f"{sale.subtotal:.2f}"])
+    rows.append(["", "", "", L["subtotal"], _paper_money(sale.subtotal, lang)])
     if sale.discount_amount > 0:
-        rows.append(["", "", "", "Discount", f"-{sale.discount_amount:.2f}"])
+        rows.append(["", "", "", L["discount"], f"-{_paper_money(sale.discount_amount, lang)}"])
     if sale.tax_amount > 0:
-        rows.append(["", "", "", "Tax", f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", "TOTAL", f"{sale.total_amount:.2f} EGP"])
+        rows.append(["", "", "", L["tax"], _paper_money(sale.tax_amount, lang)])
+    rows.append(["", "", "", L["total"], f"{_paper_money(sale.total_amount, lang)} {L['egp']}"])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
         # line the receipt shows the customer handing over more than the total with nothing explaining the extra
-        rows.append(["", "", "", "Wallet fee", f"{wallet_fee:.2f}"])
+        rows.append(["", "", "", L["wallet_fee"], _paper_money(wallet_fee, lang)])
     claim = getattr(sale, "claim", None)
     if claim is not None:
-        rows.append(["", "", "", f"Insurer share ({claim.company.name_en if claim.company else ''}, {claim.coverage_pct:.0f}%)", f"{claim.company_share:.2f}"])
-        rows.append(["", "", "", "Customer share", f"{claim.customer_share:.2f}"])
-        rows.append(["", "", "", "Customer paid / Change", f"{sale.amount_paid - claim.company_share:.2f} / {sale.change_amount:.2f}"])
+        if claim.company:
+            company = (claim.company.name_ar or claim.company.name_en) if lang == "ar" else claim.company.name_en
+        else:
+            company = ""
+        pct = document_digits(f"{claim.coverage_pct:.0f}", lang)
+        insurer = (f"{L['insurer_share']} ({company}, {pct}٪)" if lang == "ar"
+                   else f"{L['insurer_share']} ({company}, {pct}%)")
+        rows.append(["", "", "", insurer, _paper_money(claim.company_share, lang)])
+        rows.append(["", "", "", L["customer_share"], _paper_money(claim.customer_share, lang)])
+        rows.append(["", "", "", L["customer_paid_change"],
+                     f"{_paper_money(sale.amount_paid - claim.company_share, lang)} / "
+                     f"{_paper_money(sale.change_amount, lang)}"])
     else:
-        rows.append(["", "", "", "Paid / Change", f"{sale.amount_paid:.2f} / {sale.change_amount:.2f}"])
+        rows.append(["", "", "", L["paid_change"],
+                     f"{_paper_money(sale.amount_paid, lang)} / {_paper_money(sale.change_amount, lang)}"])
     # a bill paid across two rails names each one and its amount: with only the total, the whole bill reads as the
     # rail the sale is stored under (its largest leg) and the customer's card payment appears nowhere
     legs = [(p.method or "", D(p.amount)) for p in (getattr(sale, "payments", None) or [])
             if (p.method or "") != "insurance" and D(p.amount) > 0]
     if len(legs) > 1:
         for method, amount in legs:
-            rows.append(["", "", "", method.capitalize(), f"{amount:.2f}"])
+            label = _AR_METHODS.get(method, method) if lang == "ar" else method.capitalize()
+            rows.append(["", "", "", label, _paper_money(amount, lang)])
     if claim is None and sale.payment_method == "credit":
         # a credit sale leaves part of the bill on the customer's account: the receipt says how much, instead of
         # leaving him to subtract what he paid from the total
         owed = max(Decimal("0"), D(sale.total_amount) - (D(sale.amount_paid) - D(sale.change_amount or 0)))
         if owed > 0:
-            rows.append(["", "", "", "On account", f"{owed:.2f}"])
+            rows.append(["", "", "", L["on_account"], _paper_money(owed, lang)])
     if getattr(sale, "cash_at_door", False) and (sale.delivery_status or "") not in ("failed", "cancelled"):
         # the driver collects this invoice at the door: the paper has to say how much he must bring back, and once
         # it is delivered, what he actually collected and the shortfall the customer now owes
         total = D(sale.total_amount)
         collected = max(Decimal("0"), D(sale.delivery_collected or 0))
         if sale.delivery_status == "delivered":
-            rows.append(["", "", "", "Collected at the door", f"{collected:.2f}"])
+            rows.append(["", "", "", L["collected"], _paper_money(collected, lang)])
             if total - collected > 0 and sale.payment_method != "credit":  # a credit sale already shows its debt above
-                rows.append(["", "", "", "On account", f"{total - collected:.2f}"])
+                rows.append(["", "", "", L["on_account"], _paper_money(total - collected, lang)])
         else:
-            rows.append(["", "", "", "To collect at the door", f"{max(Decimal('0'), total - collected):.2f}"])
+            rows.append(["", "", "", L["to_collect"], _paper_money(max(Decimal("0"), total - collected), lang)])
     if sale.status == "refunded" and getattr(sale, "refund_debt_cancelled", None) is not None:
         # a paid-then-refunded customer gets his money back; only the still-unpaid remainder cancelled debt,
         # and the receipt shows both (NULL on older rows: their split is not known)
         cancelled = D(sale.refund_debt_cancelled)
-        rows.append(["", "", "", "Refunded in cash", f"{D(sale.total_amount) - cancelled:.2f}"])
+        rows.append(["", "", "", L["refunded_cash"], _paper_money(D(sale.total_amount) - cancelled, lang)])
         if cancelled > 0:
-            rows.append(["", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+            rows.append(["", "", "", L["debt_cancelled"], _paper_money(cancelled, lang)])
     return rows
+
+
+def sale_receipt_document(sale, settings: dict[str, str], lang: str = "en") -> dict:
+    """The sale receipt as a document: title, subtitle, table headers and rows, in one language (#1828).
+
+    One model, so the printed page, the paper's tests and the till's own copy cannot describe the same sale in two
+    different languages or with two different figures.
+    """
+    lang = "ar" if str(lang or "").strip().lower() == "ar" else "en"
+    L = _RECEIPT_LABELS[lang]
+    pharmacy = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if lang == "ar"
+                else settings.get("pharmacy_name_en")) or "PharmaCore Pharmacy"
+    status = (sale.status or "").strip()
+    status_label = _AR_STATUS.get(status.lower(), status.upper()) if lang == "ar" else status.upper()
+    subtitle = " | ".join([
+        f"{L['invoice']}: {sale.invoice_number}",
+        f"{L['date']}: {document_datetime(sale.created_at, lang)}",
+        f"{L['payment']}: {sale_payment_label(sale, lang)}",
+        f"{L['status']}: {status_label}",
+    ])
+    return {"lang": lang, "title": L["title"].format(pharmacy=pharmacy), "subtitle": subtitle,
+            "headers": list(L["headers"]), "rows": _sale_receipt_rows(sale, lang)}
 
 
 def _refund_label(ret) -> str:
@@ -416,7 +564,17 @@ def receipt_eta_detail(eta: dict[str, str]) -> str:
     return f"Missing: {detail}" if detail else "Missing: settings"
 
 
-def receipt_identity_rows(eta: dict[str, str]) -> List[tuple[str, str]]:
+_IDENTITY_LABELS = {
+    "en": {"seller": "Seller", "address": "Address", "rin": "Registration no. (RIN)", "branch": "Branch code",
+           "pos": "POS serial", "buyer": "Buyer", "buyer_id": "Buyer ID", "payment": "Payment method",
+           "reference": "Reference", "uuid": "E-receipt UUID", "not_submitted": ("E-invoice", "not submitted")},
+    "ar": {"seller": "البائع", "address": "العنوان", "rin": "رقم التسجيل الضريبي (RIN)", "branch": "كود الفرع",
+           "pos": "سيريال الكاشير", "buyer": "العميل", "buyer_id": "رقم العميل", "payment": "طريقة الدفع",
+           "reference": "المرجع", "uuid": "رقم الإيصال الإلكتروني", "not_submitted": ("الإيصال الإلكتروني", "لسه ما اتبعتش")},
+}
+
+
+def receipt_identity_rows(eta: dict[str, str], lang: str = "en") -> List[tuple[str, str]]:
     """The lines a legal e-receipt carries besides its items (Law 206/2020 art. 37, Executive Regulations art. 42).
 
     An empty value is left out rather than printed as a blank field: a page that says "Registration no. (RIN):" with
@@ -424,22 +582,33 @@ def receipt_identity_rows(eta: dict[str, str]) -> List[tuple[str, str]]:
     """
     if receipt_eta_notice(eta)[0]:
         return []  # no identity block at all: a page that is not an e-receipt must not look like one
+    L = _IDENTITY_LABELS["ar" if str(lang or "").strip().lower() == "ar" else "en"]
     rows = [
-        ("Seller", eta.get("seller_name", "")),
-        ("Address", eta.get("seller_address", "")),
-        ("Registration no. (RIN)", eta.get("rin", "")),
-        ("Branch code", eta.get("branch_code", "")),
-        ("POS serial", eta.get("pos_serial", "")),
-        ("Buyer", eta.get("buyer_name", "")),
-        ("Buyer ID", eta.get("buyer_id", "")),
-        ("Payment method", eta.get("payment", "")),
-        ("Reference", eta.get("reference", "")),
-        ("E-receipt UUID", eta.get("uuid", "")),
+        (L["seller"], eta.get("seller_name", "")),
+        (L["address"], eta.get("seller_address", "")),
+        (L["rin"], eta.get("rin", "")),
+        (L["branch"], eta.get("branch_code", "")),
+        (L["pos"], eta.get("pos_serial", "")),
+        (L["buyer"], eta.get("buyer_name", "")),
+        (L["buyer_id"], eta.get("buyer_id", "")),
+        (L["payment"], eta.get("payment", "")),
+        (L["reference"], eta.get("reference", "")),
+        (L["uuid"], eta.get("uuid", "")),
     ]
     out = [(label, str(value).strip()) for label, value in rows if str(value or "").strip()]
     if not str(eta.get("uuid", "") or "").strip():
-        out.append(("E-invoice", "not submitted"))
+        out.append(L["not_submitted"])
     return out
+
+
+# What the code under the QR is called, in the paper's two languages. One source: the till's slip, the return voucher
+# and the A4 PDF all print these exact words (#1826/#1827), so a customer cannot be handed two names for one code.
+RECEIPT_QR_CAPTION = {"ar": "إيصال إلكتروني — ETA", "en": "E-invoice — ETA"}
+
+
+def receipt_qr_caption(lang: str = "en") -> str:
+    """The caption under the QR in the paper's language."""
+    return RECEIPT_QR_CAPTION["ar" if str(lang or "").strip().lower() == "ar" else "en"]
 
 
 def receipt_qr_drawing(qr: str, size: float = 92.0) -> Optional[Drawing]:
@@ -483,12 +652,13 @@ def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, ali
     return [box]
 
 
-def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False) -> List:
+def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
+               lang: str = "en") -> List:
     """Identity table plus the QR, above the item table on a receipt - or a boxed notice when it is not an e-receipt."""
     notice = receipt_eta_notice(eta)
     if notice[0]:
         return _eta_notice_box(notice, base_font, bold_font, align, use_font, eta)
-    rows = receipt_identity_rows(eta)
+    rows = receipt_identity_rows(eta, lang)
     qr = receipt_qr_drawing(eta.get("qr", ""))
     if not rows and qr is None:
         return []
@@ -504,6 +674,10 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
         ("TOPPADDING", (0, 0), (-1, -1), 1),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
     ]))
+    if qr is not None:
+        # the code prints with its own name, the same words the till's slip prints under it
+        cap_style = ParagraphStyle("etac", fontName=base_font, fontSize=7.2, leading=9, alignment=TA_CENTER)
+        qr = [qr, _identity_paragraph(receipt_qr_caption(lang), cap_style, use_font)]
     cells = [[identity, qr]] if qr is not None else [[identity]]
     outer = Table(cells, colWidths=[428, 104] if qr is not None else [532])
     outer.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
@@ -511,15 +685,13 @@ def _eta_block(eta: dict[str, str], base_font: str, bold_font: str, align, use_f
     return [outer]
 
 
-def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Qty", "Price (EGP)", "Total (EGP)"]
-    rows = _sale_receipt_rows(sale)
-    subtitle = (
-        f"Invoice: {sale.invoice_number} | Date: {sale.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Payment: {payment_label(sale)} | Status: {sale.status.upper()}"
-    )
+def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
+                           lang: str = "en") -> bytes:
+    """The sale receipt PDF in the paper's language: the language is a parameter, not the build's own default (#1828)."""
+    document = sale_receipt_document(sale, settings, lang)
     fonts = _register_fonts()
     extra = _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
-                       TA_LEFT, fonts) if eta else []
-    return build_pdf_report(f"{pharmacy_name} — Sales Receipt", subtitle, headers, rows, extra=extra)
+                       TA_RIGHT if document["lang"] == "ar" else TA_LEFT, fonts,
+                       lang=document["lang"]) if eta else []
+    return build_pdf_report(document["title"], document["subtitle"], document["headers"], document["rows"],
+                            lang=document["lang"], extra=extra)
