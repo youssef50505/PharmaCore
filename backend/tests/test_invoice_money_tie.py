@@ -53,6 +53,11 @@ class InvoiceMoneyTieTests(unittest.TestCase):
             cls.med_a, cls.med_b = meds[0].id, meds[1].id
             meds[0].selling_price = 33.33   # 3 boxes: 99.99, the kind of price that exposes a per-line rounding
             meds[1].selling_price = 12.34
+            # the seeded catalogue is exempt (medicines are VAT-exempt in Egypt) and this test measures the VAT, so the
+            # two items it sells say shop out loud
+            for _m in meds:
+                _m.tax_treatment = "shop"
+                _m.tax_reason_code = "shop_default"
             db.commit()
         finally:
             db.close()

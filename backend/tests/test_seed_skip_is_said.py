@@ -99,7 +99,9 @@ class SeedSkipIsSaid(unittest.TestCase):
             db.close()
         self.assertEqual(result["status"], "seeded")
         self.assertEqual(result["medicines"], medicines)
-        self.assertEqual(medicines, 20)
+        # 21, not 20: the seed gained one non-medicine line (Sunscreen SPF50) so a fresh install has a taxable
+        # subject - the 20 medicines are exempt, a cosmetic is not. The count is the seeded catalogue's size.
+        self.assertEqual(medicines, 21)
         self.assertEqual(demo_data_state(result, flag_on=True), "on")
 
     def test_with_the_flag_off_the_state_is_off(self):
