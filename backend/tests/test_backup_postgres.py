@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.platform import backups  # noqa: E402
 from app.modules.platform import backups_pg  # noqa: E402  (the pg half; patch it where the work happens)
+from app.modules.platform import backup_inspect  # noqa: E402  (the inspector; patch it where it runs)
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -149,7 +150,7 @@ class PgBackupUnitTests(unittest.TestCase):
         self.assertEqual(list(TMP.glob("dump_fail*")), [])
 
     def test_pg_inspect_reads_the_table_of_contents(self):
-        with mock.patch.object(backups.subprocess, "run",
+        with mock.patch.object(backup_inspect.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 0, TOC, "")):
             report = backups.inspect_backup(Path("/tmp/any.dump"))
         self.assertEqual(report["integrity"], "ok")
@@ -157,7 +158,7 @@ class PgBackupUnitTests(unittest.TestCase):
         self.assertIn("medicines", report["tables"])
 
     def test_pg_inspect_rejects_a_broken_archive(self):
-        with mock.patch.object(backups.subprocess, "run",
+        with mock.patch.object(backup_inspect.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 1, "", "pg_restore: error")):
             with self.assertRaises(ValueError):
                 backups.inspect_backup(Path("/tmp/bad.dump"))

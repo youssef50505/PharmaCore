@@ -16,6 +16,10 @@ from app.modules.platform.backup_crypto import (  # noqa: F401  (moved out; thes
     _write_private,
     materialize_backup
 )
+from app.modules.platform.backup_inspect import (  # noqa: F401  (moved out; these names stay importable here)
+    inspect_backup,
+    _inspect_plain_backup
+)
 """Database backup helpers, shared by the security router and the scheduled-backup task.
 
 SQLite: the file is copied with the native SQLite Online Backup API, which is consistent
@@ -34,7 +38,6 @@ import logging
 import os
 import re
 import sqlite3
-import subprocess
 import time
 from pathlib import Path
 from typing import Optional
@@ -190,57 +193,6 @@ def list_backup_files() -> list[Path]:
     files = [p for suf in BACKUP_SUFFIXES + (ENC_SUFFIX,) for p in _backup_dir().glob(f"*{suf}")]
     files = [p for p in files if not p.name.startswith(".")]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
-
-def inspect_backup(path: Path) -> dict:
-    """Deep-check a snapshot without touching the live database. SQLite: header, PRAGMA
-    integrity_check, core tables, row counts. PostgreSQL custom dump: pg_restore --list
-    table of contents. Encrypted (.enc) files are decrypted with PHARMACORE_BACKUP_KEY first.
-    Raises ValueError when the file cannot serve as a restore source."""
-    real, is_temp = materialize_backup(path)
-    try:
-        return _inspect_plain_backup(real)
-    finally:
-        if is_temp:
-            try:
-                real.unlink()
-            except OSError:
-                pass
-
-def _inspect_plain_backup(path: Path) -> dict:
-    if path.suffix == DUMP_SUFFIX:
-        try:
-            proc = subprocess.run(["pg_restore", "--list", str(path)], capture_output=True, text=True, timeout=120)
-        except FileNotFoundError:
-            raise ValueError("pg_restore is not installed on this server; cannot inspect PostgreSQL backups.")
-        if proc.returncode != 0:
-            raise ValueError("Backup file is corrupted or not a valid pg_dump archive.")
-        tables = sorted({ln.split()[5] for ln in proc.stdout.splitlines()
-                         if len(ln.split()) > 5 and ln.split()[3] == "TABLE"})
-        if "users" not in tables or "medicines" not in tables:
-            raise ValueError("Backup file is incomplete (missing core pharmacy tables).")
-        return {"integrity": "ok", "tables": tables, "counts": {}}
-    with open(path, "rb") as fh:
-        header = fh.read(16)
-    if header != b"SQLite format 3\x00":
-        raise ValueError("Backup file is corrupted or not a valid SQLite database.")
-    try:
-        conn = sqlite3.connect(str(path))
-    except sqlite3.DatabaseError:
-        raise ValueError("Backup file is corrupted or not a valid SQLite database.")
-    try:
-        try:
-            integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
-        except sqlite3.DatabaseError as exc:
-            raise ValueError(f"Backup file failed its integrity check: {exc}")
-        if integrity != "ok":
-            raise ValueError(f"Backup file failed its integrity check: {integrity}")
-        tables = sorted(r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))
-        if "users" not in tables or "medicines" not in tables:
-            raise ValueError("Backup file is incomplete (missing core pharmacy tables).")
-        counts = {t: conn.execute('SELECT COUNT(*) FROM "%s"' % t.replace('"', '""')).fetchone()[0] for t in tables}
-    finally:
-        conn.close()
-    return {"integrity": "ok", "tables": tables, "counts": counts}
 
 def prune_backups(keep_last: int) -> list[str]:
     """Delete the oldest snapshots beyond keep_last. Returns the deleted filenames."""
