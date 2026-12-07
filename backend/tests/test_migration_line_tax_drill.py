@@ -23,8 +23,29 @@ def _alembic(url: str, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
+def _reset_treatments(url: str) -> None:
+    """Start the ladder from the state 0085's guard asks for.
+
+    The guard refuses to drop the treatment columns while a row carries a treatment that is not the shop rate, and
+    the PostgreSQL scratch database this drill reuses may already hold the seeded catalogue, whose medicines are
+    exempt. The guard is about a real shop's data, not about this walk, so the walk resets first."""
+    from sqlalchemy import create_engine, inspect as _inspect, text as _text
+    eng = create_engine(url)
+    try:
+        if "medicines" in _inspect(eng).get_table_names():
+            with eng.begin() as conn:
+                conn.execute(_text("UPDATE medicines SET tax_treatment = 'shop', tax_reason_code = 'shop_default'"))
+                # A sale line's treatment is history: stepping below the revision that records it leaves the line with
+                # no treatment, which is what the guard skips. Writing 'shop' there would invent a classification.
+                if "sale_items" in _inspect(eng).get_table_names():
+                    conn.execute(_text("UPDATE sale_items SET tax_treatment = NULL, tax_reason_code = NULL"))
+    finally:
+        eng.dispose()
+
+
 class LineTaxMigrationDrill(unittest.TestCase):
     def _drill(self, url: str, classify) -> None:
+        _reset_treatments(url)
         for step in (("upgrade", "head"), ("downgrade", PARENT), ("upgrade", "head")):
             r = _alembic(url, *step)
             self.assertEqual(r.returncode, 0, f"{step}: {r.stderr[-800:]}")
