@@ -10,6 +10,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { ProductMovement } from '@/modules/inventory/components/ProductMovement';
 import { VatTreatmentPanel } from '@/modules/reports/components/VatTreatmentPanel';
+import { VatReturnPanel } from '@/modules/reports/components/VatReturnPanel';
 import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 
@@ -639,6 +640,10 @@ export const ReportsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* The monthly return itself (#2077): the paper that goes to the tax authority, above the per-item
+          classification that feeds it - the owner reads what he files first, then fixes what it rests on. */}
+      <VatReturnPanel />
 
       {/* Which items are sold VAT-free (#1683): owner only, one decision per item */}
       {isOwner && <VatTreatmentPanel branchId={selectedBranchId} />}

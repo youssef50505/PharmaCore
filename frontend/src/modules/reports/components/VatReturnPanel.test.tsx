@@ -1,0 +1,113 @@
+import React from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { AppProvider } from '@/shared/state/AppContext';
+import { VatReturnPanel } from '@/modules/reports/components/VatReturnPanel';
+import { formatEGP } from '@/shared/i18n/i18n';
+import { formatDate, formatMonth } from '@/shared/i18n/dateFormat';
+import { localIsoMonth } from '@/shared/i18n/localDate';
+
+const user = (role: string) => ({ id: 1, username: role, full_name_en: 'U', full_name_ar: 'م', role, branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c' });
+
+// the screen opens on the current month, so the fixture answers for it
+const M = localIsoMonth();
+const nextDay = (() => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d; })();
+const NEXT = `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}`;
+
+const vat = (over: Record<string, unknown> = {}) => ({
+  month: M, date_from: `${M}-01`, date_to: `${M}-28`,
+  taxable_sales: 15300.95, exempt_sales: 0, zero_rated_sales: 0, refunded_sales: 28,
+  net_taxable_sales: 15300.95,
+  tax_collected: 2142.13, tax_refunded: 3.92, net_tax_due: 2138.21,
+  input_vat_recorded: true, input_vat: 300.1, net_vat_payable: 1838.11,
+  days: [{ date: `${M}-03`, taxable_sales: 100.5, exempt_sales: 0, zero_rated_sales: 0, tax_collected: 14.07, tax_refunded: 0, net_tax: 14.07 }],
+  ...over,
+});
+
+const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+
+function setup(opts: { role?: string; vatBody?: any; periods?: any[]; purchased?: number } = {}) {
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    urls.push(url);
+    if (url.includes('/api/auth/me')) return Promise.resolve(json(user(opts.role || 'admin')));
+    if (url.includes('/api/reports/vat')) return Promise.resolve(json(opts.vatBody ?? vat()));
+    if (url.includes('/api/ledger/periods')) return Promise.resolve(json(opts.periods ?? []));
+    if (url.includes('/api/reports/purchases-by-supplier')) return Promise.resolve(json({ rows: [], totals: { purchased: opts.purchased ?? 0 } }));
+    return Promise.resolve(json([]));
+  }));
+  render(<AppProvider><VatReturnPanel /></AppProvider>);
+  return urls;
+}
+
+describe('VatReturnPanel', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+  });
+
+  it('prints the figures the API returns, on their own lines', async () => {
+    setup();
+    expect(await screen.findByTestId('vat-print-sheet')).toBeInTheDocument();
+    // the return shows the server's numbers unchanged: no arithmetic of its own on the screen
+    expect(screen.getByTestId('vat-taxable-sales').textContent).toContain(formatEGP(15300.95, 'ar'));
+    expect(screen.getByTestId('vat-tax-collected').textContent).toContain(formatEGP(2142.13, 'ar'));
+    expect(screen.getByTestId('vat-input-vat').textContent).toContain(formatEGP(300.1, 'ar'));
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(1838.11, 'ar'));
+    // and it says which month and which document it is
+    expect(screen.getByTestId('vat-sheet-month').textContent).toContain(formatMonth(M, 'ar'));
+    expect(screen.getByTestId('vat-sheet-reference').textContent).toMatch(/VAT-/);
+    expect(screen.getByTestId('vat-sheet-printed').textContent).toContain(formatDate(new Date().toISOString(), 'ar'));
+  });
+
+  it('warns loudly when a month has taxable sales and no tax collected (#2076)', async () => {
+    setup({ vatBody: vat({ taxable_sales: 15300.95, tax_collected: 0, net_tax_due: 0, input_vat_recorded: false, input_vat: 0, net_vat_payable: 0 }) });
+    const warn = await screen.findByTestId('vat-warning-tax-rate');
+    expect(warn.textContent).toContain('نسبة الضريبة مش مضبوطة');
+    expect(warn.textContent).toContain(formatEGP(15300.95, 'ar'));
+    // the zero is never printed as a quiet, complete return
+    expect(screen.getByTestId('vat-tax-collected').textContent).toContain(formatEGP(0, 'ar'));
+  });
+
+  it('does not warn about the tax rate when the month collected tax', async () => {
+    setup();
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-warning-tax-rate')).toBeNull();
+  });
+
+  it('warns that input VAT is missing when stock was bought and none was recorded', async () => {
+    setup({ vatBody: vat({ input_vat_recorded: false, input_vat: 0, net_vat_payable: 2138.21 }), purchased: 5000 });
+    const warn = await screen.findByTestId('vat-warning-input');
+    expect(warn.textContent).toContain('ضريبة مدخلة');
+    // the box starts on the softer sentence and hardens once the month's purchases come back with a figure
+    await waitFor(() => expect(screen.getByTestId('vat-warning-input').textContent).toContain(formatEGP(5000, 'ar')));
+  });
+
+  it('prints a negative net as a refund, not as a minus sign', async () => {
+    setup({ vatBody: vat({ net_vat_payable: -120.5 }) });
+    const row = await screen.findByTestId('vat-net-payable');
+    expect(row.textContent).toContain('مسترد');
+    expect(row.textContent).toContain(formatEGP(120.5, 'ar'));
+    expect(row.textContent).not.toContain('-');
+  });
+
+  it('marks a closed month as closed and an open one as open', async () => {
+    setup({ periods: [{ month: M, closed_at: '2026-12-01T10:00:00', note: '', summary: {} }] });
+    expect(await screen.findByTestId('vat-month-closed')).toBeInTheDocument();
+    expect(screen.getByTestId('vat-sheet-closed')).toBeInTheDocument();
+  });
+
+  it('opens on the current month and leaves a closed one behind for another month', async () => {
+    setup({ periods: [{ month: NEXT, closed_at: '2026-12-01T10:00:00', note: '', summary: {} }] });
+    expect(await screen.findByTestId('vat-month-open')).toBeInTheDocument();
+    expect(screen.queryByTestId('vat-month-closed')).toBeNull();
+  });
+
+  it('never calls the VAT endpoint for a non-owner', async () => {
+    const urls = setup({ role: 'pharmacist' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(urls.some((u) => u.includes('/api/reports/vat'))).toBe(false);
+    expect(screen.queryByTestId('vat-return-panel')).toBeNull();
+  });
+});
