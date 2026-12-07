@@ -145,9 +145,9 @@ class MedicinesPaginationTests(unittest.TestCase):
             self.assertEqual(first[0]["id"], full.json()[0]["id"])
 
     def test_branch_filter_and_category_still_work(self):
-        # 3: the two Creams this test adds, plus the seeded Sunscreen SPF50, which the seed carries as a Cream so a
-        # fresh install has one taxable non-medicine line. The filter is what this test is about.
-        self.assertEqual(len(self.get(dosage_form="Cream").json()), 3)
+        # 2: the two Creams this test adds. The seed's taxable non-medicine line is the Herbal Shampoo 400ml, a
+        # Bottle, so it does not answer a Cream filter - 3 was counting a seeded Sunscreen this branch no longer adds.
+        self.assertEqual(len(self.get(dosage_form="Cream").json()), 2)
         r = self.get(category="General", limit=1)
         self.assertEqual(len(r.json()), 1)
         self.assertLess(int(r.headers["X-Total-Count"]), self.total)
