@@ -111,8 +111,7 @@ class ReturnsOneDefinitionTests(unittest.TestCase):
         db = SessionLocal()
         try:
             shift = db.get(Shift, self.shift_id)
-            fig = shift_read_model.shift_figures(db, shift)
-            slip = shift_read_model.close_slip(db, shift, fig, "Owner", owner=True)
+            slip = shift_read_model.close_slip(db, shift, "Owner", owner=True)
         finally:
             db.close()
         self.assertEqual(D(str(slip["returns_total"])), D("34.20"))
