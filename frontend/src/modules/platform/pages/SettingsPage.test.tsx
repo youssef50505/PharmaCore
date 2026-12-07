@@ -15,14 +15,14 @@ const SETTINGS = {
   session_max_hours: '14',
 };
 
-function setup(role: string, settingsStatus = 200) {
+function setup(role: string, settingsStatus = 200, overrides: Record<string, string> = {}) {
   const user = {
     id: 7, username: role, full_name_en: 'T', full_name_ar: 'ت', role, branch_id: 1,
     branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: '', permissions: { pages: ['settings'] },
   };
   const fn = vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
-    if (url.includes('/api/settings')) return Promise.resolve(json(settingsStatus, settingsStatus === 200 ? SETTINGS : { detail: 'boom' }));
+    if (url.includes('/api/settings')) return Promise.resolve(json(settingsStatus, settingsStatus === 200 ? { ...SETTINGS, ...overrides } : { detail: 'boom' }));
     if (url.includes('/api/security/role-matrix')) return Promise.resolve(json(200, { roles: {}, capabilities: [] }));
     if (url.includes('/api/drivers')) return Promise.resolve(json(200, []));
     return Promise.resolve(json(200, {}));
@@ -91,5 +91,21 @@ describe('SettingsPage saving before the settings loaded', () => {
     await screen.findByDisplayValue('14');
     await user.click(await screen.findByRole('button', { name: /Save shared device settings/ }));
     await waitFor(() => expect(puts(fn)).toHaveLength(1));
+  });
+});
+
+describe('the VAT rate field', () => {
+  it('shows the rate in force and says it applies to new invoices only', async () => {
+    setup('admin', 200, { tax_rate: '14' });
+    const input = await screen.findByLabelText(/VAT rate|نسبة ضريبة القيمة المضافة/);
+    expect(input).toHaveValue('14');
+    expect(screen.getByText(/new invoices only|الفواتير الجديدة بس/)).toBeInTheDocument();
+  });
+
+  it('refuses a rate above 100 before it reaches the server', async () => {
+    setup('admin', 200, { tax_rate: '14' });
+    const input = await screen.findByLabelText(/VAT rate|نسبة ضريبة القيمة المضافة/);
+    fireEvent.change(input, { target: { value: '101' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent(/0.*100/);
   });
 });

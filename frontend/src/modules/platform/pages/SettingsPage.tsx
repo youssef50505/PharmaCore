@@ -13,6 +13,7 @@ import { isOwnerRole } from '@/shared/lib/roles';
 // Numeric settings stay strings in state, but the API only understands ASCII digits.
 // An Arabic keyboard types ٦٠, so map the digits and drop anything that is not a number.
 const cleanInt = (v: string) => digitsToAscii(v).replace(/[^0-9]/g, '');
+const cleanDecimal = (v: string) => digitsToAscii(v).replace(/[^0-9.]/g, '');
 const cleanDec = (v: string) => {
   const t = digitsToAscii(v).replace(/[^0-9.]/g, '');
   const i = t.indexOf('.');
@@ -161,6 +162,10 @@ export const SettingsPage: React.FC = () => {
   const show = (id: 'appearance' | 'pharmacy' | 'rules' | 'drivers' | 'desktop') => section === 'all' || section === id;
 
   const setField = (k: string, v: string) => setSettings((prev) => ({ ...prev, [k]: v }));
+  // the VAT rate is the one setting that changes what every new invoice charges: say what it is, refuse a
+  // number outside 0..100 here, and say that the invoices already issued keep the rate they were sold at.
+  const taxRateText = String(settings.tax_rate ?? '').trim();
+  const taxRateBad = taxRateText !== '' && (!/^\d+(\.\d+)?$/.test(taxRateText) || Number(taxRateText) > 100);
 
   return (
     <div className="space-y-6 max-w-5xl w-full">
@@ -352,6 +357,20 @@ export const SettingsPage: React.FC = () => {
           <div>
             <label htmlFor="set-field-4" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رقم التسجيل الضريبي' : 'Tax Registration ID'}</label>
             <input id="set-field-4" dir="ltr" value={settings.tax_number || ''} onChange={(e) => setField('tax_number', digitsToAscii(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+          </div>
+          <div>
+            <label htmlFor="set-field-tax-rate" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'نسبة ضريبة القيمة المضافة %' : 'VAT rate %'}</label>
+            <input id="set-field-tax-rate" type="text" inputMode="decimal" dir="ltr" value={settings.tax_rate ?? '0'} onChange={(e) => setField('tax_rate', cleanDecimal(e.target.value))} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? 'بتسري على الفواتير الجديدة بس: كل فاتورة اتباعت محفوظة بمعدلها يوم البيع، فتقرير الشهر اللي فات ما بيتغيرش. المسموح من 0 إلى 100.'
+                : 'Applies to new invoices only: an invoice already issued keeps the rate it was sold at, so last month\'s report does not change. Allowed 0 to 100.'}
+            </p>
+            {taxRateBad && (
+              <p role="alert" className="text-[11px] text-rose-700 mt-1">
+                {lang === 'ar' ? 'اكتب نسبة من 0 إلى 100.' : 'Enter a rate between 0 and 100.'}
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>
