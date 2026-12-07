@@ -233,21 +233,10 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     if stored is not None:
         eta.update(stored)
         return eta
-    sale_row = stored_receipt(db, sale_id=sale.id)
-    try:
-        doc = build_return_receipt(
-            ret, sale, cfg, settings,
-            previous_uuid=previous_uuid_for(db, sale, cfg),
-            reference_uuid=(sale_row.uuid if sale_row is not None else "") or "",
-            reference_old_uuid=(getattr(sale_row, "reference_old_uuid", "") or "") if sale_row is not None else "",
-            return_items=return_items_for(ret, sale),
-            receipt_number=f"RET-{ret.id}",
-        )
-    except (ReceiptBuildError, ValueError, KeyError):
-        return eta  # the paper still prints; the identity block says the return is not submitted yet
-    uuid = doc["header"]["uuid"]
-    eta["uuid"] = uuid
-    eta["qr"] = qr_content(cfg, uuid, doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    # No stored row means the return's own document does not exist yet: the paper prints no UUID and no QR, and the
+    # block says the return is not submitted. A temporary UUID is what put a QR naming a document nobody had on the
+    # customer's voucher, with a different one on every reprint (#1772, on the return path).
+    eta.update(state="pending")
     return eta
 
 

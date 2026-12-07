@@ -526,6 +526,22 @@ def _refuse_unhonoured_method(asked: Optional[str], used: str, rails: Optional[d
     )
 
 
+def _queue_return_receipt(db: Session, ret) -> None:
+    """Store the return's own e-receipt now, so its UUID exists before anyone prints it (#1772 on the return path).
+
+    The row used to be created only when the e-invoice queue ran, so a voucher printed in between carried a UUID that
+    nothing had stored. A return must never fail because the e-receipt could not be queued: the paper then prints
+    "not submitted" with no UUID, which is honest, and the queue picks it up later."""
+    from app.modules.finance.einvoice_queue import queue_return
+    from app.shared.services import get_settings_dict
+
+    try:
+        queue_return(db, ret, get_settings_dict(db))
+    except Exception:  # noqa: BLE001 - the return is already committed and must stand
+        db.rollback()
+        logger.warning("could not queue the e-receipt for return %s", ret.id, exc_info=True)
+
+
 def create_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate, idem_key: Optional[str] = None,
                   approved_by: Optional[User] = None, approved_cash: Optional[Decimal] = None) -> dict:
     """Give back items of one sale.
@@ -710,6 +726,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         )
         db.commit()
         db.refresh(ret)
+        _queue_return_receipt(db, ret)
         return _serialize_return(ret)
 
 def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
@@ -1085,6 +1102,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                       user=approved_by, severity="warning")
         db.commit()
         db.refresh(ret)
+        _queue_return_receipt(db, ret)
         return _serialize_return(ret)
 
 
