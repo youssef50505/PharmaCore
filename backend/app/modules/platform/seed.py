@@ -32,29 +32,69 @@ def _demo_enabled() -> bool:
     return os.getenv("PHARMACORE_DEMO_DATA", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _seed_minimal(db: Session):
+DEMO_RESET_PATH = "POST /api/admin/reset-demo-data"
+
+
+def demo_data_state(result: dict | None, flag_on: bool) -> str:
+    """What the startup line may say about demo data. The flag alone is not the answer: a database that already
+    holds data is never seeded, and a line that says "on" while the pharmacy is empty is the half that misleads."""
+    if not flag_on:
+        return "off"
+    if result and result.get("status") == "skipped_existing_data":
+        return "ignored-existing-data"
+    return "on"
+
+
+def demo_seed_notice(result: dict | None) -> str | None:
+    """The line that turns a silent skip into something an operator can act on: what made it skip, and the way out."""
+    if not result or result.get("status") != "skipped_existing_data":
+        return None
+    return (
+        f"PHARMACORE_DEMO_DATA is on but the demo data was not loaded: this database already has data "
+        f"(branch {result.get('branch_id')} '{result.get('branch_name')}', {result.get('branches')} branch(es), "
+        f"{result.get('medicines')} medicine(s)). The demo seed only runs on an empty database. "
+        f"To load the demo dataset, sign in as the owner and use Settings -> Restore demo data ({DEMO_RESET_PATH}), "
+        f"which wipes this database and seeds it again - never on a pharmacy with real data - or start from an "
+        f"empty database. See docs/setup-local.md."
+    )
+
+
+def _seed_minimal(db: Session) -> bool:
     """Headless production start: one main branch and one owner account, only when
     PHARMACORE_ADMIN_PASSWORD is set explicitly. Without it the database stays empty and the
     first-run wizard (POST /api/setup/bootstrap, see docs/security-production.md) creates the
-    pharmacy, branch and owner from the UI - no generated passwords in logs."""
+    pharmacy, branch and owner from the UI - no generated passwords in logs. Returns whether it
+    wrote anything."""
     pwd = os.getenv("PHARMACORE_ADMIN_PASSWORD", "").strip()
     if not pwd:
         print("[PharmaCore] Fresh production database: open the app to complete the first-run setup wizard.", flush=True)
-        return
+        return False
     branch = Branch(name_en="Main Branch", name_ar="الفرع الرئيسي", code="BR-MAIN-01", is_main=True)
     db.add(branch)
     db.flush()
     db.add(User(username="admin", full_name_en="Owner", full_name_ar="المدير العام", password_hash=hash_password(pwd),
                 role="admin", branch_id=branch.id, shift_schedule="Full Day (09:00 - 18:00)"))
     db.commit()
+    return True
 
 
-def seed_database(db: Session):
-    if db.query(Branch).first():
-        return
+def seed_database(db: Session) -> dict:
+    """Fill an empty database, and report what it did so startup can say it out loud. A database that already has a
+    branch is left alone - that is the rule that keeps a real pharmacy safe - but the caller must be able to tell
+    "seeded" from "skipped because there was already data", otherwise the log claims demo data is on while the
+    catalogue is empty (D-demo-seed-skip)."""
+    existing = db.query(Branch).order_by(Branch.id).first()
+    if existing:
+        return {
+            "status": "skipped_existing_data",
+            "branch_id": existing.id,
+            "branch_name": existing.name_en,
+            "branches": db.query(Branch).count(),
+            "medicines": db.query(Medicine).count(),
+        }
     if not _demo_enabled():
-        _seed_minimal(db)
-        return
+        wrote = _seed_minimal(db)
+        return {"status": "minimal" if wrote else "wizard"}
 
     today = clock.today()
     now = clock.now()
@@ -753,4 +793,11 @@ def seed_database(db: Session):
         db.add(SystemSetting(key=k, value=v))
 
     db.commit()
+    return {
+        "status": "seeded",
+        "branches": db.query(Branch).count(),
+        "medicines": db.query(Medicine).count(),
+        "users": db.query(User).count(),
+        "sales": db.query(Sale).count(),
+    }
 
