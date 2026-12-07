@@ -207,23 +207,52 @@ def _remittance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
 
 
 def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
-    """Goods received, with the supplier's input VAT when the order carries it."""
+    """Goods received, one entry per delivery on the day it arrived, with the supplier's input VAT when the order
+    carries it.
+
+    A purchase order used to be one entry on its first receipt day at the total received so far, so the day the rest
+    of a partial delivery arrived booked nothing, the first day was rewritten afterwards, and a month close made the
+    balance of the delivery impossible to receive at all (#1703). Each receipt is its own movement row, so each
+    receipt is its own entry, on its own day, and no day already reported changes.
+    """
     out: list[dict] = []
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
         PurchaseOrder.status.in_(("received", "partial")))
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     for po in pq.all():
-        day = po.received_date or po.order_date
-        if day and first <= day <= last:
-            v = _dec(po_received_value(po))
-            # Input VAT (issue 242): unit costs are NET of the supplier invoice's VAT, so the payable is the
-            # received value PLUS the tax (matching what receive adds to the supplier balance). The tax is a
-            # 2100 debit - it nets against the output VAT credit - booked in full on the first receipt day,
-            # the same day rule this entry already uses for the goods.
-            tax = _dec(po.tax_amount) if po.tax_amount else ZERO
+        receipts = (db.query(StockMovement)
+                    .filter(StockMovement.movement_type == "purchase",
+                            StockMovement.reference_type == "PO",
+                            StockMovement.reference_id == po.id)
+                    .order_by(StockMovement.created_at, StockMovement.id)
+                    .all())
+        # Input VAT (issue 242): unit costs are NET of the supplier invoice's VAT, so the payable is the received
+        # value PLUS the tax (matching what receive adds to the supplier balance). The tax is a 2100 debit - it nets
+        # against the output VAT credit - and the supplier is charged it on the first receipt, so it is booked there.
+        tax = _dec(po.tax_amount) if po.tax_amount else ZERO
+        if not receipts:
+            # an order received before its movements were stamped: the first receipt day is all there is to go on
+            day = po.received_date or po.order_date
+            if day and first <= day <= last:
+                v = _dec(po_received_value(po))
+                out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
+                                  [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
+                                  [("1200", v, ZERO), ("2000", ZERO, v)]))
+            continue
+        by_day: dict[date, Decimal] = {}
+        for m in receipts:
+            day = m.created_at.date() if m.created_at else (po.received_date or po.order_date)
+            if day:
+                by_day[day] = by_day.get(day, ZERO) + _movement_value(m)
+        tax_day = min(by_day) if by_day else None
+        for day in sorted(by_day):
+            if not (first <= day <= last):
+                continue
+            v = by_day[day]
+            t = tax if day == tax_day else ZERO
             out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
-                              [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
+                              [("1200", v, ZERO), ("2100", t, ZERO), ("2000", ZERO, v + t)] if t else
                               [("1200", v, ZERO), ("2000", ZERO, v)]))
 
     return out

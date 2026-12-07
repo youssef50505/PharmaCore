@@ -1,7 +1,7 @@
 """A partial receipt stamps the PO's received_date (it was only set when the PO was fully received) and the FIRST
 receipt wins: payables aging dates the due day from it, so goods that arrived today are not overdue because the
-order was placed long ago, a later partial receipt does not push an older debt out of overdue, and the ledger
-books "goods received" on the first receipt day, not the order day.
+order was placed long ago, and a later partial receipt does not push an older debt out of overdue. The ledger books
+each receipt on the day it arrived, never on the order day, and never moves an earlier day (#1703).
 Isolated temporary SQLite database."""
 import sys
 from datetime import date, timedelta
@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_purchases_hunt as _hunt  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import SessionLocal  # noqa: E402
-from app.models import PurchaseOrder  # noqa: E402
+from app.models import PurchaseOrder, StockMovement  # noqa: E402
 from app.modules.finance.ledger import journal  # noqa: E402
 
 _Base = _hunt.PurchaseHuntTests
@@ -61,6 +61,18 @@ class PartialReceiptDateTests(_Base):
             db.commit()
         finally:
             db.close()
+        # the first delivery really arrived 40 days ago: its movement rows carry that day, which is what the ledger
+        # books on. The received_date fake above is what aging reads.
+        db = SessionLocal()
+        try:
+            rows = (db.query(StockMovement).filter(StockMovement.reference_type == "PO",
+                                                  StockMovement.reference_id == po).all())
+            for m in rows:
+                if m.batch and m.batch.batch_number == f"FR1{sid}":
+                    m.created_at = m.created_at.replace(year=first_day.year, month=first_day.month, day=first_day.day)
+            db.commit()
+        finally:
+            db.close()
         self.assertEqual(self.receive(po, 20, batch=f"FR2{sid}").status_code, 200)  # second partial, today
         listed = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == po)
         self.assertEqual(listed["received_date"], first_day.isoformat())
@@ -76,5 +88,5 @@ class PartialReceiptDateTests(_Base):
             on_second_day = [x for x in journal(db, today, today) if x["memo"] == memo]
         finally:
             db.close()
-        self.assertEqual(len(on_first_day), 1)
-        self.assertEqual(on_second_day, [])
+        self.assertEqual(len(on_first_day), 1, "the first delivery stays on its own day")
+        self.assertEqual(len(on_second_day), 1, "the balance books on the day it arrived, not back on the first day")

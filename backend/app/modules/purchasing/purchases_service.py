@@ -485,8 +485,9 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
         if po.approval_status == "awaiting_approval":
             raise ApiError(400, "po_awaiting_approval", f"Purchase order {po.po_number} is above the approval limit and must be approved by the owner before goods are received.")
         from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
-        # the ledger books the whole order on its first receipt day, so a later receipt would change that day
-        assert_expense_day_open(db, po.received_date, "The accounting month of this order's first receipt is closed. The owner can reopen it to record this receipt.")
+        # this receipt books on its own day, so a month closed behind it no longer locks the rest of the delivery out
+        # of the books (#1703): the guard is the day the goods are arriving, not the day the first part arrived
+        assert_expense_day_open(db, today, "The accounting month of this receipt is closed. The owner can reopen it to record this receipt.")
 
         # Re-read the item rows under their own locks AFTER the PO lock is held: a receipt another worker
         # committed while this transaction waited on the PO lock is invisible to the join's snapshot (and to a
@@ -679,8 +680,13 @@ def cancel_purchase_order(po_id: int, db: Session, current_user: User):
             raise ApiError(400, "po_already_cancelled", "Purchase order is already cancelled.")
         from app.modules.finance.period_close import assert_expense_day_open  # local: finance.ledger imports this module
         if po.status in ("received", "partial"):
-            # its goods-received entry sits on that day in the ledger: cancelling would take it out of a closed month
-            assert_expense_day_open(db, po.received_date or po.order_date, "The accounting month this order was received in is closed. The owner can reopen it to cancel this order.")
+            # its goods-received entries sit on those days in the ledger: cancelling would take them out of a closed
+            # month, and a partial delivery can have arrived in more than one of them (#1703)
+            receipt_days = sorted({m.created_at.date() for m in db.query(StockMovement).filter(
+                StockMovement.movement_type == "purchase", StockMovement.reference_type == "PO",
+                StockMovement.reference_id == po.id).all() if m.created_at})
+            for day in receipt_days or [po.received_date or po.order_date]:
+                assert_expense_day_open(db, day, "The accounting month this order was received in is closed. The owner can reopen it to cancel this order.")
         if D(po.paid_amount) > Decimal("0"):
             raise ApiError(409, "po_has_payments", f"Cannot cancel PO {po.po_number}: {po.paid_amount:.2f} EGP was already paid to the supplier. Return the goods to the supplier instead so the credit is recorded.")
 

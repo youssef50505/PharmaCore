@@ -106,9 +106,13 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
         self.assertIn(words, r.json()["detail"])
         self.assertEqual(self.tb(), self.before, "the closed month moved")
 
-    def test_the_rest_of_a_part_received_order_cannot_be_recorded_into_a_closed_first_receipt(self):
+    def test_the_rest_of_a_part_received_order_is_receivable_after_the_first_month_closed(self):
+        # #1703: the balance of a delivery books on the day it arrives, so a closed first month no longer locks the
+        # rest of the order out of the books - and the closed month keeps exactly the figures it was closed on
         r = self.receive(self.partial, self.partial_item, 5, "CL-A2")
-        self.refused(r, "The owner can reopen it to record this receipt")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["status"], "received")
+        self.assertEqual(self.tb(), self.before, "the closed month moved")
 
     def test_an_order_received_in_a_closed_month_cannot_be_cancelled(self):
         r = self.c.post(f"/api/purchases/{self.full}/cancel", headers=self.h)

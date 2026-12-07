@@ -218,7 +218,7 @@ EXACT: dict[str, str] = {
     # still raised by the analytics owner-only reports (profit, daily profit)
     "This report is for the owner only.": "التقرير ده للمالك بس.",
     "This accounting month is closed. Reopen it (with a reason) before changing it.": "الشهر ده مقفول محاسبيًا. افتحه من جديد (مع السبب) قبل ما تغيّر فيه.",
-    "The accounting month of this order's first receipt is closed. The owner can reopen it to record this receipt.": "الشهر المحاسبي اللي اتستلم فيه أول جزء من الطلب ده مقفول. المالك يقدر يفتحه من جديد عشان تسجل الاستلام ده.",
+    "The accounting month of this receipt is closed. The owner can reopen it to record this receipt.": "الشهر المحاسبي اللي بيتسجل فيه الاستلام ده مقفول. المالك يقدر يفتحه من جديد عشان تسجل الاستلام ده.",
     "The accounting month this order was received in is closed. The owner can reopen it to cancel this order.": "الشهر المحاسبي اللي اتستلم فيه الطلب ده مقفول. المالك يقدر يفتحه من جديد عشان تلغي الطلب.",
     "Lock the payroll month first, so the amounts are fixed.": "اقفل شهر المرتبات الأول عشان المبالغ تتثبت.",
     "Give a reason for reopening the month.": "اكتب سبب فتح الشهر من جديد.",
