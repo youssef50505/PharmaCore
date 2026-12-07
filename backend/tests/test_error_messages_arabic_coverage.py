@@ -16,8 +16,8 @@ Covered means one of:
   * the frontend owns the code: a row in errorMessages.ts / deliveryErrors.ts / inventoryErrors.ts, or one of the
     `code === '...'` branches in api.ts that writes its own Arabic sentence.
 
-KNOWN_MISSING is the measured state when the guard landed: 84 codes, 0 of them Arabic. 64 carry an English
-sentence, 20 carry none. The list can only shrink - translating a code fails this test until its line is deleted,
+KNOWN_MISSING is the measured state when the guard landed: 76 codes, 0 of them Arabic. Most carry an English
+sentence, some an f-string; a few carry `str(exc)` - the driver's own words, which is worse than English. The list can only shrink - translating a code fails this test until its line is deleted,
 so the list cannot quietly rot, and adding a code that nothing translates fails it too. Paying a line down is the
 work; the list is the queue.
 """
@@ -54,7 +54,6 @@ KNOWN_MISSING = frozenset({
     "csv_negative_values",
     "csv_numeric_invalid",
     "csv_price_too_large",
-    "customer_changed_elsewhere",
     "customer_merge_forbidden",
     "customer_merge_inactive_card",
     "customer_merge_preview_required",
@@ -70,15 +69,12 @@ KNOWN_MISSING = frozenset({
     "einvoice_invalid",
     "eptts_invalid",
     "expense_cash_over_limit",
-    "expense_changed_elsewhere",
     "held_invoice_empty",
     "held_invoice_not_found",
-    "insurance_company_changed_elsewhere",
     "leave_range_too_long",
     "license_rejected",
     "limit_out_of_range",
     "login_throttled",
-    "medicine_changed_elsewhere",
     "medicine_inactive",
     "muted_invalid",
     "no_session",
@@ -97,7 +93,6 @@ KNOWN_MISSING = frozenset({
     "payment_exceeds_debt",
     "payment_exceeds_po_balance",
     "payroll_month_locked",
-    "period_closed",
     "po_awaiting_approval",
     "po_has_payments",
     "po_item_not_found",
@@ -106,7 +101,6 @@ KNOWN_MISSING = frozenset({
     "po_status_invalid",
     "po_stock_moved",
     "policy_already_active",
-    "policy_changed_elsewhere",
     "role_forbidden",
     "rota_copy_overlap",
     "rota_slot_overlap",
@@ -117,11 +111,9 @@ KNOWN_MISSING = frozenset({
     "settlement_split_required",
     "setup_already_done",
     "stock_conflict",
-    "supplier_changed_elsewhere",
     "supplier_has_balance",
     "tax_reason_code_invalid",
     "transfer_not_in_transit",
-    "user_changed_elsewhere",
     "write_off_exceeds_debt",
 })
 
@@ -133,6 +125,20 @@ def _literal(node):
     return None
 
 
+def _constants():
+    """Module-level string constants by name, so `detail=PRECONDITION_DETAIL` is read as the sentence it holds."""
+    found = {}
+    for path in sorted((BACKEND / "app").rglob("*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
+                    and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                found.setdefault(node.targets[0].id, set()).add(node.value.value)
+    return {name: next(iter(values)) for name, values in found.items() if len(values) == 1}
+
+
+CONSTANTS = _constants()
+
+
 def _message_parts(node):
     """A raise's detail as a list of parts: a string for literal text, None for a placeholder."""
     if node is None:
@@ -141,7 +147,12 @@ def _message_parts(node):
         return [node.value]
     if isinstance(node, ast.JoinedStr):
         return [_literal(v.value) if isinstance(v, ast.FormattedValue) else _literal(v) for v in node.values]
-    return None
+    if isinstance(node, ast.Name) and node.id in CONSTANTS:
+        return [CONSTANTS[node.id]]
+    # anything else - `message or "the sentence"`, a helper call, a dict - is read for the literal sentences it can
+    # produce. `str(exc)` and a dict produce none, and those stay uncovered: the screen gets driver text or nothing.
+    literals = [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    return literals or None
 
 
 def _filled(parts):
