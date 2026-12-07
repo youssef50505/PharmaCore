@@ -38,6 +38,9 @@ class MedicineCreate(_Base):
     brand_name: str = Field(default="", max_length=120)
     active_ingredient: str = Field(default="", max_length=180)
     barcode: str = Field(min_length=1, max_length=80)
+    # The ETA EGS/GS1 tax code an e-invoice needs. The importer wrote it and this endpoint silently dropped it, so a
+    # medicine added by hand could never be invoiced through ETA (#1727).
+    egs_tax_code: str = Field(default="", max_length=60)
     category: str = Field(default="General", max_length=80)
     manufacturer: str = Field(default="", max_length=120)
     dosage_form: str = Field(default="Tablet", max_length=60)
@@ -69,6 +72,7 @@ class MedicineUpdate(_Base):
     brand_name: Optional[str] = Field(default=None, max_length=120)
     active_ingredient: Optional[str] = Field(default=None, max_length=180)
     barcode: Optional[str] = Field(default=None, max_length=80)
+    egs_tax_code: Optional[str] = Field(default=None, max_length=60)
     category: Optional[str] = Field(default=None, max_length=80)
     manufacturer: Optional[str] = Field(default=None, max_length=120)
     dosage_form: Optional[str] = Field(default=None, max_length=60)
