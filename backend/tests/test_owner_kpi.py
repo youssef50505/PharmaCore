@@ -125,6 +125,42 @@ class OwnerKpiTests(unittest.TestCase):
         self.assertAlmostEqual(after["today_amount"] - before["today_amount"], 70.0, places=2)
         self.assertEqual(after["week_count"] - before["week_count"], 1)
 
+    def test_an_invoice_paid_back_in_two_instalments_shows_on_both_days(self):
+        """A 300 invoice paid back as 150 yesterday and 150 today is two refunds on two days, and the card says so.
+
+        The card used to count whole-invoice refunds only, keyed on the invoice's first REFUND stock movement with
+        the sale day as its fallback. An invoice settled through returns has no such movement, so its 300 was booked
+        on the sale day, five days before any money moved, and the day the drawer actually paid 150 out showed zero.
+        Accounting books each return on its own day; the card reads that same rule now.
+        """
+        from app.models import SaleReturn
+        before = self.c.get("/api/kpi/owner", headers=self.h["admin"]).json()["refunds"]
+        db = SessionLocal()
+        try:
+            ph = db.query(User).filter(User.username == "pharmacist").first()
+            now = clock.now().replace(hour=13, minute=0, second=0, microsecond=0)
+            s = Sale(invoice_number="K-R2", branch_id=ph.branch_id, cashier_id=ph.id, subtotal=300, total_amount=300,
+                     total_cost=180, amount_paid=300, payment_method="cash", status="refunded",
+                     created_at=now - timedelta(days=5))
+            db.add(s)
+            db.flush()
+            db.add_all([
+                SaleReturn(sale_id=s.id, branch_id=ph.branch_id, user_id=ph.id, refund_amount=150,
+                           refund_method="cash", created_at=now - timedelta(days=1)),
+                SaleReturn(sale_id=s.id, branch_id=ph.branch_id, user_id=ph.id, refund_amount=150,
+                           refund_method="cash", created_at=now),
+            ])
+            db.commit()
+            after = self.c.get("/api/kpi/owner", headers=self.h["admin"]).json()["refunds"]
+            db.query(SaleReturn).filter(SaleReturn.sale_id == s.id).delete()
+            db.delete(s)
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(after["today_count"] - before["today_count"], 1)
+        self.assertAlmostEqual(after["today_amount"] - before["today_amount"], 150.0, places=2)
+        self.assertEqual(after["week_count"] - before["week_count"], 2)
+
     def test_zero_baseline_has_no_percent(self):
         from app.models import Branch
         db = SessionLocal()
