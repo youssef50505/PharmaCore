@@ -51,6 +51,10 @@ type Vat = {
   input_vat_recorded: boolean;
   input_vat: number;
   net_vat_payable: number;
+  // the shop rate the tax was charged at, and the refunds no treatment bucket holds. Absent on a server build that
+  // predates them, and then the two checks below stay quiet rather than guessing a rate.
+  tax_rate?: number;
+  refund_gap?: number;
   days: VatDay[];
 };
 
@@ -132,6 +136,16 @@ export const VatReturnPanel: React.FC = () => {
   const inputVatWiped = !!shown && shown.input_vat === 0 && shown.input_vat_recorded;
   const boughtSomething = purchased !== null && purchased > 0;
   const showInputWarning = inputVatMissing && (purchased === null || boughtSomething);
+
+  // The paper has to close: the tax printed must be the tax of the base printed beside it. Net output tax is the tax
+  // collected less the tax handed back on returns, so it has to equal the taxable base at the shop rate. When it does
+  // not, the bases and the tax are not on the same sales - the return cannot be filed as it stands (#2077 QC).
+  // A piastre or two of per-line rounding is not a broken return, so the check allows five.
+  const ratePct = shown ? Number(shown.tax_rate) || 0 : 0;
+  const expectedTax = shown ? Math.round(shown.taxable_sales * ratePct) / 100 : 0;
+  const closingBroken = !!shown && ratePct > 0 && Math.abs(shown.net_tax_due - expectedTax) > 0.05;
+  // refunds the server could not place in any treatment: they are in none of the sales figures, so the paper says so
+  const refundGap = shown ? Number(shown.refund_gap) || 0 : 0;
 
   const split = !!shown && (shown.exempt_sales !== 0 || shown.zero_rated_sales !== 0);
   const refundable = !!shown && shown.net_vat_payable < 0;
@@ -257,6 +271,37 @@ export const VatReturnPanel: React.FC = () => {
             </div>
           )}
 
+          {closingBroken && shown && (
+            <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-not-closed">
+              <div className="font-bold">
+                {pick('This return does not close: do not file it', 'الإقرار ده مش مقفول: متقدمهوش')}
+              </div>
+              <div>
+                {pick(
+                  `Net output tax is ${money(shown.net_tax_due)}, but the taxable base of ${money(shown.taxable_sales)} at ${ratePct}% carries ${money(expectedTax)}. The tax and the base are not on the same sales, so the figures above cannot be filed as they are.`,
+                  `صافي ضريبة المخرجات ${money(shown.net_tax_due)}، لكن الأساس الخاضع ${money(shown.taxable_sales)} بنسبة ${ratePct}% عليه ${money(expectedTax)}. الضريبة والأساس مش على نفس المبيعات، فالأرقام فوق مينفعش تتقدم كده.`,
+                )}
+              </div>
+              <div className="text-rose-800">
+                {pick('Check the returned invoices and the tax rate in Settings, then read the month again.', 'راجع فواتير المرتجعات ونسبة الضريبة في الإعدادات، وبعدها اقرا الشهر تاني.')}
+              </div>
+            </div>
+          )}
+
+          {refundGap !== 0 && shown && (
+            <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-refund-gap">
+              <div className="font-bold">
+                {pick('Some refunds are not in any of the figures below', 'في مرتجعات مش داخلة في أي رقم تحت')}
+              </div>
+              <div>
+                {pick(
+                  `Refunds of ${money(refundGap)} came back with no treatment recorded, so they are in none of the sales figures on this paper. The taxable base may be higher than it should be by that much.`,
+                  `في مرتجعات بقيمة ${money(refundGap)} اترجعت من غير ما تتسجل معالجتها، فهي مش داخلة في أي رقم من أرقام المبيعات في الورقة دي. الأساس الخاضع ممكن يكون أعلى من الحقيقي بالمبلغ ده.`,
+                )}
+              </div>
+            </div>
+          )}
+
           {inputVatWiped && shown && (
             <div className="text-slate-600" data-testid="vat-input-wiped">
               {pick(
@@ -301,7 +346,9 @@ export const VatReturnPanel: React.FC = () => {
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
                 <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
-                  <span className="amount tabular-nums">{money(netFigure)}</span>
+                  <span className="amount tabular-nums">
+                    {closingBroken ? pick('Not closed', 'مش مقفول') : money(netFigure)}
+                  </span>
                 </td>
               </tr>
             </tbody>

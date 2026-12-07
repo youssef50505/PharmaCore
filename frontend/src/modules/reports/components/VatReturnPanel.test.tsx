@@ -114,6 +114,33 @@ describe('VatReturnPanel', () => {
     expect(screen.queryByTestId('vat-month-closed')).toBeNull();
   });
 
+  it('checks that the tax printed is the tax of the base printed beside it (#2077 QC)', async () => {
+    setup({ vatBody: vat({ tax_rate: 14, taxable_sales: 200, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
+      input_vat: 0, input_vat_recorded: true, net_vat_payable: 28, refund_gap: 0 }) });
+    expect(await screen.findByTestId('vat-print-sheet')).toBeInTheDocument();
+    // 200.00 at 14% is the 28.00 of tax on the paper: the return closes and nothing is raised
+    expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain(formatEGP(28, 'ar'));
+  });
+
+  it('refuses to print a net figure when the base and the tax do not close (#2077 QC)', async () => {
+    // the defect the QC measured: 28.00 of tax on a 100.00 base is 28% on a 14% sale
+    setup({ vatBody: vat({ tax_rate: 14, taxable_sales: 100, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
+      input_vat: 0, input_vat_recorded: true, net_vat_payable: 28, refund_gap: 0 }) });
+    const warn = await screen.findByTestId('vat-warning-not-closed');
+    expect(warn.textContent).toContain('مش مقفول');
+    expect(warn.textContent).toContain(formatEGP(14, 'ar'));
+    // the number is replaced, never printed beside the warning as if it were fileable
+    expect(screen.getByTestId('vat-net-payable').textContent).toContain('مش مقفول');
+    expect(screen.getByTestId('vat-net-payable').textContent).not.toContain(formatEGP(28, 'ar'));
+  });
+
+  it('says when refunds are in none of the sales figures (#2077 QC)', async () => {
+    setup({ vatBody: vat({ tax_rate: 14, refund_gap: 100 }) });
+    const gap = await screen.findByTestId('vat-warning-refund-gap');
+    expect(gap.textContent).toContain(formatEGP(100, 'ar'));
+  });
+
   it('never calls the VAT endpoint for a non-owner', async () => {
     const urls = setup({ role: 'pharmacist' });
     await new Promise((r) => setTimeout(r, 50));
