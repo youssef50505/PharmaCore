@@ -22,7 +22,6 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
-from app.models import SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -32,20 +31,6 @@ def q2(v) -> Decimal:
 
 def login(c, u, p):
     return {"Authorization": "Bearer " + c.post("/api/auth/login", json={"username": u, "password": p}).json()["access_token"]}
-
-
-def _set_shop_tax_rate(rate):
-    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
-    db = SessionLocal()
-    try:
-        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
-        if row is None:
-            db.add(SystemSetting(key="tax_rate", value=str(rate)))
-        else:
-            row.value = str(rate)
-        db.commit()
-    finally:
-        db.close()
 
 
 class MoneyReconciliationTests(unittest.TestCase):
@@ -97,7 +82,6 @@ class MoneyReconciliationTests(unittest.TestCase):
     # ---- helpers -------------------------------------------------------------------------
     def sale(self, items, expect=200, headers=None, **kw):
         body = {"branch_id": 1, "items": [{"medicine_id": mid, "quantity": q} for mid, q in items], **kw}
-        r = _set_shop_tax_rate(body.get("tax_rate", 0))
         r = self.c.post("/api/sales", headers=headers or self.cashier, json=body)
         self.assertEqual(r.status_code, expect, r.text)
         return r.json()

@@ -577,8 +577,8 @@
 | `discount_exceeds_line` | Item discount is more than the line subtotal (400). |
 | `discount_exceeds_total` | Total discount is more than the invoice value (400). |
 | `discount_cap_cashier` | Cashier discount cap (10%) exceeded; a pharmacist or the owner must ring the sale (403). |
-| `tax_rate_forbidden` | Only the owner can charge a tax rate different from the shop setting (403). |
-| `tax_rate_missing` | The sale states a tax rate the shop does not charge; both rates are named (422). |
+| `tax_rate_forbidden` | A shop with no tax rate and a till that states one: only the owner may give the shop its rate (403). |
+| `tax_rate_missing` | A sale on a shop that has a tax rate states a different one, a zero included; the refusal names both rates (422). The rate is the shop's setting, and a different one is a named document type that sets the treatment, not a number on the line. |
 | `discount_needs_admin` | Discounts above the pharmacist cap (20%) need the owner, who has to ring the sale (403). |
 | `delivery_driver_required` | A delivery sale needs a driver (400). |
 | `delivery_driver_invalid` | Driver is unknown or inactive (400). |

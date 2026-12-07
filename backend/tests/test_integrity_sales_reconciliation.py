@@ -17,7 +17,6 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine, MedicineBatch, Sale, SaleItem, StockMovement  # noqa: E402
-from app.models import SystemSetting  # noqa: E402
 from app.modules.platform.integrity import _sales_money, _sales_stock, build_report  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -38,20 +37,6 @@ def only_new(found, baseline):
     """Findings minus the baseline taken before the test sales (the demo seed itself is clean since D68)."""
     out = {k: [i for i in v if i not in baseline.get(k, [])] for k, v in found.items()}
     return {k: v for k, v in out.items() if v}
-
-
-def _set_shop_tax_rate(rate):
-    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
-    db = SessionLocal()
-    try:
-        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
-        if row is None:
-            db.add(SystemSetting(key="tax_rate", value=str(rate)))
-        else:
-            row.value = str(rate)
-        db.commit()
-    finally:
-        db.close()
 
 
 class SalesReconciliationTests(unittest.TestCase):
@@ -86,7 +71,6 @@ class SalesReconciliationTests(unittest.TestCase):
     def sell(self, items, **over):
         body = {"branch_id": 1, "items": items, "payment_method": "cash", "amount_paid": 100000}
         body.update(over)
-        r = _set_shop_tax_rate(body.get("tax_rate", 0))
         r = self.c.post("/api/sales", headers=self.h, json=body)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()

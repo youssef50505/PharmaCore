@@ -29,7 +29,7 @@ from app.models import (
     StockMovement,
     User,
 )
-from app.core.permissions import can_see_cost, effective_roles, has_role
+from app.core.permissions import can_see_cost, effective_roles, has_role, is_owner
 from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
@@ -435,20 +435,19 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         sent_tax = None if payload.tax_rate is None else D(payload.tax_rate)
         if sent_tax is None:
             tax_rate_pct = shop_tax if shop_tax > 0 else None
-        elif sent_tax != shop_tax:
-            # No role is exempt: the rate is the shop's, and a sale that needs another one is a named document type
-            # that sets the treatment, not a free number on the line. Refused before anything is written.
-            if shop_tax > 0:
-                message = (f"The shop charges {_rate_text(shop_tax)}% and this sale states "
-                           f"{_rate_text(sent_tax)}%. Leave the rate out to charge the shop's {_rate_text(shop_tax)}%.")
-                message_ar = (f"المحل بيحسب ضريبة {_rate_text(shop_tax)}% والفاتورة جاية بنسبة "
-                              f"{_rate_text(sent_tax)}%. سيب النسبة فاضية عشان تتحسب نسبة المحل.")
-            else:
-                message = (f"The shop has no tax rate set and this sale states {_rate_text(sent_tax)}%. "
-                           "Leave the rate out to record the sale with no rate.")
-                message_ar = (f"المحل مالوش نسبة ضريبة والفاتورة جاية بنسبة {_rate_text(sent_tax)}%. "
-                              "سيب النسبة فاضية عشان تتسجل من غير نسبة.")
-            raise ApiError(422, "tax_rate_missing", message, detail_ar=message_ar)
+        elif shop_tax > 0 and sent_tax != shop_tax:
+            # A rated shop is charged its own rate by everyone: the rate is the shop's setting, and a sale that needs a
+            # different one is a named document type that sets the treatment, not a number on the line.
+            raise ApiError(
+                422, "tax_rate_missing",
+                f"The shop charges {_rate_text(shop_tax)}% and this sale states {_rate_text(sent_tax)}%. "
+                f"Leave the rate out to charge the shop's {_rate_text(shop_tax)}%.",
+                detail_ar=f"المحل بيحسب ضريبة {_rate_text(shop_tax)}% والفاتورة جاية بنسبة {_rate_text(sent_tax)}%. "
+                          "سيب النسبة فاضية عشان تتحسب نسبة المحل.",
+            )
+        elif sent_tax != shop_tax and not is_owner(current_user):
+            # A shop with no rate has to be given one by someone, and that is the owner's call, not the till's.
+            raise ApiError(403, "tax_rate_forbidden", "Only the owner can charge a tax rate different from the shop setting.")
         else:
             tax_rate_pct = sent_tax
         charge_rate = tax_rate_pct if tax_rate_pct is not None else Decimal("0")

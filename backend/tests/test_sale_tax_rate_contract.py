@@ -126,17 +126,26 @@ class SaleTaxRateContract(unittest.TestCase):
             self.assertIn(f"{stated}%", body["detail"], body["detail"])
         self.assertEqual(self.sales_count(), before, "a refused sale may not be recorded")
 
-    def test_5_no_role_may_state_a_rate_the_shop_does_not_have(self):
-        # The owner included: the rate is the shop's, and a different one is a named document type, not a number on
-        # the line. Nothing is written when the sale is refused.
+    def test_5_the_owner_may_give_a_shop_with_no_rate_one(self):
+        # A shop with no rate has to be given one by someone, and that is the owner's call: the rate is stored on the
+        # line, and the sale is charged it.
         self.set_rate(0)
-        before = self.sales_count()
         r = self.c.post("/api/sales", headers=self.h["admin"],
                         json={"branch_id": 1, "items": [{"medicine_id": self.med, "quantity": 1}],
                               "payment_method": "cash", "amount_paid": 100000, "tax_rate": 14})
-        self.assertEqual(r.status_code, 422, r.text)
-        self.assertEqual(r.json()["code"], "tax_rate_missing")
-        self.assertIn("14%", r.json()["detail"])
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertAlmostEqual(body["total_amount"], 114.00, places=2)
+        self.assertAlmostEqual(body["tax_amount"], 14.00, places=2)
+        self.assertEqual(Decimal(str(self.stored_rate(body["id"]))), Decimal("14"))
+
+    def test_6_the_till_may_not_give_a_shop_with_no_rate_one(self):
+        # The same body from a cashier: the shop's rate is the owner's setting, and the till cannot invent one.
+        self.set_rate(0)
+        before = self.sales_count()
+        r = self.sale(tax_rate=14)
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertEqual(r.json()["code"], "tax_rate_forbidden")
         self.assertEqual(self.sales_count(), before, "a refused sale may not be recorded")
 
     def test_4_a_shop_with_no_rate_records_no_rate_and_a_stated_zero_records_zero(self):

@@ -16,22 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Customer, Medicine, MedicineBatch, SaleClaim, Shift, ShiftMember  # noqa: E402
-from app.models import SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-
-
-def _set_shop_tax_rate(rate):
-    """The shop's rate is the shop's setting, not the line's: a sale may not state a rate the shop does not have."""
-    db = SessionLocal()
-    try:
-        row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
-        if row is None:
-            db.add(SystemSetting(key="tax_rate", value=str(rate)))
-        else:
-            row.value = str(rate)
-        db.commit()
-    finally:
-        db.close()
 
 
 class InsuranceEdgeTests(unittest.TestCase):
@@ -69,7 +54,6 @@ class InsuranceEdgeTests(unittest.TestCase):
     def sell(self, cu, pol, **extra):
         body = {"branch_id": 1, "customer_id": cu, "payment_method": "cash", "amount_paid": 100000, "insurance_policy_id": pol,
                 "items": [{"medicine_id": self.med_id, "quantity": 3}], **extra}
-        r = _set_shop_tax_rate(body.get("tax_rate", 0))
         r = self.c.post("/api/sales", headers=self.h, json=body)
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
