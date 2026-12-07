@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_vatnorate_"))
@@ -156,7 +157,9 @@ class VatLinesWithoutRate(unittest.TestCase):
         self.assertEqual(0, body["lines_without_rate"], body)
         self.assertEqual(0.0, body["lines_without_rate_net"], body)
 
-    def test_a_shop_with_a_rate_refuses_a_sale_that_does_not_state_one(self):
+    def test_a_shop_with_a_rate_charges_it_when_the_sale_states_none(self):
+        # Leaving the field out is not a wrong number: the shop's rate applies and is what the line records. A sale
+        # that states a rate the shop does not charge is the refusal (test_sale_tax_rate_contract.py, branch 3).
         db = SessionLocal()
         try:
             db.merge(SystemSetting(key="tax_rate", value="14"))
@@ -167,8 +170,15 @@ class VatLinesWithoutRate(unittest.TestCase):
             body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000.0,
                     "items": [{"medicine_id": self.med_id, "quantity": 1}]}
             r = self.c.post("/api/sales", headers=self.h, json=body)
-            self.assertEqual(422, r.status_code, r.text)
-            self.assertIn("tax_rate_missing", r.text)
+            self.assertEqual(200, r.status_code, r.text)
+            sale = r.json()
+            self.assertAlmostEqual(114.00, sale["total_amount"], places=2)
+            db = SessionLocal()
+            try:
+                line = db.query(SaleItem).filter(SaleItem.sale_id == sale["id"]).one()
+                self.assertEqual(Decimal("14"), Decimal(str(line.tax_rate_pct)))
+            finally:
+                db.close()
         finally:
             db = SessionLocal()
             try:
