@@ -20,6 +20,8 @@ import re
 
 from starlette.requests import Request
 
+from app.shared.values import digits_ar
+
 _AR_DAY_NAMES = {
     "Monday": "الاثنين",
     "Tuesday": "الثلاثاء",
@@ -287,6 +289,7 @@ EXACT: dict[str, str] = {
     "Your role cannot see customer purchase history.": "دورك مش مسموح له يشوف سجل مشتريات العملاء.",
     "Your role cannot work with customer accounts.": "دورك مش مسموح له يشتغل على حسابات العملاء.",
     "Payment method must be cash, card, instapay or wallet.": "طريقة الدفع لازم تكون كاش أو كارت أو إنستا باي أو محفظة.",
+    "Refund method must be cash, card, instapay or wallet.": "طريقة الاسترداد لازم تكون كاش أو كارت أو إنستا باي أو محفظة.",
     "The user may only take payments in their own branch.": "المستخدم يقدر يستلم دفعات في فرعه بس.",
     "This idempotency key was used for a different payment.": "مفتاح التكرار ده اتستخدم في دفعة تانية.",
     "Only administrators or pharmacists can manage drivers.": "بس المالك أو الصيدلي يقدر يدير السائقين.",
@@ -423,6 +426,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^This customer already has an active policy with this company \(policy #(\d+)\)\. Edit that one, or switch it off first\.$"), "العميل عنده وثيقة نشطة بالفعل مع الشركة دي (وثيقة #{0}). عدّل الوثيقة الموجودة أو وقّفها الأول."),
     (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
     (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
+    # the returns path (#1710): the medicine, how many are coming back and how many can, in Arabic digits
+    (re.compile(r"^Cannot return (\d+) tablets of (.+): only (\d+) left to return\.$"), "{1}: مينفعش ترجّع {d0} حبة. اللي لسه ممكن يترجع من الفاتورة دي {d2} حبة بس."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
     (re.compile(r"^limit must be between 1 and (\d+)\.$"), "الحد لازم يكون بين 1 و{0}."),
     # suppliers, purchase orders (purchasing module); {st0} is a PO or batch status word in Arabic
@@ -484,6 +489,10 @@ def translate_detail(detail: str) -> str:
                 out = out.replace("{" + str(i) + "}", g)
                 out = out.replace("{day" + str(i) + "}", _AR_DAY_NAMES.get(g, g))
                 out = out.replace("{st" + str(i) + "}", _AR_STATUS_NAMES.get(g, g))
+                # {dN}: a count in Arabic-Indic digits, the way the screen writes numbers (#1710). Only the marker
+                # the template actually carries is converted: not every group is a number.
+                if "{d" + str(i) + "}" in out:
+                    out = out.replace("{d" + str(i) + "}", digits_ar(g))
             return out
     return detail
 

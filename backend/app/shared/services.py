@@ -38,6 +38,7 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     TWOPLACES,
     D,
     allocate_money,
+    digits_ar,
     money_float,
     money_round,
     payment_terms_days,

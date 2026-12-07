@@ -179,6 +179,15 @@ def refund_tax_share_amount(refund_amount, sale_tax, sale_total) -> Decimal:
     return D(sale_tax) * D(refund_amount) / total
 
 
+_ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def digits_ar(value) -> str:
+    """A count the way the Arabic screen writes it: ٣, not 3. Money has its own helper - it groups and keeps two
+    decimals; a number of tablets, strips or boxes has neither."""
+    return str(value).translate(_ARABIC_DIGITS)
+
+
 def money_float(val: Decimal) -> float:
     f = float(money_round(val))
     return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)
