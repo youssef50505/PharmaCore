@@ -289,6 +289,12 @@ export function buildThermalReceiptDocument(
   .pb-2 { padding-bottom: 4px; }
   .pb-3 { padding-bottom: 6px; }
   .pt-1 { padding-top: 2px; }
+  /* the voucher's gap above the signature line: without it the two signatures print against the totals (#1827) */
+  .pt-6 { padding-top: 12px; }
+  /* the shop's logo prints at the size the voucher asks for, not the generic img cap: a logo squeezed to 18mm beside
+     an 80mm slip reads as a mistake on a document a customer keeps (#1827) */
+  .max-h-16 { max-height: 64px; }
+  .max-w-\\[160px\\] { max-width: 160px; }
   .pt-2, .pt-2\\.5 { padding-top: 4px; }
   .mt-0\\.5 { margin-top: 2px; }
   .mt-1 { margin-top: 3px; }
