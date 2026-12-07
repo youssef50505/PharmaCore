@@ -580,6 +580,9 @@ export const ShiftsPage: React.FC = () => {
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-drawer-recon">
                 <div className="font-bold">{ar ? 'من إيه للمتوقع: الدرج سطر سطر' : 'How the drawer gets to Expected'}</div>
                 <div className="flex justify-between"><span>{ar ? 'العهدية (أول الشيفت)' : 'Opening float'}</span><span data-testid="slip-drawer-opening"><span className="amount">{money(slip.drawer.opening)}</span></span></div>
+                {Number(slip.drawer.handover_in) !== 0 && (
+                  <div className="flex justify-between"><span>{ar ? '+ كاش اتعاد عدّه في تسليم الدرج' : '+ Cash counted at a drawer handover'}</span><span data-testid="slip-drawer-handover"><span className="amount">{money(slip.drawer.handover_in)}</span></span></div>
+                )}
                 <div className="flex justify-between"><span>{ar ? '+ كاش مبيعات دخل الدرج' : '+ Cash taken into the drawer (sales)'}</span><span data-testid="slip-drawer-cash-sales"><span className="amount">{money(slip.drawer.cash_sales)}</span></span></div>
                 {Number(slip.drawer.other_cash_in) !== 0 && (
                   <div className="flex justify-between"><span>{ar ? '+ كاش دخل الدرج مش مبيعات (سداد عملاء، توصيل، مطالبات)' : '+ Other cash into the drawer (debt paid, driver remittances, company claims)'}</span><span data-testid="slip-drawer-other-in"><span className="amount">{money(slip.drawer.other_cash_in)}</span></span></div>

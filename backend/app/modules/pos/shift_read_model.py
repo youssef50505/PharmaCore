@@ -553,6 +553,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "cash_supplier_payments": money_float(supplier_cash),
         "cash_statutory_settlements": money_float(statutory_cash),
         "expected_cash": money_float(expected),
+        # what the drawer held when its segment began: the shift's float, or the cash counted at the last handover.
+        # `expected` is built from this number, so any block that explains `expected` has to start from it too (#2226)
+        "opening_cash": money_float(opening),
     }
 
 
@@ -772,7 +775,14 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
                     by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift),
                     # every line the drawer is made of, so the printed sheet adds up to Expected in front of the
                     # reader instead of asking them to take the total on trust (#1613)
-                    drawer={"opening": fig.get("opening_cash", shift.opening_cash),
+                    drawer={"opening": money_float(D(str(shift.opening_cash))),
+                            # a drawer counted at a handover starts from that count, not from the shift's float: the
+                            # cash the outgoing person handed over is the difference, and without this line the block
+                            # printed an expected it could not add up to - 636.00 against components of 368.00 after
+                            # one handover (#2226)
+                            "handover_in": money_float(money_round(D(str(fig.get("opening_cash", shift.opening_cash)))
+                                                                   - D(str(shift.opening_cash)))),
+                            "handovers": db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).count(),
                             "cash_sales": fig["cash_sales"],
                             "other_cash_in": money_float(D(str(fig["cash_debt_collections"]))
                                                          + D(str(fig["cash_delivery_remittances"]))
