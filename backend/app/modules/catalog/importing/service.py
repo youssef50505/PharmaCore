@@ -92,6 +92,12 @@ def _report(table: Table, plan: Plan, kind: str, options: ImportOptions, run_id:
     order = {"error": 0, "conflict": 1, "unmatched": 2, "held": 3, "update": 4, "create": 5, "unchanged": 6}
     items = sorted(plan.items, key=lambda i: (order.get(i.action, 9), i.lines[0]))
     warnings = sum(1 for it in plan.items for i in it.issues if i.level == "warning")
+    # How many shelf prices the official-price rule brought down to the new official price. The rule is already named
+    # row by row (`items[].price.selling_rule == "capped"`), but a count is what tells the owner it happened at all:
+    # without it the answer reads as a clean run unless every row is read (#2349 follow-up).
+    capped_prices = sum(1 for it in plan.items if it.price is not None and it.price.selling_rule == "capped")
+    stats = dict(stats or {})
+    stats.setdefault("selling_prices_capped", capped_prices)
     return {
         "kind": kind,
         "file_sha256": table.sha256,
@@ -103,7 +109,7 @@ def _report(table: Table, plan: Plan, kind: str, options: ImportOptions, run_id:
         "already_applied": plan.already_applied,
         "counts": plan.counts(),
         "warnings": warnings,
-        "stats": stats or {},
+        "stats": stats,
         "run_id": run_id,
         "items": [i.as_dict() for i in items[:items_limit]],
         "items_total": len(items),
