@@ -1195,12 +1195,17 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if line.unit_price is None:
                     # The shelf price stands, VAT already inside it: it is what the customer is quoted today. What
                     # it must not do is go up by the sale line's VAT a second time - 114.00 x 114/100 paid 129.96 for
-                    # a 114.00 box (#2074 follow-up). And the sale line is the ceiling: nobody gets back more than
-                    # the customer paid for that line, which is what a price raised since the sale would do (#2159).
+                    # a 114.00 box (#2074 follow-up).
                     amount = money_round(price * D(line.quantity))
-                    paid = _paid_share_for_quantity(src_sale, src_item, tablets)
-                    if amount > paid:
-                        amount = paid
+                    # The sale line is the ceiling only when this return actually names one: nobody gets back more
+                    # than the customer paid for that line, which is what a price raised since the sale would do
+                    # (#2159). A return with no invoice names no sale - `_open_sale_lines` guessed the newest one of
+                    # this medicine in this branch so the insurance split could be read, and capping a walk-in
+                    # customer against a stranger's invoice paid 6.46 for a 6.80 tablet.
+                    if linked_sale_id is not None:
+                        paid = _paid_share_for_quantity(src_sale, src_item, tablets)
+                        if amount > paid:
+                            amount = paid
                 # the money side of the line, and the share of it the insurer carried (#1979): the refund as the
                 # customer gets it, the same figure the claim is reversed against on the invoice-linked route
                 sourced.append((src_sale, D(amount) if amount is not None else money_round(price * D(line.quantity))))
@@ -1447,14 +1452,27 @@ def _quote_return_total(db: Session, items: list) -> Decimal:
     A line that carries its own unit price (the till quoted one, or a pharmacist set it) keeps that price; a line
     without one follows the medicine's current selling price, which is why an approval has to re-quote: the price can
     move between the request and the decision."""
+    from app.shared.services import get_settings_dict  # local import: shared services imports pos
+
     total = Decimal("0")
+    settings = get_settings_dict(db)
     for line in items:
         med = db.get(Medicine, line.medicine_id)
         if med is None:
             raise ApiError(404, "medicine_not_found", f"Medicine #{line.medicine_id} not found.")
         unit = (line.unit or "box").lower()
         tpb = tablets_per_box(med)
-        default_price = D(med.selling_price) / D(tpb) if unit == "tablet" else D(med.selling_price)
+        strips = max(1, med.strips_per_box or 1)
+        # The catalogue's price is a net and the customer pays the VAT inside it, exactly as the execute path
+        # prices it: two routes answering with two different figures for one return is the defect this quote
+        # exists to avoid (#2074).
+        if unit == "strip":
+            shelf_net = D(med.selling_price) / D(strips)
+        elif unit == "tablet":
+            shelf_net = D(med.selling_price) / D(tpb)
+        else:
+            shelf_net = D(med.selling_price)
+        default_price = shelf_net * (Decimal("1") + _medicine_tax_rate(settings, med))
         price = default_price if line.unit_price is None else D(line.unit_price)
         total += money_round(price * D(line.quantity))
     return money_round(total)

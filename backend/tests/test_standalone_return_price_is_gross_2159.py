@@ -76,7 +76,7 @@ class StandaloneReturnPrice(unittest.TestCase):
         body = r.json()
         sale = body.get("sale", body)
         self.assertAlmostEqual(float(sale["total_amount"]), 114.00, places=2)
-        return sale["id"]
+        return sale["id"], sale["items"][0]["id"]
 
     def _return(self, price=None):
         item = {"medicine_id": self.med_id, "quantity": 1}
@@ -102,14 +102,36 @@ class StandaloneReturnPrice(unittest.TestCase):
                                msg="the price the customer paid, not that price grossed up again")
         self.assertAlmostEqual(float(body["tax_amount"]), 14.00, places=2)
 
-    def test_the_sale_line_is_the_ceiling(self):
-        self._sell()
+    def test_the_sale_line_is_the_ceiling_when_the_return_names_the_sale(self):
+        sale_id, item_id = self._sell()
         self._set_shelf(150)
         try:
-            body = self._return()
+            r = self.c.post(f"/api/sales/{sale_id}/returns", headers=self.h, json={
+                "items": [{"sale_item_id": item_id, "quantity": 1}],
+                "refund_method": "cash", "reason": "returned"})
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
             self.assertAlmostEqual(float(body["refund_amount"]), 114.00, places=2,
                                    msg="a pack priced up after the sale cannot hand back more than was paid for it")
             self.assertAlmostEqual(float(body["tax_amount"]), 14.00, places=2)
+        finally:
+            self._set_shelf(100)
+
+    def test_a_walk_in_return_is_bounded_by_the_branch_not_by_a_sale(self):
+        # Two ceilings exist and they are not the same one. The sale-line ceiling (`_paid_share_for_quantity`) needs
+        # a sale: "you cannot get back more than you paid" only means something when we know what was paid. A return
+        # with no invoice names no sale - `_open_sale_lines` guesses the newest one in the branch so the insurance
+        # split can be read, and capping a walk-in customer against a stranger's invoice paid 6.46 for a 6.80 tablet.
+        # So a walk-in pays today's shelf price, and the ceiling that protects the money is the branch's: what is
+        # still returnable out of what this branch sold. 150.00 shelf + VAT = 171.00 against 128.00 left is refused.
+        self._sell()
+        self._set_shelf(150)
+        try:
+            r = self.c.post("/api/returns", headers=self.h, json={
+                "items": [{"medicine_id": self.med_id, "quantity": 1}],
+                "refund_method": "cash", "reason": "brought back"})
+            self.assertEqual(409, r.status_code, r.text)
+            self.assertEqual("return_amount_exceeds_sales", r.json()["code"])
         finally:
             self._set_shelf(100)
 
