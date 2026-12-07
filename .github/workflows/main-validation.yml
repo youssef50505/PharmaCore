@@ -46,6 +46,15 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
+      - name: Lint (ruff, rules selected in pyproject.toml)
+        # Same pins and the same command ci.yml runs on shard 1 of the pull request lane, so this run cannot be green
+        # on a tree the merge path would have refused.
+        run: |
+          pip install ruff==0.17.6
+          ruff check .
+      - name: Test inventory ratchet (pytest collection vs the committed baseline)
+        working-directory: backend
+        run: python ../scripts/test_inventory.py
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and test_the_runner_can_read_text_out_of_a_pdf fails instead of letting the skip hide the missing tool.
