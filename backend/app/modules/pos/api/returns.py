@@ -49,10 +49,11 @@ def create_return_invoice(
 @router.get("/api/returns/{return_id}/receipt/pdf")
 def download_return_receipt_pdf(
     return_id: int,
+    lang: Optional[str] = Query(default=None, pattern="^(en|ar)$"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(RETURN_ROLES)),
 ):
-    return returns_service.download_return_receipt_pdf(return_id=return_id, db=db, current_user=current_user)
+    return returns_service.download_return_receipt_pdf(return_id=return_id, db=db, current_user=current_user, lang=lang)
 
 
 @router.get("/api/returns")

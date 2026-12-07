@@ -1424,7 +1424,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         return _serialize_return(ret)
 
 
-def download_return_receipt_pdf(return_id: int, db: Session, current_user: User):
+def download_return_receipt_pdf(return_id: int, db: Session, current_user: User, lang: Optional[str] = None):
     ret = (db.query(SaleReturn).options(joinedload(SaleReturn.sale), joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
            .filter(SaleReturn.id == return_id).first())
     if not ret:
@@ -1438,7 +1438,7 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     # A return receipt names the original sale (Executive Regulations art. 42) and carries its own UUID and QR: the
     # return is a document of its own, submitted with referenceUUID pointing at the sale (#1774).
     eta = return_receipt_eta(db, ret, settings)
-    pdf_bytes = build_return_receipt_pdf(ret, settings, eta=eta)
+    pdf_bytes = build_return_receipt_pdf(ret, settings, eta=eta, lang=lang or settings.get('invoice_lang', 'en'))
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

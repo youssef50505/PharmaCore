@@ -384,6 +384,7 @@ _RECEIPT_LABELS_AR = {
     "On account": "على الحساب", "Collected at the door": "المحصّل عند الباب",
     "To collect at the door": "يُحصَّل عند الباب", "Refunded cash": "المرتجع نقدًا",
     "Debt cancelled": "دين ملغي",
+    "Net": "الصافي", "VAT": "الضريبة", "Refund total": "إجمالي المرتجع", "Insurer share": "حصة التأمين",
 }
 
 # A paper that is Arabic has to be Arabic in its values too, not only in its labels: `CASH` and `COMPLETED` inside
@@ -540,13 +541,28 @@ def return_batch_number(i) -> str:
     return (getattr(batch, "batch_number", "") or "") if batch is not None else ""
 
 
-def _return_receipt_rows(ret) -> List[List[str]]:
-    """The return receipt's table rows (the PDF builder and the tests share them)."""
+def _return_receipt_rows(ret, lang: str = "en") -> List[List[str]]:
+    """The return receipt's table rows (the PDF builder and the tests share them), in the caller's language."""
+    ar = lang == "ar"
+
+    def label(text: str) -> str:
+        return _receipt_label(text, ar)
+
+    def name(i) -> str:
+        med = getattr(i, "medicine", None)
+        if med is None:
+            return ""
+        return (getattr(med, "name_ar", "") or med.name_en) if ar else med.name_en
+
+    def unit(i) -> str:
+        word = i.unit or "box"
+        return _UNIT_AR.get(str(word).lower(), word) if ar else word
+
     rows = [
         [
-            i.medicine.name_en if i.medicine else "",
+            name(i),
             return_batch_number(i),
-            i.unit or "box",
+            unit(i),
             str(i.quantity),
             refund_unit_price_text(i.amount, i.quantity),
             f"{i.amount:.2f}",
@@ -560,37 +576,58 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     # pro-rated rule inside the same function, so the paper and the books cannot disagree.
     refund_tax = refund_tax_of(ret, sale)
     if refund_tax > 0:
-        rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
-        rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])
-    rows.append(["", "", "", "", "Refund total", f"{refund:.2f} EGP"])
+        rows.append(["", "", "", "", label("Net"), f"{refund - refund_tax:.2f}"])
+        rows.append(["", "", "", "", label("VAT"), f"{refund_tax:.2f}"])
+    # the currency is part of the language: an Arabic page that ends "77.52 EGP" next to a sale receipt ending
+    # "343.14 ج.م" reads as two papers from two systems
+    rows.append(["", "", "", "", label("Refund total"), f"{refund:.2f} {'ج.م' if ar else 'EGP'}"])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
-        rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
+        rows.append(["", "", "", "", label("Insurer share"), f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:
         # paid-then-returned: the customer gets back what he actually paid; only the still-unpaid remainder
         # cancelled debt, and the receipt shows both (NULL on older rows: their split is not known)
         cancelled = D(ret.debt_part)
-        rows.append(["", "", "", "", "Refunded in cash", f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
+        rows.append(["", "", "", "", label("Refunded cash"), f"{D(ret.refund_amount) - D(ret.company_part or 0) - cancelled:.2f}"])
         if cancelled > 0:
-            rows.append(["", "", "", "", "Debt cancelled", f"{cancelled:.2f}"])
+            rows.append(["", "", "", "", label("Debt cancelled"), f"{cancelled:.2f}"])
     return rows
 
 
-def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[str, str]] = None) -> bytes:
-    pharmacy_name = settings.get("pharmacy_name_en", "PharmaCore Pharmacy")
-    headers = ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"]
-    rows = _return_receipt_rows(ret)
+def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
+                             lang: str = "en") -> bytes:
+    """The voucher the customer keeps. `lang="ar"` prints it in Arabic - title, headers, item names, the totals labels
+    and the refund rail - in a font that has Arabic glyphs, and the original invoice number stays on the page: it is
+    the line the whole document hangs on (Executive Regulations art. 42)."""
+    ar = lang == "ar"
+    pharmacy_name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if ar
+                     else settings.get("pharmacy_name_en", "PharmaCore Pharmacy"))
+    headers = (["الصنف", "التشغيلة", "الوحدة", "الكمية", "السعر (ج.م)", "الإجمالي (ج.م)"] if ar
+               else ["Medicine", "Batch", "Unit", "Qty", "Price (EGP)", "Amount (EGP)"])
+    rows = _return_receipt_rows(ret, lang)
     invoice = ret.sale.invoice_number if ret.sale else ""
+    refund_rail = _word_ar(_refund_rail(ret), _SALE_PAYMENT_AR) if ar else _refund_label(ret)
     subtitle = (
-        f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
-        f"Refund: {_refund_label(ret)}"
+        (f"مرتجع: RET-{ret.id:05d} | الفاتورة: {invoice} | التاريخ: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
+         f"الاسترداد: {refund_rail}") if ar else
+        (f"Return: RET-{ret.id:05d} | Invoice: {invoice} | Date: {ret.created_at.strftime('%Y-%m-%d %H:%M')} | "
+         f"Refund: {_refund_label(ret)}")
     )
     fonts = _register_fonts()
-    base = "PCSans" if fonts else "Helvetica"
-    bold = "PCSans-Bold" if fonts else "Helvetica-Bold"
-    extra = _shop_line(settings, False, base, bold, TA_LEFT, fonts)
-    extra += _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
-                        TA_LEFT, fonts) if eta else []
-    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra)
+    ar_fonts = ar and _register_arabic_fonts()
+    base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
+    bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
+    align = TA_RIGHT if ar else TA_LEFT
+    extra = _shop_line(settings, ar, base, bold, align, fonts)
+    extra += _eta_block(eta, base, bold, align, fonts, lang=lang) if eta else []
+    title = f"{pharmacy_name} — إيصال مرتجع" if ar else f"{pharmacy_name} — Return Receipt"
+    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar)
+
+
+def _refund_rail(ret) -> str:
+    """The rail a single-rail return went back on, as stored (a split return keeps `_refund_label`'s own list)."""
+    if getattr(ret, "rails", None):
+        return ""
+    return str(getattr(ret, "refund_method", "") or "cash")
 
 
 def payment_label(sale) -> str:
