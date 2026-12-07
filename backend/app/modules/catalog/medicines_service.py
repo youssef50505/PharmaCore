@@ -41,6 +41,10 @@ from app.shared.services import (
     movement_cost,
 )
 
+# movement types that take stock out of a batch. quantity_change is signed, so a negative row is already outgoing;
+# the names are listed too because a type that means "gone" must not become correctable through a sign mistake.
+OUTGOING_MOVEMENT_TYPES = ("sale", "transfer_out", "adjustment_out", "damage", "disposal", "return_supplier")
+
 MEDICINES_DEFAULT_LIMIT = 100
 MEDICINES_MAX_LIMIT = 500
 MAX_IMAGE_BYTES = 100 * 1024
@@ -823,8 +827,16 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
     # were. Extending it can make an expired sale look valid, shortening it can make a valid sale look expired, and
     # either way the batch jumps between the expiry buckets and the FEFO order the reports and the sweep read.
     # Sold, transferred or adjusted stock therefore locks the date; only an untouched batch can be corrected.
-    movements = db.query(func.count(StockMovement.id)).filter(StockMovement.batch_id == batch.id).scalar() or 0
-    if movements > 1 or batch.quantity != batch.initial_quantity or (batch.loose_units or 0) > 0:
+    # What counts is stock that LEFT, not how many rows the ledger holds: a lot that arrives in two deliveries
+    # (#1468) has two incoming rows and nothing gone, so its date is still only a label and must stay correctable.
+    outgoing = (
+        db.query(func.count(StockMovement.id))
+        .filter(StockMovement.batch_id == batch.id)
+        .filter(or_(StockMovement.quantity_change < 0, StockMovement.movement_type.in_(OUTGOING_MOVEMENT_TYPES)))
+        .scalar()
+        or 0
+    )
+    if outgoing > 0 or batch.quantity != batch.initial_quantity or (batch.loose_units or 0) > 0:
         raise ApiError(400, "batch_not_editable", "This batch has already sold, moved or been adjusted, so its expiry cannot be changed. Add a new batch with the correct expiry for the stock that is left, then write this one off.")
     manufacture = payload.manufacture_date if payload.manufacture_date is not None else batch.manufacture_date
     if manufacture and payload.expiry_date <= manufacture:
