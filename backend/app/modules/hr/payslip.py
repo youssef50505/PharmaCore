@@ -65,11 +65,17 @@ def payslip_blocks(e: dict, ar: bool, month: str) -> list[tuple[str, list[tuple[
         ("إجمالي الساعات" if ar else "Total hours", _num(e["hours"], ar)),
     ]
     reg_h = e["hours"] - e.get("overtime_paid_hours", 0)
+    # A full month with no attendance rows is paid as the month, not as hours (attendance_report_service sets
+    # full_salary_no_attendance). The hours line would read "0.00 hours" beside a full month's pay, and an
+    # employee holding that slip is right to ask how 0 hours became 6,000 (issue 2197).
+    if e.get("full_salary_no_attendance"):
+        reg_label = "أجر الشهر (لا يوجد سجل حضور)" if ar else "Month pay (no attendance records)"
+    else:
+        reg_label = f"أجر الساعات العادية ({_num(reg_h, ar)} ساعة)" if ar else "Regular pay (%.2f h)" % reg_h
     earn = [
         ("المرتب الأساسي" if ar else "Base salary", _money(e["salary"], ar)),
         ("سعر الساعة" if ar else "Hourly rate", _money(e["hourly_rate"], ar)),
-        ((f"أجر الساعات العادية ({_num(reg_h, ar)} ساعة)") if ar else "Regular pay (%.2f h)" % reg_h,
-         _money(e["regular_pay"], ar)),
+        (reg_label, _money(e["regular_pay"], ar)),
         ((f"أجر الإضافي ({_num(e.get('overtime_paid_hours', 0), ar)} ساعة × {_num(e.get('overtime_multiplier'), ar)})")
          if ar else "Overtime pay (%.2f h x %s)" % (e.get("overtime_paid_hours", 0), e.get("overtime_multiplier")),
          _money(e["overtime_pay"], ar)),
@@ -165,6 +171,10 @@ def pay_basis(e: dict, ar: bool = False) -> str:
     if e.get("pro_rata"):
         days, total = e.get("pro_rata_days", 0), e.get("pro_rata_scheduled_days", 0)
         return (f"أجر نسبي {days} من {total} يوم" if ar else f"Pro rata {days} of {total} days")
+    if e.get("full_salary_no_attendance"):
+        # nothing was recorded, so the pay was not worked out from hours: saying "hours worked" beside 0.00 hours
+        # is the slip contradicting itself (issue 2197)
+        return "شهر كامل بدون سجل حضور" if ar else "Full month, no attendance records"
     return "بالساعات" if ar else "Hours worked"
 
 
