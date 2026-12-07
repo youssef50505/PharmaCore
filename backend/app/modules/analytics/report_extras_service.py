@@ -28,6 +28,7 @@ from app.shared.services import D, build_excel_report, build_pdf_report, money_f
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.report_export import AR_EXPENSE_CATEGORY, EN_EXPENSE_CATEGORY
+from app.shared.print_format import document_datetime, document_digits, document_money, document_month
 
 EXPENSE_AR = AR_EXPENSE_CATEGORY
 EXPENSE_EN = EN_EXPENSE_CATEGORY
@@ -204,12 +205,16 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
     d = profit_loss(db, month, branch_id, current_user)
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
-    m = lambda x: f"{x:.2f}"  # noqa: E731
+    # paper is Arabic-Indic, data is data: the PDF prints Arabic-Indic money, the xlsx keeps numeric cells
+    m = (lambda x: document_money(x, lang)) if fmt == "pdf" else (lambda x: f"{x:.2f}")
+    # a percentage is a printed figure too: ٣٦٫٥ on paper, 36.5 in the spreadsheet
+    pct = ((lambda x: document_digits(f"{x:.1f}", lang).replace(".", "\u066b")) if fmt == "pdf"
+           else (lambda x: f"{x:.1f}"))  # ١٧٫٨ on paper, 17.8 in the spreadsheet
     rows = [
         [t("Revenue (net of tax, after refunds)", "الإيرادات (بدون الضريبة، بعد المرتجعات)"), m(d["revenue"])],
         [t("Cost of goods sold", "تكلفة البضاعة المباعة"), m(d["cogs"])],
         [t("Gross profit", "إجمالي الربح"), m(d["gross_profit"])],
-        [t("Gross margin %", "هامش الربح الإجمالي %"), f"{d['gross_margin_pct']:.1f}"],
+        [t("Gross margin %", "هامش الربح الإجمالي %"), pct(d["gross_margin_pct"])],
     ]
     # The drawer difference is one of the expense rows above (#1571), so it is not repeated on a line of its own: the
     # rows an accountant adds up have to land on the net profit printed at the bottom, and a second row for the same
@@ -234,13 +239,14 @@ def profit_loss_export(db: Session, month: Optional[str], branch_id: Optional[in
     ]
     rows += [
         [t("Net profit", "صافي الربح"), m(d["net_profit"])],
-        [t("Net margin %", "هامش صافي الربح %"), f"{d['net_margin_pct']:.1f}"],
+        [t("Net margin %", "هامش صافي الربح %"), pct(d["net_margin_pct"])],
         [t("Tax collected (owed to the tax authority, not revenue)", "الضريبة المحصلة (مستحقة للدولة وليست إيرادا)"), m(d["info"]["tax_collected"])],
         [t("Info: refunds made this month (already taken out of revenue)", "معلومة: مرتجعات هذا الشهر (محسومة من الإيرادات)"), m(d["info"]["refunds_total"])],
     ]
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)")]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
-    title = f"فارما كور: الأرباح والخسائر {d['month']}" if ar else f"PharmaCore Profit and Loss {d['month']}"
+    stamp = document_datetime(clock.now(), lang)
+    month_text = document_month(d["month"], lang) if ar else d["month"]
+    title = f"فارما كور: الأرباح والخسائر {month_text}" if ar else f"PharmaCore Profit and Loss {month_text}"
     subtitle = f"تاريخ الإصدار: {stamp}" if ar else f"Generated on {stamp}"
     if fmt == "pdf":
         return Response(content=build_pdf_report(title, subtitle, headers, rows, lang=lang), media_type="application/pdf",

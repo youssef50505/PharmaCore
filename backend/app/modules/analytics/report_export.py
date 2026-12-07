@@ -6,7 +6,7 @@ Arabic headers, the empty-report row and the title; the router only checks acces
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Callable, Optional
 
 from app.core.errors import ApiError
@@ -18,6 +18,13 @@ from app.modules.platform.alerts import visible_notifications
 from app.models import (Expense, Medicine, MedicineBatch, Notification, PurchaseOrder, Sale, SaleReturn, Supplier, User)
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
+from app.shared.print_format import (
+    document_date,
+    document_datetime,
+    document_digits,
+    document_money,
+    document_month,
+)
 from app.shared.services import D, money_float, tablets_per_box_expr
 
 SALES_EXPORT_CAP = 5000
@@ -762,26 +769,97 @@ def build_sheet(report_type: str, req: ExportRequest) -> Sheet:
     return SHEET_BUILDERS[report_type](req)
 
 
+_ISO_DAY = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_ISO_STAMP = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2})?")
+# a figure cell: digits with the separators a figure uses, or a clock time or a shift range (09:00 - 17:00).
+# A cell holding a letter (a name, a code, a note) is never a figure and is left as stored.
+_PAPER_FIGURE = re.compile(r"^[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*%?$"
+                           r"|^[0-9\u0660-\u0669][0-9\u0660-\u0669:.\-\u2013/() ]*$")
+# a clock time, wherever it sits: 09:00, 17:30:00. A bare run of digits is not this, so a barcode, a phone number
+# and a batch number are codes and print as stored.
+_CLOCK = re.compile(r"(?<![0-9])[0-9\u0660-\u0669]{1,2}:[0-9\u0660-\u0669]{2}(:[0-9\u0660-\u0669]{2})?(?![0-9])")
+_ISO_MONTH = re.compile(r"\b(\d{4})-(\d{2})\b")
+
+
+def period_text(period: str, ar: bool) -> str:
+    """A period a person reads: ٠١/١١/٢٠٢٦ إلى ٣٠/١١/٢٠٢٦, and ١٢/٢٠٢٦ for a month - never an ISO range in Arabic."""
+    if not period:
+        return period
+    lang = "ar" if ar else "en"
+    text = _ISO_DAY.sub(lambda m: document_date(date(int(m.group(1)), int(m.group(2)), int(m.group(3))), lang), period)
+    return _ISO_MONTH.sub(lambda m: document_month(f"{m.group(1)}-{m.group(2)}", lang), text)
+
+
+def _paper_money(value, ar: bool) -> str:
+    """A money cell as paper prints it. A cell the formatter cannot read (a dash, a note) is left exactly as it is."""
+    text = str(value).strip()
+    if not text:
+        return text
+    try:
+        body = document_money(text.replace(",", ""), "ar" if ar else "en")
+    except (InvalidOperation, ValueError):
+        return str(value)
+    return f"+{body}" if text.startswith("+") else body
+
+
+def _paper_figure(text: str) -> str:
+    """A figure as paper prints it: Arabic-Indic digits, and U+066B where the cell holds a decimal number. A clock
+    time keeps its colon."""
+    return document_digits(text, "ar").replace(".", "\u066b")
+
+
+def paper_rows(sheet: Sheet, ar: bool) -> list[list]:
+    """The rows as paper prints them: money in the money columns, a percentage and a date column in the reader's form.
+    The xlsx keeps the rows as built, because it turns the money columns into real numbers."""
+    if not ar:
+        return sheet.rows
+    pct_cols = {i for i, h in enumerate(sheet.headers) if "%" in h}
+    text_cols = set(sheet.text_cols)
+    out = []
+    for row in sheet.rows:
+        cells = list(row)
+        for c, cell in enumerate(cells):
+            if c in sheet.money_cols:
+                cells[c] = _paper_money(cell, ar)
+            elif c in pct_cols:
+                cells[c] = document_digits(str(cell), "ar").replace(".", "\u066b")
+            elif isinstance(cell, str) and _ISO_STAMP.fullmatch(cell.strip()):
+                cells[c] = document_datetime(datetime.fromisoformat(cell.strip().replace("T", " ")), "ar")
+            elif isinstance(cell, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", cell.strip()):
+                cells[c] = document_date(cell.strip(), "ar")
+            elif isinstance(cell, str) and _CLOCK.search(cell):
+                # a clock time is a formatted value like a date, so every time inside the cell prints in the paper's
+                # digits - including a shift schedule that reads "يوم كامل (09:00 - 18:00)" - while the words, the
+                # codes and anything that is not a time are left exactly as stored
+                cells[c] = _CLOCK.sub(lambda m: document_digits(m.group(0), "ar"), cell)
+            elif c not in text_cols and isinstance(cell, str) and _PAPER_FIGURE.fullmatch(cell.strip()):
+                # hours, minutes and counts are figures too: ١٫٣٥ and ٠٨:٣٠, never a Latin 1.35 beside Arabic labels
+                cells[c] = _paper_figure(cell.strip())
+        out.append(cells)
+    return out
+
+
 def finish_sheet(sheet: Sheet, report_type: str, ar: bool) -> tuple[str, str, Sheet]:
     """Title, subtitle and the sheet with Arabic headers and the "no records" row applied."""
     headers, rows = sheet.headers, sheet.rows
     if not rows:
         rows = [[_AR_VALUES["No records found"] if ar else "No records found"] + [""] * (len(headers) - 1)]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
+    stamp = document_datetime(clock.now(), "ar" if ar else "en")
+    period = period_text(sheet.period, ar)
     is_attendance = report_type == "attendance"
     if ar:
         headers = [_AR_HEADERS.get(h, h) for h in headers]
-        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {sheet.period}" if sheet.period and is_attendance else "")
+        title = f"فارما كور: {_AR_TITLES[report_type]}" + (f" {period}" if period and is_attendance else "")
         subtitle = f"تاريخ الإصدار: {stamp}"
-        if sheet.period and not is_attendance:
-            subtitle += f" | الفترة: {sheet.period}"
+        if period and not is_attendance:
+            subtitle += f" | الفترة: {period}"
     else:
         title = f"PharmaCore Report — {report_type.replace('_', ' ').title()}"
-        if sheet.period and is_attendance:
-            title = f"PharmaCore Attendance — {sheet.period}"
+        if period and is_attendance:
+            title = f"PharmaCore Attendance — {period}"
         subtitle = f"Generated on {stamp}"
-        if sheet.period and not is_attendance:
-            subtitle += f" | Period: {sheet.period}"
+        if period and not is_attendance:
+            subtitle += f" | Period: {period}"
     return title, subtitle, Sheet(headers, rows, sheet.money_cols, sheet.text_cols, sheet.period)
 
 

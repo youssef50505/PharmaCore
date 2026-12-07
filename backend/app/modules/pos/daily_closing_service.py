@@ -22,6 +22,7 @@ from app.modules.pos.shift_read_model import (
     refund_cash_out, returns_breakdown, split_cash_in, split_method_amounts,
 )
 from app.core import clock
+from app.shared.print_format import document_date, document_datetime, document_digits, document_money
 
 
 AR_METHODS = {"cash": "نقدي", "card": "بطاقة", "instapay": "إنستاباي", "credit": "آجل", "wallet": "محفظة", "insurance": "تأمين", "bank_transfer": "تحويل بنكي"}
@@ -404,11 +405,14 @@ def build_closing(db: Session, day: date, branch_id: Optional[int]) -> dict:
     }
 
 
-def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
+def closing_export_rows(d: dict, ar: bool, paper: bool = False) -> list[list[str]]:
     """The exported day sheet's rows (the PDF/xlsx export and the tests share them). Every cash path the closing counts
-    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure."""
+    gets a line, and the sheet ends with the day's recorded cash, so the owner can add the sheet up to that figure.
+    paper=True is the PDF: paper prints Arabic-Indic money, while the xlsx keeps numeric cells with the Latin point."""
     t = (lambda en, a: a if ar else en)
-    m = lambda x: f"{x:.2f}"  # noqa: E731
+    m = (lambda x: document_money(x, "ar" if ar else "en")) if paper else (lambda x: f"{x:.2f}")  # noqa: E731
+    # the count and note column prints its own figures too: no Latin 5 beside ١٬٥٥٣٫١٥
+    digit = (lambda text: document_digits(text, "ar" if ar else "en")) if paper else (lambda text: text)  # noqa: E731
     pm = lambda k: AR_METHODS.get(k, k) if ar else k  # noqa: E731
     rows: list[list[str]] = [[t("Sales (gross)", "المبيعات (قبل المرتجعات)"), m(d["sales"]["gross"]), str(d["sales"]["invoices"])]]
     rows += [[f"  {pm(x['method'])}", m(x["amount"]), ""] for x in d["sales"]["by_method"]]
@@ -481,6 +485,10 @@ def closing_export_rows(d: dict, ar: bool) -> list[list[str]]:
         [t("Cash still with delivery drivers", "كاش لسه مع المناديب"), m(r.get("cash_with_drivers", 0)), ""],
         [t("Cash recorded for the day", "الكاش المسجل لليوم"), m(r.get("net_cash_recorded", 0)), ""],
     ]
+    if paper:
+        # the labels carry figures of their own (a shift's expected and counted cash) and the last column counts rows
+        # of invoices: on paper they read in the same digits as the amount column, or the sheet looks two products
+        rows = [[digit(row[0]), row[1], digit(row[2]) if len(row) > 2 else ""] for row in rows]
     return rows
 
 
@@ -514,10 +522,12 @@ def closing_export(day: Optional[date], branch_id: Optional[int], fmt: str, lang
     d = build_closing(db, day or clock.today(), _branch(db, branch_id))
     ar = lang == "ar"
     t = (lambda en, a: a if ar else en)
-    rows = closing_export_rows(d, ar)
+    rows = closing_export_rows(d, ar, paper=(fmt == "pdf"))
     headers = [t("Item", "البند"), t("Amount (EGP)", "المبلغ (ج.م)"), t("Count / note", "العدد / ملاحظة")]
-    stamp = clock.now().strftime("%Y-%m-%d %H:%M")
-    title = f"فارما كور: الإغلاق اليومي {d['day']}" if ar else f"PharmaCore Daily Closing {d['day']}"
+    # the same shape every printed document uses: ٠٦/١٢/٢٠٢٦ ٢١:٥٤ in Arabic, never ISO inside Arabic text
+    stamp = document_datetime(clock.now(), lang)
+    day_text = document_date(d["day"], lang)
+    title = f"فارما كور: الإغلاق اليومي {day_text}" if ar else f"PharmaCore Daily Closing {d['day']}"
     subtitle = (f"تاريخ الإصدار: {stamp} | أصدره: {current_user.full_name_ar or current_user.full_name_en}" if ar
                 else f"Generated on {stamp} | by {current_user.full_name_en}")
     if fmt == "pdf":

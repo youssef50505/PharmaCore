@@ -103,7 +103,7 @@ class PrintedCreditNoteTests(unittest.TestCase):
             db.refresh(row)
             rows = credit_note_document_rows(row, "ar")
             amounts = [r[3] for r in rows]
-            self.assertIn("١٢٠.٠٠", amounts, rows)
+            self.assertIn("١٢٠٫٠٠", amounts, rows)
             self.assertIn("٠ علبة", [r[2] for r in rows], rows)
         finally:
             db.close()
@@ -240,7 +240,7 @@ class PrintedCreditNoteTests(unittest.TestCase):
         note = self.return_of(25, "tablet")
         row = self.printed(note["id"], "ar")
         self.assertEqual(row[2], "٢٥ قرص", row)
-        self.assertEqual(row[3], "١٢٥.٠٠", row)
+        self.assertEqual(row[3], "١٢٥٫٠٠", row)
 
     def test_a_single_tablet_prints_one_tablet(self):
         note = self.return_of(1, "tablet")

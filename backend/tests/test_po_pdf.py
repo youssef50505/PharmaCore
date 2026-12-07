@@ -116,7 +116,7 @@ class PrintedPurchaseOrderTests(unittest.TestCase):
             rows = po_document_rows(po, "ar")
         finally:
             db.close()
-        self.assertEqual(rows[-1][-1], "١٥١٩.٥٠", rows)
+        self.assertEqual(rows[-1][-1], "١٬٥١٩٫٥٠", rows)
         self.assertEqual(rows[-1][-1], _ar(stored, "ar"))
 
 

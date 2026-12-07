@@ -67,7 +67,7 @@ describe('Customers page i18n (TC-CUST-I18N)', () => {
     const card = (await screen.findByText('منى')).closest('div.bg-white')!;
     expect(card.textContent).toContain('١٬٢٥٠');
     expect(card.textContent).toContain('١٢');
-    expect(card.textContent).toContain('٠٥‏/١٢‏/٢٠٢٦');
+    expect(card.textContent).toContain('٠٥/١٢/٢٠٢٦');
     await userEvent.click(screen.getByRole('button', { name: 'المشتريات' }));
     expect(await screen.findByText('INV-9')).toBeInTheDocument();
     expect(screen.getByText(/كاش/)).toBeInTheDocument();

@@ -1,7 +1,7 @@
 """Purchase orders: creation, receiving into FEFO batches, cancelling, and the payables-aging read model."""
 
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, update
@@ -39,6 +39,7 @@ from app.shared.services import (
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
+from app.shared.print_format import document_date, document_digits, document_money
 
 
 _PO_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
@@ -46,15 +47,18 @@ _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 
 
 def _po_number(value, lang: str) -> str:
-    """A count or an amount as it is printed: Arabic-Indic digits in an Arabic document, Latin in an English one."""
-    text = f"{D(value):.2f}" if isinstance(value, Decimal) else str(value)
-    return text.translate(_ARABIC_DIGITS) if lang == "ar" else text
+    """A count or an amount as it is printed: Arabic-Indic digits and the Arabic separators in an Arabic document,
+    Latin digits and the Latin point in an English one."""
+    try:
+        return document_money(value, lang)
+    except (InvalidOperation, ValueError, TypeError):
+        return document_digits(str(value), lang)
 
 
 def _po_qty_cell(quantity, unit, lang: str) -> str:
     unit = (unit or "box").strip().lower()
     if lang == "ar":
-        return f"{_po_number(int(quantity), lang)} {_PO_UNIT_WORD_AR.get(unit, unit)}"
+        return f"{document_digits(str(int(quantity)), lang)} {_PO_UNIT_WORD_AR.get(unit, unit)}"
     return unit_qty(quantity, unit)
 
 
@@ -96,8 +100,9 @@ def po_document_subtitle(po, lang: str = "en") -> str:
     branch = ""
     if getattr(po, "branch", None) is not None:
         branch = (po.branch.name_ar or po.branch.name_en) if lang == "ar" else po.branch.name_en
-    date = po.order_date.isoformat() if po.order_date else ""
-    parts = [x for x in (supplier, branch, (_po_number(date, lang) if lang == "ar" else date)) if x]
+    # day/month/year in Arabic, ISO only for the machine (document_date), never year-first inside Arabic text
+    date = document_date(po.order_date, lang)
+    parts = [x for x in (supplier, branch, date) if x]
     return " · ".join(parts)
 
 

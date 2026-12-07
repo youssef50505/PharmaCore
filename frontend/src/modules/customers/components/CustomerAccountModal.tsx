@@ -78,6 +78,8 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   const typeLabel = (t: Line['type']) => ({ opening: pick('Opening balance', 'رصيد افتتاحي'), sale: pick('Credit sale', 'بيع آجل'), return: pick('Return', 'مرتجع'), refund: pick('Refund', 'استرجاع'), payment: pick('Payment', 'دفعة'), delivery_shortfall: pick('Door shortfall', 'تحصيل ناقص') })[t];
   const inp = 'block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs';
   const th = 'px-2 py-2 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
+  // An opening line has no document number: name it in the reader's language instead of printing the "OPENING" token
+  const refLabel = (r: string) => (r === 'OPENING' ? pick('Opening', 'افتتاحي') : r);
   const td = 'px-2 py-2 text-xs tabular-nums';
   return (
     <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
@@ -115,7 +117,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
               <div className="text-center text-slate-500">{pick(user?.branch_name_en || '', user?.branch_name_ar || '')}</div>
               <div className="text-center text-slate-400">{pick('Printed', 'طُبع')}: {formatDate(new Date().toISOString(), lang)}</div>
               <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
-                <div className="flex justify-between"><span>{pick('Opening balance', 'الرصيد الافتتاحي')}</span><span className="tabular-nums">{money(st.opening_balance)}</span></div>
+                <div className="flex justify-between"><span>{pick('Opening balance', 'الرصيد الافتتاحي')}</span><span className="tabular-nums"><span className="amount">{money(st.opening_balance)}</span></span></div>
               </div>
               <table className="w-full border-t border-dashed border-slate-300 pt-1">
                 <thead><tr><th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Type', 'النوع')}</th><th className={th}>{pick('Reference', 'المرجع')}</th><th className={th}>{pick('Details', 'البيان')}</th><th className={th}>{pick('Owed', 'عليه')}</th><th className={th}>{pick('Paid', 'له')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th></tr></thead>
@@ -124,7 +126,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                     <tr key={i}>
                       <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
                       <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
-                      <td className={`${td} font-mono`}>{l.reference}</td>
+                      <td className={`${td} font-mono`}>{refLabel(l.reference)}</td>
                       <td className="px-2 py-2 text-xs">{lang === 'ar' ? l.description_ar || l.description : l.description}</td>
                       <td className={td}>{l.debit ? money(l.debit) : ''}</td>
                       <td className={td}>{l.credit ? money(l.credit) : ''}</td>
@@ -140,10 +142,10 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                 {printGap !== 0 && (
                   <div data-testid="print-bridge" className="flex justify-between text-amber-800">
                     <span>{pick('Balance not shown by the movements above', 'رصيد مش موضح في الحركات اللي فوق')}</span>
-                    <span className="tabular-nums">{money(printGap)}</span>
+                    <span className="tabular-nums"><span className="amount">{money(printGap)}</span></span>
                   </div>
                 )}
-                <div data-testid="print-closing" className="flex justify-between font-extrabold text-sm"><span>{pick('Balance due', 'الرصيد المستحق')}</span><span className="tabular-nums">{money(st.current_debt_balance)}</span></div>
+                <div data-testid="print-closing" className="flex justify-between font-extrabold text-sm"><span>{pick('Balance due', 'الرصيد المستحق')}</span><span className="tabular-nums"><span className="amount">{money(st.current_debt_balance)}</span></span></div>
                 {st.unreconciled !== 0 && <div className="text-amber-800">{pick('Part of this debt is an older balance or a manual edit no movement explains.', 'جزء من المديونية رصيد قديم أو تعديل يدوي مش موضح بحركة.')}</div>}
               </div>
               <div className="border-t border-dashed border-slate-300 pt-6 flex justify-between text-slate-500">
@@ -156,13 +158,13 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
         {st && !printing && (
           <>
             <div className="grid grid-cols-3 gap-2 text-xs">
-              <div className="rounded-xl bg-slate-50 p-3">{pick('Opening', 'الرصيد الافتتاحي')}<div className="font-extrabold tabular-nums text-sm">{money(st.opening_balance)}</div></div>
-              <div className="rounded-xl bg-slate-50 p-3">{pick('Closing', 'الرصيد الختامي')}<div className="font-extrabold tabular-nums text-sm">{money(st.closing_balance)}</div></div>
-              <div className="rounded-xl bg-amber-50 p-3">{pick('Owes now', 'المديونية الحالية')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{money(st.current_debt_balance)}</div></div>
+              <div className="rounded-xl bg-slate-50 p-3">{pick('Opening', 'الرصيد الافتتاحي')}<div className="font-extrabold tabular-nums text-sm"><span className="amount">{money(st.opening_balance)}</span></div></div>
+              <div className="rounded-xl bg-slate-50 p-3">{pick('Closing', 'الرصيد الختامي')}<div className="font-extrabold tabular-nums text-sm"><span className="amount">{money(st.closing_balance)}</span></div></div>
+              <div className="rounded-xl bg-amber-50 p-3">{pick('Owes now', 'المديونية الحالية')}<div className="font-extrabold tabular-nums text-sm text-amber-800"><span className="amount">{money(st.current_debt_balance)}</span></div></div>
             </div>
             {st.unreconciled !== 0 && (
               <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
-                {pick('Part of this debt is not explained by the movements below (an older balance or a manual edit):', 'جزء من المديونية مش موضح في الحركات اللي تحت (رصيد قديم أو تعديل يدوي):')} <b className="tabular-nums">{money(st.unreconciled)}</b>
+                {pick('Part of this debt is not explained by the movements below (an older balance or a manual edit):', 'جزء من المديونية مش موضح في الحركات اللي تحت (رصيد قديم أو تعديل يدوي):')} <b className="tabular-nums"><span className="amount">{money(st.unreconciled)}</span></b>
               </p>
             )}
             {st.lines.length === 0 ? <p className="text-xs text-slate-500 text-center py-3">{pick('No movements yet.', 'مفيش حركات لسه.')}</p> : (
@@ -173,7 +175,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                     <tr key={i}>
                       <td className={`${td} whitespace-nowrap`}>{l.date ? formatDate(l.date, lang) : ''}</td>
                       <td className="px-2 py-2 text-xs">{typeLabel(l.type)}</td>
-                      <td className={`${td} font-mono`}>{l.reference}</td>
+                      <td className={`${td} font-mono`}>{refLabel(l.reference)}</td>
                       <td className={td}>{l.debit ? money(l.debit) : ''}</td>
                       <td className={td}>{l.credit ? money(l.credit) : ''}</td>
                       <td className={`${td} font-bold`}>{money(l.balance)}</td>
