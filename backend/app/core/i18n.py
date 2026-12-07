@@ -396,7 +396,9 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Permission denied\. Required permission: (.+)$"), "مش مسموح. الصلاحية المطلوبة: {0}"),
     (re.compile(r"^Invalid settings\. (.+)$"), "إعدادات غير صحيحة. {0}"),
     # Stock errors raised while ringing up a sale (the cashier sees these in Arabic)
-    (re.compile(r"^(.+): only (\d+) tablets in stock for this invoice \(boxes \+ strips \+ tablets together\)\.$"), "{0}: المتاح {1} حبة بس في المخزون للفاتورة دي (علب + شرايط + حبوب مع بعض)."),
+    # the till's own sentence: the sale is short across every batch and unit together, and the cashier is told what
+    # to do about it (a batch sentence sends them to lower a quantity on a sale that is fine after a refresh)
+    (re.compile(r"^(.+): only (\d+) tablets in stock for this invoice \(boxes \+ strips \+ tablets together\)\.$"), "{0}: المتاح للبيع {1} وحدة بس (علب وشرايط وأقراص مع بعض). قلّل الكمية أو اعمل تحديث لقائمة الأدوية."),
     (re.compile(r"^(.+): Insufficient non-expired stock \(requested (\d+) tablets, available (\d+)\)\. Expired batches are blocked\.$"), "{0}: المخزون الصالح مش كفاية (المطلوب {1} حبة، المتاح {2}). التشغيلات المنتهية ممنوع بيعها."),
     (re.compile(r"^(.+): Insufficient non-expired stock \(requested (\d+), available (\d+)\)\. Expired batches are blocked\.$"), "{0}: المخزون الصالح مش كفاية (المطلوب {1}، المتاح {2}). التشغيلات المنتهية ممنوع بيعها."),
     (re.compile(r"^(.+): This medicine is not sold by tablet\.$"), "{0}: الدواء ده ما بيتباعش بالحبة."),

@@ -90,7 +90,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
     const key = previewKey;
     let alive = true;
     const timer = setTimeout(() => {
-      apiRequest(`/api/sales/${sale?.id}/return-preview`, { method: 'POST', body: JSON.stringify({ items: previewLines }) })
+      apiRequest(`/api/sales/${sale?.id}/return-preview`, { method: 'POST', body: JSON.stringify({ items: previewLines }), refusalScope: 'pos' })
         .then((r: any) => {
           if (!alive) return;
           const ok = r && typeof r.refund_amount === 'number';
@@ -177,6 +177,7 @@ export const POSReturnModal: React.FC<POSReturnModalProps> = ({ sale, onClose, o
       try {
         const res = await apiRequest(`/api/sales/${sale.id}/returns`, {
           method: 'POST',
+          refusalScope: 'pos',
           headers: { 'Idempotency-Key': idemKeyRef.current },
           body: JSON.stringify({ items: lines, reason: returnReason }),
         });

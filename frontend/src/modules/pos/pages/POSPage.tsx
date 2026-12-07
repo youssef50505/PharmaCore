@@ -969,6 +969,7 @@ export const POSPage: React.FC = () => {
       };
       const sale = await apiRequest<SaleRecord>('/api/sales', {
         method: 'POST',
+        refusalScope: 'pos',
         // built from the body actually sent: the same basket replays, a changed one is a new sale
         headers: { 'Idempotency-Key': basketKey(checkoutSalt, saleBody) },
         body: JSON.stringify(saleBody),
@@ -1082,7 +1083,7 @@ export const POSPage: React.FC = () => {
     }
     apiRequest<{ sale_payload: any; held_invoice?: { payment_method?: string; amount_paid?: number; payments?: { method: string; amount: number }[] }; price_changes?: { medicine_id: number; name_en: string; name_ar: string; old_unit_price: number; new_unit_price: number }[]; stock?: { medicine_id: number; name_en?: string; name_ar?: string; available_tablets?: number; needed_tablets?: number; ok?: boolean }[]; notices?: HeldNotice[]; needs_ack?: boolean }>(
       `/api/held-invoices/${row.id}/resume`,
-      { method: 'POST' }
+      { method: 'POST', refusalScope: 'pos' }
     )
       .then((res) => {
         const payload = res?.sale_payload || {};
@@ -1156,7 +1157,7 @@ export const POSPage: React.FC = () => {
   };
 
   const discardCart = (row: HeldInvoiceRow, reason: string) => {
-    apiRequest(`/api/held-invoices/${row.id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) })
+    apiRequest(`/api/held-invoices/${row.id}/discard`, { method: 'POST', body: JSON.stringify({ reason }), refusalScope: 'pos' })
       .then(() => {
         notify(L('تم حذف الفاتورة المعلّقة', 'Held invoice discarded'), 'info');
         loadHeld();
