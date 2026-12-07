@@ -94,16 +94,67 @@ def po_document_title(po, lang: str = "en") -> str:
 
 
 def po_document_subtitle(po, lang: str = "en") -> str:
-    supplier = ""
-    if po.supplier is not None:
-        supplier = (po.supplier.name_ar or po.supplier.name_en) if lang == "ar" else po.supplier.name_en
-    branch = ""
-    if getattr(po, "branch", None) is not None:
-        branch = (po.branch.name_ar or po.branch.name_en) if lang == "ar" else po.branch.name_en
+    """The order's two dates, each under its own label.
+
+    A purchase order is not a period: it is placed on one date and the supplier is working to another. Printed as a
+    range ("from the order date to the delivery date") it read as the span a statement covers, which is a different
+    kind of document. The supplier and the branch used to sit here, above the letterhead, so the page opened with the
+    supplier's name and read as if the supplier had issued the order; both now live in the identity block (#1829).
+    """
     # day/month/year in Arabic, ISO only for the machine (document_date), never year-first inside Arabic text
-    date = document_date(po.order_date, lang)
-    parts = [x for x in (supplier, branch, date) if x]
+    placed = document_date(po.order_date, lang)
+    due = document_date(getattr(po, "expected_date", None), lang) if getattr(po, "expected_date", None) else ""
+    ar = lang == "ar"
+    parts = [f"{'تاريخ الأمر' if ar else 'Order date'}: {placed}"] if placed else []
+    if due:
+        parts.append(f"{'التسليم المتوقع' if ar else 'Expected delivery'}: {due}")
     return " · ".join(parts)
+
+
+_SUPPLIER_LABELS = {
+    "en": {"to": "Supplier", "supplier_address": "Supplier address", "supplier_contact": "Supplier contact",
+           "supplier_phone": "Supplier phone", "supplier_tax": "Supplier tax number"},
+    "ar": {"to": "إلى", "supplier_address": "عنوان المورد", "supplier_contact": "مسؤول التواصل",
+           "supplier_phone": "تليفون المورد", "supplier_tax": "الرقم الضريبي للمورد"},
+}
+
+
+def po_document_identity(po, lang: str, settings: dict) -> list:
+    """The letterhead a supplier needs to act on the order: who is buying, from where, and who is being asked.
+
+    The page carried only the order number and the supplier's name, so it arrived with no buyer on it at all (#1829).
+    The buyer's block is the same one the credit note and the statement print (shared.pdf.pharmacy_identity, from the
+    same settings and the same ETA config); an empty ("", "") row draws the hairline, and the supplier sits under "إلى"
+    so its own tax number can never be read as the pharmacy's.
+    """
+    from app.shared.pdf import pharmacy_identity
+
+    labels = _SUPPLIER_LABELS["ar" if lang == "ar" else "en"]
+    rows = list(pharmacy_identity(settings, getattr(po, "branch", None), lang))
+    sup = getattr(po, "supplier", None)
+    if sup is None:
+        return rows
+    name = (sup.name_ar or sup.name_en) if lang == "ar" else (sup.name_en or sup.name_ar)
+    supplier_rows = [
+        (labels["to"], (name or "").strip()),
+        (labels["supplier_address"], (getattr(sup, "address", "") or "").strip()),
+        (labels["supplier_contact"], (getattr(sup, "contact_person", "") or "").strip()),
+        (labels["supplier_phone"], (getattr(sup, "phone", "") or "").strip()),
+        (labels["supplier_tax"], (getattr(sup, "tax_id", "") or "").strip()),
+    ]
+    supplier_rows = [(label, value) for label, value in supplier_rows if value]
+    if not supplier_rows:
+        return rows
+    return rows + [("", "")] + supplier_rows
+
+
+def po_document_signature(lang: str) -> list:
+    """The two signatures a paper order carries back from the supplier."""
+    if lang == "ar":
+        return ["إعداد: ______________________    التاريخ: ____________",
+                "توقيع المورد والختم: ______________________"]
+    return ["Prepared by: ______________________    Date: ____________",
+            "Supplier signature and stamp: ______________________"]
 
 
 def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user: User):
@@ -121,12 +172,17 @@ def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user
     if not po:
         raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
     require_own_branch(current_user, po.branch_id)
+    # The order goes to a supplier, so the paper carries who issued it and where it comes back signed. Its two dates
+    # are named in the subtitle: an order is not a period.
+    settings = get_settings_dict(db)
     pdf_bytes = build_pdf_report(
         po_document_title(po, lang),
         po_document_subtitle(po, lang),
         po_document_headers(lang),
         po_document_rows(po, lang),
         lang=lang,
+        identity=po_document_identity(po, lang, settings),
+        signature=po_document_signature(lang),
     )
     return Response(
         content=pdf_bytes,

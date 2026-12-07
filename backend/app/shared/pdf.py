@@ -19,7 +19,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics, ttfonts
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
 from app.shared.print_format import document_datetime, document_digits, document_money
@@ -105,8 +105,10 @@ def shape_ar(text: str) -> str:
     text = str(text)
     if not re.search(r"[\u0600-\u06FF]", text):
         return text
-    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip.
-    text = re.sub(r"\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
+    # Keep dates, times and amounts as one left-to-right run so 2026-11-27 does not flip. A leading sign belongs to
+    # the run: "+" and "-" are neutral in bidi, so a phone printed as "+20 2 2274 8810" came out as "20 2 2274 8810+"
+    # and a negative amount put its minus at the far end of the number.
+    text = re.sub(r"[+\-]?\d[\d:\-/.,]*", lambda m: "\u200e" + m.group() + "\u200e", text)
     # Force an RTL paragraph: with auto detection, a string that starts with a number
     # (e.g. "3 مرة، 25 دقيقة") resolves LTR and the units end up before their numbers.
     return get_display(arabic_reshaper.reshape(text), base_dir="R").replace("\u200e", "")
@@ -157,8 +159,158 @@ def _is_figure(cell) -> bool:
     return bool(_FIGURE.match(str(cell)))
 
 
+def report_period_text(period: Optional[tuple], lang: str = "en") -> str:
+    """The period line a document that leaves the building prints: a range, a single date, or an open end.
+
+    `period` is (from, to) already formatted in the document's language by the caller, either side may be None."""
+    if not period:
+        return ""
+    start, end = (list(period) + [None, None])[:2]
+    start = str(start or "").strip()
+    end = str(end or "").strip()
+    ar = lang == "ar"
+    if start and end:
+        return f"الفترة: من {start} إلى {end}" if ar else f"Period: from {start} to {end}"
+    if start:
+        return f"التاريخ: {start}" if ar else f"Date: {start}"
+    if end:
+        return f"حتى {end}" if ar else f"Up to {end}"
+    return ""
+
+
+def report_signature_text(lang: str = "en") -> str:
+    """A document handed to a supplier, a customer or an inspector carries a line to sign on."""
+    return "التوقيع: ______________________________" if lang == "ar" else "Signature: ______________________________"
+
+
+_DOCUMENT_LABELS = {
+    "en": {"seller": "Seller", "address": "Address", "rin": "Registration no. (RIN)", "branch": "Branch code",
+           "phone": "Phone", "to": "Supplier", "supplier_address": "Supplier address",
+           "supplier_phone": "Supplier phone", "supplier_tax": "Supplier tax number",
+           "supplier_contact": "Supplier contact"},
+    "ar": {"seller": "البائع", "address": "العنوان", "rin": "رقم التسجيل الضريبي (RIN)", "branch": "كود الفرع",
+           "phone": "التليفون", "to": "إلى", "supplier_address": "عنوان المورد",
+           "supplier_phone": "تليفون المورد", "supplier_tax": "الرقم الضريبي للمورد",
+           "supplier_contact": "مسؤول التواصل"},
+}
+
+
+def _branch_code_text(value) -> str:
+    """The branch code as printed: a real code, or nothing. Zero is the unset default and is not printed."""
+    code = str(value or "").strip()
+    return "" if code in ("", "0") else code
+
+
+def pharmacy_identity(settings: dict, branch=None, lang: str = "en") -> List[tuple]:
+    """The pharmacy's own identity block: the single source for every document that leaves the building.
+
+    A purchase order, a credit note and a customer statement all print this block, so the pharmacy's name, address,
+    registration number, branch code and phone cannot say five different things on five documents. One implementation
+    in one place, and the documents call it; a second copy is how the three drifted apart in the first place.
+
+    The labels are the ones the printed e-receipt uses for the same facts, and the address is built from the same ETA
+    config the receipt and the e-invoice are built from, so a credit note cannot name the same registration number
+    differently from a receipt. The phone is added here because a receipt does not print it. A blank value is left
+    out rather than printed as an empty field, exactly as on the receipt.
+    """
+    labels = _DOCUMENT_LABELS["ar" if lang == "ar" else "en"]
+    from app.modules.finance.einvoice_config import load_config  # local: shared must not import a module at load
+
+    try:
+        cfg = load_config(settings, branch)
+    except ValueError:
+        cfg = None
+    # the document's own language picks the name: an English credit note to a supplier does not open with the Arabic
+    # trade name (the receipt is Arabic-first because the customer is standing at the counter)
+    name = ((settings.get("pharmacy_name_ar") or "") if lang == "ar"
+            else (settings.get("pharmacy_name_en") or settings.get("pharmacy_name_ar") or "")).strip()
+    address = ""
+    if cfg is not None:
+        parts = [cfg.street, cfg.building_number, cfg.region_city, cfg.governorate]
+        if (cfg.postal_code or "").strip():
+            parts.append(cfg.postal_code)
+        address = ", ".join(str(p).strip() for p in parts if str(p or "").strip())
+    # the phone follows the same per-branch override the address does (phone_<branch id>, then the pharmacy's own
+    # number, then the branch's line): a supplier chasing a delivery calls the branch that placed the order
+    branch_id = getattr(branch, "id", None)
+    phone = (settings.get(f"phone_{branch_id}") or "").strip() if branch_id is not None else ""
+    phone = phone or (settings.get("phone") or "").strip() or (getattr(branch, "phone", "") or "").strip()
+    rows = [
+        (labels["seller"], name),
+        (labels["address"], address or (settings.get("pharmacy_address") or "").strip()),
+        (labels["rin"], (cfg.rin if cfg else "") or ""),
+        # "0" is the column's default, not a branch code: a document going to a supplier with "Branch code: 0" on it
+        # reads as an unfinished form, so a zero is left out like any other blank value.
+        (labels["branch"], _branch_code_text(getattr(branch, "eta_branch_code", "") or (cfg.branch_code if cfg else ""))),
+        (labels["phone"], phone),
+    ]
+    return [(label, value) for label, value in rows if str(value or "").strip()]
+
+
+def _report_identity_blocks(identity: List, lang: str, base_font: str, bold_font: str, align,
+                            use_font: bool) -> List:
+    """The letterhead above the lines, in the shape the e-receipt uses for its identity block.
+
+    A ("", "") row starts a new group: the issuer above the hairline, the party the paper is addressed to below it.
+    One table per group, so a supplier's tax number cannot be read as the pharmacy's (#1829)."""
+    style = ParagraphStyle("ridv", fontName=base_font, fontSize=8.2, leading=10.4, alignment=align)
+    label_style = ParagraphStyle("ridl", parent=style, fontName=bold_font)
+    rtl = lang == "ar"
+
+    def table_for(rows: List) -> Table:
+        body = []
+        for label, value in rows:
+            label_cell = _identity_paragraph(label, label_style, use_font)
+            value_cell = _identity_paragraph(value, style, use_font)
+            body.append([value_cell, label_cell] if rtl else [label_cell, value_cell])
+        # 140pt for the label column: "رقم التسجيل الضريبي (RIN)" wraps at 108 and leaves the number on a line of
+        # its own, which reads as a value without a label
+        table = Table(body, colWidths=[392, 140] if rtl else [140, 392])
+        table.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ("TOPPADDING", (0, 0), (-1, -1), 1),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+        ]))
+        return table
+
+    groups, current = [], []
+    for label, value in identity:
+        if not str(label or "").strip() and not str(value or "").strip():
+            if current:
+                groups.append(current)
+            current = []
+            continue
+        current.append((label, value))
+    if current:
+        groups.append(current)
+    out: List = []
+    for i, rows in enumerate(groups):
+        if i:
+            # the hairline reads faster than a gap, and marks where the buyer's block ends
+            out.append(HRFlowable(width="100%", thickness=0.6, color=colors.HexColor("#94a3b8"),
+                                  spaceBefore=5, spaceAfter=5))
+        out.append(table_for(rows))
+    return out
+
+
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
-                     extra: Optional[List] = None) -> bytes:
+                     extra: Optional[List] = None, identity: Optional[List] = None,
+                     period: Optional[tuple] = None, signature: Optional[List[str]] = None,
+                     party_after_identity: bool = False) -> bytes:
+    """A report page, with the letterhead and the signature a document that leaves the building needs.
+
+    `identity` is (label, value) rows: who issues the paper, and - after an empty ("", "") row, which prints a
+    hairline - the party it is addressed to, so a supplier's tax number never reads as the pharmacy's. `period`
+    prints the span the paper covers. `signature` is the lines it has to come back with; a document that passes an
+    identity and no signature gets the one default line. An internal sheet (a closing, an analytics export) passes
+    none of them and reads exactly as before.
+
+    `party_after_identity` puts the subtitle and the period below the identity instead of above it. A statement
+    opens with who issued it and then names the customer it is for; an order opens with its own dates and then the
+    letterhead. The issuer is never printed under the party the paper is addressed to.
+    """
     use_font = _register_fonts()
     rtl = lang == "ar" and use_font
     base_font = "PCSans" if use_font else "Helvetica"
@@ -189,12 +341,29 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
             return RtlParagraph(x, style, _escape)
         return Paragraph(fmt(x), style)
 
+    id_style = ParagraphStyle("i", parent=cell_style, fontSize=9, leading=12)
     elements = [
         Paragraph(f"<b>{fmt(title)}</b>", title_style) if (not use_font and not rtl) else para(title, title_style),
-        para(subtitle, sub_style),
-        Spacer(1, 14),
     ]
-    # A receipt carries identity above its lines; a report passes nothing here and is unchanged.
+
+    def party_lines() -> None:
+        elements.append(para(subtitle, sub_style))
+        period_text = report_period_text(period, lang)
+        if period_text:
+            elements.append(para(period_text, sub_style))
+
+    if not party_after_identity:
+        party_lines()
+    if identity:
+        # The buyer of a purchase order and the supplier of a credit note both need to know who issued the paper,
+        # and an inspector needs it on anything that leaves the building (P2: no report carried the identity).
+        elements.append(Spacer(1, 8))
+        elements.extend(_report_identity_blocks(identity, lang, base_font, bold_font, align, use_font))
+    if party_after_identity:
+        elements.append(Spacer(1, 8))
+        party_lines()
+    elements.append(Spacer(1, 14))
+    # Anything the caller wants above the table and below the identity: a receipt's totals, a notice, a stamp.
     if extra:
         elements.extend(extra)
         elements.append(Spacer(1, 8))
@@ -220,6 +389,13 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         )
     )
     elements.append(table)
+    signature_lines = signature if signature is not None else ([report_signature_text(lang)] if identity else [])
+    if signature_lines:
+        sig_style = ParagraphStyle("sig", parent=sub_style, fontSize=9, leading=12, alignment=align)
+        elements.append(Spacer(1, 26))
+        for line in signature_lines:
+            if str(line or "").strip():
+                elements.append(para(line, sig_style))
     doc.build(elements)
     return buf.getvalue()
 

@@ -7,7 +7,7 @@ import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
 import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode, Printer } from 'lucide-react';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
-import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
+import { apiDownload, apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
@@ -611,6 +611,19 @@ export const SuppliersPage: React.FC = () => {
                       <div className="text-[11px] whitespace-nowrap text-slate-400">{lang === 'ar' ? 'ضريبة' : 'VAT'}: {money(po.tax_amount)}</div>
                     )}
                   </div>
+                  {/* the paper the supplier receives: the order as a purchase order, with the pharmacy's identity and a
+                      place to sign. The endpoint existed with no caller, so nobody could print it (#1829) */}
+                  {po.status !== 'cancelled' && (
+                    <button
+                      type="button"
+                      onClick={() => apiDownload(`/api/purchases/${po.id}/pdf?lang=${lang}`, `${po.po_number}.pdf`)}
+                      title={lang === 'ar' ? 'أمر الشراء PDF' : 'Purchase order PDF'}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold cursor-pointer"
+                    >
+                      <FileText className="w-4 h-4" />
+                      PDF
+                    </button>
+                  )}
                   {po.approval_status === 'awaiting_approval' && po.status !== 'cancelled' && isOwnerRole(user?.role) && (
                     <button
                       onClick={() => handleApprovePO(po)}
