@@ -696,6 +696,34 @@ jobs:
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - name: Print the PostgreSQL client and server versions
+        # The client tools come from the runner image and the server from this job's service container: two
+        # distributions, so their versions drift apart without anything in this file changing, and the failure then
+        # lands inside pg_dump/pg_restore where it reads like a code bug (pg_dump 17+ writes SET transaction_timeout
+        # and a 16 server rejects it; a 14 client refuses a 16 server outright).
+        # pg_dump and pg_restore are printed together on purpose: the dump format version follows pg_dump, so a
+        # pg_dump newer than the pg_restore beside it writes an archive that restore refuses ("unsupported version
+        # (1.16) in file header"), and the backup then looks fine until the day it is needed. A mismatch between the
+        # two is a warning here, never a failed job: a version print must not decide the build.
+        run: |
+          set +e
+          image=$( . /etc/os-release && echo "$PRETTY_NAME" )
+          psql_v=$(psql --version 2>&1)
+          dump_v=$(pg_dump --version 2>&1)
+          restore_v=$(pg_restore --version 2>&1)
+          server_v=$(PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -tAc 'select version()' 2>&1 | head -1)
+          dump_num=$(printf '%s' "$dump_v" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+          restore_num=$(printf '%s' "$restore_v" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+          echo "image: $image"
+          echo "client psql: $psql_v"
+          echo "client pg_dump: $dump_v"
+          echo "client pg_restore: $restore_v"
+          echo "server: $server_v"
+          echo "::notice::image=$image | $psql_v | pg_dump=$dump_v | pg_restore=$restore_v | server=$server_v"
+          if [ -n "$dump_num" ] && [ -n "$restore_num" ] && [ "$dump_num" != "$restore_num" ]; then
+            echo "::warning::pg_dump ($dump_num) and pg_restore ($restore_num) are different versions: an archive written by the newer one may not restore with the older one."
+          fi
+          exit 0
       - uses: actions/checkout@v4
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,

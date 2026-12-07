@@ -194,9 +194,30 @@ def correct_party_opening_flow(body: PartyCorrectionIn, db: Session, current_use
     return opening_parties.correct_party_opening(db, current_user, body.kind, body.party_id, body.amount, body.reason.strip())
 
 
+def _sheet_warnings(db: Session, as_of: date) -> list[dict]:
+    """What the sheet cannot say about itself.
+
+    A sheet dated before the opening balances is a sheet of the records only: the cash, the stock and the debts the
+    shop began with are not on it, because the snapshot had not been taken yet. It is not empty - the records of those
+    days are on it - but an owner reading it needs to know which of the two sheets he is holding."""
+    opening = ledger.current_opening(db)
+    if not opening or as_of >= opening["as_of"]:
+        return []
+    return [{"code": "as_of_before_opening", "severity": "warning",
+             "message_en": (f"This sheet is dated {as_of.isoformat()}, before the opening balances of "
+                            f"{opening['as_of'].isoformat()}: it shows the records booked up to that day and leaves "
+                            f"the opening snapshot out."),
+             "message_ar": (f"الميزانية بتاريخ {as_of.isoformat()}، قبل الرصيد الافتتاحي بتاريخ "
+                            f"{opening['as_of'].isoformat()}: بتعرض القيود المسجّلة لحد اليوم ده وبتستثني الرصيد "
+                            f"الافتتاحي."),
+             "opening_as_of": opening["as_of"].isoformat()}]
+
+
 def balance_sheet_view(as_of: Optional[date], db: Session, current_user: User) -> dict:
     _owner(current_user)
-    return ledger.balance_sheet(db, as_of or clock.today())
+    sheet = ledger.balance_sheet(db, as_of or clock.today())
+    sheet["warnings"] = _sheet_warnings(db, as_of or clock.today())
+    return sheet
 
 
 def list_periods_view(db: Session, current_user: User) -> dict:

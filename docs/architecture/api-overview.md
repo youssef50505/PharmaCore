@@ -198,7 +198,7 @@
 | `PUT /api/ledger/opening-balances` | المالك يدخل ما كان عند الصيدلية يوم البداية: `as_of, cash, bank, inventory, receivables, insurance_receivables, payables, note`. كل حفظ نسخة جديدة والقديمة تبقى | admin |
 | `GET/POST /api/ledger/opening-balances/parties` | الرصيد الافتتاحي لكل مورد (اللي علينا) ولكل عميل (اللي علينا). POST: `as_of`, `suppliers:[{id,amount}]`, `customers:[{id,amount}]`, `already_in_balance` (لدين اتكتب بإيد على كارت العميل قبل كده). بيتكرر بأمان: نفس المبلغ بيتخطى، مبلغ مختلف 409 `opening_already_recorded` ومفيش حاجة بتتحفظ. بيزوّد رصيد المورد/العميل وإجمالي 2000/1100 فالمطابقة تقفل | admin |
 | `POST /api/ledger/opening-balances/parties/correct` | تعديل رصيد افتتاحي متسجل: `kind, party_id, amount, reason` (السبب مطلوب). بيتسجل في سجل المراجعة كتحذير بالمبلغ القديم والجديد | admin |
-| `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced` | admin |
+| `GET /api/ledger/balance-sheet?as_of=` | الميزانية في يوم (الافتراضي اليوم) للمحل كله: أصول، التزامات (الموردين وضريبة القيمة المضافة)، حقوق ملكية (افتتاحي + ربح منذ البداية)، `balanced`. `opening_balances_recorded` بيقول إن الرصيد الافتتاحي داخل في الميزانية دي، و`opening_as_of` تاريخه، و`before_opening` بيقول إن اليوم المطلوب قبل تاريخ الافتتاح: ساعتها الميزانية بتعرض القيود لحد اليوم ده وبتستثني الرصيد الافتتاحي، و`warnings` بتقولها بالنص | admin |
 | `GET /api/ledger/statutory-dues` | اللي لسه مستحق للتأمينات والضرائب: 2200 التأمينات المحتجزة من الموظف، 2210 الضريبة المحتجزة، 2220 حصة الشركة، وإجمالي، وآخر التوريدات | admin |
 | `POST /api/ledger/statutory-dues/settlements` | توريد للهيئة: `amount, authority, insurance_amount, tax_amount, employer_amount, payment_method, reference_no, notes, branch_id, paid_on`. الجهة بتتحدد بواحدة من تلات طرق: (١) التلاتة `*_amount` متعطيين → بيتقفل كل حساب بحصته بالظبط، ومجموعهم لازم يساوي `amount` وإلا 409 `settlement_split_mismatch`؛ (٢) `amount` لوحده ومعاه `authority` (`insurance` أو `tax` أو `employer`) → المبلغ كله على الحساب ده (2200 أو 2210 أو 2220) وما بيلمسش التانيين؛ (٣) `amount` لوحده من غير جهة → لو جهة واحدة عليها مستحق المبلغ بيروح لها، ولو أكتر من جهة عليها مستحق → 409 `settlement_split_required` ومعاه المستحق على كل جهة. ومش أكتر من اللي الحساب لسه مدين بيه، والدفتر بيسجل مدين للحسابات دي ودائن للخزنة أو البنك في يوم حركة الفلوس، فمش بيتحمّل على الربح والخسارة تاني. 409 `period_closed` لو الشهر مقفول، 400 `settlement_exceeds_balance` لو المبلغ أكبر من مستحق الجهة، 400 `no_statutory_dues` لو مفيش حاجة متبقية عليها | admin |
 | `GET /api/ledger/cash-flow?date_from=&date_to=&branch_id=` | حركة الخزنة والبنك في الفترة: سطر لكل مصدر (مبيعات، مرتجعات، دفعات موردين، مصروفات، افتتاحي)، الرصيد الافتتاحي والختامي (`opening_known=false` مع فلتر فرع) | admin |
@@ -577,7 +577,8 @@
 | `discount_exceeds_line` | Item discount is more than the line subtotal (400). |
 | `discount_exceeds_total` | Total discount is more than the invoice value (400). |
 | `discount_cap_cashier` | Cashier discount cap (10%) exceeded; a pharmacist or the owner must ring the sale (403). |
-| `tax_rate_forbidden` | Only the owner can charge a tax rate different from the shop setting (403). |
+| `tax_rate_forbidden` | A shop with no tax rate and a till that states one: only the owner may give the shop its rate (403). |
+| `tax_rate_missing` | A sale on a shop that has a tax rate states a different one, a zero included; the refusal names both rates (422). The rate is the shop's setting, and a different one is a named document type that sets the treatment, not a number on the line. |
 | `discount_needs_admin` | Discounts above the pharmacist cap (20%) need the owner, who has to ring the sale (403). |
 | `delivery_driver_required` | A delivery sale needs a driver (400). |
 | `delivery_driver_invalid` | Driver is unknown or inactive (400). |
@@ -604,6 +605,8 @@
 | `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
 | `branch_required` | The request needs a branch and none was given (400). |
 | `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
+| `price_change_needs_approval` | A selling price moving past the shop's limit needs the owner's yes (422). |
+| `price_change_needs_owner` | Only the owner may approve a selling price past the shop's limit (403). |
 | `return_batch_required` | The medicine has no batch in the branch, give a batch number and expiry date (400). |
 | `held_invoice_not_found` | No such held invoice (404). |
 | `held_invoice_decided` | The held invoice was already resumed, discarded or expired (409). |

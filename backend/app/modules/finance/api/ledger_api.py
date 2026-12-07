@@ -91,7 +91,11 @@ def correct_party_opening(body: PartyCorrectionIn, db: Session = Depends(get_db)
 @router.get("/api/ledger/balance-sheet")
 def balance_sheet(as_of: Optional[date] = Query(default=None), db: Session = Depends(get_db),
                   current_user: User = Depends(get_current_user)):
-    """Assets, liabilities and equity on a day (default today), shop wide. `balanced` is always true."""
+    """Assets, liabilities and equity on a day (default today), shop wide. `balanced` is always true.
+
+    `opening_balances_recorded` says whether the opening snapshot is part of this sheet, `opening_as_of` is the day it
+    was taken, and `before_opening` is true when the day asked for is earlier than that: the sheet then shows the
+    records booked up to that day and leaves the snapshot out, and `warnings` says so in words."""
     return balance_sheet_view(as_of, db, current_user)
 
 

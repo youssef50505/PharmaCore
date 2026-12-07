@@ -4,6 +4,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatMonth } from '@/shared/i18n/dateFormat';
 import { localIsoMonth } from '@/shared/i18n/localDate';
+import { formatNum } from '@/shared/i18n/i18n';
 import { printPage } from '@/shared/lib/print';
 import { isOwnerRole } from '@/shared/lib/roles';
 import { LoadError } from '@/shared/ui/LoadError';
@@ -29,6 +30,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 type VatDay = {
   date: string;
   taxable_sales: number;
+  gross_taxable_sales?: number | null;
   exempt_sales: number;
   zero_rated_sales: number;
   tax_collected: number;
@@ -41,6 +43,9 @@ type Vat = {
   date_from: string;
   date_to: string;
   taxable_sales: number;
+  // the same base before the month's returns; `gross_taxable_sales - refunded_sales == taxable_sales` (#2267).
+  // Optional because a backend that predates it does not send it, and the sheet must then say less, not lie.
+  gross_taxable_sales?: number | null;
   exempt_sales: number;
   zero_rated_sales: number;
   refunded_sales: number;
@@ -49,13 +54,23 @@ type Vat = {
   tax_refunded: number;
   net_tax_due: number;
   input_vat_recorded: boolean;
-  // null when the month's purchases were never entered: a figure nobody entered is not zero, and printing 0.00 on a
-  // return that goes to the tax authority reads as "nothing to deduct" (#2181)
+  // `null` when no purchase was recorded for the month at all: an unentered figure, not a zero (#2281)
   input_vat: number | null;
+  // why the input VAT is zero, named by the server: not_recorded / no_tax_entered / wiped_by_credit_notes (#2281)
+  input_vat_zero_reason?: string | null;
+  supplier_credit_notes?: number;
+  // `null` when the input VAT is unrecorded: a payable netted against purchases nobody entered is not a figure
   net_vat_payable: number | null;
   // the shop rate the tax was charged at, and the refunds no treatment bucket holds. Absent on a server build that
-  // predates them, and then the two checks below stay quiet rather than guessing a rate.
-  tax_rate?: number;
+  // predates them, and then the sheet says the check did not run rather than guessing a rate (#2210).
+  tax_rate?: number | null;
+  // why the rate is what it is: a month sold at one rate, at several, or with lines that carry no stored rate (#2160)
+  tax_rate_reason?: string | null;
+  tax_rates_seen?: number[];
+  // taxable lines with no stored rate, and their net: the sheet prints both, because a count alone does not say how
+  // much of the base is unexplained (#2160)
+  lines_without_rate?: number;
+  lines_without_rate_net?: number | null;
   refund_gap?: number;
   days: VatDay[];
 };
@@ -64,6 +79,14 @@ type PeriodClose = { month: string; closed_at: string | null };
 
 const th = 'px-3 py-2 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
 const td = 'px-3 py-1.5 text-xs tabular-nums whitespace-nowrap';
+
+/**
+ * A figure the server sent, or null when it did not send one. Absence is not zero (#2210): a missing field means the
+ * check that would have used it never ran, and `Number(x) || 0` turns "not checked" into "nothing to report" on a
+ * paper that goes to the tax authority.
+ */
+const sentNumber = (v: number | null | undefined): number | null =>
+  v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v);
 
 /** Monthly VAT return for the owner: pick a month, read the return, print it on A4. */
 export const VatReturnPanel: React.FC = () => {
@@ -113,7 +136,7 @@ export const VatReturnPanel: React.FC = () => {
     const qs = new URLSearchParams({ date_from: vat.date_from, date_to: vat.date_to });
     setPurchased(null);
     apiRequest<any>(`/api/reports/purchases-by-supplier?${qs.toString()}`, { signal: ctl.signal })
-      .then((d) => setPurchased(Number(d?.totals?.purchased ?? 0)))
+      .then((d) => setPurchased(sentNumber(d?.totals?.purchased)))
       .catch((e: any) => { if (e?.name !== 'AbortError') setPurchased(null); });
     return () => ctl.abort();
   }, [owner, vat?.date_from, vat?.date_to]);
@@ -121,9 +144,13 @@ export const VatReturnPanel: React.FC = () => {
   if (!owner) return null;
 
   const branch = selectedBranchId ? branches.find((b) => b.id === selectedBranchId) : null;
-  const branchLabel = branch ? pick(branch.name_en, branch.name_ar) : pick('All branches', 'كل الفروع');
-  const closed = periods?.find((r) => r.month === month) || null;
+  const branchLabel = branch ? pick(branch.name_en, branch.name_ar) : pick('All branches', 'جميع الفروع');
+  const closeRow = periods?.find((r) => r.month === month) || null;
   const periodsKnown = periods !== null;
+  // A close row with no date is a close that did not finish: the books say the month was being closed, not that it
+  // was. A VAT return may not print "closed" on that, so the date is the condition, not the row's existence (#2210).
+  const closed = closeRow && closeRow.closed_at ? closeRow : null;
+  const closeUndated = !!closeRow && !closeRow.closed_at;
   const shown = vat && vat.month === month ? vat : null;
 
   // A reference an accountant can quote on the phone: it names the month and the branch and never changes for the
@@ -132,22 +159,44 @@ export const VatReturnPanel: React.FC = () => {
   const reference = `VAT-${shown?.month || month}-${branch ? branch.code || `B${branch.id}` : 'ALL'}`;
 
   const taxRateBroken = !!shown && shown.taxable_sales > 0 && shown.tax_collected === 0;
-  // input VAT of exactly zero has two very different causes: nobody entered it (a gap) or the supplier's credit
-  // notes took it all back (a fact). Only the first one is a warning.
-  const inputVatMissing = !!shown && shown.input_vat === null;
-  const inputVatWiped = !!shown && shown.input_vat === 0 && shown.input_vat_recorded;
+  // Zero input VAT has three causes and the sheet may not pick one of them (#2281): no purchase recorded at all (a
+  // gap), the month's orders recorded with no tax on them, or the supplier's credit notes taking the tax back. The
+  // server names the cause; the sheet prints the cause it was given and never a guess from the value. A server that
+  // sends no reason leaves the sheet saying only what it can see: the figure is zero and nothing explains it.
+  const inputReason = shown?.input_vat_zero_reason ?? null;
+  const noteCount = shown?.supplier_credit_notes ?? 0;
+  const inputVatMissing = !!shown && (inputReason === 'not_recorded'
+    || (inputReason === null && (shown.input_vat === null || (shown.input_vat === 0 && !shown.input_vat_recorded))));
+  const inputVatNoTax = inputReason === 'no_tax_entered';
+  const inputVatWiped = inputReason === 'wiped_by_credit_notes' && noteCount > 0;
   const boughtSomething = purchased !== null && purchased > 0;
   const showInputWarning = inputVatMissing && (purchased === null || boughtSomething);
 
-  // The paper has to close: the tax printed must be the tax of the base printed beside it. Net output tax is the tax
-  // collected less the tax handed back on returns, so it has to equal the taxable base at the shop rate. When it does
-  // not, the bases and the tax are not on the same sales - the return cannot be filed as it stands (#2077 QC).
-  // A piastre or two of per-line rounding is not a broken return, so the check allows five.
-  const ratePct = shown ? Number(shown.tax_rate) || 0 : 0;
-  const expectedTax = shown ? Math.round(shown.taxable_sales * ratePct) / 100 : 0;
-  const closingBroken = !!shown && ratePct > 0 && Math.abs(shown.net_tax_due - expectedTax) > 0.05;
+  // The paper closes on its own three lines and on nothing else: the net output tax it prints is the tax collected
+  // less the tax given back on returns. No rate, no base, no tolerance - a month sold at several rates, or at 99.95 a
+  // line, still has to satisfy this, and a return that does not cannot be filed (#2266). The half piastre is float
+  // hygiene on two server figures, not a tolerance on the arithmetic.
+  const netTaxExpected = shown ? Math.round((shown.tax_collected - shown.tax_refunded) * 100) / 100 : null;
+  // A gross that does not equal the net plus the returns is a figure to withhold, not to print: the paper would then
+  // show three lines that do not add up, which is worse than showing two (#2267).
+  const grossSent = shown ? sentNumber(shown.gross_taxable_sales) : null;
+  const grossOk = grossSent !== null && shown !== null
+    && Math.abs(grossSent - (shown.taxable_sales + shown.refunded_sales)) <= 0.005;
+  const grossTaxable = grossOk ? grossSent : null;
+  const closingBroken = !!shown && netTaxExpected !== null && Math.abs(shown.net_tax_due - netTaxExpected) > 0.005;
   // refunds the server could not place in any treatment: they are in none of the sales figures, so the paper says so
-  const refundGap = shown ? Number(shown.refund_gap) || 0 : 0;
+  const refundGap = shown ? sentNumber(shown.refund_gap) : null;
+  const refundUnchecked = !!shown && refundGap === null;
+  // A month that sold at more than one rate cannot be re-derived from one rate, so the paper names the rates it used
+  // (#2160). The server sends the rates it saw and says why the single rate is null.
+  const ratesSeen = shown && Array.isArray(shown.tax_rates_seen)
+    ? shown.tax_rates_seen.filter((r) => Number.isFinite(Number(r))).map(Number)
+    : [];
+  // the base that carries no rate at all, whatever the server's reason for it: `rate_not_stored`, `multiple_rates` or
+  // anything else. The reason explains the single rate; it does not decide whether this line prints (#2160).
+  const withoutRate = shown?.lines_without_rate ?? 0;
+  const withoutRateNet = shown ? sentNumber(shown.lines_without_rate_net) : null;
+  const multiRate = !!shown && (shown.tax_rate_reason === 'multiple_rates' || ratesSeen.length > 1);
 
   const split = !!shown && (shown.exempt_sales !== 0 || shown.zero_rated_sales !== 0);
   const refundable = !!shown && shown.net_vat_payable !== null && shown.net_vat_payable < 0;
@@ -165,6 +214,7 @@ export const VatReturnPanel: React.FC = () => {
   const line = (label: string, value: number | null, opts: { strong?: boolean; tone?: string; testId?: string } = {}) => (
     <tr data-testid={opts.testId} className={opts.strong ? 'bg-slate-50 font-bold' : ''}>
       <td className={`px-3 py-2 text-start ${opts.strong ? '' : 'text-slate-700'}`}>{label}</td>
+      {/* a figure nobody entered prints as "not recorded", never as 0.00: a zero is a fact and this is not one (#2281) */}
       <td className={`px-3 py-2 text-end ${opts.tone || ''}`}>
         {value === null ? notRecorded : <span className="amount tabular-nums">{money(value)}</span>}
       </td>
@@ -193,7 +243,12 @@ export const VatReturnPanel: React.FC = () => {
               {pick('Month closed', 'شهر مقفول')}
             </span>
           )}
-          {periodsKnown && !closed && (
+          {closeUndated && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 text-xs font-bold" data-testid="vat-month-close-undated">
+              {pick('Close with no date: not closed', 'إقفال من غير تاريخ: مش مقفول')}
+            </span>
+          )}
+          {periodsKnown && !closeRow && (
             <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-bold" data-testid="vat-month-open">
               {pick('Month open', 'شهر مفتوح')}
             </span>
@@ -243,24 +298,51 @@ export const VatReturnPanel: React.FC = () => {
 
           {closed && (
             <div className="text-slate-600" data-testid="vat-sheet-closed">
-              {pick('This accounting month is closed in the books', 'الشهر ده مقفول في الدفاتر')}
-              {closed.closed_at ? ` — ${formatDate(closed.closed_at, lang)}` : ''}
+              {pick('This accounting month is closed in the books', 'هذا الشهر مقفول في الدفاتر')}
+              {` — ${formatDate(closed.closed_at as string, lang)}`}
+            </div>
+          )}
+
+          {closeUndated && (
+            <div className="text-amber-900" data-testid="vat-sheet-close-undated">
+              {pick(
+                'A close is recorded for this month with no date on it, so the month is not closed: this return is not a closed month.',
+                'يوجد إقفال مسجل لهذا الشهر دون تاريخ، ولا يُحسب الشهر مقفولًا إلا بتاريخ الإقفال.',
+              )}
+            </div>
+          )}
+
+          {withoutRate > 0 && shown && (
+            <div className="text-slate-700" data-testid="vat-lines-without-rate">
+              {pick(
+                `${formatNum(withoutRate, lang)} taxable line${withoutRate === 1 ? '' : 's'} carry no tax rate at all${withoutRateNet === null ? ', and the server did not send their net' : `, and their net is ${money(withoutRateNet)}`}.`,
+                `${formatNum(withoutRate, lang)} سطر خاضع بدون نسبة ضريبة مسجّلة${withoutRateNet === null ? '' : `، وصافيها ${money(withoutRateNet)}`}.`,
+              )}
+            </div>
+          )}
+
+          {multiRate && (
+            <div className="text-slate-700" data-testid="vat-rates-seen">
+              {pick(
+                `This month sold at more than one tax rate (${ratesSeen.join('%, ')}%), so the figures below are the sum over all of them.`,
+                `هذا الشهر جمع مبيعات بأكثر من نسبة ضريبة (${ratesSeen.join('٪، ')}٪)، فالأرقام أدناه مجموع كل النسب.`,
+              )}
             </div>
           )}
 
           {taxRateBroken && shown && (
             <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-tax-rate">
               <div className="font-bold">
-                {pick('The tax rate is not set: this return is incomplete', 'نسبة الضريبة مش مضبوطة: الإقرار ده ناقص')}
+                {pick('The tax rate is not set: this return is incomplete', 'نسبة الضريبة غير مضبوطة: هذا الإقرار ناقص')}
               </div>
               <div>
                 {pick(
                   `Taxable sales of ${money(shown.taxable_sales)} and no tax collected on them. A taxable sale that collected nothing means the tax rate in Settings is not set, so the return must not be filed as it is.`,
-                  `مبيعات خاضعة للضريبة بمبلغ ${money(shown.taxable_sales)} ومفيش ضريبة محصلة عليها. ده معناه إن نسبة الضريبة في الإعدادات مش متظبطة، والإقرار ده مينفعش يتقدم كده.`,
+                  `مبيعات خاضعة للضريبة بمبلغ ${money(shown.taxable_sales)} ولم تُحصَّل عليها ضريبة. وهذا يعني أن نسبة الضريبة في الإعدادات غير مضبوطة، ولا يمكن تقديم هذا الإقرار بهذه الصورة.`,
                 )}
               </div>
               <div className="text-rose-800">
-                {pick('Set the tax rate in Settings, then sell the month again before filing.', 'ظبّط نسبة الضريبة في الإعدادات، وبعدها راجع الشهر قبل التقديم.')}
+                {pick('Set the tax rate in Settings, then sell the month again before filing.', 'اضبط نسبة الضريبة في الإعدادات، ثم راجع الشهر قبل التقديم.')}
               </div>
             </div>
           )}
@@ -268,48 +350,48 @@ export const VatReturnPanel: React.FC = () => {
           {showInputWarning && shown && (
             <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-input">
               <div className="font-bold">
-                {pick('No input VAT on this month’s purchases', 'مفيش ضريبة مدخلة مسجلة على مشتريات الشهر')}
+                {pick('No input VAT on this month’s purchases', 'لا توجد ضريبة مدخلات مسجلة على مشتريات الشهر')}
               </div>
               <div>
                 {boughtSomething
                   ? pick(
                     `You received ${money(purchased)} of stock from suppliers this month and none of it carries input VAT, so the net due below is higher than it should be by the suppliers' tax.`,
-                    `اتستلم مشتريات بقيمة ${money(purchased)} في الشهر ومفيش ضريبة مدخلة مسجلة عليها، فالصافي المستحق تحت أعلى من الحقيقي بمقدار ضريبة الموردين.`,
+                    `استُلمت مشتريات بقيمة ${money(purchased)} خلال الشهر ولم تُسجَّل عليها ضريبة مدخلات، لذا فإن الصافي المستحق أدناه أعلى من حقيقته بمقدار ضريبة الموردين.`,
                   )
                   : pick(
                     'No input VAT was entered for this month. If supplier invoices arrived, record their tax on the purchase orders, otherwise the net due below is higher than it should be.',
-                    'مفيش ضريبة مدخلة اتسجلت عن الشهر. لو وصلت فواتير موردين، سجّل ضريبتها على أوامر الشراء، وإلا الصافي المستحق تحت أعلى من الحقيقي.',
+                    'لم تُسجَّل ضريبة مدخلات عن هذا الشهر. إذا وردت فواتير موردين، فسجِّل ضريبتها على أوامر الشراء، وإلا فإن الصافي المستحق أدناه أعلى من حقيقته.',
                   )}
               </div>
             </div>
           )}
 
-          {closingBroken && shown && (
+          {closingBroken && shown && netTaxExpected !== null && (
             <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-not-closed">
               <div className="font-bold">
-                {pick('This return does not close: do not file it', 'الإقرار ده مش مقفول: متقدمهوش')}
+                {pick('This return does not close: do not file it', 'الإقرار غير مغلق: لا يُقدَّم')}
               </div>
               <div>
                 {pick(
-                  `Net output tax is ${money(shown.net_tax_due)}, but the taxable base of ${money(shown.taxable_sales)} at ${ratePct}% carries ${money(expectedTax)}. The tax and the base are not on the same sales, so the figures above cannot be filed as they are.`,
-                  `صافي ضريبة المخرجات ${money(shown.net_tax_due)}، لكن الأساس الخاضع ${money(shown.taxable_sales)} بنسبة ${ratePct}% عليه ${money(expectedTax)}. الضريبة والأساس مش على نفس المبيعات، فالأرقام فوق مينفعش تتقدم كده.`,
+                  `Net output tax is ${money(shown.net_tax_due)}, but the tax collected of ${money(shown.tax_collected)} less the ${money(shown.tax_refunded)} given back on returns is ${money(netTaxExpected)}. The three lines do not add up, so the figures above cannot be filed as they are.`,
+                  `صافي ضريبة المخرجات ${money(shown.net_tax_due)}، بينما ضريبة محصلة ${money(shown.tax_collected)} ناقص ${money(shown.tax_refunded)} مرتجعة تساوي ${money(netTaxExpected)}. السطور الثلاثة لا تتطابق، فلا يمكن تقديم الأرقام أعلاه بهذه الصورة.`,
                 )}
               </div>
               <div className="text-rose-800">
-                {pick('Check the returned invoices and the tax rate in Settings, then read the month again.', 'راجع فواتير المرتجعات ونسبة الضريبة في الإعدادات، وبعدها اقرا الشهر تاني.')}
+                {pick('Read the month again; if the three lines still do not add up, the return and the ledger disagree.', 'أعد قراءة الشهر، وإن لم تتطابق السطور الثلاثة فبين الإقرار والدفاتر فرق.')}
               </div>
             </div>
           )}
 
-          {refundGap !== 0 && shown && (
+          {refundGap !== null && refundGap !== 0 && shown && (
             <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-refund-gap">
               <div className="font-bold">
-                {pick('Some refunds are not in any of the figures below', 'في مرتجعات مش داخلة في أي رقم تحت')}
+                {pick('Some refunds are not in any of the figures below', 'توجد مرتجعات غير داخلة في أي رقم أدناه')}
               </div>
               <div>
                 {pick(
                   `Refunds of ${money(refundGap)} came back with no treatment recorded, so they are in none of the sales figures on this paper. The taxable base may be higher than it should be by that much.`,
-                  `في مرتجعات بقيمة ${money(refundGap)} اترجعت من غير ما تتسجل معالجتها، فهي مش داخلة في أي رقم من أرقام المبيعات في الورقة دي. الأساس الخاضع ممكن يكون أعلى من الحقيقي بالمبلغ ده.`,
+                  `مرتجعات بقيمة ${money(refundGap)} رُجِّعت دون تسجيل معالجتها، فهي غير داخلة في أي رقم من أرقام المبيعات في هذه الورقة. وقد يكون الأساس الخاضع أعلى من حقيقته بهذا المبلغ.`,
                 )}
               </div>
             </div>
@@ -318,9 +400,39 @@ export const VatReturnPanel: React.FC = () => {
           {inputVatWiped && shown && (
             <div className="text-slate-600" data-testid="vat-input-wiped">
               {pick(
-                'The input VAT of this month was taken back in full by supplier credit notes, so it nets to zero.',
-                'الضريبة المدخلة عن الشهر اتخصمت بالكامل بإشعارات خصم الموردين، فصافيها صفر.',
+                `The input VAT of this month was taken back in full by ${formatNum(noteCount, lang)} supplier credit note${noteCount === 1 ? '' : 's'}, so it nets to zero.`,
+                `خُصمت ضريبة المدخلات عن الشهر بالكامل بـ${formatNum(noteCount, lang)} إشعار خصم من الموردين، فصافيها صفر.`,
               )}
+            </div>
+          )}
+
+          {inputVatNoTax && shown && (
+            <div className="text-slate-600" data-testid="vat-input-no-tax">
+              {pick(
+                'The purchases of this month were recorded with no input VAT on them: their invoices carry no tax, so there is nothing to net off.',
+                'سُجِّلت مشتريات الشهر بلا ضريبة مدخلات: فواتيرها لا تحمل ضريبة، فلا يوجد ما يُخصم.',
+              )}
+            </div>
+          )}
+
+          {refundUnchecked && (
+            <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 text-slate-800 space-y-1" data-testid="vat-checks-unrun">
+              <div className="font-bold">
+                {pick('Checks that did not run on this return', 'فحوص لم تُجرَ على هذا الإقرار')}
+              </div>
+              <div className="font-bold text-rose-800" data-testid="vat-checks-unrun-block">
+                {pick('Do not file this return before the checks are run.', 'لا يُقدَّم قبل إجراء الفحوص.')}
+              </div>
+              <ul className="list-disc ps-5 space-y-1">
+                {refundUnchecked && (
+                  <li data-testid="vat-check-refund-missing">
+                    {pick(
+                      'The refunds are not checked for ones that landed in no figure: the server sent no refund gap.',
+                      'لم تُفحص المرتجعات بحثًا عن مرتجعات غير داخلة في أي رقم: لم يُرسل الخادم فرق المرتجعات.',
+                    )}
+                  </li>
+                )}
+              </ul>
             </div>
           )}
 
@@ -331,10 +443,23 @@ export const VatReturnPanel: React.FC = () => {
                   {pick('Sales (net of VAT)', 'المبيعات (بدون الضريبة)')}
                 </td>
               </tr>
-              {line(pick('Taxable sales', 'مبيعات خاضعة للضريبة'), shown.taxable_sales, { testId: 'vat-taxable-sales' })}
+              {/* Gross, then the returns, then the net: `taxable_sales` alone is already net of the returns, and a
+                  reader who has it beside a refund total subtracts the refund a second time and files a base smaller
+                  than the month's. The gross figure on the paper is what makes the subtraction impossible (#2267). */}
+              {grossTaxable !== null ? (
+                <>
+                  {line(pick('Taxable sales (gross)', 'مبيعات خاضعة (إجمالي)'), grossTaxable, { testId: 'vat-gross-taxable-sales' })}
+                  {line(pick('Less: sales returned (net of VAT)', 'ناقص: مردودات مبيعات (بدون الضريبة)'), -shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+                  {line(pick('Net taxable sales', 'صافي المبيعات الخاضعة'), shown.taxable_sales, { strong: true, testId: 'vat-taxable-sales' })}
+                </>
+              ) : (
+                <>
+                  {line(pick('Taxable sales', 'مبيعات خاضعة للضريبة'), shown.taxable_sales, { testId: 'vat-taxable-sales' })}
+                  {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مردودات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+                </>
+              )}
               {split && line(pick('VAT-exempt sales', 'مبيعات معفاة من الضريبة'), shown.exempt_sales, { testId: 'vat-exempt-sales' })}
-              {split && line(pick('Zero-rated sales', 'مبيعات صفرية الضريبة'), shown.zero_rated_sales, { testId: 'vat-zero-sales' })}
-              {shown.refunded_sales > 0 && line(pick('Sales returned (net of VAT)', 'مرتجعات مبيعات (بدون الضريبة)'), shown.refunded_sales, { testId: 'vat-refunded-sales' })}
+              {split && line(pick('Zero-rated sales', 'مبيعات بمعدل صفر'), shown.zero_rated_sales, { testId: 'vat-zero-sales' })}
 
               <tr>
                 <td colSpan={2} className="px-3 pt-3 pb-1 text-xs font-bold text-slate-500">
@@ -342,7 +467,7 @@ export const VatReturnPanel: React.FC = () => {
                 </td>
               </tr>
               {line(pick('Tax collected on sales', 'ضريبة محصلة على المبيعات'), shown.tax_collected, { testId: 'vat-tax-collected' })}
-              {shown.tax_refunded > 0 && line(pick('Tax given back on returns', 'ضريبة مرتجعة على المرتجعات'), shown.tax_refunded, { testId: 'vat-tax-refunded' })}
+              {shown.tax_refunded > 0 && line(pick('Tax given back on returns', 'ضريبة مردودات المبيعات'), shown.tax_refunded, { testId: 'vat-tax-refunded' })}
               {line(pick('Net output tax', 'صافي ضريبة المخرجات'), shown.net_tax_due, { strong: true, testId: 'vat-net-tax-due' })}
 
               <tr>
@@ -350,18 +475,22 @@ export const VatReturnPanel: React.FC = () => {
                   {pick('Input tax', 'ضريبة المدخلات')}
                 </td>
               </tr>
-              {line(pick('Input VAT on purchases', 'ضريبة مدخلة على المشتريات'), shown.input_vat, { testId: 'vat-input-vat' })}
+              {line(pick('Input VAT on purchases', 'ضريبة المدخلات على المشتريات'), shown.input_vat, { testId: 'vat-input-vat' })}
 
               <tr className="bg-slate-50 font-bold" data-testid="vat-net-payable">
                 <td className="px-3 py-2.5 text-start">
                   {refundable
-                    ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح المحل)')
+                    ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح الصيدلية)')
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
                 <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : (netFigure ?? 0) > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
-                  {netFigure === null ? notRecorded : (
-                    <span className="amount tabular-nums">
-                      {closingBroken ? pick('Not closed', 'مش مقفول') : money(netFigure)}
+                  {/* The figure prints when there is one, and its state prints under it: an accountant reads the
+                      number and what stands behind it in one place. When the input VAT is unrecorded there is no
+                      figure to print, and the row says so instead of stating a final payable (#2281). */}
+                  {netFigure === null ? notRecorded : <span className="amount tabular-nums">{money(netFigure)}</span>}
+                  {closingBroken && (
+                    <span className="block text-[10px] font-bold text-rose-700" data-testid="vat-net-state">
+                      {pick('Not closed', 'غير مغلق')}
                     </span>
                   )}
                 </td>
@@ -369,11 +498,22 @@ export const VatReturnPanel: React.FC = () => {
             </tbody>
           </table>
 
-          <div className="text-slate-500">
-            {pick(
-              'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
-              'المبالغ بالجنيه المصري بمنزلتين عشريتين. محسوبة من مبيعات الشهر ومرتجعاته وأوامر الشراء المستلمة فيه.',
-            )}
+          <div className="text-slate-500 space-y-1">
+            <div>
+              {pick(
+                'Amounts in Egyptian pounds, two decimals. Read from the month’s sales, returns and received purchase orders.',
+                'المبالغ بالجنيه المصري بمنزلتين عشريتين، محسوبة من مبيعات الشهر ومردوداته وأوامر الشراء المستلمة فيه.',
+              )}
+            </div>
+            {/* The base on this paper is already net of the returns, and the tax refunded is shown beside it for
+                information only. Without saying so, an accountant subtracts the refund a second time and files a
+                base that is smaller than the month's. */}
+            <div className="font-bold text-slate-700" data-testid="vat-net-of-refunds">
+              {pick(
+                'Taxable sales on this return are net of the refunds, and the tax refunded is shown for information and is not deducted a second time.',
+                'مبيعات خاضعة للضريبة في هذا الإقرار صافي بعد خصم المرتجعات، وضريبة المرتجعات معلومة ولا تُخصم مرة أخرى.',
+              )}
+            </div>
           </div>
 
           {shown.days.length > 0 && (
@@ -381,16 +521,16 @@ export const VatReturnPanel: React.FC = () => {
               {/* The day table carries the output side only: input VAT comes from purchase orders, which have no daily
                   sales row, so its net column adds up to net output tax and never to the net payable. Saying so in the
                   heading is what stops an accountant adding the column and expecting the month's last line. */}
-              <div className="font-bold text-slate-700 pb-1">{pick('Day by day (output tax)', 'تفصيل يوم بيوم (ضريبة المخرجات)')}</div>
+              <div className="font-bold text-slate-700 pb-1">{pick('Day by day (output tax)', 'تفصيل يومي (ضريبة المخرجات)')}</div>
               <table className="w-full">
                 <thead>
                   <tr className="border-b border-slate-200">
                     <th scope="col" className={th}>{pick('Date', 'التاريخ')}</th>
                     <th scope="col" className={`${th} text-end`}>{pick('Taxable sales', 'مبيعات خاضعة')}</th>
                     {split && <th scope="col" className={`${th} text-end`}>{pick('Exempt', 'معفاة')}</th>}
-                    {split && <th scope="col" className={`${th} text-end`}>{pick('Zero-rated', 'صفرية')}</th>}
+                    {split && <th scope="col" className={`${th} text-end`}>{pick('Zero-rated', 'بمعدل صفر')}</th>}
                     <th scope="col" className={`${th} text-end`}>{pick('Tax collected', 'ضريبة محصلة')}</th>
-                    <th scope="col" className={`${th} text-end`}>{pick('Tax refunded', 'ضريبة مرتجعة')}</th>
+                    <th scope="col" className={`${th} text-end`}>{pick('Tax refunded', 'ضريبة المردودات')}</th>
                     <th scope="col" className={`${th} text-end`}>{pick('Net tax', 'صافي الضريبة')}</th>
                   </tr>
                 </thead>

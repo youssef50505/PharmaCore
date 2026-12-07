@@ -133,6 +133,9 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "receipt_footer_en": _text(300),
     "receipt_footer_ar": _text(300),
     "near_expiry_days": _int(1, 365),
+    # The one limit on how far a selling price may move in one edit, on the medicine form and on the catalogue
+    # import alike (#1969, #1973). 25% unless the owner sets another.
+    "max_price_change_pct": _int(1, 1000),
     "po_approval_limit": _decimal(Decimal("0"), Decimal("100000000")),  # 0 = no approval step
     "stocktake_approval_value": _decimal(Decimal("0"), Decimal("100000000")),  # EGP at cost, 0 = no value limit
     "stocktake_approval_pct": _decimal(Decimal("0"), Decimal("100")),  # % of the counted stock value, 0 = no percent limit

@@ -23,14 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 _REFUND_MOVEMENT = re.compile(r"reference_type\s*==\s*[\"']REFUND[\"']")
 _FIRST_REFUND = re.compile(r"func\.min\(\s*StockMovement\.created_at\s*\)")
 
-# Measured on main after #2175 and this slice: 3 sites in 2 files - reports_employee.py (busy under #2090) and
-# accounting.py twice (the finance lane's handover, open as a draft). The owner's card, the customer books, the refunds
-# report and finance/ledger.py read the home now. Issue #2176 carries what is left, with a lane each, and the warning
-# below asks for an entry to be dropped as soon as its file stops writing the rule.
+# Measured on 5837d4b3, after #2179, #2175, #2291, #2287 and this slice moved finance/ledger.py onto the home: one
+# hand-written copy is left, reports_employee.py, which moves in #2312. When that lands the list below becomes an
+# explicit empty set and the guard still fails on the first new copy (issue #2176).
 KNOWN_REFUND_DAY_COPIES = {
-    "app/modules/analytics/owner_kpi_service.py",  # the owner's card, fixed in #2175
-    "app/modules/analytics/reports_employee.py",  # busy under #2090
-    "app/modules/finance/accounting.py",  # 2 sites: sale_effects and cashier_effects
+    "app/modules/analytics/reports_employee.py",  # busy under #2090, moves in #2312
 }
 
 

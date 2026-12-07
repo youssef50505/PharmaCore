@@ -20,7 +20,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
-    AuditLog, Branch, Medicine, ReturnApprovalRequest, SaleReturn, SaleReturnItem, Shift, ShiftMember, StockMovement, User,
+    AuditLog, Branch, Medicine, ReturnApprovalRequest, Sale, SaleItem, SaleReturn, SaleReturnItem, Shift, ShiftMember,
+    StockMovement, User,
 )
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -66,9 +67,18 @@ class ReturnApprovalRequestTests(unittest.TestCase):
             db.query(ReturnApprovalRequest).delete()
             db.query(SaleReturnItem).delete()  # the items are an FK to the return; a bulk delete skips the cascade
             db.query(SaleReturn).delete()
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
             db.commit()
         finally:
             db.close()
+        # An invoice-less return is priced off the sale lines it consumes (#2089), so this test makes the sale it
+        # returns, at the shelf price it read: the amount it then asks for is the one its own boxes came in at.
+        sold = self.c.post("/api/sales", headers=self.h["admin"], json={
+            "branch_id": self.branch_id, "payment_method": "cash", "amount_paid": 100000,
+            "items": [{"medicine_id": self.med_id, "quantity": self.big_quantity(), "unit": "box"}],
+        })
+        self.assertEqual(200, sold.status_code, sold.text)
 
     def big_quantity(self):
         return max(2, int(200 / max(self.price, 1)) + 1)

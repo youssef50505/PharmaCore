@@ -803,6 +803,7 @@ def seed_database(db: Session) -> dict:
         "currency_symbol_ar": "ج.م",
         "tax_rate": "0",
         "near_expiry_days": "60",
+        "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
         "default_min_stock": "15",
         "auto_logout_minutes": "60",
         "pricing_policy": "default_price",  # default_price | batch_price

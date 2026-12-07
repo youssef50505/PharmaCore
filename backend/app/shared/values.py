@@ -199,6 +199,22 @@ def refund_net_by_treatment(ret, sale, sale_items=None) -> dict:
     return out
 
 
+def refund_net_by_sale_item(ret, sale, sale_items=None) -> dict:
+    """Each returned line's value without VAT, keyed by the sale line it gives back (#2160).
+
+    The monthly report needs the returns that came off the lines which carry no rate, one line at a time: a
+    treatment-wide total cannot say how much of the rate-less base was given back, and the sheet prints that base
+    beside the total it belongs to, so the two have to be on the same footing."""
+    out = {}
+    for ri, it, shares, line_sale, line_taxed in _refund_lines(ret, sale, sale_items):
+        key = getattr(ri, "sale_item_id", None)
+        if key is None:
+            continue
+        net = money_round(D(str(ri.amount))) - _refund_line_tax(ri, it, shares, line_sale, line_taxed)
+        out[key] = out.get(key, Decimal("0")) + net
+    return out
+
+
 def refund_treatment(ri, it) -> str:
     """The bucket one returned line leaves: the treatment it was sold under.
 
