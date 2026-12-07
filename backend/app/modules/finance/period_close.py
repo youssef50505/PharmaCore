@@ -4,6 +4,7 @@ is audited. Sales cannot be back-dated and supplier payments are dated when paid
 or staff can still place in an old month. Cash-outs and stock write-offs are dated today, which is never a closed month."""
 import json
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -12,8 +13,9 @@ from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
-from app.models import AccountingPeriodClose, Shift, User
+from app.models import AccountingPeriodClose, Customer, Shift, Supplier, User
 from app.modules.finance import ledger
+from app.modules.finance.vat import SNAPSHOT_KEYS, vat_figures
 from app.modules.finance.accounting import sale_effects, totals
 from app.shared.services import D, money_float
 
@@ -39,8 +41,20 @@ def _summary(db: Session, first: date, next_first: date) -> dict:
     last = next_first - timedelta(days=1)
     tb = ledger.trial_balance(ledger.journal(db, first, last))
     t = totals(sale_effects(db, datetime.combine(first, datetime.min.time()), datetime.combine(next_first, datetime.min.time())))
+    # the VAT report is filed with the tax authority, so the month's figures for it are frozen with the rest: without
+    # this the report kept recomputing from the movements, and a later code fix or a late row changed a number that had
+    # already been filed (issue 1889)
+    vat = vat_figures(db, f"{first.year:04d}-{first.month:02d}")
+    # the trial balance itself, not only its totals: the ledger report prints one row per account, so a closed month
+    # that kept only the totals could still show different rows for the same month a year later
+    receivables = sum((D(c.debt_balance) for c in db.query(Customer).all()), Decimal("0"))
+    payables = sum((D(s.balance_due) for s in db.query(Supplier).all()), Decimal("0"))
     return {"revenue": money_float(t["revenue"]), "tax_net": money_float(t["tax"]), "cogs": money_float(t["cogs"]),
-            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"]}
+            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"],
+            "vat": {k: vat[k] for k in SNAPSHOT_KEYS if k in vat},
+            "ledger": tb,
+            # what the company is owed and owes at the month's end: the balances a closed month's statements start from
+            "balances": {"receivables": money_float(receivables), "payables": money_float(payables)}}
 
 
 def _correction(db: Session, month: str, summary: dict) -> Optional[dict]:
@@ -121,3 +135,31 @@ def reopen_month(db: Session, user: User, month: str, reason: str) -> dict:
     log_audit(db, "PERIOD_REOPENED", "accounting_period", month, f"reopened {month}: {reason.strip()[:200]}", user=user, severity="warning")
     db.commit()
     return {"month": month, "reopened": True}
+
+
+def closed_month_of(date_from: date, date_to: date, branch_id: Optional[int]) -> Optional[str]:
+    """The month this range covers when it is exactly one whole month and no branch is named, else None.
+
+    A close is a whole pharmacy's month: a range that is part of a month, or one branch's view of it, is a different
+    question and is answered from the movements."""
+    if branch_id or date_from.day != 1:
+        return None
+    month = f"{date_from.year:04d}-{date_from.month:02d}"
+    first, next_first = month_bounds(month)
+    last = next_first - timedelta(days=1)
+    return month if date_from == first and date_to == last else None
+
+
+def closed_figures(db: Session, month: Optional[str], key: str):
+    """What a closed month kept for one report, or None when the month is open or was closed before it was kept."""
+    if not month:
+        return None
+    row = db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first()
+    if not row or not row.summary:
+        return None
+    return json.loads(row.summary).get(key)
+
+
+def closed_at(db: Session, month: str) -> Optional[str]:
+    row = db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first()
+    return row.closed_at.isoformat() if row and row.closed_at else None
