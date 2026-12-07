@@ -114,28 +114,63 @@ def refund_tax(ret, sale, sale_items=None) -> Decimal:
     A sale records each line's own tax, and an exempt line carries none, so a refund gives back the returned lines'
     shares of that tax: returning an exempt medicine hands back no VAT even when the rest of the bill carried 14%.
     Sales from before the per-line columns stored no line tax, and keep the older rule: the sale's tax pro-rated to
-    the amount refunded."""
-    if sale is None:
-        return Decimal("0")
-    return sum((_refund_line_tax(ri, it, shares, sale, line_taxed)
-                for ri, it, shares, line_taxed in _refund_lines(ret, sale, sale_items)), Decimal("0"))
+    the amount refunded.
+
+    A return invoice names no sale of its own, and since #1992 its lines name the sale line they came back off: the
+    tax is read from that line's own invoice, so a return made without the paper hands back the same VAT as one made
+    with it (#2074)."""
+    return sum((_refund_line_tax(ri, it, shares, line_sale, line_taxed)
+                for ri, it, shares, line_sale, line_taxed in _refund_lines(ret, sale, sale_items)), Decimal("0"))
 
 
 def _refund_lines(ret, sale, sale_items=None):
-    """`(return line, the sale line it gives back, paid_by_line, sale has line tax)` for each line of a return."""
-    lines = list(getattr(sale, "items", None) or [])
+    """`(return line, the sale line it gives back, paid_by_line, that line's sale, sale has line tax)` per return line.
+
+    The sale is resolved per line, not once for the return: a return invoice names no sale, and its lines can come
+    off different invoices - a customer bringing back two boxes bought on two days has one return and two sale lines.
+    """
+    lines = list(getattr(sale, "items", None) or []) if sale is not None else []
     if sale_items is None:
         sale_items = {i.id: i for i in lines}
-    line_taxed = sum((D(str(getattr(it, "tax_amount", 0) or 0)) for it in lines), Decimal("0")) > Decimal("0")
-    shares = paid_by_line(sale)
+    by_sale: dict = {}
+
+    def parts(line_sale):
+        key = getattr(line_sale, "id", id(line_sale))
+        if key not in by_sale:
+            own = list(getattr(line_sale, "items", None) or [])
+            by_sale[key] = (paid_by_line(line_sale),
+                            sum((D(str(getattr(i, "tax_amount", 0) or 0)) for i in own), Decimal("0")) > Decimal("0"))
+        return by_sale[key]
+
     for ri in ret.items:
-        yield ri, (sale_items.get(ri.sale_item_id) if ri.sale_item_id else None), shares, line_taxed
+        it = sale_items.get(ri.sale_item_id) if ri.sale_item_id else None
+        if it is None and ri.sale_item_id:
+            # a caller that did not hand the map in: the line still names its sale line, and that is what carries the
+            # treatment and the VAT (one lazy read per line, and only when the map is missing)
+            it = getattr(ri, "sale_item", None)
+        line_sale = sale
+        if line_sale is None and it is not None:
+            line_sale = getattr(it, "sale", None)
+        if line_sale is None:
+            yield ri, it, {}, None, False
+            continue
+        shares, line_taxed = parts(line_sale)
+        yield ri, it, shares, line_sale, line_taxed
 
 
 def _refund_line_tax(ri, it, shares, sale, line_taxed) -> Decimal:
     """The VAT inside one returned line, the rule `refund_tax` applies line by line."""
     if it is None:
-        return Decimal("0")
+        # a line that names no sale line was priced at the till: the net it stored per unit is what is left of the
+        # typed amount once the VAT inside it is taken out, so the tax is the rest (#2074 follow-up)
+        net = D(str(getattr(ri, "unit_price", 0) or 0)) * D(str(getattr(ri, "quantity", 0) or 0))
+        return money_round(max(Decimal("0"), D(str(ri.amount)) - net))
+    if sale is None:
+        # a return priced at the till with no invoice behind it: the VAT inside the amount is the line's own rate,
+        # the same proportion `refund_gross_for_net` added to it when the till priced it (#2074)
+        gross = D(str(getattr(it, "line_total", 0) or 0)) + D(str(getattr(it, "tax_amount", 0) or 0))
+        return money_round(D(str(ri.amount)) * D(str(getattr(it, "tax_amount", 0) or 0)) / gross) if gross > 0 \
+            else Decimal("0")
     if line_taxed:
         share = shares.get(getattr(it, "id", None), Decimal("0"))
         if share <= Decimal("0"):
@@ -156,14 +191,39 @@ def refund_net_by_treatment(ret, sale, sale_items=None) -> dict:
     taxable base would report a loss of taxable sales the shop never made. Each line's VAT is the same
     `_refund_line_tax` the ledger and the return JSON read, so the parts add up to the refund's own net."""
     out = {"shop": Decimal("0"), "exempt": Decimal("0"), "zero": Decimal("0")}
-    if sale is None:
-        return out
-    for ri, it, shares, line_taxed in _refund_lines(ret, sale, sale_items):
-        treatment = (getattr(it, "tax_treatment", None) or "shop") if it is not None else "shop"
+    for ri, it, shares, line_sale, line_taxed in _refund_lines(ret, sale, sale_items):
+        treatment = refund_treatment(ri, it)
         if treatment not in out:
             treatment = "shop"
-        out[treatment] += money_round(D(str(ri.amount))) - _refund_line_tax(ri, it, shares, sale, line_taxed)
+        out[treatment] += money_round(D(str(ri.amount))) - _refund_line_tax(ri, it, shares, line_sale, line_taxed)
     return out
+
+
+def refund_treatment(ri, it) -> str:
+    """The bucket one returned line leaves: the treatment it was sold under.
+
+    A line that names no sale line - a return entered at the pack's price, with no invoice to read - still has a
+    medicine, and the catalogue knows its treatment. Reading it from there is what stops such a refund landing in the
+    taxable base by default, which is a base that carries 14% tax the shop never charged (#2005)."""
+    treatment = getattr(it, "tax_treatment", None) if it is not None else None
+    if not treatment:
+        med = getattr(ri, "medicine", None)
+        treatment = getattr(med, "tax_treatment", None) if med is not None else None
+    return treatment or "shop"
+
+
+def refund_gross_for_net(it, net_amount) -> Decimal:
+    """A refund the till priced from the pack: the net it hands back plus the VAT that sale line carried on it.
+
+    A return entered without the invoice has no paid share to read, so the till's own price stands (it is today's
+    price of the pack, which is what the customer is quoted); what it must not do is hand back the net and leave the
+    VAT on a sale that was reversed. The proportion is the line's own - its tax over its net - never the shop's
+    current rate, which is not what the customer paid. `refund_tax` reads exactly this VAT back out of the amount,
+    so the till, the ledger and both VAT reports print one figure."""
+    net = D(str(getattr(it, "line_total", 0) or 0))
+    if net <= 0:
+        return money_round(D(net_amount))
+    return money_round(D(net_amount) * (net + D(str(getattr(it, "tax_amount", 0) or 0))) / net)
 
 
 def refund_tax_share_amount(refund_amount, sale_tax, sale_total) -> Decimal:

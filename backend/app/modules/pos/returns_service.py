@@ -33,7 +33,7 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.values import refund_tax as refund_tax_of
+from app.shared.values import refund_gross_for_net, refund_tax as refund_tax_of
 from app.shared.services import (D, money_float, money_round, movement_cost, restore_tablets,
                                  tablets_per_box, unit_size)
 from app.modules.pos import insurance_service
@@ -236,6 +236,42 @@ def _serialize_return(r: SaleReturn) -> dict:
     }
 
 
+def _line_gross(it) -> Decimal:
+    """What one sale line cost the customer: its net plus the VAT it carried.
+
+    A bill mixing a taxed line and an exempt one gives each back its own share; pro-rating by the net alone spread
+    the taxed line's VAT over both."""
+    return D(it.line_total) + D(getattr(it, "tax_amount", 0) or 0)
+
+
+def _paid_share_of_line(sale: Sale, it, lines_sum: Optional[Decimal] = None) -> Decimal:
+    """What the customer actually paid for one line: the invoice total spread over its lines by their gross.
+
+    `total_amount` already carries the invoice discount and the tax, so a line's share of a refund is a share of what
+    was paid for it, not of its bare line total. This is deliberately not a recomputation: a line sold before the
+    per-line VAT columns (#1683) has no treatment snapshot, and multiplying it by today's shop rate would refund a
+    tax the customer never paid. The sale's own stored figures are the only authority here - do not "fix" this into a
+    rate read."""
+    total = D(sale.total_amount)
+    if lines_sum is None:
+        lines_sum = sum((_line_gross(i) for i in (sale.items or [])), Decimal("0"))
+    if lines_sum <= 0:
+        return Decimal("0")
+    return money_round(total * _line_gross(it) / lines_sum)
+
+
+def _medicine_tax_rate(settings: dict, med: Medicine) -> Decimal:
+    """The VAT rate a medicine is charged at: the shop's own setting, and nothing at all for a medicine the catalogue
+    carries as exempt or zero-rated. Read here, at the one place a refund is priced, so the till does not have to
+    know the rate and cannot pick its own."""
+    if (getattr(med, "tax_treatment", None) or "shop") != "shop":
+        return Decimal("0")
+    try:
+        return D(settings.get("tax_rate", "0") or "0") / Decimal("100")
+    except Exception:
+        return Decimal("0")
+
+
 def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     """Check every wanted line first and return [(sale item, quantity, refund amount)].
 
@@ -245,7 +281,7 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
     back exactly its share. What the customer paid (total_amount) already has the invoice discount and the tax in
     it, so each line is refunded by its share of the invoice total, not by its bare line total."""
     items_by_id = {it.id: it for it in sale.items}
-    lines_sum = sum((D(i.line_total) + D(getattr(i, "tax_amount", 0) or 0) for i in sale.items), Decimal("0"))
+    lines_sum = sum((_line_gross(i) for i in sale.items), Decimal("0"))
     paid_total = D(sale.total_amount)
     meds: dict = {}
 
@@ -273,20 +309,9 @@ def _plan_sale_refund(db: Session, sale: Sale, wanted: dict) -> list:
                 out.append(((unit or "").strip().lower(), int(qty)))
         return out
 
-    def line_gross(it) -> Decimal:
-        """What this line cost the customer: its net plus the VAT it carried. A bill mixing a taxed line and an
-        exempt one gives each back its own share; pro-rating by the net alone spread the taxed line's VAT over both."""
-        return D(it.line_total) + D(getattr(it, "tax_amount", 0) or 0)
-
     def full_refund_of(it) -> Decimal:
-        # A share of what the customer actually paid (total_amount, which already carries the invoice discount and the
-        # tax), pro-rated by the line's gross (net plus its own VAT). This is deliberately not a recomputation: a line
-        # sold before per-line VAT (#1683) has no treatment snapshot, and multiplying it by today's shop rate would
-        # refund a tax the customer never paid. The sale's own stored figures are the only authority here - do not
-        # "fix" this into a rate read.
-        if lines_sum <= 0:
-            return Decimal("0")
-        return money_round(paid_total * line_gross(it) / lines_sum)
+        # a share of what the customer actually paid, pro-rated by the line's gross (net plus its own VAT)
+        return _paid_share_of_line(sale, it, lines_sum)
 
     already = sum((D(r.refund_amount) for r in db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).all()), Decimal("0"))
     remaining = max(Decimal("0"), paid_total - already)
@@ -988,6 +1013,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             .all()
         )
         medicines_by_id = {med.id: med for med in locked_medicines}
+        from app.shared.services import get_settings_dict  # local import: shared services imports pos
+
+        settings = get_settings_dict(db)
         plan = []
         quarantine: dict = {}  # id(line) -> recall holding that line's new batch in quarantine
         source_lines: dict[int, list] = {}  # medicine id -> its still-returnable sale lines, newest first
@@ -1069,14 +1097,29 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                                           tablets, getattr(batch, "id", None))
             amount = None
             src_item_id = None
+            net_unit = None
+            if source is None and line.unit_price is not None:
+                # A price the pharmacist typed is the money the customer leaves with, VAT inside it - never a net
+                # with the tax added on top, which would pay more than the pharmacist said (#2074 follow-up). The
+                # net per unit is stored beside the amount, so every reader takes the same tax back out of the same
+                # figure without needing to know the rate.
+                rate = _medicine_tax_rate(settings, med)
+                amount = money_round(price * D(line.quantity))
+                net_unit = ((D(amount) / (Decimal("1") + rate)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+                            / D(line.quantity)) if line.quantity else D(amount)
             if source is not None:
                 src_sale, src_item, _left = source
-                # the money side of the line is the refund the till computed (its price and quantity); what the sale
-                # line adds is the split - how much of that money the insurer carried (#1979)
-                sourced.append((src_sale, money_round(price * D(line.quantity))))
                 # the line this came off is recorded on the item: without it the same sale line reads as still
                 # returnable on the next return, and the customer is paid twice for one box (#1979)
                 src_item_id = src_item.id
+                if line.unit_price is None:
+                    # the till's price stands - it is what the customer is quoted - plus the VAT that sale line
+                    # carried on it, so the customer does not hand back the box and leave the VAT behind (#2074).
+                    # A price the pharmacist typed is a deliberate figure and goes back as typed.
+                    amount = refund_gross_for_net(src_item, money_round(price * D(line.quantity)))
+                # the money side of the line, and the share of it the insurer carried (#1979): the refund as the
+                # customer gets it, the same figure the claim is reversed against on the invoice-linked route
+                sourced.append((src_sale, D(amount) if amount is not None else money_round(price * D(line.quantity))))
             elif _sold_insured_here(db, branch_id, med.id):
                 # guessing here pays the customer the insurer's share and leaves the claim standing (#1979)
                 raise ApiError(
@@ -1086,18 +1129,19 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     f"({med.name_en}: this item was sold on an insurance claim; the invoice is needed to know the "
                     f"customer's share. Bring the invoice, or return it from the invoice in the sales history.)",
                 )
-            plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line)), amount, src_item_id))
+            plan.append((med, batch, unit, line.quantity, price, tpb, quarantine.get(id(line)), amount, src_item_id,
+                         net_unit))
 
         # Pool duplicate request lines by medicine so splitting a large return across
         # multiple lines cannot bypass either the quantity or value allowance.
         requested_by_medicine: dict[int, dict] = {}
-        for med, _batch, unit, quantity, price, tpb, _rc, _amount, _src in plan:
+        for med, _batch, unit, quantity, price, tpb, _rc, _amount, _src, _net in plan:
             request = requested_by_medicine.setdefault(
                 med.id,
                 {"medicine": med, "quantity": 0, "amount": Decimal("0")},
             )
             request["quantity"] += _quantity_in_tablets(quantity, unit, med)
-            request["amount"] += money_round(price * D(quantity))
+            request["amount"] += money_round(price * D(quantity)) if _amount is None else D(_amount)
 
         for request in requested_by_medicine.values():
             med = request["medicine"]
@@ -1125,7 +1169,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 )
 
         total = sum((money_round(p * D(q)) if amount is None else D(amount)
-                     for _m, _b, _u, q, p, _t, _rc, amount, _src in plan), Decimal("0"))
+                     for _m, _b, _u, q, p, _t, _rc, amount, _src, _net in plan), Decimal("0"))
         # The insurer's share of this refund, taken off its claim exactly as the invoice-linked route takes it. One
         # call per return, in the order the lines came in, so a sale returned in pieces reverses the same total.
         company_total = Decimal("0")
@@ -1168,7 +1212,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if replay is None:
                 raise
             return replay
-        for med, batch, unit, qty, price, tpb, lot_recall, amount, src_item_id in plan:
+        for med, batch, unit, qty, price, tpb, lot_recall, amount, src_item_id, net_unit in plan:
             if batch.id is None:
                 db.add(batch)
                 try:
@@ -1210,7 +1254,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 batch.status = "active"
             line_amount = money_round(price * qty) if amount is None else money_round(D(amount))
             # the price of the unit that came back, not the pack's: what the voucher prints next to the quantity
-            per_unit = (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount)
+            per_unit = net_unit if net_unit is not None else (
+                (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount))
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id, batch_id=batch.id, unit=unit,
                                   unit_price=float(per_unit), quantity=qty, amount=money_float(line_amount)))
             db.add(
