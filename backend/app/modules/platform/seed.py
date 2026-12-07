@@ -695,23 +695,41 @@ def seed_database(db: Session) -> dict:
         )
 
     # 11. Initial Stock Movements
-    for med in medicines[:6]:
-        pool = stock_pools.get((b_main.id, med.id))
-        b = pool[0] if pool else None
-        if b:
-            db.add(
-                StockMovement(
-                    medicine_id=med.id,
-                    batch_id=b.id,
-                    branch_id=b_main.id,
-                    movement_type="purchase",
-                    **ledger_row(med, b.initial_quantity),
-                    **movement_cost(med.purchase_price, med),
-                    reference_type="PO",
-                    reason="Initial opening stock",
-                    user_id=u_admin.id,
-                )
+    # One opening movement per seeded batch, for every medicine on every branch (#2190). The item card is the sum of
+    # the movements alone, so stock written straight onto the batch row read as a card that disagrees with the shelf: on
+    # a fresh demo database 20 of 20 medicines disagreed and 12 closed negative, because only six medicines on the main
+    # branch ever got a movement. One movement per batch, equal to the quantity that batch is inserted with, ties by
+    # construction - and the seeded sales' own SALE movements then take their units back off it.
+    _med_by_id = {m.id: m for m in medicines}
+    # The opening is written from the SALE, not from the batch row or from the movements: `initial_boost` above
+    # accumulated, batch by batch, exactly what the sale plan takes off it, and that is the only independent record of
+    # what was sold before the opening. Opening = initial - sold, and the sale's own SALE movements then take the sold
+    # units back off it, so the item card and the shelf tie by construction instead of by a tolerance (#2190).
+    _sold = {id(b): n for b, n in initial_boost.values()}
+    for b in batches:
+        med = _med_by_id.get(b.medicine_id) or getattr(b, "medicine", None)
+        if med is None:
+            continue
+        # `initial_quantity` is not the stock: it is the shelf figure plus the headroom each batch was inserted with
+        # so no seeded sale could run it dry. The stock that batch holds is `quantity`, and the units the sale plan
+        # took off it come from `_sold` - so opening = what the shelf holds + what the sale took, and the sale's own
+        # SALE movement then lands the card exactly on the shelf.
+        opening = (b.quantity or 0) + _sold.get(id(b), 0)
+        if not opening:
+            continue
+        db.add(
+            StockMovement(
+                medicine_id=b.medicine_id,
+                batch_id=b.id,
+                branch_id=b.branch_id,
+                movement_type="purchase",
+                **ledger_row(med, opening),
+                **movement_cost(med.purchase_price, med),
+                reference_type="PO",
+                reason="Initial opening stock",
+                user_id=u_admin.id,
             )
+        )
 
     # 12. Notifications
     db.add_all(
