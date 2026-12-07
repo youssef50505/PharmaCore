@@ -59,6 +59,24 @@ def sale(**over):
     return SimpleNamespace(**base)
 
 
+def _paper_text(pdf: bytes) -> str:
+    """What a person reads off the paper: the text layer when pdftotext is on the machine, else the ToUnicode map.
+
+    The words and their order, not the bytes. A PDF trailer carries a serial (/ID) that reportlab stamps per build,
+    and the receipt route builds a fresh document per request, so two renders of the same paper differ there and a
+    byte-for-byte comparison loses at random - on the CI shards it lost twice in a row while passing locally.
+    """
+    if shutil.which("pdftotext"):
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as fh:
+            fh.write(pdf)
+            path = fh.name
+        try:
+            return subprocess.run(["pdftotext", "-layout", path, "-"], capture_output=True, text=True).stdout
+        finally:
+            os.unlink(path)
+    return "".join(_cmap_destinations(pdf))
+
+
 def _cmap_destinations(pdf: bytes) -> list:
     """Every character the PDF's ToUnicode maps point at (what a copy or a screen reader gets back)."""
     found: list[str] = []
@@ -165,8 +183,12 @@ class ReceiptLanguageRoute(unittest.TestCase):
 
     def test_the_receipt_answers_in_the_language_it_is_asked_for(self):
         plain, english, arabic = self._pdf(), self._pdf("?lang=en"), self._pdf("?lang=ar")
-        self.assertEqual(plain, english)  # the seeded default_language is English
-        self.assertNotEqual(english, arabic, "?lang=ar returned the English receipt byte for byte (#1828)")
+        # the words, not the bytes: the trailer's /ID is a per-build serial, and comparing raw bytes made this test
+        # lose at random on the CI shards (2d8b4e96, shard 3, SQLite and Postgres) over a field the customer never sees
+        self.assertEqual(_paper_text(plain), _paper_text(english))  # the seeded default_language is English
+        self.assertNotEqual(_paper_text(english), _paper_text(arabic),
+                            "?lang=ar returned the English receipt word for word (#1828)")
+        self.assertIn("Panadol", _paper_text(english))  # the comparison is not between two empty sheets
         self.assertTrue(set("الصنف") <= set(_cmap_destinations(arabic)))
         self.assertTrue(set("Medicine") <= set(_cmap_destinations(english)))
 
