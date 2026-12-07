@@ -69,7 +69,10 @@ async function seedControlledMovement(page: Page) {
 }
 
 function measure(page: Page) {
-  return page.evaluate(() => {
+  return page.evaluate(async () => {
+    // the Arabic webfont changes every column's width: measure after it is in, not before
+    await document.fonts.ready;
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
     const t = document.querySelector('table') as HTMLElement;
     const card = t.parentElement as HTMLElement;
     const cardBox = card.getBoundingClientRect();

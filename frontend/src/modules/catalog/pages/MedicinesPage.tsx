@@ -436,7 +436,7 @@ export const MedicinesPage: React.FC = () => {
                   <td className="px-2 xl:px-4 py-3">
                     <div className="flex items-center gap-2">
                       <MedImage src={m.image_url} name={m.name_en} size={40} />
-                      <span className="font-bold text-slate-900 break-all">{pick(m.name_en, m.name_ar)}</span>
+                      <span className="font-bold text-slate-900">{pick(m.name_en, m.name_ar)}</span>
                       {m.requires_prescription && (
                         <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">Rx</span>
                       )}
@@ -468,7 +468,7 @@ export const MedicinesPage: React.FC = () => {
                   <td className="px-2 xl:px-4 py-3 text-center">
                     <span
                       data-testid={`availability-${m.id}`}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
+                      className={`inline-flex items-center gap-1 px-2 xl:px-2.5 py-1 rounded-full text-xs font-bold ${
                         availabilityTone(m) === 'out'
                           ? 'bg-rose-100 text-rose-700'
                           : availabilityTone(m) === 'low'
@@ -497,11 +497,11 @@ export const MedicinesPage: React.FC = () => {
                     )}
                   </td>
                   <td className="px-1 xl:px-4 py-3 text-end">
-                    <div className="inline-flex items-center gap-1">
+                    <div className="inline-flex items-center gap-0.5 xl:gap-1">
                       <button
                         onClick={() => openHistory(m)}
                         title={pick('History & Batches', 'السجل والتشغيلات')}
-                        className="p-1 xl:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
+                        className="p-0.5 xl:p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 cursor-pointer"
                       >
                         <History className="w-4 h-4" />
                       </button>
