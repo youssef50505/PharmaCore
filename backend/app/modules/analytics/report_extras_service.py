@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from app.shared.refund_days import undated_refunds
 from app.modules.analytics.report_export import pct_of
 from app.modules.analytics.reports_figures import margin_pct
 from app.modules.purchasing.purchases_service import po_tax_share
@@ -122,6 +123,8 @@ def _pnl_numbers(db: Session, first: date, last: date, branch_id: Optional[int])
         "invoices": invoices, "revenue": revenue, "cogs": cogs, "gross": gross, "tax": tax,
         "opex_by_category": by_cat, "opex": opex, "net": gross - opex - payroll_unrecorded,
         "refunded_count": refunded_count, "refunded_total": refunded_total,
+        # refunded invoices with no day to place the reversal on: named, not dropped (#2154)
+        "refunded_undated": undated_refunds(db, branch_id, first, last + timedelta(days=1)),
     }
 
 
@@ -141,6 +144,8 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
     return {
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "invoices": cur["invoices"],
+        # how many of this month's refunds the report could not place on a day (#2154)
+        "refunds_without_a_day": cur["refunded_undated"],
         "revenue": money_float(cur["revenue"]), "cogs": money_float(cur["cogs"]),
         "gross_profit": money_float(cur["gross"]), "gross_margin_pct": margin(cur["gross"], cur["revenue"]),
         "expenses": [{"category": k, "amount": money_float(v)} for k, v in sorted(cur["opex_by_category"].items(), key=lambda kv: kv[1], reverse=True)],

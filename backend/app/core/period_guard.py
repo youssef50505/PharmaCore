@@ -31,7 +31,7 @@ class ClosedPeriodWrite(Exception):
 # The booked column is the day the journal books the row on; the other two tuples exist so the coverage test can
 # notice a column that nobody thought about.
 MONEY_ROWS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
-    "sales": ("created_at", ("created_at", "delivered_at"),
+    "sales": ("created_at", ("created_at", "delivered_at", "refunded_at"),
               ("subtotal", "discount_amount", "tax_amount", "total_amount", "total_cost", "amount_paid",
                "change_amount", "wallet_fee", "refund_debt_cancelled", "delivery_collected")),
     "sale_returns": ("created_at", ("created_at",),

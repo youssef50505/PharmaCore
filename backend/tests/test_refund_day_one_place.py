@@ -27,7 +27,6 @@ _FIRST_REFUND = re.compile(r"func\.min\(\s*StockMovement\.created_at\s*\)")
 # files. Issue #2176 carries them with a lane each. #2175 removes the owner's card from the list - when it merges the
 # warning below asks for that entry to be dropped.
 KNOWN_REFUND_DAY_COPIES = {
-    "app/modules/analytics/owner_kpi_service.py",  # the owner's card, fixed in #2175
     "app/modules/analytics/reports_employee.py",  # busy under #2090
     "app/modules/finance/accounting.py",  # 2 sites: sale_effects and cashier_effects
     "app/modules/finance/ledger.py",

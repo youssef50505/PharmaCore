@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.models import User
+from app.shared.refund_days import undated_refunds
 from app.modules.finance.accounting import cashier_effects, sale_effects
 
 # Re-exported: the dashboard and the digest are one owner surface, and callers, tests and the router import them from
@@ -60,7 +61,9 @@ def owner_kpi(db: Session, branch_id: Optional[int], current_user: User) -> dict
         if row["day"] == today_date:
             today_count += row["count"]
             today_total += row["total"]
-    refunds = {"today_count": today_count, "today_amount": round(float(today_total), 2), "week_count": week_count}
+    # a refunded invoice with no day to place its reversal on: the card names it instead of dropping it (#2154)
+    refunds = {"today_count": today_count, "today_amount": round(float(today_total), 2), "week_count": week_count,
+               "undated_count": undated_refunds(db, branch_id)}
     return {
         "today": today, "yesterday": yest, "last_week": week,
         "vs_yesterday_pct": _pct(today["revenue"], yest["revenue"]),
