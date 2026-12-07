@@ -171,29 +171,6 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
     }
 
 
-def _refund_net_without_a_sale_line(db: Session, lo: datetime, hi: datetime,
-                                     branch_id: Optional[int]) -> dict:
-    """The net of the refund lines that name no sale line at all, per day.
-
-    A return invoice the counter raises on its own carries no sale on its header, and a line entered with its own
-    price skips the sale-line lookup, so some refunds record nothing that says which treatment they came out of.
-    Those are the only refunds the VAT return may take off the taxable base by default: every other refund has a
-    line behind it, and moving one of those to the taxable base reports a loss of taxable sales the shop never made
-    and leaves the paper not closing (tax on a base that no longer carries it, #2077 QC)."""
-    q = (db.query(SaleReturn).options(joinedload(SaleReturn.items))
-         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
-    if branch_id:
-        q = q.filter(SaleReturn.branch_id == branch_id)
-    out: dict = {}
-    for ret in q.all():
-        day = str(ret.created_at)[:10]
-        for ri in ret.items:
-            if ri.sale_item_id is not None:
-                continue
-            out[day] = out.get(day, Decimal("0")) + money_round(D(str(ri.amount)))
-    return out
-
-
 def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
     """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
@@ -222,7 +199,6 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # tax figure for the whole invoice, so `total - tax` would call the exempt line taxable and report 200.00 of sales
     # against 14.00 of tax - 7% on a 14% sale.
     book = vat_book(db, lo, hi, branch_id)
-    unlinked_by_day = _refund_net_without_a_sale_line(db, lo, hi, branch_id)
     refund_gap = Decimal("0")
     split = {t: Decimal("0") for t in TREATMENTS}
     days = []
@@ -239,15 +215,14 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             sold["shop"] += unaccounted
         back = book["refunds"].get(d.isoformat(), {})
         part = {k: sold[k] - back.get(k, Decimal("0")) for k in split}
-        # A refund whose return lines name no sale line at all has no treatment to read, so it comes off the taxable
-        # part, the way every refund did before the split. That is the only case allowed to take that default: a
-        # refund the book did not place but that does have a line behind it is reported as a gap for the paper to
-        # warn about, never quietly moved into the taxable base (#2077 QC).
+        # The book places every refund it can read - the sale line the return gives back, and failing that the
+        # medicine's own treatment - so this report never moves a refund into the taxable base by default: a refund
+        # taken off the taxable base while the book put it on the exempt one is a base reported twice (#2077 QC).
+        # What the book could not place is refund money in no bucket at all, and it is reported as `refund_gap` for
+        # the paper to warn about instead of being guessed into a figure that is filed with the authority.
         unplaced = money_round((dt["refund_total"] - dt["refund_tax"]) - sum(back.values(), Decimal("0")))
         if unplaced > 0:
-            off_taxable = min(unplaced, unlinked_by_day.get(d.isoformat(), Decimal("0")))
-            part["shop"] -= off_taxable
-            refund_gap += unplaced - off_taxable
+            refund_gap += unplaced
         for k, v in part.items():
             split[k] += v
         days.append({"date": d.isoformat(),

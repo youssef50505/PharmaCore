@@ -199,25 +199,47 @@ class VatReturnBucketsTests(unittest.TestCase):
         after = self._vat()
         self.assertAlmostEqual(float(after["taxable_sales"]) - float(before["taxable_sales"]), 200.00, places=2,
                                msg="the exempt line was given back: the taxable base is still the taxable line")
-        self.assertAlmostEqual(float(after["refund_gap"]) - float(before["refund_gap"]), 100.00, places=2,
-                               msg="the refund no bucket holds is stated as a gap, not moved into the taxable base")
+        self.assertAlmostEqual(float(after["exempt_sales"]) - float(before["exempt_sales"]), 0.00, places=2,
+                               msg="the exempt line came back: nothing of it is left in the exempt base")
+        self.assertAlmostEqual(float(after["refund_gap"]) - float(before["refund_gap"]), 0.00, places=2,
+                               msg="the book places it, so it is not also reported as a gap")
 
-    # ---- 5. a refund with no sale line at all -----------------------------------------------------------------
-    def test_a_refund_with_no_sale_line_at_all_comes_off_the_taxable_base(self):
-        """The one case that keeps the old rule: a return line entered with its own price records no sale line, so
-        there is no treatment to read. An exemption the rows do not prove is not claimed on a return, so it comes off
-        the taxable base - and it is the only refund allowed to."""
+    # ---- 5. a refund with no sale line at all: the medicine still says the treatment ------------------------
+    def test_a_refund_with_no_sale_line_goes_to_the_treatment_of_the_medicine(self):
+        """A return line entered with its own price records no sale line, so there is no sale line to read. The
+        medicine it gave back is still known, and it is exempt: the refund leaves the exempt base. Putting it on the
+        taxable base instead would report 100.00 of taxable sales against 28.00 of tax - 28% on a 14% sale."""
         before = self._vat()
         self._bill()
         r = self.c.post("/api/returns", headers=self.h, json={
-            "branch_id": 1, "refund_method": "cash", "reason": "no invoice",
+            "branch_id": 1, "refund_method": "cash", "reason": "no sale line",
             "items": [{"medicine_id": self._med("RET-EXEMPT"), "quantity": 1, "unit": "box", "unit_price": 100.0}]})
         self.assertEqual(r.status_code, 200, r.text)
         after = self._vat()
-        self.assertAlmostEqual(float(after["taxable_sales"]) - float(before["taxable_sales"]), 100.00, places=2,
-                               msg="a refund with nothing to read a treatment from comes off the taxable base")
+        self.assertEqual(self._delta(before, after, self.KEYS),
+                         {"taxable_sales": 200.00, "exempt_sales": 0.00, "zero_rated_sales": 0.00,
+                          "tax_collected": 28.00, "tax_refunded": 0.00, "net_tax_due": 28.00},
+                         msg="an exempt medicine given back leaves the exempt base, never the taxable one")
         self.assertAlmostEqual(float(after["refund_gap"]) - float(before["refund_gap"]), 0.00, places=2,
-                               msg="it is placed, so it is not also reported as a gap")
+                               msg="the medicine names the treatment, so there is nothing left to report as a gap")
+
+    # ---- 6. the QC's own scenario: two invoices, the return priced on the counter's own return -----------------
+    def test_the_qc_scenario_two_invoices_and_a_priced_return_on_the_exempt_line(self):
+        """Invoice A: 200.00 taxable + 100.00 exempt. Invoice B: the same exempt medicine again. The counter returns
+        one exempt unit with its own price, which records no sale line."""
+        before = self._vat()
+        self._bill()
+        self._sell([{"medicine_id": self._med("RET-EXEMPT"), "quantity": 1}])
+        r = self.c.post("/api/returns", headers=self.h, json={
+            "branch_id": 1, "refund_method": "cash", "reason": "qc scenario",
+            "items": [{"medicine_id": self._med("RET-EXEMPT"), "quantity": 1, "unit": "box", "unit_price": 100.0}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        after = self._vat()
+        self.assertEqual(self._delta(before, after, self.KEYS),
+                         {"taxable_sales": 200.00, "exempt_sales": 100.00, "zero_rated_sales": 0.00,
+                          "tax_collected": 28.00, "tax_refunded": 0.00, "net_tax_due": 28.00},
+                         msg="two exempt units sold and one given back: 200.00 taxable and 100.00 exempt left")
+        self.assertAlmostEqual(float(after["refund_gap"]) - float(before["refund_gap"]), 0.00, places=2)
 
 
 if __name__ == "__main__":
