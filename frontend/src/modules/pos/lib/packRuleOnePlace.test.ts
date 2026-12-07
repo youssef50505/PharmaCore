@@ -30,11 +30,10 @@ const LOCAL_PRODUCT = /\bspb\b[^\n;]{0,40}\*[^\n;]{0,40}\btps\b|\btps\b[^\n;]{0,
 
 const CANONICAL = 'modules/pos/lib/posMath.ts';
 
-/** Files that still carry a hand-written copy. Each one is a debt with its own patch; delete the entry when it lands. */
-const KNOWN_COPIES: Record<string, string> = {
-  // fixed by fix/return-invoice-tabs-per-box (the tablet price calls tabsPerBox); this entry goes away with it
-  'modules/pos/components/ReturnInvoice.tsx': 'tablet price divided by a local tpb()',
-};
+/** Files that still carry a hand-written copy. Each one is a debt with its own patch; delete the entry when it lands.
+ *  Empty: the last copy (the return screen's tablet price) went with the tablet-price patch, so a new copy is a
+ *  failure, not a debt. */
+const KNOWN_COPIES: Record<string, string> = {};
 
 const walk = (d: string): string[] => readdirSync(d).flatMap((f) => {
   const p = join(d, f);
