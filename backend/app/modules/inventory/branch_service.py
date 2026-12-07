@@ -285,7 +285,11 @@ def create_stock_transfer(db: Session, current_user: User, payload: StockTransfe
             if dest_batch:
                 # add in SQL, not on the object: a sale or receipt at the destination committed between this
                 # transaction's read and its write would otherwise be overwritten with an absolute number
-                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(quantity=MedicineBatch.quantity + take_qty))
+                # initial_quantity rises with the quantity: a second shipment of the same lot is another receipt,
+                # not stock that left, and the expiry correction rule reads that comparison (#1790)
+                db.execute(update(MedicineBatch).where(MedicineBatch.id == dest_batch.id).values(
+                    quantity=MedicineBatch.quantity + take_qty,
+                    initial_quantity=MedicineBatch.initial_quantity + take_qty))
             else:
                 dest_batch = MedicineBatch(
                     medicine_id=payload.medicine_id,
