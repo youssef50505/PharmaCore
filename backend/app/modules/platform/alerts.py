@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
 from app.core.permissions import effective_roles
+from app.shared.pack_cost import tablets_per_box_of
 from app.shared.services import D, get_settings_dict, money_float, stock_qty_label
 from app.core import clock
 
@@ -132,7 +133,7 @@ def _stock_index(rows: list, today: date, near_days: int):
         key = (bid_, mid_)
         avail.setdefault(key, 0)
         min_stock[mid_] = mn
-        tpb = max(1, spb or 1) * max(1, tps or 1)
+        tpb = tablets_per_box_of(spb, tps)  # the one pack-size rule, not a second copy of it here
         tpb_of[mid_] = tpb
         if status in ("disposed", "returned") or (qty <= 0 and not (loose or 0) > 0):
             continue
