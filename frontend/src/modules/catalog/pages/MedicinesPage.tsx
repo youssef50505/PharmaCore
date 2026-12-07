@@ -426,8 +426,12 @@ export const MedicinesPage: React.FC = () => {
                 <th className="px-2 xl:px-4 py-3 text-start">{lang === 'ar' ? 'الشكل والتركيز' : 'Form & Strength'}</th>
                 <th className="px-2 xl:px-4 py-3 text-end">{lang === 'ar' ? 'الشراء / البيع' : 'Buy / Sell (EGP)'}</th>
                 <th className="px-2 xl:px-4 py-3 text-center">{lang === 'ar' ? 'الرصيد المتاح' : 'Available Stock'}</th>
-                <th className="px-2 xl:px-4 py-3 text-start">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'Next Expiry (FEFO)'}</th>
-                <th className="px-2 xl:px-4 py-3 text-end">{t('actions')}</th>
+                {/* the date and batch below cannot break: at 1024 the Arabic date needs 72px of column, and
+                    without a floor the table squeezes it and clips the last digit */}
+                <th className="px-2 xl:px-4 py-3 text-start min-w-[72px]">{lang === 'ar' ? 'أقرب صلاحية (FEFO)' : 'Next Expiry (FEFO)'}</th>
+                {/* the row's buttons stay in view while the card scrolls sideways: at 1024 in English the
+                    table is wider than the card, and a pharmacist must not have to scroll to find delete (#1557) */}
+                <th className="px-2 xl:px-4 py-3 text-end sticky end-0 z-10 bg-slate-50">{t('actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -496,7 +500,7 @@ export const MedicinesPage: React.FC = () => {
                       <span className="text-rose-600 font-semibold">{lang === 'ar' ? 'نفد المخزون' : 'No active batch'}</span>
                     )}
                   </td>
-                  <td className="px-1 xl:px-4 py-3 text-end">
+                  <td className="px-1 xl:px-4 py-3 text-end sticky end-0 z-10 bg-white">
                     <div className="inline-flex items-center gap-0.5 xl:gap-1">
                       <button
                         onClick={() => openHistory(m)}
