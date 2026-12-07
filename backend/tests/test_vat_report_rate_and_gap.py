@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Sale, SaleItem, Shift, ShiftMember, SystemSetting  # noqa: E402
+from app.models import Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shift, ShiftMember, SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -150,15 +150,27 @@ class VatReportGuards(unittest.TestCase):
         self.assertAlmostEqual(0.0, float(body["refund_gap"]), places=2, msg=body)
         self.assertAlmostEqual(0.0, float(body["refund_gap_vat"]), places=2, msg=body)
 
-    def test_a_whole_invoice_refund_is_a_gap_because_no_return_row_explains_it(self):
+    def test_a_whole_invoice_refund_has_a_reversing_entry_and_still_no_return_document(self):
         sale_id = self._sell((2025, 6), quantity=1, rate=14)   # 100.00 net, 14.00 VAT
+        # the money goes back today, so today's month is where the reversal sits - the sale keeps its own month.
+        # Another case in this file also refunds into that month, so the facts below are read as the change this
+        # one refund made, and the 100.00 / 14.00 they pin are this invoice's own.
+        today = clock.today()
+        before = self._report((today.year, today.month))
         refunded = self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h, json={"reason": "whole invoice"})
         self.assertEqual(200, refunded.status_code, refunded.text)
-        # the money went back today, so today's month is where the gap sits - the sale keeps its own month
-        today = clock.today()
         body = self._report((today.year, today.month))
-        self.assertAlmostEqual(100.00, float(body["refund_gap"]), places=2, msg=body)
-        self.assertAlmostEqual(14.00, float(body["refund_gap_vat"]), places=2, msg=body)
+        # #2202 gave the whole-invoice refund an entry dated the day the drawer paid the money out, so nothing is
+        # left unexplained: the net sale and its VAT both come off the month of the payout, and the gap is zero.
+        self.assertAlmostEqual(0.0, float(body["refund_gap"]), places=2, msg=body)
+        self.assertAlmostEqual(14.00, float(body["tax_refunded"]) - float(before["tax_refunded"]), places=2, msg=body)
+        self.assertAlmostEqual(-14.00, float(body["net_tax_due"]) - float(before["net_tax_due"]), places=2, msg=body)
+        db = SessionLocal()
+        try:
+            # #2217: لما المرتجع الكامل ياخد مستند، الرقم ده يبقى 1. لحد ساعتها المستند ناقص والحارس الصح هو refunds_without_document مش refund_gap.
+            self.assertEqual(0, db.query(SaleReturn).filter(SaleReturn.sale_id == sale_id).count())
+        finally:
+            db.close()
 
 
 if __name__ == "__main__":
