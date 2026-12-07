@@ -280,6 +280,13 @@ jobs:
         run: |
           pip install ruff==0.17.6
           ruff check .
+      # The inventory ratchet: a test file that stops being collected, or one that quietly drops tests, looks
+      # exactly like a passing suite. It collects the whole suite, so it runs on one shard only - a second copy
+      # would be the same check twice. The baseline is backend/tests/test_inventory_ratchet.json.
+      - name: Test inventory ratchet (pytest collection vs the committed baseline)
+        if: matrix.shard == 1
+        working-directory: backend
+        run: python ../scripts/test_inventory.py
       - name: Backend tests (py3.12, shard ${{ matrix.shard }} of 4)
         working-directory: backend
         run: |
