@@ -54,7 +54,7 @@ type Vat = {
   input_vat: number | null;
   net_vat_payable: number | null;
   // the shop rate the tax was charged at, and the refunds no treatment bucket holds. Absent on a server build that
-  // predates them, and then the two checks below stay quiet rather than guessing a rate.
+  // predates them, and then the sheet says the check did not run rather than guessing a rate (#2210).
   tax_rate?: number;
   refund_gap?: number;
   days: VatDay[];
@@ -64,6 +64,14 @@ type PeriodClose = { month: string; closed_at: string | null };
 
 const th = 'px-3 py-2 text-start text-xs font-bold text-slate-500 whitespace-nowrap';
 const td = 'px-3 py-1.5 text-xs tabular-nums whitespace-nowrap';
+
+/**
+ * A figure the server sent, or null when it did not send one. Absence is not zero (#2210): a missing field means the
+ * check that would have used it never ran, and `Number(x) || 0` turns "not checked" into "nothing to report" on a
+ * paper that goes to the tax authority.
+ */
+const sentNumber = (v: number | null | undefined): number | null =>
+  v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v);
 
 /** Monthly VAT return for the owner: pick a month, read the return, print it on A4. */
 export const VatReturnPanel: React.FC = () => {
@@ -113,7 +121,7 @@ export const VatReturnPanel: React.FC = () => {
     const qs = new URLSearchParams({ date_from: vat.date_from, date_to: vat.date_to });
     setPurchased(null);
     apiRequest<any>(`/api/reports/purchases-by-supplier?${qs.toString()}`, { signal: ctl.signal })
-      .then((d) => setPurchased(Number(d?.totals?.purchased ?? 0)))
+      .then((d) => setPurchased(sentNumber(d?.totals?.purchased)))
       .catch((e: any) => { if (e?.name !== 'AbortError') setPurchased(null); });
     return () => ctl.abort();
   }, [owner, vat?.date_from, vat?.date_to]);
@@ -122,8 +130,12 @@ export const VatReturnPanel: React.FC = () => {
 
   const branch = selectedBranchId ? branches.find((b) => b.id === selectedBranchId) : null;
   const branchLabel = branch ? pick(branch.name_en, branch.name_ar) : pick('All branches', 'كل الفروع');
-  const closed = periods?.find((r) => r.month === month) || null;
+  const closeRow = periods?.find((r) => r.month === month) || null;
   const periodsKnown = periods !== null;
+  // A close row with no date is a close that did not finish: the books say the month was being closed, not that it
+  // was. A VAT return may not print "closed" on that, so the date is the condition, not the row's existence (#2210).
+  const closed = closeRow && closeRow.closed_at ? closeRow : null;
+  const closeUndated = !!closeRow && !closeRow.closed_at;
   const shown = vat && vat.month === month ? vat : null;
 
   // A reference an accountant can quote on the phone: it names the month and the branch and never changes for the
@@ -143,11 +155,17 @@ export const VatReturnPanel: React.FC = () => {
   // collected less the tax handed back on returns, so it has to equal the taxable base at the shop rate. When it does
   // not, the bases and the tax are not on the same sales - the return cannot be filed as it stands (#2077 QC).
   // A piastre or two of per-line rounding is not a broken return, so the check allows five.
-  const ratePct = shown ? Number(shown.tax_rate) || 0 : 0;
-  const expectedTax = shown ? Math.round(shown.taxable_sales * ratePct) / 100 : 0;
-  const closingBroken = !!shown && ratePct > 0 && Math.abs(shown.net_tax_due - expectedTax) > 0.05;
+  const ratePct = shown ? sentNumber(shown.tax_rate) : null;
+  // A rate of 0 cannot turn a base into tax, and 0% is what an unset rate reads as, so it is no rate to check with.
+  const rateChecked = ratePct !== null && ratePct > 0;
+  const expectedTax = shown && rateChecked ? Math.round(shown.taxable_sales * (ratePct as number)) / 100 : null;
+  const closingBroken = !!shown && expectedTax !== null && Math.abs(shown.net_tax_due - expectedTax) > 0.05;
+  // Sales on the month and no rate to check them against: the closing check did not run, and the sheet says that
+  // instead of printing a paper that reads as checked (#2210).
+  const closingUnchecked = !!shown && !rateChecked && (shown.taxable_sales !== 0 || shown.tax_collected !== 0);
   // refunds the server could not place in any treatment: they are in none of the sales figures, so the paper says so
-  const refundGap = shown ? Number(shown.refund_gap) || 0 : 0;
+  const refundGap = shown ? sentNumber(shown.refund_gap) : null;
+  const refundUnchecked = !!shown && refundGap === null;
 
   const split = !!shown && (shown.exempt_sales !== 0 || shown.zero_rated_sales !== 0);
   const refundable = !!shown && shown.net_vat_payable !== null && shown.net_vat_payable < 0;
@@ -193,7 +211,12 @@ export const VatReturnPanel: React.FC = () => {
               {pick('Month closed', 'شهر مقفول')}
             </span>
           )}
-          {periodsKnown && !closed && (
+          {closeUndated && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 text-xs font-bold" data-testid="vat-month-close-undated">
+              {pick('Close with no date: not closed', 'إقفال من غير تاريخ: مش مقفول')}
+            </span>
+          )}
+          {periodsKnown && !closeRow && (
             <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 text-xs font-bold" data-testid="vat-month-open">
               {pick('Month open', 'شهر مفتوح')}
             </span>
@@ -244,7 +267,16 @@ export const VatReturnPanel: React.FC = () => {
           {closed && (
             <div className="text-slate-600" data-testid="vat-sheet-closed">
               {pick('This accounting month is closed in the books', 'الشهر ده مقفول في الدفاتر')}
-              {closed.closed_at ? ` — ${formatDate(closed.closed_at, lang)}` : ''}
+              {` — ${formatDate(closed.closed_at as string, lang)}`}
+            </div>
+          )}
+
+          {closeUndated && (
+            <div className="text-amber-900" data-testid="vat-sheet-close-undated">
+              {pick(
+                'A close is recorded for this month with no date on it, so the month is not closed: this return is not a closed month.',
+                'في إقفال مسجل للشهر ده من غير تاريخ، يعني الشهر مش مقفول: الإقرار ده مش شهر مقفول.',
+              )}
             </div>
           )}
 
@@ -284,7 +316,7 @@ export const VatReturnPanel: React.FC = () => {
             </div>
           )}
 
-          {closingBroken && shown && (
+          {closingBroken && shown && expectedTax !== null && (
             <div className="vat-warning rounded-xl border border-rose-300 bg-rose-50 p-3 text-rose-900 space-y-1" data-testid="vat-warning-not-closed">
               <div className="font-bold">
                 {pick('This return does not close: do not file it', 'الإقرار ده مش مقفول: متقدمهوش')}
@@ -301,7 +333,7 @@ export const VatReturnPanel: React.FC = () => {
             </div>
           )}
 
-          {refundGap !== 0 && shown && (
+          {refundGap !== null && refundGap !== 0 && shown && (
             <div className="vat-warning-caution rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900 space-y-1" data-testid="vat-warning-refund-gap">
               <div className="font-bold">
                 {pick('Some refunds are not in any of the figures below', 'في مرتجعات مش داخلة في أي رقم تحت')}
@@ -321,6 +353,37 @@ export const VatReturnPanel: React.FC = () => {
                 'The input VAT of this month was taken back in full by supplier credit notes, so it nets to zero.',
                 'الضريبة المدخلة عن الشهر اتخصمت بالكامل بإشعارات خصم الموردين، فصافيها صفر.',
               )}
+            </div>
+          )}
+
+          {(closingUnchecked || refundUnchecked) && (
+            <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 text-slate-800 space-y-1" data-testid="vat-checks-unrun">
+              <div className="font-bold">
+                {pick('Checks that did not run on this return', 'فحوص مش اتعملت على الإقرار ده')}
+              </div>
+              <ul className="list-disc ps-5 space-y-1">
+                {closingUnchecked && (
+                  <li data-testid="vat-check-rate-missing">
+                    {ratePct === null
+                      ? pick(
+                        'The tax is not checked against the base: the server sent no shop tax rate, so this paper does not show that it closes.',
+                        'الضريبة مش متفحّصة على الأساس: السيرفر مبعتش نسبة الضريبة، فالورقة دي مش بتبيّن إنها مقفولة.',
+                      )
+                      : pick(
+                        'The tax is not checked against the base: the shop tax rate is 0%, so there is no rate to check with.',
+                        'الضريبة مش متفحّصة على الأساس: نسبة الضريبة 0%، فمفيش نسبة أفحص بيها.',
+                      )}
+                  </li>
+                )}
+                {refundUnchecked && (
+                  <li data-testid="vat-check-refund-missing">
+                    {pick(
+                      'The refunds are not checked for ones that landed in no figure: the server sent no refund gap.',
+                      'المرتجعات مش متفحّصة على اللي منها مش داخل في أي رقم: السيرفر مبعتش فرق المرتجعات.',
+                    )}
+                  </li>
+                )}
+              </ul>
             </div>
           )}
 

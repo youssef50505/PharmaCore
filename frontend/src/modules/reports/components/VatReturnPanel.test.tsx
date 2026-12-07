@@ -26,14 +26,17 @@ const vat = (over: Record<string, unknown> = {}) => ({
 
 const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
 
-function setup(opts: { role?: string; vatBody?: any; periods?: any[]; purchased?: number } = {}) {
+function setup(opts: { role?: string; vatBody?: any; periods?: any[]; purchased?: number | null } = {}) {
   const urls: string[] = [];
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     urls.push(url);
     if (url.includes('/api/auth/me')) return Promise.resolve(json(user(opts.role || 'admin')));
     if (url.includes('/api/reports/vat')) return Promise.resolve(json(opts.vatBody ?? vat()));
     if (url.includes('/api/ledger/periods')) return Promise.resolve(json(opts.periods ?? []));
-    if (url.includes('/api/reports/purchases-by-supplier')) return Promise.resolve(json({ rows: [], totals: { purchased: opts.purchased ?? 0 } }));
+    // `purchased: null` is the report answering with no total at all - an unread figure, not a zero
+    if (url.includes('/api/reports/purchases-by-supplier')) {
+      return Promise.resolve(json(opts.purchased === null ? { rows: [] } : { rows: [], totals: { purchased: opts.purchased ?? 0 } }));
+    }
     return Promise.resolve(json([]));
   }));
   render(<AppProvider><VatReturnPanel /></AppProvider>);
@@ -157,6 +160,45 @@ describe('VatReturnPanel', () => {
     setup({ vatBody: vat({ tax_rate: 14, refund_gap: 100 }) });
     const gap = await screen.findByTestId('vat-warning-refund-gap');
     expect(gap.textContent).toContain(formatEGP(100, 'ar'));
+  });
+
+  it('says the closing check did not run when the server sends no tax rate (#2210)', async () => {
+    // the defect the QC measured - 28.00 of tax on a 100.00 base - and no rate from the server to check it with:
+    // the screen cannot prove the return closes, so it must not let the figure stand as if it had been checked
+    setup({ vatBody: vat({ taxable_sales: 100, tax_collected: 28, tax_refunded: 0, net_tax_due: 28,
+      input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
+    expect(await screen.findByTestId('vat-check-rate-missing')).toBeInTheDocument();
+    expect(screen.getByTestId('vat-checks-unrun').textContent).toContain('مش متفحّصة');
+    expect(screen.queryByTestId('vat-warning-not-closed')).toBeNull();
+  });
+
+  it('says the refund check did not run when the server sends no refund gap (#2210)', async () => {
+    setup();
+    expect(await screen.findByTestId('vat-check-refund-missing')).toBeInTheDocument();
+    expect(screen.queryByTestId('vat-warning-refund-gap')).toBeNull();
+  });
+
+  it('runs both checks when the server sends both fields, and raises nothing on a return that closes (#2210)', async () => {
+    setup({ vatBody: vat({ tax_rate: 14, refund_gap: 0, taxable_sales: 200, tax_collected: 28, tax_refunded: 0,
+      net_tax_due: 28, input_vat: 0, input_vat_recorded: true, net_vat_payable: 28 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-checks-unrun')).toBeNull();
+  });
+
+  it('treats a close row with no date as not closed (#2210)', async () => {
+    // a close that stopped half way leaves a row behind: the month is not closed and the paper may not say it is
+    setup({ periods: [{ month: M, closed_at: null, note: '', summary: {} }] });
+    expect(await screen.findByTestId('vat-month-close-undated')).toBeInTheDocument();
+    expect(screen.queryByTestId('vat-month-closed')).toBeNull();
+    expect(screen.queryByTestId('vat-month-open')).toBeNull();
+    expect(screen.queryByTestId('vat-sheet-closed')).toBeNull();
+    expect(screen.getByTestId('vat-sheet-close-undated')).toBeInTheDocument();
+  });
+
+  it('keeps the input VAT warning when the purchases report sends no total', async () => {
+    // an unread total is "not known", not "nothing was bought": a fabricated zero would silence the warning
+    setup({ vatBody: vat({ input_vat_recorded: false, input_vat: 0, net_vat_payable: 2138.21 }), purchased: null });
+    expect(await screen.findByTestId('vat-warning-input')).toBeInTheDocument();
   });
 
   it('never calls the VAT endpoint for a non-owner', async () => {
