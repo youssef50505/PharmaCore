@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList, Search } from 'lucide-react';
+import { Boxes, AlertTriangle, ClipboardCheck, ArrowRightLeft, History, PlusCircle, ClipboardList, Search, Pencil } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -11,6 +11,7 @@ import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { StocktakeHistory } from '@/modules/inventory/components/StocktakeHistory';
 import { StockCountPanel } from '@/modules/inventory/components/StockCountPanel';
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
+import { BatchExpiryDialog } from '@/modules/inventory/components/BatchExpiryDialog';
 import { hasAnyRole } from '@/shared/lib/roles';
 
 export const InventoryPage: React.FC = () => {
@@ -20,6 +21,9 @@ export const InventoryPage: React.FC = () => {
   const [batchSearch, setBatchSearch] = useState('');
   const [batchStatusFilter, setBatchStatusFilter] = useState<'all' | 'active' | 'expired'>('all');
   const [shortageOpen, setShortageOpen] = useState(false);
+  // the batch whose expiry is being corrected, or null. The server refuses a correction on stock that is disposed,
+  // returned or recalled, so the row only offers it where it can work.
+  const [expiryBatch, setExpiryBatch] = useState<any>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const [counts, setCounts] = useState<Record<number, string>>({});
   const [adjForm, setAdjForm] = useState({
@@ -326,6 +330,17 @@ export const InventoryPage: React.FC = () => {
                     <span className="text-slate-400">
                       ({lang === 'ar' ? <><bdi dir="ltr">{formatNum(b.days_left, lang)}</bdi> يوم</> : `${b.days_left}d`})
                     </span>
+                    {canEdit && (b.status === 'active' || b.status === 'expired') && (
+                      <button
+                        type="button"
+                        onClick={() => setExpiryBatch(b)}
+                        aria-label={pick(`Correct the expiry of batch ${b.batch_number}`, `تصحيح صلاحية التشغيلة ${b.batch_number}`)}
+                        title={pick('Correct the expiry date', 'تصحيح تاريخ الصلاحية')}
+                        className="ms-2 align-middle p-1 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center font-bold tabular-nums">
                     <span>{formatNum(b.quantity, lang)}</span>
@@ -658,6 +673,14 @@ export const InventoryPage: React.FC = () => {
         <ShortageModal
           onClose={() => setShortageOpen(false)}
           branchId={selectedBranchId}
+        />
+      )}
+
+      {expiryBatch && (
+        <BatchExpiryDialog
+          batch={expiryBatch}
+          onClose={() => setExpiryBatch(null)}
+          onSaved={() => load()}
         />
       )}
     </div>
