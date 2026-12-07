@@ -228,7 +228,56 @@ def _person(user: Optional[User]) -> dict:
     return {"id": user.id, "en": user.full_name_en or user.username, "ar": user.full_name_ar or user.full_name_en or user.username}
 
 
-def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict:
+def _total_moved_notice(parked: dict, parked_total: Decimal, cart: dict) -> Optional[dict]:
+    """The slip's figure is not the bill any more. Numbers first, reason second: a cashier reads this with a customer
+    in front of them."""
+    now_total = money_round(D(cart["total"]))
+    if parked_total <= 0 or now_total == money_round(parked_total):
+        return None
+    old_rate = parked.get("tax_rate")
+    new_rate = cart.get("tax_rate")
+    if old_rate is None or money_round(D(old_rate)) == money_round(D(new_rate)):
+        # a line that was re-priced is already named line by line in `price_changes`, and the till must not be gated
+        # on it; a rate that moved under the whole cart had nothing saying so until now (#1722)
+        return None
+    reason_ar = f"نسبة الضريبة بقت {money_float(D(new_rate)):.2f}٪ بدل {money_float(D(old_rate)):.2f}٪."
+    reason_en = f"The tax rate is now {money_float(D(new_rate)):.2f}% instead of {money_float(D(old_rate)):.2f}%."
+    return {"code": "held_total_changed", "blocking": False,
+            "parked_total": money_float(parked_total), "current_total": money_float(now_total),
+            "message_ar": f"الإجمالي بقى {money_float(now_total):.2f} جنيه بدل {money_float(parked_total):.2f} جنيه. {reason_ar}",
+            "message_en": f"The total is now {money_float(now_total):.2f} EGP instead of {money_float(parked_total):.2f} EGP. {reason_en}"}
+
+
+def _settings_tax_rate(db: Session) -> Decimal:
+    try:
+        return D(get_settings_dict(db).get("tax_rate", "0") or "0")
+    except Exception:
+        return Decimal("0")
+
+
+def _estimate_stale(payload: dict, parked_total: Decimal, tax_rate_now: Decimal) -> bool:
+    """Would this cart cost something else at today's rate? Tax only, from the stored lines: no catalogue read, so
+    the list can ask it of every row.
+
+    A row parked before the lines carried prices has nothing to re-price, so it falls back to the rate it was parked
+    with - the figure in the list is only worth a marker when we can say it moved (#1722)."""
+    lines = payload.get("items") or []
+    priced = [i for i in lines if money_round(D(i.get("unit_price") or 0)) > 0]
+    if not lines or len(priced) != len(lines):
+        parked_rate = (payload.get("parked_estimate") or {}).get("tax_rate")
+        return parked_rate is not None and money_round(D(parked_rate)) != money_round(tax_rate_now)
+    gross = sum((money_round(D(i["unit_price"]) * D(i.get("quantity") or 0)) for i in priced), Decimal("0"))
+    item_disc = sum((min(money_round(D(i.get("discount_amount") or 0)),
+                         money_round(D(i["unit_price"]) * D(i.get("quantity") or 0))) for i in priced), Decimal("0"))
+    net = money_round(gross - item_disc)
+    invoice_discount = min(money_round(D(payload.get("discount_amount") or 0)), net)
+    taxable = max(Decimal("0"), net - invoice_discount)
+    now_total = money_round(taxable + money_round(taxable * tax_rate_now / Decimal("100")))
+    return now_total != money_round(parked_total)
+
+
+def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None,
+             tax_rate_now: Optional[Decimal] = None) -> dict:
     """One held invoice as the till and the owner see it. `cart` prices it from today's catalogue; without it the
     stored lines and the figure the till showed are returned."""
     try:
@@ -239,12 +288,18 @@ def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict
     if cart is None:
         items_out = [{"medicine_id": i.get("medicine_id"), "unit": i.get("unit") or "box",
                       "quantity": i.get("quantity") or 0, "unit_price": money_float(D(i.get("unit_price") or 0)),
-                      "discount_amount": money_float(D(i.get("discount_amount") or 0))} for i in items]
+                      "discount_amount": money_float(D(i.get("discount_amount") or 0)),
+                      "line_total": money_float(money_round(D(i.get("unit_price") or 0) * D(i.get("quantity") or 0)
+                                                            - D(i.get("discount_amount") or 0)))} for i in items]
         cart_out = None
     else:
         items_out = cart["lines"]
         cart_out = cart
     customer = db.get(Customer, row.customer_id) if row.customer_id else None
+    parked_total = money_round(D(row.estimated_total or 0))
+    current_total = money_round(D(cart["total"])) if cart is not None else None
+    if tax_rate_now is None:
+        tax_rate_now = _settings_tax_rate(db)
     return {
         "id": row.id, "status": row.status, "branch_id": row.branch_id,
         "shift_id": row.shift_id, "register_id": row.register_id,
@@ -253,7 +308,12 @@ def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None) -> dict
         "customer_name_ar": (customer.name_ar or customer.name_en) if customer else "",
         "note": row.note or "",
         "item_count": int(row.item_count or 0),
-        "estimated_total": money_float(D(row.estimated_total or 0)),
+        # what the slip said when the cart was parked, and what the same cart costs today when it has been priced
+        "estimated_total": money_float(parked_total),
+        "current_total": money_float(current_total) if current_total is not None else None,
+        "estimate_changed": current_total is not None and current_total != parked_total,
+        # the list does not price the cart: it asks only whether the stored figure still holds at today's rate
+        "estimate_stale": cart is None and _estimate_stale(payload, parked_total, tax_rate_now),
         # the money the cart was parked with, so a resumed cart comes back on the method the customer was told
         # instead of on the till's default. `sale_payload` is not the place for it: the server rewrites that
         # payload's amount_paid to the customer's share for everything but a credit sale.
@@ -351,7 +411,13 @@ def hold(db: Session, payload, user: User) -> dict:
                 # the debt this cart would add, on the figure the till is showing: the sale refuses the same way
                 refuse_over_credit_limit(customer, D(cart["customer_share"]) - D(payload.amount_paid or 0))
         now = clock.now()
+        # the parked lines carry the price the estimate was made of, so the slip, its lines and the figure the
+        # customer was told are the same numbers - and a later resume can say which line moved (#1722)
+        for item, line in zip(payload.items, cart["lines"]):
+            item.unit_price = line["unit_price"]
         stored_payload = payload.model_dump(mode="json")
+        stored_payload["parked_estimate"] = {"total": money_float(cart["total"]),
+                                             "tax_rate": money_float(cart["tax_rate"])}
         snapshot = _insurance_snapshot(cart, payload.insurance_policy_id)
         if snapshot:
             stored_payload["insurance_snapshot"] = snapshot  # so a resume can tell that the cover moved
@@ -391,7 +457,9 @@ def list_held(db: Session, user: User, branch_id: Optional[int] = None, shift_id
     if shift_id:
         q = q.filter(HeldInvoice.shift_id == shift_id)
     rows = q.order_by(HeldInvoice.created_at.desc(), HeldInvoice.id.desc()).limit(LIST_LIMIT).all()
-    return {"count": len(rows), "held_invoices": [held_out(db, row) for row in rows]}
+    # one rate for the page: the marker on a row costs no catalogue read (#1722)
+    tax_rate_now = _settings_tax_rate(db)
+    return {"count": len(rows), "held_invoices": [held_out(db, row, tax_rate_now=tax_rate_now) for row in rows]}
 
 
 def _load(db: Session, held_id: int, user: User) -> HeldInvoice:
@@ -465,6 +533,7 @@ def resume(db: Session, held_id: int, user: User) -> dict:
                        f"هذه الفاتورة المعلقة لم تعد معلقة ({row.status}). (This held invoice is {row.status}, not held any more.)")
     stored = json.loads(row.payload or "{}")
     snapshot = stored.pop("insurance_snapshot", None)  # what the cover was at the park, never part of the sale
+    parked_estimate = stored.pop("parked_estimate", None) or {}
     settings = get_settings_dict(db)
     from app.schemas import SaleCreate  # local: the schema package imports models at module load
 
@@ -474,6 +543,9 @@ def resume(db: Session, held_id: int, user: User) -> dict:
     cover = _cover_notice(snapshot, cart)  # the cover moved: named on the till, the sale itself still stands
     if cover:
         notices.append(cover)
+    moved = _total_moved_notice(parked_estimate, D(row.estimated_total or 0), cart)
+    if moved:
+        notices.append(moved)
     gone = [line for line in cart["lines"] if line.get("missing")]
     if gone:
         # name the line and say what to do with the cart: the held invoice can never resume while that medicine is
