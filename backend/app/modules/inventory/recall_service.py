@@ -139,9 +139,21 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
     r = db.query(BatchRecall).options(joinedload(BatchRecall.medicine), joinedload(BatchRecall.items).joinedload(BatchRecallItem.batch)).filter(BatchRecall.id == recall_id).first()
     if not r:
         raise ApiError(404, "recall_not_found", "Recall not found.")
-    branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in r.items} or {0})).all()}
-    boxes_now, loose_now = _units_now(db, [r]).get(r.id, (0, 0))
-    out = _head(r, held_now=boxes_now, loose_now=loose_now)
+    # The header counts exactly the rows the sheet lists. A branch pharmacist's sheet lists their branch, so its
+    # header is that branch's units; the owner's sheet lists every branch, so the same figures add up to the chain's
+    # (#1797). Before this, `units_held_now` was summed over the whole chain while the table below it showed one row,
+    # and a pharmacist read "7 held" over a sheet holding 3.
+    visible = [i for i in r.items if in_own_branch(current_user, i.branch_id)]
+    branches = {b.id: b for b in db.query(Branch).filter(Branch.id.in_({i.branch_id for i in visible} or {0})).all()}
+    boxes_now = sum(i.batch.quantity for i in visible if i.batch and i.batch.status == "recalled")
+    loose_now = sum(i.batch.loose_units or 0 for i in visible if i.batch and i.batch.status == "recalled")
+    out = _head(
+        r,
+        units=sum(i.quantity for i in visible),
+        held_now=boxes_now,
+        loose=sum(i.loose_units or 0 for i in visible),
+        loose_now=loose_now,
+    )
     out["batches"] = [
         {"batch_id": i.batch_id, "branch_id": i.branch_id,
          "branch_name_en": branches[i.branch_id].name_en if i.branch_id in branches else "",
@@ -149,7 +161,7 @@ def recall_detail(db: Session, current_user: User, recall_id: int) -> dict:
          "quantity_at_recall": i.quantity, "quantity_now": i.batch.quantity if i.batch else 0,
          "loose_at_recall": i.loose_units or 0, "loose_now": (i.batch.loose_units or 0) if i.batch else 0,
          "batch_status": i.batch.status if i.batch else ""}
-        for i in r.items if in_own_branch(current_user, i.branch_id)
+        for i in visible
     ]
     sold_q = (
         db.query(SaleItem, Sale).join(Sale, Sale.id == SaleItem.sale_id)
