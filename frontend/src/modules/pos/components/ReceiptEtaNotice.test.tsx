@@ -33,7 +33,10 @@ describe('ReceiptEtaNotice', () => {
 
   it('tells a failed submission from one still waiting in the queue', () => {
     expect(etaNoticeText({ state: 'pending', etaStatus: 'failed' })?.en).toMatch(/failed/i);
-    expect(etaNoticeText({ state: 'pending', etaStatus: 'queued' })?.en).toMatch(/queue/i);
+    // #1837: a receipt in the outbox is "not sent yet", and the slip says it can be reprinted with the QR
+    expect(etaNoticeText({ state: 'pending', etaStatus: 'queued' })?.en).toMatch(/not sent/i);
+    expect(etaNoticeText({ state: 'queued' })?.ar).toMatch(/لسه ما اتبعتش للمصلحة/);
+    expect(etaNoticeText({ state: 'blocked', detail: 'ETA rejected: 400' })?.key).toBe('Reason: ETA rejected: 400');
     expect(etaNoticeText({ state: 'pending', etaStatus: '' })?.en).toMatch(/not submitted/i);
   });
 });

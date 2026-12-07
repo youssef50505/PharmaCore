@@ -219,13 +219,24 @@ def receipt_eta(sale, settings: dict[str, str], reference: str = "", with_qr: bo
     if not with_qr:
         return eta
     if db is not None:
-        # A receipt already in the outbox has its identity decided: print exactly what ETA has, never a new hash.
-        stored = _stored_eta(stored_receipt(db, sale_id=getattr(sale, "id", None)), cfg)
-        if stored is not None:
-            eta.update(stored)
+        # The paper says what actually happened to the document, in three different papers (#1837): the identity is
+        # printed only for a receipt ETA has. A row still in the outbox is "waiting to be sent", a blocked or failed
+        # row is "not sent" with the reason, and no row at all is "not known" - never "sent". A queued receipt is not
+        # a receipt the tax authority holds, and a UUID on the customer's paper says that it is.
+        row = stored_receipt(db, sale_id=getattr(sale, "id", None))
+        status = (getattr(row, "status", "") or "").strip().lower()
+        if row is not None and status in ("submitted", "valid"):
+            # A receipt already in the outbox has its identity decided: print exactly what ETA has, never a new hash.
+            stored = _stored_eta(row, cfg)
+            if stored is not None:
+                eta.update(stored)
+                return eta
+        if row is not None and status in ("blocked", "failed"):
+            eta.update(state="blocked", state_detail=(getattr(row, "last_error", "") or "").strip())
             return eta
-        # No row: the sale path could not queue it (or it is blocked). Print no UUID and no QR, and let the block say
-        # the invoice was not submitted. A UUID we cannot stand behind is worse than an honest blank (#1772).
+        if row is not None:
+            eta.update(state="queued")
+            return eta
         eta.update(state="pending")
         return eta
     try:
@@ -391,28 +402,36 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         return {**base, "state": "missing", "state_detail": ", ".join(exc.problems) or "settings",
                 "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
                 "payload": None, "qr_content": "", "qr_tlv": "", "identity": None}
-    qr = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
-    # A receipt that is not in the outbox yet has no UUID ETA will ever know: the paper prints the notice instead of
-    # a QR for a document nobody sent (#1772). Only a queued or accepted row may put a code on the paper.
-    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), cfg)
-    if stored is None:
-        return {**base, "state": "pending", "state_detail": "", "ready": True,
-                "problems": validate_receipt(doc), "eta_uuid": "",
-                "payload": json.loads(to_wire_json(doc)), "qr_content": "", "qr_tlv": "", "identity": None}
-    return {
+    # The slip says what actually happened to the document (#1837), the same three papers the voucher prints: only a
+    # receipt ETA has carries the UUID and the QR. A queued receipt is not one ETA holds, and a code on the customer's
+    # paper says that it is. The invoice number and the seller block print in every state, so the paper is still
+    # findable at the counter and still names the shop (#1773).
+    common = {
         **base,
-        "state": "ok",
-        "state_detail": "",
         "ready": True,
         "problems": validate_receipt(doc),
-        "eta_uuid": stored["uuid"],
         "payload": json.loads(to_wire_json(doc)),
-        "qr_content": stored["qr"],
-        # The POS page renders this field as the receipt QR; it carries the UUID the outbox actually holds.
-        "qr_tlv": stored["qr"],
-        # the seller block the till prints under the totals (#1773)
-        "identity": _slip_identity(cfg, settings),
         # the words under the QR: the slip, the voucher and the PDF print this one string (#1826/#1827)
         "caption_ar": receipt_qr_caption("ar"),
         "caption_en": receipt_qr_caption("en"),
     }
+    row = stored_receipt(db, sale_id=sale.id)
+    status = (getattr(row, "status", "") or "").strip().lower()
+    if row is not None and status in ("submitted", "valid"):
+        stored = _stored_eta(row, cfg)
+        if stored is not None:
+            return {**common, "state": "ok", "state_detail": "", "eta_uuid": stored["uuid"],
+                    # The POS page renders this field as the receipt QR; it carries the UUID ETA actually holds.
+                    "qr_content": stored["qr"], "qr_tlv": stored["qr"],
+                    # the seller block the till prints under the totals (#1773): an accepted e-receipt names its issuer
+                    "identity": _slip_identity(cfg, settings)}
+    # the seller block is the shop's own identity, not the receipt's (#1773): it prints whenever the document exists,
+    # and the two things only a submitted e-receipt has - the UUID and the QR - are what the state withholds
+    if row is not None and status in ("blocked", "failed"):
+        return {**common, "state": "blocked", "state_detail": (getattr(row, "last_error", "") or "").strip(),
+                "eta_uuid": "", "qr_content": "", "qr_tlv": "", "identity": _slip_identity(cfg, settings)}
+    if row is not None:
+        return {**common, "state": "queued", "state_detail": "", "eta_uuid": "", "qr_content": "", "qr_tlv": "",
+                "identity": _slip_identity(cfg, settings)}
+    return {**common, "state": "pending", "state_detail": "", "eta_uuid": "", "qr_content": "", "qr_tlv": "",
+            "identity": None}

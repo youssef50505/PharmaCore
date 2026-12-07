@@ -57,6 +57,10 @@ def test_a_submitted_receipt_carries_the_full_seller_address(db):  # noqa: F811
 
     sale = _sale(db, 4)
     q.enqueue_sale_receipt(db, sale)
+    # the paper prints the identity of a receipt ETA has, so the row has to have been accepted first (#1837)
+    from app.models import EtaOutbox
+    db.query(EtaOutbox).filter(EtaOutbox.sale_id == sale.id).update({"status": "valid"})
+    db.commit()
     eta = receipt_eta(sale, COMPLETE, db=db)
     assert eta["state"] == "ok"
     address = eta["seller_address"]
@@ -105,16 +109,25 @@ def test_the_slip_is_told_which_setting_is_missing(db, monkeypatch):  # noqa: F8
     assert out["qr_tlv"] == "", "a shop that cannot submit prints no code for the customer to scan"
 
 
-def test_the_slip_prints_the_uuid_the_outbox_actually_holds(db):  # noqa: F811
-    """The screen, the paper and the outbox print one UUID - the one ETA was given, never a fresh hash."""
+def test_the_slip_prints_the_uuid_only_once_the_outbox_says_it_was_sent(db):  # noqa: F811
+    """One UUID - the one ETA was given, never a fresh hash - and only after ETA has the receipt (#1837).
+
+    This assertion used to be made on a *queued* row: the slip printed the UUID of a receipt the tax authority had not
+    received yet. The row now decides the paper: queued is "not sent yet", submitted or valid prints the identity.
+    """
     from app.models import EtaOutbox
     from app.modules.finance import einvoice_queue as q
 
     sale = _sale(db, 13)
     q.enqueue_sale_receipt(db, sale)
     row = db.query(EtaOutbox).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").one()
+    queued = _payload(db, sale.id)
+    assert queued["state"] == "queued", queued["state"]
+    assert queued["eta_uuid"] == "" and queued["qr_tlv"] == "", "a receipt in the queue is not one ETA holds"
+
+    row.status = "valid"
+    db.commit()
     out = _payload(db, sale.id)
-    assert out["state"] == "ok"
     assert out["eta_uuid"] == row.uuid
     assert out["qr_tlv"] and row.uuid in out["qr_tlv"]
     assert out["payload"]["header"]["uuid"] == row.uuid
