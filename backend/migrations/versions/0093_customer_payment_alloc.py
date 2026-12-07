@@ -20,7 +20,7 @@ revision exists to end - so the downgrade fails loudly instead of losing it.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0093_customer_payment_allocations"
+revision = "0093_customer_payment_alloc"
 down_revision = "0085_line_tax_treatment"
 branch_labels = None
 depends_on = None
