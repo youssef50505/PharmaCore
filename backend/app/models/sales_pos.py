@@ -120,6 +120,8 @@ class Sale(Base):
     items = relationship("SaleItem", back_populates="sale", cascade="all, delete-orphan")
     payments = relationship("SalePayment", back_populates="sale", cascade="all, delete-orphan", order_by="SalePayment.id")
     controlled_dispensing = relationship("ControlledDispensing", primaryjoin="Sale.id == foreign(ControlledDispensing.sale_id)", viewonly=True, order_by="ControlledDispensing.id")
+    # the partial returns against this invoice: what came back, how much, and out of which drawer
+    returns = relationship("SaleReturn", back_populates="sale", order_by="SaleReturn.id")
 
 
 class SalePayment(Base):
@@ -271,7 +273,7 @@ class SaleReturn(Base):
     idempotency_key = Column(String(120), unique=True, nullable=True, index=True)  # a retried submit replays, never refunds twice
     created_at = Column(DateTime, default=local_now, index=True)
 
-    sale = relationship("Sale")
+    sale = relationship("Sale", back_populates="returns")
     user = relationship("User")
     items = relationship("SaleReturnItem", back_populates="sale_return", cascade="all, delete-orphan")
 

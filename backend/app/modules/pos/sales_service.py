@@ -104,7 +104,10 @@ def _line_return_json(it, returns_known: bool = True) -> dict:
         except ValueError:
             rsize = max(1, tablets_per_box(med)) if med is not None else 1
         returned += int(r.quantity) * rsize
+    returned_amount = money_float(sum((D(r.amount or 0) for r in (it.return_items if returns_known else [])),
+                                      Decimal("0")))
     return {
+        "returned_amount": returned_amount,
         "returned_quantity": round(returned / size, 4) if size else 0,
         "returned_tablets": returned,
         "line_tablets": int(it.quantity) * size,
@@ -114,6 +117,12 @@ def _line_return_json(it, returns_known: bool = True) -> dict:
 
 
 def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
+    # the money that came back on this invoice: the whole total on a refunded sale, the sum of its returns otherwise
+    returns = list(sale.returns) if returns_known else []
+    refunded_total = (
+        money_float(D(sale.total_amount)) if (sale.status or "") == "refunded"
+        else money_float(sum((D(r.refund_amount or 0) for r in returns), Decimal("0")))
+    )
     return {
         "id": sale.id,
         "invoice_number": sale.invoice_number,
@@ -140,6 +149,18 @@ def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
         "wallet_fee": sale.wallet_fee or 0.0,
         "status": sale.status,
         "refund_debt_cancelled": sale.refund_debt_cancelled,
+        # the drawer that paid a whole-invoice refund, and the money that came back either way (#1704): the row said
+        # "refunded" and nothing else, so a shift close could not answer a refund that fell in another shift
+        "refund_shift_id": sale.refund_shift_id,
+        "refunded_total": refunded_total,
+        "returns": [
+            {"id": r.id, "refund_amount": money_float(D(r.refund_amount or 0)),
+             "company_part": money_float(D(r.company_part or 0)),
+             "debt_part": None if r.debt_part is None else money_float(D(r.debt_part or 0)),
+             "refund_method": r.refund_method, "shift_id": r.shift_id,
+             "created_at": r.created_at.isoformat() if r.created_at else None}
+            for r in returns
+        ],
         "loyalty_points_earned": sale.loyalty_points_earned,
         "loyalty_points_redeemed": sale.loyalty_points_redeemed,
         "notes": sale.notes,
@@ -1000,6 +1021,7 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
             selectinload(Sale.items).selectinload(SaleItem.medicine),  # the unit size per line, one query for the page
             selectinload(Sale.payments),
             selectinload(Sale.controlled_dispensing),
+            selectinload(Sale.returns),  # the refund amounts per return, one query for the page
             selectinload(Sale.claim).joinedload(SaleClaim.company),
             joinedload(Sale.branch),
             joinedload(Sale.customer),
