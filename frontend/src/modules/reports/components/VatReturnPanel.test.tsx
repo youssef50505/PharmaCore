@@ -284,6 +284,17 @@ describe('VatReturnPanel', () => {
     expect(screen.getByTestId('vat-input-vat').textContent).toContain(formatEGP(0, 'ar'));
   });
 
+  it('states no final payable when the input VAT was never recorded (#2281)', async () => {
+    // a month with a sale and no purchase recorded: the paper says "not recorded" for the input VAT, so it may not
+    // print a net payable either - saying "not known" and "28.00" in the same breath is the worst of both
+    setup({ vatBody: vat({ input_vat: null, input_vat_recorded: false, input_vat_zero_reason: 'not_recorded',
+      supplier_credit_notes: 0, tax_collected: 28, tax_refunded: 0, net_tax_due: 28, net_vat_payable: null }) });
+    const net = await screen.findByTestId('vat-net-payable');
+    expect(net.textContent).toContain('غير مسجل');
+    expect(net.textContent).not.toContain(formatEGP(28, 'ar'));
+    expect(screen.queryByTestId('vat-net-state')).toBeNull();
+  });
+
   it('names the credit notes only when they exist, and counts them (#2281)', async () => {
     setup({ vatBody: vat({ input_vat: 0, input_vat_recorded: true, input_vat_zero_reason: 'wiped_by_credit_notes',
       supplier_credit_notes: 2, net_vat_payable: 19 }) });
@@ -297,7 +308,7 @@ describe('VatReturnPanel', () => {
     setup({ vatBody: vat({ input_vat: null, input_vat_recorded: false, input_vat_zero_reason: 'not_recorded',
       supplier_credit_notes: 0, net_vat_payable: 19 }), purchased: 500 });
     await screen.findByTestId('vat-print-sheet');
-    expect(screen.getByTestId('vat-input-vat').textContent).toContain('—');
+    expect(screen.getByTestId('vat-input-vat').textContent).toContain('غير مسجل');
     expect(screen.getByTestId('vat-input-vat').textContent).not.toContain(formatEGP(0, 'ar'));
     // and it stays a gap worth warning about, because stock was bought
     expect(screen.getByTestId('vat-warning-input')).toBeInTheDocument();

@@ -101,7 +101,8 @@ class InputVatTests(unittest.TestCase):
         v = r.json()
         # a month with no purchase order recorded sends no input VAT at all, not a zero: `null` is the unentered
         # figure, and the net payable is unchanged by it (#2281)
-        self.assertEqual((v["input_vat"], v["input_vat_recorded"], v["net_vat_payable"]), (None, False, 0.0))
+        # the payable is unstated too, for the same reason: nothing was netted against a figure nobody entered
+        self.assertEqual((v["input_vat"], v["input_vat_recorded"], v["net_vat_payable"]), (None, False, None))
         self.assertEqual(v["input_vat_zero_reason"], "not_recorded")
 
     def test_receive_adds_the_tax_to_the_supplier_balance_on_the_first_receipt(self):

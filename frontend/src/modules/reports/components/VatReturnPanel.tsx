@@ -59,7 +59,8 @@ type Vat = {
   // why the input VAT is zero, named by the server: not_recorded / no_tax_entered / wiped_by_credit_notes (#2281)
   input_vat_zero_reason?: string | null;
   supplier_credit_notes?: number;
-  net_vat_payable: number;
+  // `null` when the input VAT is unrecorded: a payable netted against purchases nobody entered is not a figure
+  net_vat_payable: number | null;
   // the shop rate the tax was charged at, and the refunds no treatment bucket holds. Absent on a server build that
   // predates them, and then the sheet says the check did not run rather than guessing a rate (#2210).
   tax_rate?: number | null;
@@ -204,11 +205,19 @@ export const VatReturnPanel: React.FC = () => {
     ? (refundable ? Math.abs(shown.net_vat_payable) : shown.net_vat_payable)
     : null;
 
+  const notRecorded = (
+    <span className="text-xs font-bold text-amber-700" data-testid="vat-not-recorded">
+      {pick('Not recorded', 'غير مسجل')}
+    </span>
+  );
+
   const line = (label: string, value: number | null, opts: { strong?: boolean; tone?: string; testId?: string } = {}) => (
     <tr data-testid={opts.testId} className={opts.strong ? 'bg-slate-50 font-bold' : ''}>
       <td className={`px-3 py-2 text-start ${opts.strong ? '' : 'text-slate-700'}`}>{label}</td>
-      {/* a figure nobody entered prints as a dash, never as 0.00: a zero is a fact and this is not one (#2281) */}
-      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}><span className="amount tabular-nums">{value === null ? '—' : money(value)}</span></td>
+      {/* a figure nobody entered prints as "not recorded", never as 0.00: a zero is a fact and this is not one (#2281) */}
+      <td className={`px-3 py-2 text-end ${opts.tone || ''}`}>
+        {value === null ? notRecorded : <span className="amount tabular-nums">{money(value)}</span>}
+      </td>
     </tr>
   );
 
@@ -474,10 +483,11 @@ export const VatReturnPanel: React.FC = () => {
                     ? pick('Net VAT refundable (a balance in the pharmacy’s favour)', 'صافي الضريبة المستردة (رصيد لصالح الصيدلية)')
                     : pick('Net VAT payable', 'صافي الضريبة المستحقة')}
                 </td>
-                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : netFigure > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
-                  {/* The figure always prints, and its state prints under it: an accountant reads the number and
-                      what stands behind it in one place, and a figure is never hidden and never passes unmarked. */}
-                  <span className="amount tabular-nums">{money(netFigure)}</span>
+                <td className={`px-3 py-2.5 text-end ${refundable ? 'text-emerald-700' : (netFigure ?? 0) > 0 ? 'text-rose-700' : 'text-slate-700'}`}>
+                  {/* The figure prints when there is one, and its state prints under it: an accountant reads the
+                      number and what stands behind it in one place. When the input VAT is unrecorded there is no
+                      figure to print, and the row says so instead of stating a final payable (#2281). */}
+                  {netFigure === null ? notRecorded : <span className="amount tabular-nums">{money(netFigure)}</span>}
                   {closingBroken && (
                     <span className="block text-[10px] font-bold text-rose-700" data-testid="vat-net-state">
                       {pick('Not closed', 'غير مغلق')}

@@ -357,7 +357,9 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         # why the input VAT is zero, and how many credit notes are behind it: `not_recorded` / `no_tax_entered` /
         # `wiped_by_credit_notes`, or null when the figure is not zero (#2281)
         "input_vat_zero_reason": input_vat_zero_reason, "supplier_credit_notes": notes_applied,
-        "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
+        # a net netted against purchases nobody entered is not a figure: when the input VAT is unrecorded the paper
+        # cannot print a final payable either, or it says "not known" and "28.00" in the same breath (#2281)
+        "net_vat_payable": None if input_vat_reported is None else money_float(t["tax"] - input_vat), "days": days,
     }
 
 

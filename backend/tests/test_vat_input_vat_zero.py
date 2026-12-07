@@ -12,7 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_vatinput_"))
@@ -24,8 +24,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import (Medicine, PurchaseOrder, PurchaseOrderItem, Supplier,  # noqa: E402
-                        SupplierCreditNote)
+from app.models import (Medicine, MedicineBatch, PurchaseOrder, PurchaseOrderItem, Sale, SaleItem,  # noqa: E402
+                        Shift, ShiftMember, Supplier, SupplierCreditNote)
+from app.core import clock  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -41,9 +42,12 @@ class VatInputVatZero(unittest.TestCase):
             # reach, so nothing is deleted and no foreign key is broken to make a month look empty
             cls.supplier_id = db.query(Supplier.id).first()[0]
             med = Medicine(name_en="IV-ZERO", name_ar="مدخلات", barcode="IV-ZERO", purchase_price=100,
-                           selling_price=100, min_stock=0)
+                           selling_price=100, min_stock=0, tax_treatment="shop", egs_tax_code="EG-200002-02")
             db.add(med)
             db.flush()
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="IV-B", quantity=50,
+                                 loose_units=0, initial_quantity=50, purchase_price=100,
+                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
             cls.med_id = med.id
             db.commit()
         finally:
@@ -51,6 +55,8 @@ class VatInputVatZero(unittest.TestCase):
         cls.c = TestClient(app)
         login = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
         cls.h = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        opened = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 0})
+        assert opened.status_code == 200, opened.text
 
     @classmethod
     def tearDownClass(cls):
@@ -76,6 +82,20 @@ class VatInputVatZero(unittest.TestCase):
             db.add(SupplierCreditNote(credit_number=number, supplier_id=self.supplier_id, purchase_order_id=po_id,
                                       medicine_id=self.med_id, quantity=5, amount=500, tax_amount=tax,
                                       created_at=datetime(day.year, day.month, day.day, 12, 0, 0)))
+            db.commit()
+        finally:
+            db.close()
+
+    def _sell(self, month):
+        body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000.0,
+                "items": [{"medicine_id": self.med_id, "quantity": 2}], "tax_rate": 14}
+        r = self.c.post("/api/sales", headers=self.h, json=body)
+        self.assertEqual(200, r.status_code, r.text)
+        sale_id = r.json()["id"]
+        db = SessionLocal()
+        try:
+            row = db.query(Sale).filter(Sale.id == sale_id).one()
+            row.created_at = datetime(month[0], month[1], 15, 12, 0, 0)
             db.commit()
         finally:
             db.close()
@@ -107,6 +127,16 @@ class VatInputVatZero(unittest.TestCase):
         self.assertEqual("wiped_by_credit_notes", body["input_vat_zero_reason"], body)
         self.assertEqual(1, body["supplier_credit_notes"], body)
         self.assertTrue(body["input_vat_recorded"], body)
+
+    def test_a_month_with_a_sale_and_no_purchase_states_no_net_payable(self):
+        # 200.00 sold at 14% and no purchase recorded: the output tax is 28.00, but the payable nets it against input
+        # VAT nobody entered, so the paper may not print a final figure for it (#2281)
+        self._sell((2023, 6))
+        body = self._report("2023-06")
+        self.assertIsNone(body["input_vat"], body)
+        self.assertEqual("not_recorded", body["input_vat_zero_reason"], body)
+        self.assertIsNone(body["net_vat_payable"], body)
+        self.assertEqual(28.0, body["net_tax_due"], body)
 
     def test_a_month_that_paid_input_vat_carries_no_reason(self):
         self._order("IV-PO-3", date(2023, 5, 10), tax=100)
