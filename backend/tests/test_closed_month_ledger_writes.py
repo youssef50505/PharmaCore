@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
@@ -104,6 +105,12 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
     def tb(cls):
         return json.dumps(cls.ok(cls.c.get(f"/api/ledger/trial-balance?date_from={cls.first}&date_to={cls.last}", headers=cls.h)), sort_keys=True)
 
+    def goods_entries(self, po_number, date_from, date_to):
+        """The goods entries this order booked in a range: (day, value debited to 1200)."""
+        j = self.ok(self.c.get(f"/api/ledger/journal?date_from={date_from}&date_to={date_to}", headers=self.h))
+        return [(e["date"], sum((Decimal(str(l["debit"])) for l in e["lines"] if l["account"] == "1200"), Decimal("0")))
+                for e in j["entries"] if e["source"] == "purchases" and po_number in e["memo"]]
+
     def refused(self, r, words):
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(r.json()["code"], "period_closed")
@@ -133,13 +140,29 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
         not do is move the closed month."""
         r = self.receive(self.partial, self.partial_item, 5, "CL-A2")
         self.assertEqual(r.status_code, 200, r.text)
-        # this receipt moves the closed month (see below), so the class baseline is re-read here; the tests that come
-        # after this one compare against what the books say now, not against a snapshot from before it
-        type(self).before = self.tb()
-        # What this test does not assert yet: that the closed month's book stayed put. It does not - the goods entry
-        # for this receipt is still dated on the order's first receipt day, so 50.00 lands in November (measured,
-        # 1200 credit 2265.00 -> 2315.00). That is the ledger's date for a receipt, a separate defect from the guard
-        # that this file covers.
+        # And the closed month's book stays exactly where it was: this receipt's goods entry is dated on the day the
+        # receipt happened, not on the order's first receipt day in the closed month (#2150).
+        self.assertEqual(self.tb(), self.before, "the goods entry for a December receipt was booked into the closed month")
+
+    def test_a_second_receipt_books_on_its_own_day_and_the_year_still_adds_up(self):
+        """#2150: 300.00 ordered and delivered in two parts books 200.00 on the first delivery's day and 100.00 on
+        the second's - the order's date is not the event's date, and no value is lost or counted twice."""
+        created = self.ok(self.c.post("/api/purchases", headers=self.h, json={
+            "supplier_id": self.sup, "branch_id": 1,
+            "items": [{"medicine_id": self.med, "quantity_ordered": 30, "unit_cost": 10}]}))
+        pid, number = created["id"], created["po_number"]
+        item = next(p for p in self.c.get("/api/purchases", headers=self.h).json() if p["id"] == pid)["items"][0]["id"]
+        today = clock.today()
+        next_month = (today.replace(day=1) + timedelta(days=32)).replace(day=1)
+        self.ok(self.receive(pid, item, 20, "CL-S1"))
+        later = next_month + timedelta(days=4)
+        with mock.patch("app.core.clock.now", return_value=datetime(later.year, later.month, later.day, 12, 0)):
+            self.ok(self.receive(pid, item, 10, "CL-S2"))
+        this_month = self.goods_entries(number, today.replace(day=1).isoformat(), today.isoformat())
+        next_one = self.goods_entries(number, next_month.isoformat(), (next_month + timedelta(days=27)).isoformat())
+        self.assertEqual(this_month, [(today.isoformat(), Decimal("200.00"))], this_month)
+        self.assertEqual(next_one, [(later.isoformat(), Decimal("100.00"))], next_one)
+        self.assertEqual(sum(v for _, v in this_month + next_one), Decimal("300.00"), "the year lost or doubled value")
 
     def test_an_order_received_in_a_closed_month_cannot_be_cancelled(self):
         r = self.c.post(f"/api/purchases/{self.full}/cancel", headers=self.h)
