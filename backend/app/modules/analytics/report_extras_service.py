@@ -24,11 +24,9 @@ from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
 from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
-                            Shift, ShiftHandover, StockMovement, SupplierCreditNote, User)
+                            Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
-from app.shared.services import (D, build_excel_report, build_pdf_report, get_settings_dict, money_float, money_round,
-                                   tablets_per_box_expr)
-from app.shared.values import line_net_after_discount
+from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.vat_book import TREATMENTS, vat_book
@@ -172,41 +170,6 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
     }
 
 
-def _whole_invoice_refunds(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> dict:
-    """The invoices refunded in one step, per day and per treatment: the base the ledger has already given back.
-
-    `POST /api/sales/{id}/refund` refunds a whole invoice without writing a return, so the VAT book - which reads the
-    returns - still counts that invoice as sold while the ledger counts its money as refunded. The report then printed
-    a base that included an invoice the shop had given back, and the paper did not match the books. This is the same
-    rule `accounting.sale_effects` books the refund with: the sale's own lines, the day of its first REFUND stock
-    movement, and only for a sale that has no return of its own (those are booked per return)."""
-    first_refund = (
-        db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-        .filter(StockMovement.reference_type == "REFUND")
-        .group_by(StockMovement.reference_id)
-        .subquery()
-    )
-    day = func.coalesce(first_refund.c.at, Sale.created_at)
-    q = (db.query(Sale, day.label("refund_day")).options(joinedload(Sale.items))
-         .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
-         .filter(Sale.status == "refunded", day >= lo, day < hi)
-         .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
-    if branch_id:
-        q = q.filter(Sale.branch_id == branch_id)
-    out: dict = {}
-    for sale, refund_day in q.all():
-        nets = line_net_after_discount(sale)
-        if not nets:
-            continue
-        bucket = out.setdefault(str(refund_day)[:10], {t: Decimal("0") for t in TREATMENTS})
-        for it in sale.items:
-            net = nets.get(it.id)
-            if net is None:
-                continue
-            bucket[it.tax_treatment if it.tax_treatment in bucket else "shop"] += net
-    return out
-
-
 def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
     """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
@@ -235,8 +198,6 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # tax figure for the whole invoice, so `total - tax` would call the exempt line taxable and report 200.00 of sales
     # against 14.00 of tax - 7% on a 14% sale.
     book = vat_book(db, lo, hi, branch_id)
-    whole_refunds = _whole_invoice_refunds(db, lo, hi, branch_id)
-    refund_gap = Decimal("0")
     split = {t: Decimal("0") for t in TREATMENTS}
     days = []
     for d in sorted(by_day):
@@ -252,23 +213,12 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             sold["shop"] += unaccounted
         back = book["refunds"].get(d.isoformat(), {})
         part = {k: sold[k] - back.get(k, Decimal("0")) for k in split}
-        # The book places every refund it can read - the sale line the return gives back, and failing that the
-        # medicine's own treatment - so this report never moves a refund into the taxable base by default: a refund
-        # taken off the taxable base while the book put it on the exempt one is a base reported twice (#2077 QC).
-        # What the book could not place is refund money in no bucket at all, and it is reported as `refund_gap` for
-        # the paper to warn about instead of being guessed into a figure that is filed with the authority.
-        unplaced = money_round((dt["refund_total"] - dt["refund_tax"]) - sum(back.values(), Decimal("0")))
-        if unplaced > 0:
-            # an invoice refunded in one step has no return row, so the book still counts it as sold: the base comes
-            # down by the treatment its own lines were sold under, the day the ledger books the refund
-            given_back = whole_refunds.get(d.isoformat(), {})
-            left = unplaced
-            for k in TREATMENTS:
-                take = min(left, given_back.get(k, Decimal("0")))
-                if take:
-                    part[k] -= take
-                    left -= take
-            refund_gap += left
+        # A refund the ledger counts but no return row explains - a sale marked refunded without a return, or one
+        # recorded by a stock movement alone - has no lines to read a treatment from. It comes off the taxable part,
+        # the way every refund did before the split, and the day still nets to the ledger's own refund figure.
+        unexplained = (dt["refund_total"] - dt["refund_tax"]) - sum(back.values(), Decimal("0"))
+        if unexplained:
+            part["shop"] -= unexplained
         for k, v in part.items():
             split[k] += v
         days.append({"date": d.isoformat(),
@@ -324,10 +274,6 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         # entered, and saying otherwise would read as "nobody filled this in"
         "input_vat_recorded": input_vat_gross > 0, "input_vat": days_total,
         "net_vat_payable": money_float(t["tax"] - input_vat), "days": days,
-        # the shop rate, so the screen can check that the tax printed is the tax of the base printed beside it, and
-        # the refund money no treatment bucket holds: both are for the paper to warn about, never for a figure
-        "tax_rate": money_float(D(get_settings_dict(db).get("tax_rate") or "0")),
-        "refund_gap": money_float(refund_gap),
     }
 
 
