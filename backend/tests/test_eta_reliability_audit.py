@@ -221,3 +221,52 @@ def test_a_sent_receipt_is_never_listed_as_stuck(db):  # noqa: F811
     row.attempts = 40
     db.commit()
     assert q.queue_summary(db, now=NOW + timedelta(hours=48))["stuck"] == 0
+
+
+def test_a_cycle_that_outlives_its_claim_cannot_have_its_rows_taken(db, monkeypatch):  # noqa: F811
+    """Q5, measured: a batch that falls back to one-by-one runs for hours, far past the 15-minute claim.
+
+    A second cycle (the owner's "run now" button, or a second worker process) that starts while the first is still
+    sending must not take rows the first cycle has not finished with: that is a second POST of the same UUID, which
+    ETA answers with 422 duplicate submission and which burns the row's attempts.
+    """
+    from app.modules.finance.einvoice_client import EtaRejectedError
+
+    for n in range(40):
+        make_sale(db, n + 1)
+    db.commit()
+    q.ingest(db, NOW)
+    t0 = NOW + timedelta(minutes=5)
+    fake = {"now": t0}
+    monkeypatch.setattr(q.clock, "now", lambda: fake["now"])
+
+    sent: list[str] = []
+    taken_by_second: list[str] = []
+
+    class SlowRejecting:
+        def submit(self, body):
+            rows = json.loads(body)["receipts"]
+            if len(rows) > 1:
+                raise EtaRejectedError("400", "batch rejected")
+            uuid = rows[0]["header"]["uuid"]
+            sent.append(uuid)
+            fake["now"] += timedelta(seconds=120)  # two minutes per POST on a slow ETA
+            if len(sent) == 10:  # 20 minutes in: the claim from the cycle start is long gone
+                class Second:
+                    def submit(self, inner):
+                        again = json.loads(inner)["receipts"]
+                        taken_by_second.extend(r["header"]["uuid"] for r in again)
+                        return SubmitResult("sub-2", accepted=[{"uuid": r["header"]["uuid"]} for r in again])
+
+                    def get_submission(self, sub):
+                        return []
+
+                q.process_due(db, lambda cfg: Second(), lambda cfg: None, fake["now"])
+            return SubmitResult("sub-1", accepted=[{"uuid": uuid, "longId": "L"}])
+
+        def get_submission(self, sub):
+            return []
+
+    q.process_due(db, lambda cfg: SlowRejecting(), lambda cfg: None, t0)
+    assert len(sent) == 40  # the first cycle sent every receipt once
+    assert taken_by_second == []  # and nothing was still up for grabs while it worked

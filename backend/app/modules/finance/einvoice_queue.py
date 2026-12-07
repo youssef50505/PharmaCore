@@ -466,6 +466,22 @@ def _take_batch(rows: list[EtaOutbox]) -> list[EtaOutbox]:
     return batch
 
 
+def _renew_claim(db: Session, rows: list[EtaOutbox]) -> None:
+    """Push the claim forward on rows a running cycle has not finished with.
+
+    The claim is what stops two cycles from submitting the same receipt. It is CLAIM_SECONDS long, but a batch that
+    ETA rejects falls back to one receipt per POST, and 500 of those on a slow ETA is hours: longer than the claim.
+    A cycle must renew its own claim as it goes, or the next cycle takes rows it is still sending and ETA answers
+    duplicate submission for a document that already arrived. Uses the real clock: `now` is the cycle's start, and
+    the claim has to be relative to the moment it is written.
+    """
+    if not rows:
+        return
+    db.query(EtaOutbox).filter(EtaOutbox.id.in_([r.id for r in rows]), EtaOutbox.status == "queued").update(
+        {EtaOutbox.next_attempt_at: clock.now() + timedelta(seconds=CLAIM_SECONDS)}, synchronize_session=False)
+    db.commit()
+
+
 def _fail_rows(db: Session, rows: list[EtaOutbox], message: str, now: datetime, retry_after: Optional[int] = None) -> None:
     for r in rows:
         r.attempts = (r.attempts or 0) + 1
@@ -475,7 +491,8 @@ def _fail_rows(db: Session, rows: list[EtaOutbox], message: str, now: datetime, 
     db.commit()
 
 
-def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[EtaOutbox], now: datetime) -> dict[str, int]:
+def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[EtaOutbox], now: datetime,
+          keep_alive=None) -> dict[str, int]:
     stats = {"sent": 0, "rejected": 0, "retry": 0}
     try:
         result = client.submit(_body(rows, signer))
@@ -489,9 +506,15 @@ def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[E
         return stats
     except EtaRejectedError as exc:
         if len(rows) > 1:
-            # One bad receipt can sink the batch. Send them one by one to find it.
-            for r in rows:
-                for k, v in _send(db, client, signer, [r], now).items():
+            # One bad receipt can sink the batch. Send them one by one to find it. This is the slow path (a POST per
+            # receipt), so the claim is renewed before each one: the rest of the queue stays ours while we work.
+            rest = list(rows)
+            while rest:
+                _renew_claim(db, rest)
+                if keep_alive is not None:
+                    keep_alive()
+                one, rest = rest[0], rest[1:]
+                for k, v in _send(db, client, signer, [one], now, keep_alive).items():
                     stats[k] += v
             return stats
         r = rows[0]
@@ -573,7 +596,8 @@ def process_due(db: Session, client_factory, signer_factory, now: Optional[datet
         while pending:
             batch = _take_batch(pending)
             pending = pending[len(batch):]
-            for k, v in _send(db, client, signer, batch, now).items():
+            _renew_claim(db, pending)  # the queue behind this batch stays claimed while it is on the wire
+            for k, v in _send(db, client, signer, batch, now, lambda rest=pending: _renew_claim(db, rest)).items():
                 totals[k] += v
     return totals
 
