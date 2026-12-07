@@ -46,6 +46,10 @@ class LineBase:
     pre_net: Decimal  # value after the line discount, before the invoice-level discount
     net: Decimal  # taxable base: pre_net minus this line's share of the invoice discount
     tax: Decimal  # VAT amount on this line
+    # The VAT treatment the line was sold under (#1683), snapshotted on the sale item. None on a line sold before
+    # per-line VAT: the document then falls back to the invoice's effective rate, as it always did.
+    rate: Optional[Decimal] = None
+    treatment: Optional[str] = None
 
 
 def utc_iso(local_naive: datetime) -> str:
@@ -111,9 +115,12 @@ def _line_to_item(line: LineBase, rate: Decimal) -> dict[str, Any]:
         item["commercialDiscountData"] = [{"amount": commercial, "description": "Line discount"}]
     if addl > ZERO:
         item["additionalCommercialDiscount"] = {"amount": addl, "description": "Invoice discount"}
-    if line.tax > ZERO:
+    # An exempt or zero-rated line declares itself too: ETA wants the tax block with its own rate, and a line that is
+    # silently absent from it is a line the authority cannot see was exempt on purpose (#1683).
+    if line.tax > ZERO or line.treatment in ("exempt", "zero"):
+        use_rate = line.rate if line.rate is not None else rate
         item["taxableItems"] = [
-            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL, "rate": rate}
+            {"taxType": codes.TAX_TYPE_VAT, "amount": line.tax, "subType": codes.TAX_SUBTYPE_GENERAL, "rate": use_rate}
         ]
     return item
 
@@ -259,6 +266,10 @@ def build_sale_receipt(
                 "quantity": qty,
                 "unit_price": D(it.unit_price),
                 "pre_net": pre_net,
+                # the treatment this line was sold under; None on a line sold before per-line VAT
+                "rate": D(it.tax_rate_pct) if getattr(it, "tax_rate_pct", None) is not None else None,
+                "treatment": getattr(it, "tax_treatment", None),
+                "stored_tax": D(it.tax_amount) if getattr(it, "tax_amount", None) is not None else None,
             }
         )
     if problems:
@@ -268,11 +279,22 @@ def build_sale_receipt(
     tax_amount = money_round(D(sale.tax_amount))
     discount_parts = _allocate(invoice_discount, pre_nets)
     nets = [p["pre_net"] - d for p, d in zip(partial, discount_parts)]
-    tax_parts = _allocate(tax_amount, nets)
+    if partial and all(p["stored_tax"] is not None for p in partial):
+        # every line carries the tax it was charged: use them, and refuse to issue a document whose lines do not add
+        # up to the sale's own figure rather than quietly re-deriving one
+        tax_parts = [money_round(p["stored_tax"]) for p in partial]
+        if sum(tax_parts, ZERO) != tax_amount:
+            raise ReceiptBuildError([f"line VAT adds up to {sum(tax_parts, ZERO)} but the sale's tax is {tax_amount}"])
+    else:
+        tax_parts = _allocate(tax_amount, nets)
     taxable = sum(nets, ZERO)
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 
-    lines = [LineBase(net=n, tax=t, **p) for p, n, t in zip(partial, nets, tax_parts)]
+    lines = []
+    for p, n, t in zip(partial, nets, tax_parts):
+        extra = {k: p[k] for k in ("rate", "treatment")}
+        body = {k: v for k, v in p.items() if k not in ("rate", "treatment", "stored_tax")}
+        lines.append(LineBase(net=n, tax=t, **body, **extra))
     total_dec = money_round(D(sale.total_amount))
     computed_total = sum((n + t for n, t in zip(nets, tax_parts)), ZERO)
     # The lines must tie to the sale's own total to the piastre. This used to allow a five-piastre band, so a line

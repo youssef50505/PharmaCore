@@ -14,7 +14,8 @@ from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
 from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn, StockMovement
-from app.shared.services import D, refund_tax_share, unit_cost_share
+from app.shared.services import D, money_round, unit_cost_share
+from app.shared.values import paid_by_line, refund_tax, refund_tax_share_amount
 
 ZERO = Decimal("0")
 
@@ -159,7 +160,7 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
                 debt = ZERO  # nothing was collected and no debt exists: the whole refund leaves custody
             door_out = min(max(ZERO, amount - debt), held)
             door_released[sale.id] = door_released.get(sale.id, ZERO) + door_out
-        tax = refund_tax_share(amount, sale.tax_amount, sale.total_amount) if sale is not None else ZERO
+        tax = refund_tax(ret, sale, sale_items)
         cost = _return_cost(ret, sale_items, meds)
         method = ret.refund_method or "cash"
         d_ = ret.created_at.date() if by_day else None

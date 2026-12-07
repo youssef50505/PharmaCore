@@ -732,6 +732,8 @@
 | `eptts_invalid` | The EPTTS request failed its checks (422). |
 | `date_range_invalid` | date_from is not before date_to, or a report date is outside the years 2000 to 2100 (400). |
 | `date_range_too_long` | The report period is longer than 2 years (400). |
+| `tax_treatment_invalid` | A VAT treatment that is not one of the known treatments (422). |
+| `tax_reason_code_invalid` | A reason code that is not a reason for that VAT treatment (422). |
 | `export_rate_limited` | Too many exports in a short time (429, Retry-After set). |
 | `export_in_progress` | Another export is running right now (409). |
 | `login_throttled` | Too many failed sign-ins, wait (429, Retry-After set). |

@@ -22,7 +22,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
-from app.shared.values import D, money_round, refund_tax_share
+from app.shared.values import D, money_round, refund_tax as refund_tax_of
 
 
 def _resolve_font_dir() -> Path:
@@ -283,7 +283,9 @@ def _sale_receipt_rows(sale) -> List[List[str]]:
     """The receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
-            it.medicine_name_en,
+            # an exempt line says so on its own row: on a mixed bill the customer has to be able to see which item
+            # carried the VAT and which did not (the totals below only show the invoice's tax)
+            f"{it.medicine_name_en} (exempt)" if getattr(it, "tax_treatment", None) == "exempt" else it.medicine_name_en,
             it.batch_number or "-",
             sold_unit_qty(it),
             sold_unit_price_text(it),
@@ -393,9 +395,10 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     ]
     refund = D(ret.refund_amount)
     sale = getattr(ret, "sale", None)
-    # the VAT inside the refund, on its own line: the same pro-rated share the ledger reverses (values.refund_tax_share)
-    refund_tax = (money_round(refund_tax_share(refund, getattr(sale, "tax_amount", 0), getattr(sale, "total_amount", 0)))
-                  if sale is not None else D(0))
+    # the VAT inside the refund, on its own line: the returned lines' own tax, the figure the ledger reverses
+    # (values.refund_tax). An exempt line hands back none, and a sale from before the per-line columns keeps the
+    # pro-rated rule inside the same function, so the paper and the books cannot disagree.
+    refund_tax = refund_tax_of(ret, sale)
     if refund_tax > 0:
         rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
         rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])

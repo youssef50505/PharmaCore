@@ -23,6 +23,7 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   SHIFT_REOPENED: { en: 'Shift reopened', ar: 'إعادة فتح شفت' },
   SHIFT_HANDOVER: { en: 'Drawer handover', ar: 'تسليم درج' },
   MEDICINE_PRICE_CHANGED: { en: 'Price change', ar: 'تغيير سعر' },
+  MEDICINE_VAT_TREATMENT_SET: { en: 'VAT treatment set', ar: 'تصنيف ضريبي' },
   EXPENSE_RECORDED: { en: 'Expense recorded', ar: 'تسجيل مصروف' },
   EXPENSE_UPDATED: { en: 'Expense updated', ar: 'تعديل مصروف' },
   EXPENSE_DELETED: { en: 'Expense deleted', ar: 'حذف مصروف' },

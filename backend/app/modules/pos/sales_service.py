@@ -34,6 +34,7 @@ from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.services import (
     D,
+    allocate_money,
     allocate_fefo_batches,
     allocate_fefo_tablets,
     atomic_deduct_batch,
@@ -337,6 +338,34 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
     }
 
 
+def _allocate_by_weight(total: Decimal, weights: list) -> list:
+    """Split `total` over `weights` with `allocate_money`, but never hand a share to a zero weight.
+
+    A line discounted to nothing, or an exempt line in a mixed basket, has no taxable amount: it takes zero, and the
+    rounding remainder goes to the last line that does have one (#1683)."""
+    out = [Decimal("0")] * len(weights)
+    positive = [i for i, w in enumerate(weights) if D(w) > 0]
+    if not positive or D(total) == 0:
+        return out
+    parts = allocate_money(D(total), [D(weights[i]) for i in positive])
+    for i, part in zip(positive, parts):
+        out[i] = part
+    return out
+
+
+def _store_line_tax(rows: list, line_tax, treatment: str, reason: str, shop_rate: Decimal) -> None:
+    """A cart line's tax onto the rows it was split into: the rows add up to the line's tax, and a row with no taxable
+    amount gets nothing."""
+    nets = [money_round(D(r.line_total)) for r in rows]
+    shares = _allocate_by_weight(money_round(D(line_tax)), nets)
+    rate = shop_rate if treatment == "shop" else Decimal("0")
+    for row, share in zip(rows, shares):
+        row.tax_treatment = treatment
+        row.tax_reason_code = reason
+        row.tax_rate_pct = rate
+        row.tax_amount = money_float(share)
+
+
 def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
     if not payload.items:
         raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
@@ -523,7 +552,22 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             total_invoice_discount = net_subtotal
 
         taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
-        tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
+        # Per-line VAT (#1683). The invoice discount is spread over the lines before tax, so each line's tax stands on
+        # its own; a basket that is entirely at the shop rate keeps today's invoice figure exactly, and the line taxes
+        # are an allocation of that figure so they still add up to it.
+        line_nets = [max(Decimal("0"), money_round(line_gross - item_disc))
+                     for _m, _i, _a, item_disc, _u, line_gross in prepared_allocations]
+        disc_shares = _allocate_by_weight(total_invoice_discount, line_nets)
+        line_taxable = [max(Decimal("0"), net - share) for net, share in zip(line_nets, disc_shares)]
+        treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
+        reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
+        if all(t == "shop" for t in treatments):
+            tax_amount = money_round(taxable * (tax_rate_pct / Decimal("100")))
+            line_taxes = _allocate_by_weight(tax_amount, line_taxable)
+        else:
+            line_taxes = [money_round(net * (tax_rate_pct if t == "shop" else Decimal("0")) / Decimal("100"))
+                          for net, t in zip(line_taxable, treatments)]
+            tax_amount = money_round(sum(line_taxes, Decimal("0")))
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:
@@ -692,7 +736,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if order_type == "delivery" and driver is not None:
             db.add(DeliveryEvent(sale_id=sale.id, event="assigned", actor_id=current_user.id, driver_id=driver.id))
 
-        for med, item_in, allocs, item_disc, unit, line_gross in prepared_allocations:
+        for line_idx, (med, item_in, allocs, item_disc, unit, line_gross) in enumerate(prepared_allocations):
             if unit != "box":
                 tpb = tablets_per_box(med)
                 unit_tabs = unit_size(med, unit)  # tablets in one strip, or 1 for a tablet
@@ -702,6 +746,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 per_tab_sell = D(med.selling_price) / D(tpb)
                 done_total = Decimal("0")
                 done_disc = Decimal("0")
+                line_rows = []
                 for i, (batch, take_tabs) in enumerate(allocs):
                     try:
                         deduct_tablets(batch, take_tabs, tpb, db=db)
@@ -719,8 +764,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         portion_total = money_round(line_net * D(take_tabs) / D(total_tabs))
                     done_disc += portion_disc
                     done_total += portion_total
-                    db.add(
-                        SaleItem(
+                    row = SaleItem(
                             sale=sale,
                             medicine=med,  # already in hand: the sale JSON reads its unit size without a query
                             sale_id=sale.id,
@@ -740,8 +784,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             unit_cost=float(round(unit_cost, 4)),
                             discount_amount=money_float(portion_disc),
                             line_total=money_float(max(Decimal("0"), portion_total)),
-                        )
                     )
+                    db.add(row)
+                    line_rows.append(row)
                     db.add(
                         StockMovement(
                             medicine_id=med.id,
@@ -757,7 +802,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             user_id=current_user.id,
                         )
                     )
+                _store_line_tax(line_rows, line_taxes[line_idx], treatments[line_idx], reasons[line_idx], tax_rate_pct)
+
             box_disc_done = Decimal("0")
+            line_rows = []
             for box_i, (batch, take_qty) in enumerate(allocs if unit == "box" else []):
                 try:
                     atomic_deduct_batch(db, batch.id, take_qty)
@@ -775,8 +823,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 box_disc_done += portion_discount
                 line_total = max(Decimal("0"), money_round(unit_sell * D(take_qty) - portion_discount))
 
-                db.add(
-                    SaleItem(
+                row = SaleItem(
                         sale=sale,
                         medicine=med,  # already in hand: the sale JSON reads its unit size without a query
                         sale_id=sale.id,
@@ -795,8 +842,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         unit_cost=money_float(unit_cost),
                         discount_amount=money_float(portion_discount),
                         line_total=money_float(line_total),
-                    )
                 )
+                db.add(row)
+                line_rows.append(row)
                 db.add(
                     StockMovement(
                         medicine_id=med.id,
@@ -812,6 +860,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         user_id=current_user.id,
                     )
                 )
+            _store_line_tax(line_rows, line_taxes[line_idx], treatments[line_idx], reasons[line_idx], tax_rate_pct)
 
             # Deduplicated low-stock check, through the shared rule: sellable tablets (boxes x pack plus the
             # opened box's loose tablets) against min_stock boxes worth. Counting whole boxes here used to raise

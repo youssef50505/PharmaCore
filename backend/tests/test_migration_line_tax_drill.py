@@ -1,0 +1,73 @@
+"""The VAT treatment migration drills on both engines (#1683).
+
+Upgrade, downgrade, upgrade again, and then the refusal: with a classified row present the downgrade must stop and
+name the row, because dropping the columns would lose the reason a line was not taxed. Runs on SQLite always, and on
+PostgreSQL too when PHARMACORE_TEST_PG points at a scratch database - so CI proves both engines in one run.
+"""
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parent.parent
+REVISION = "0085_line_tax_treatment"
+PARENT = "0084_supplier_credit_note_tax"
+
+
+def _alembic(url: str, *args: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, "DATABASE_URL": url}
+    return subprocess.run([sys.executable, "-m", "alembic", *args], cwd=BACKEND, env=env,
+                          capture_output=True, text=True)
+
+
+class LineTaxMigrationDrill(unittest.TestCase):
+    def _drill(self, url: str, classify) -> None:
+        for step in (("upgrade", "head"), ("downgrade", PARENT), ("upgrade", "head")):
+            r = _alembic(url, *step)
+            self.assertEqual(r.returncode, 0, f"{step}: {r.stderr[-800:]}")
+        classify(url)
+        r = _alembic(url, "downgrade", PARENT)
+        self.assertNotEqual(r.returncode, 0, "the downgrade dropped the columns with a classified row present")
+        self.assertIn("Refusing to drop the VAT treatment columns", r.stderr)
+        self.assertIn("Panadol Extra", r.stderr, "the refusal must name the row that stopped it")
+
+    def test_sqlite(self):
+        path = Path(tempfile.mkdtemp(prefix="pharmacore_migdrill_")) / "drill.db"
+        url = f"sqlite:///{path.as_posix()}"
+
+        def classify(u):
+            # seed in a child process, so the engine is built from this URL and not from the suite's own database
+            env = {**os.environ, "DATABASE_URL": u, "PHARMACORE_DEMO_DATA": "1"}
+            r = subprocess.run([sys.executable, "-c",
+                                "from app.core.database import SessionLocal;"
+                                "from app.modules.platform.seed import seed_database;"
+                                "db = SessionLocal(); seed_database(db); db.close()"],
+                               cwd=BACKEND, env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-800:])
+            conn = sqlite3.connect(path)
+            conn.execute("UPDATE medicines SET tax_treatment='exempt', tax_reason_code='vat_exempt_medicine' "
+                         "WHERE id = (SELECT min(id) FROM medicines)")
+            conn.commit()
+            conn.close()
+
+        self._drill(url, classify)
+
+    @unittest.skipUnless(os.environ.get("PHARMACORE_TEST_PG"), "PHARMACORE_TEST_PG not set")
+    def test_postgres(self):
+        url = os.environ["PHARMACORE_TEST_PG"]
+
+        def classify(u):
+            from sqlalchemy import create_engine, text
+            eng = create_engine(u)
+            with eng.begin() as conn:
+                conn.execute(text("UPDATE medicines SET tax_treatment='exempt', tax_reason_code='vat_exempt_medicine' "
+                                  "WHERE id = (SELECT min(id) FROM medicines)"))
+
+        self._drill(url, classify)
+
+
+if __name__ == "__main__":
+    unittest.main()
