@@ -276,7 +276,7 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     eta = receipt_eta(sale, settings, reference=sale.invoice_number, with_qr=False)
     branch = getattr(ret, "branch", None) or getattr(sale, "branch", None)
     try:
-        cfg = load_config(settings, branch)
+        cfg = load_config(settings, branch, branch_ids=_branch_ids(db))
     except ValueError:
         return eta
     stored = _stored_eta(stored_receipt(db, return_id=getattr(ret, "id", None)), cfg)

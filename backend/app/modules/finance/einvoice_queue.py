@@ -36,7 +36,7 @@ from app.modules.finance.einvoice_client import (
     EtaRejectedError,
     EtaRetryableError,
 )
-from app.modules.finance.einvoice_config import EtaConfig, load_config
+from app.modules.finance.einvoice_config import EtaConfig, PrimaryBranchUndetermined, load_config
 from app.modules.finance.einvoice_serialization import batch_hash, from_wire_json, to_wire_json
 from app.modules.finance.einvoice_signing import Signer, SigningError
 from app.modules.finance.einvoice_validation import validate_receipt
@@ -196,7 +196,14 @@ def enqueue_sale_receipt(db: Session, sale, now: Optional[datetime] = None) -> O
 
     now = now or clock.now()
     settings = get_settings_dict(db)
-    cfg = load_config(settings, getattr(sale, "branch", None))
+    try:
+        cfg = load_config(settings, getattr(sale, "branch", None), branch_ids=_branch_ids(db))
+    except PrimaryBranchUndetermined as exc:
+        # No identity to send under: the receipt is blocked with the reason, not queued as branch 1's (#2025).
+        existing = stored_receipt(db, sale_id=sale.id)
+        if existing is not None:
+            return existing
+        return _store_blocked_sale(db, sale, exc.message, now)
     start = parse_start(settings)
     if not cfg.enabled or start is None:
         return None
@@ -257,8 +264,13 @@ def _ingest_sales(db: Session, settings: dict, start: datetime, limit: int, now:
         .limit(limit)
         .all()
     )
+    branch_ids = _branch_ids(db)  # the branch list cannot change inside one batch, so it is read once
     for sale in sales:
-        cfg = load_config(settings, sale.branch)
+        try:
+            cfg = load_config(settings, sale.branch, branch_ids=branch_ids)
+        except PrimaryBranchUndetermined as exc:
+            _store_blocked_sale(db, sale, exc.message, now)
+            continue
         _store(
             db, cfg=cfg, branch_id=sale.branch_id, kind="sale", sale_id=sale.id, return_id=None,
             receipt_number=sale.invoice_number,
@@ -282,10 +294,15 @@ def _ingest_returns(db: Session, settings: dict, start: datetime, limit: int, no
         .limit(limit)
         .all()
     )
+    branch_ids = _branch_ids(db)  # read once for the whole batch, not once per row
     for ret in returns:
         if not ret.sale_id:
             skipped += 1  # a return with no invoice has no receipt to reference
-            _store_blocked_return(db, ret, load_config(settings, db.get(Branch, ret.branch_id)),
+            try:
+                row_cfg = load_config(settings, db.get(Branch, ret.branch_id), branch_ids=branch_ids)
+            except PrimaryBranchUndetermined:
+                row_cfg = None
+            _store_blocked_return(db, ret, row_cfg,
                                   "return without an invoice cannot reference a sale receipt", now)
             continue
         sale = (
@@ -294,7 +311,12 @@ def _ingest_returns(db: Session, settings: dict, start: datetime, limit: int, no
             .filter(Sale.id == ret.sale_id).first()
         )
         ref = _sale_receipt_uuid(db, sale.id)
-        cfg = load_config(settings, sale.branch)
+        try:
+            cfg = load_config(settings, sale.branch, branch_ids=branch_ids)
+        except PrimaryBranchUndetermined as exc:
+            _store_blocked_return(db, ret, None, exc.message, now)
+            skipped += 1
+            continue
         if not ref:
             # The sale was made before e-receipts started, or its receipt is blocked. Wait for the sale receipt.
             if db.query(EtaOutbox.id).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").first():
@@ -324,6 +346,7 @@ def _ingest_full_refunds(db: Session, settings: dict, start: datetime, limit: in
         .limit(limit)
         .all()
     )
+    branch_ids = _branch_ids(db)  # read once for the whole batch
     for sale in refunded:
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale.id).first():
             continue
@@ -332,7 +355,12 @@ def _ingest_full_refunds(db: Session, settings: dict, start: datetime, limit: in
         ref = _sale_receipt_uuid(db, sale.id)
         if not ref:
             continue
-        cfg = load_config(settings, sale.branch)
+        try:
+            cfg = load_config(settings, sale.branch, branch_ids=branch_ids)
+        except PrimaryBranchUndetermined as exc:
+            _store_blocked_return(db, SimpleNamespace(branch_id=sale.branch_id, sale_id=sale.id, id=None),
+                                  None, exc.message, now)
+            continue
         fake = SimpleNamespace(id=sale.id, created_at=now, refund_method=sale.payment_method)
         _store(
             db, cfg=cfg, branch_id=sale.branch_id, kind="return", sale_id=sale.id, return_id=None,
@@ -368,9 +396,34 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
 
 
 
-def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str, now: datetime) -> None:
+def _branch_ids(db: Session) -> list[int]:
+    """Every branch id, so the primary-branch setting is checked against the branches that exist (#2025)."""
+    return [row[0] for row in db.query(Branch.id).order_by(Branch.id).all()]
+
+
+def _block_rows(db: Session, rows: list[EtaOutbox], why: str, now: datetime) -> None:
+    """Stop these rows: not sent, not retried, and the reason is what the owner reads on the e-invoice screen."""
+    for r in rows:
+        r.status = "blocked"
+        r.last_error = why[:ERROR_TEXT_LIMIT]
+        r.next_attempt_at = None
+        r.updated_at = now
+    db.commit()
+
+
+def _store_blocked_sale(db: Session, sale, why: str, now: datetime) -> EtaOutbox:
+    """A sale whose branch has no ETA identity to send under: blocked by name, never sent as another branch (#2025)."""
+    row = EtaOutbox(branch_id=sale.branch_id, doc_kind="sale", sale_id=sale.id, return_id=None,
+                    pos_serial="", receipt_number=sale.invoice_number, status="blocked",
+                    last_error=why[:ERROR_TEXT_LIMIT], created_at=now, updated_at=now)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _store_blocked_return(db: Session, ret: SaleReturn, cfg: Optional[EtaConfig], why: str, now: datetime) -> None:
     db.add(EtaOutbox(branch_id=ret.branch_id, doc_kind="return", sale_id=ret.sale_id, return_id=ret.id,
-                     pos_serial=cfg.pos_serial, receipt_number=f"RET-{ret.id}", status="blocked",
+                     pos_serial=(cfg.pos_serial if cfg is not None else ""), receipt_number=f"RET-{ret.id}", status="blocked",
                      last_error=why, created_at=now, updated_at=now))
     db.commit()
 
@@ -403,11 +456,16 @@ def _retry_blocked_sales(db: Session, settings: dict, now: datetime) -> int:
     """Rebuild every blocked sale receipt. Returns how many became queued."""
     fixed = 0
     rows = db.query(EtaOutbox).filter(EtaOutbox.status == "blocked", EtaOutbox.doc_kind == "sale").order_by(EtaOutbox.id).all()
+    branch_ids = _branch_ids(db)  # once per pass, not once per row
     for row in rows:
         sale = _sale_for_receipt(db, row.sale_id)
         if sale is None:
             continue
-        cfg = load_config(settings, sale.branch)
+        try:
+            cfg = load_config(settings, sale.branch, branch_ids=branch_ids)
+        except PrimaryBranchUndetermined as exc:
+            _block_rows(db, [row], exc.message, now)
+            continue
         new = _store(
             db, cfg=cfg, branch_id=row.branch_id, kind="sale", sale_id=sale.id, return_id=None,
             receipt_number=row.receipt_number,
@@ -427,6 +485,7 @@ def _retry_blocked_returns(db: Session, settings: dict, now: datetime) -> int:
     looked at sales, and a return is never ingested twice. Moving eta_start_at earlier (or a fixed sale receipt)
     now brings it back."""
     fixed = 0
+    branch_ids = _branch_ids(db)  # once per pass, not once per row
     returns = (
         db.query(EtaOutbox)
         .filter(EtaOutbox.status == "blocked", EtaOutbox.doc_kind == "return")
@@ -442,7 +501,11 @@ def _retry_blocked_returns(db: Session, settings: dict, now: datetime) -> int:
         ref = _sale_receipt_uuid(db, sale.id)
         if not ref:
             continue  # the sale still has no receipt of its own
-        cfg = load_config(settings, sale.branch)
+        try:
+            cfg = load_config(settings, sale.branch, branch_ids=branch_ids)
+        except PrimaryBranchUndetermined as exc:
+            _block_rows(db, [row], exc.message, now)
+            continue
         if row.return_id:
             ret = db.get(SaleReturn, row.return_id)
             if ret is None:
@@ -494,7 +557,10 @@ def reissue(db: Session, outbox_id: int, now: Optional[datetime] = None) -> EtaO
         .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
         .filter(Sale.id == old.sale_id).first()
     )
-    cfg = load_config(settings, sale.branch)
+    try:
+        cfg = load_config(settings, sale.branch, branch_ids=_branch_ids(db))
+    except PrimaryBranchUndetermined as exc:
+        raise ReceiptBuildError([exc.message]) from exc
     doc = build_sale_receipt(sale, cfg, settings, old.previous_uuid, reference_old_uuid=old.uuid)
     problems = validate_receipt(doc)
     if problems:
@@ -660,7 +726,12 @@ def process_due(db: Session, client_factory, signer_factory, now: Optional[datet
     for r in due:
         by_branch.setdefault(r.branch_id, []).append(r)
     for branch_id, rows in by_branch.items():
-        cfg = load_config(settings, db.get(Branch, branch_id))
+        try:
+            cfg = load_config(settings, db.get(Branch, branch_id), branch_ids=_branch_ids(db))
+        except PrimaryBranchUndetermined as exc:
+            # Nothing for this branch goes on the wire: the unsuffixed keys have no owner (#2025).
+            _block_rows(db, rows, exc.message, now)
+            continue
         missing = cfg.missing_for_submission()
         if missing:
             _fail_rows(db, rows, "waiting for ETA settings: " + ", ".join(missing), now, 1800)
