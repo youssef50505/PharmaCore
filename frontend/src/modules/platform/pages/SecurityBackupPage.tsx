@@ -3,7 +3,7 @@ import { ShieldCheck, DatabaseBackup, Download, RotateCcw, FileText, FileDown, F
 import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
-import { formatDate, formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatDate, formatNum } from '@/shared/i18n/i18n';
 import SystemHealthPanel from '@/modules/platform/components/SystemHealthPanel';
 import { FirstDayChecklist } from '@/modules/dashboard/components/FirstDayChecklist';
 
@@ -258,8 +258,8 @@ export const SecurityBackupPage: React.FC = () => {
       try {
         const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
         notify(lang === 'ar'
-          ? `تم إنشاء نسخة احتياطية: \u2066${res.filename}\u2069 (${formatNum(res.size_kb, lang)} ك.ب)`
-          : `Database backup created: ${res.filename} (${formatNum(res.size_kb, lang)} KB)`);
+          ? `تم إنشاء نسخة احتياطية: \u2066${res.filename}\u2069 (${formatSize(res.size_kb * 1024, lang)})`
+          : `Database backup created: ${res.filename} (${formatSize(res.size_kb * 1024, lang)})`);
         load();
       } catch (err: any) {
         notify(err.message, 'error');
@@ -397,7 +397,7 @@ export const SecurityBackupPage: React.FC = () => {
               <div key={b.filename} className="p-3 rounded-xl bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div>
                   <div className="font-mono font-bold text-slate-800">{b.filename}</div>
-                  <div className="text-slate-400">{formatNum(b.size_kb, lang)} {lang === 'ar' ? 'ك.ب' : 'KB'} • {formatDate(b.created_at, lang, true)}</div>
+                  <div className="text-slate-400">{formatSize(b.size_kb * 1024, lang)} • {formatDate(b.created_at, lang, true)}</div>
                 </div>
                 <div className="flex gap-2">
                   <button

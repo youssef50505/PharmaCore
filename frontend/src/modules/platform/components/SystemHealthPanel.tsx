@@ -3,7 +3,7 @@ import { Activity, Download, RefreshCw } from 'lucide-react';
 import { apiRequest, apiDownload } from '@/shared/api/api';
 import { getDesktopBridge } from '@/shared/lib/desktop';
 import { useApp } from '@/shared/state/AppContext';
-import { formatNum } from '@/shared/i18n/i18n';
+import { formatSize, formatNum } from '@/shared/i18n/i18n';
 import { AR_DAYS, AR_HOURS, arCountPhrase } from '@/shared/i18n/arabicCount';
 
 export interface SystemStatus {
@@ -93,7 +93,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
     {
       key: 'db',
       title: ar ? 'قاعدة البيانات' : 'Database',
-      value: data.database.size_mb === null ? '-' : `${formatNum(data.database.size_mb, lang, 2)} MB`,
+      value: data.database.size_mb === null ? '-' : formatSize(data.database.size_mb * 1024 * 1024, lang),
       note: data.database.engine === 'postgresql' ? 'PostgreSQL' : 'SQLite',
       tone: 'neutral',
     },

@@ -12,7 +12,7 @@ test('system health panel (Arabic)', async ({ page }) => {
   await page.getByRole('navigation').getByText('الأمان والنسخ الاحتياطي', { exact: true }).click();
   const panel = page.getByTestId('system-health');
   await expect(panel.getByText('صحة النظام')).toBeVisible({ timeout: 15_000 });
-  await expect(panel.getByTestId('health-db')).toContainText('MB');
+  await expect(panel.getByTestId('health-db')).toContainText(/[\d.]+ م\.ب/);
   // first-day checklist: demo owner still has the default password, default password
   const first = page.getByTestId('first-day');
   await expect(first).toContainText('تجهيز أول يوم شغل');
