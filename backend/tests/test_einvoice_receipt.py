@@ -113,6 +113,20 @@ def test_sale_receipt_passes_local_validation_and_totals_match():
     assert doc["seller"]["rin"] == "774552901"
 
 
+def test_a_mixed_basket_declares_each_lines_own_vat():
+    """#1683: the exempt line is on the document with its own 0% block, and the taxable line keeps 14%."""
+    taxable = item(1, 1, 100.0, 100.0)
+    exempt = item(2, 1, 100.0, 100.0)
+    taxable.tax_treatment, taxable.tax_rate_pct, taxable.tax_amount = "shop", 14.0, 14.0
+    exempt.tax_treatment, exempt.tax_rate_pct, exempt.tax_amount = "exempt", 0.0, 0.0
+    doc = build_sale_receipt(sale([taxable, exempt], 200.0, 0.0, 14.0, 214.0), CFG, SETTINGS, "")
+    rates = [i["taxableItems"][0]["rate"] for i in doc["itemData"]]
+    assert rates == [Decimal("14.0"), Decimal("0.0")], rates
+    assert doc["itemData"][1]["taxableItems"][0]["amount"] == Decimal("0")
+    assert sum(t["amount"] for i in doc["itemData"] for t in i["taxableItems"]) == Decimal("14.0")
+    assert validate_receipt(doc, now_utc=datetime(2027, 1, 1)) == []
+
+
 def test_zero_tax_sale_has_no_tax_blocks():
     doc = build_sale_receipt(sale([item(1, 1, 50.0, 50.0)], 50.0, 0.0, 0.0, 50.0, method="card"), CFG, SETTINGS, "")
     assert "taxTotals" not in doc and "taxableItems" not in doc["itemData"][0]
