@@ -74,7 +74,7 @@ def check(old, new, *, limit: Decimal, approved: bool) -> Optional[Decimal]:
 
 
 def apply(db, med, new_price, *, approved: bool, source: str, user=None, settings: Optional[dict] = None,
-          run=None, effective_date=None, rule: str = "") -> Optional[Decimal]:
+          run=None, effective_date=None, rule: str = "") -> Optional[object]:
     """Move one medicine's selling price - the only way it may move, whoever is writing it.
 
     The guard used to be a call inside the medicine form, so it protected one code path and any other writer of
@@ -86,7 +86,8 @@ def apply(db, med, new_price, *, approved: bool, source: str, user=None, setting
       * 403 `price_change_needs_owner` when `approved` and the approver is not the owner;
       * 422 `price_change_needs_approval` when the move is past the limit and not approved.
     Writes the history row itself whenever the price actually changes, so a caller cannot change a price without a
-    trace, and returns the percentage the move is (None when there is no old price to measure from).
+    trace, and returns that row (None when the price did not move) - a caller that reports the move to the screen
+    reports the row that was actually written, not a number it assembled on its own.
     """
     from app.core.permissions import has_role
     from app.models import MedicinePriceHistory
@@ -104,10 +105,12 @@ def apply(db, med, new_price, *, approved: bool, source: str, user=None, setting
         settings = get_settings_dict(db)
     pct = check(med.selling_price, new_price, limit=limit_pct(settings), approved=approved)
     old_value, new_value = D(med.selling_price), money_round(D(new_price))
+    row = None
     if old_value != new_value:
-        db.add(MedicinePriceHistory(
+        row = MedicinePriceHistory(
             medicine_id=med.id, field="selling_price", old_value=money_float(old_value),
             new_value=money_float(new_value), rule=rule or "", run_id=getattr(run, "id", None),
-            effective_date=effective_date, user_id=getattr(user, "id", None), source=source))
+            effective_date=effective_date, user_id=getattr(user, "id", None), source=source)
+        db.add(row)
         med.selling_price = money_float(new_value)
-    return pct
+    return row

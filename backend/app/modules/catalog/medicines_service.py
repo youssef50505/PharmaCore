@@ -793,9 +793,12 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         if "selling_price" in update_data:
             # The form is one writer among several: it moves the price through the one entry point, which measures the
             # move, raises the refusal and records the history row itself (#1969 follow-up).
-            price_move_pct = price_change_guard.apply(
+            price_row = price_change_guard.apply(
                 db, med, money_round(D(update_data["selling_price"])), approved=approved_price_move,
                 source="form", user=current_user, effective_date=clock.today(), rule="manual")
+            # apply hands back the history row it wrote, so the review line measures the move it recorded
+            price_move_pct = (price_change_guard.change_pct(price_row.old_value, price_row.new_value)
+                              if price_row is not None else None)
         price_changes = []
         for field in ("selling_price", "purchase_price"):
             if field not in update_data:

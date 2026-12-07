@@ -47,6 +47,28 @@ _PO_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 
 
+
+def _price_change_entry(med, row, batch_number, old_purchase_price, new_purchase_price, *, updated):
+    """One selling-price move the receipt made, told to the screen as the history row the guard actually wrote.
+
+    The receipt used to report only a cost change, so a receipt that moved the selling price and left the cost alone
+    answered `price_changes: []` while the shelf price had moved (measured 80.00 -> 320.00 with an empty list): the
+    till printed the old price and nothing on the screen disagreed with it.
+    """
+    return {
+        "medicine_id": med.id,
+        "medicine_name_en": med.name_en,
+        "old_purchase_price": money_float(old_purchase_price),
+        "new_purchase_price": money_float(new_purchase_price),
+        "current_selling_price": money_float(row.old_value),
+        "old_selling_price": money_float(row.old_value),
+        "new_selling_price": money_float(row.new_value),
+        "suggested_selling_price": money_float(row.new_value),
+        "updated_default_selling_price": updated,
+        "batch_number": batch_number,
+        "price_change_source": getattr(row, "source", None),
+    }
+
 def _po_number(value, lang: str) -> str:
     """A count or an amount as it is printed: Arabic-Indic digits and the Arabic separators in an Arabic document,
     Latin digits and the Latin point in an English one."""
@@ -697,32 +719,41 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             if med and new_purchase_price == old_purchase_price and rec.update_default_selling_price and may_set_default_price and rec.new_default_selling_price is not None:
                 # A receipt is a writer of the selling price like any other, so it goes through the one guard: past
                 # the shop's limit the receipt is refused unless the owner approved it, and the move is recorded.
-                price_change_guard.apply(db, med, D(rec.new_default_selling_price), approved=bool(rec.approve_price_change),
-                                         source="receive", user=current_user)
+                price_row = price_change_guard.apply(db, med, D(rec.new_default_selling_price),
+                                                     approved=bool(rec.approve_price_change),
+                                                     source="receive", user=current_user)
+                if price_row is not None:
+                    price_changes.append(_price_change_entry(med, price_row, batch.batch_number, old_purchase_price,
+                                                             new_purchase_price, updated=True))
 
             # Detect purchase price change and preserve audit/decision metadata
             if med and new_purchase_price != old_purchase_price:
                 margin_ratio = (old_selling_price / old_purchase_price) if old_purchase_price > Decimal("0") else Decimal("1.25")
                 suggested_sell = money_round(new_purchase_price * margin_ratio)
                 updated_default = False
+                price_row = None
                 if rec.update_default_selling_price and may_set_default_price:
-                    price_change_guard.apply(
+                    price_row = price_change_guard.apply(
                         db, med,
                         D(rec.new_default_selling_price) if rec.new_default_selling_price is not None else suggested_sell,
                         approved=bool(rec.approve_price_change), source="receive", user=current_user)
-                    updated_default = True
-                price_changes.append(
-                    {
-                        "medicine_id": med.id,
-                        "medicine_name_en": med.name_en,
-                        "old_purchase_price": money_float(old_purchase_price),
-                        "new_purchase_price": money_float(new_purchase_price),
-                        "current_selling_price": money_float(old_selling_price),
-                        "suggested_selling_price": money_float(suggested_sell),
-                        "updated_default_selling_price": updated_default,
-                        "batch_number": batch.batch_number,
-                    }
-                )
+                    updated_default = price_row is not None
+                entry = {
+                    "medicine_id": med.id,
+                    "medicine_name_en": med.name_en,
+                    "old_purchase_price": money_float(old_purchase_price),
+                    "new_purchase_price": money_float(new_purchase_price),
+                    "current_selling_price": money_float(old_selling_price),
+                    "suggested_selling_price": money_float(suggested_sell),
+                    "updated_default_selling_price": updated_default,
+                    "batch_number": batch.batch_number,
+                }
+                if price_row is not None:
+                    # the move the receipt actually made, read off the row that recorded it
+                    entry["old_selling_price"] = money_float(price_row.old_value)
+                    entry["new_selling_price"] = money_float(price_row.new_value)
+                    entry["price_change_source"] = getattr(price_row, "source", None)
+                price_changes.append(entry)
 
         # use the freshly locked item rows, not po.items - a relationship cached before the lock would
         # hide the receipt that landed during the wait and flip the status back to 'received' wrongly

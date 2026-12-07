@@ -125,5 +125,26 @@ class PriceGuardCoversEveryWriterTests(unittest.TestCase):
                          f"the move must be recorded, with where it came from: {trace}")
 
 
+    def test_the_receipt_tells_the_screen_about_the_move_it_made(self):
+        """A receipt that moves the selling price and leaves the cost alone still has to report the move.
+
+        Measured before the fix: 80.00 -> 320.00 with `price_changes: []` in the 200 answer, so the till printed the
+        old price and nothing on the screen disagreed with it. The list now carries the row the guard wrote.
+        """
+        before, _ = self.price_and_trace()
+        target = round(before * 1.1, 2)  # inside the 25% limit, so no approval is needed for the move itself
+        po_id, item_id = self.order("admin")
+        r = self.receive("admin", po_id, item_id, target)
+        self.assertEqual(200, r.status_code, r.text)
+        moves = r.json()["price_changes"]
+        self.assertTrue(moves, "the receipt moved the selling price and told the screen nothing")
+        self.assertEqual(before, moves[0]["old_selling_price"])
+        self.assertEqual(target, moves[0]["new_selling_price"])
+        self.assertEqual("receive", moves[0]["price_change_source"])
+        price, trace = self.price_and_trace()
+        self.assertEqual(target, price)
+        self.assertIn(("selling_price", before, target, "receive"), trace)
+
+
 if __name__ == "__main__":
     unittest.main()
