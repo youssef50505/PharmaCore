@@ -61,6 +61,18 @@ def allocate_money(total, weights) -> list[Decimal]:
     return [part if part != 0 else Decimal("0") for part in parts]  # no -0.00 in a report cell
 
 
+def refund_tax_share(refund_amount, sale_tax, sale_total) -> Decimal:
+    """The tax inside one refund: the sale's tax pro-rated to the share of the bill that came back.
+
+    A return pays back part of what the customer paid, and the tax on that bill is spread over the whole bill, so
+    the tax given back is the same share of the sale's tax. The ledger, the return JSON and the printed voucher all
+    read this one rule, so a return can never state a VAT figure the books do not carry (#1767)."""
+    total = D(sale_total)
+    if total <= 0:
+        return Decimal("0")
+    return D(sale_tax) * D(refund_amount) / total
+
+
 def money_float(val: Decimal) -> float:
     f = float(money_round(val))
     return 0.0 if f == 0 else f  # a sub-mill rounding must not surface as -0.0 (a refund that exactly cancels a sale)

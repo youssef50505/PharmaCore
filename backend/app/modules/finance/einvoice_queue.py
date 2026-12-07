@@ -45,8 +45,12 @@ from app.shared.services import D, money_round
 
 log = logging.getLogger("pharmacore.eta")
 
+STUCK_ATTEMPTS = 10    # tried this many times and still unsent: the owner has to see it
+STUCK_ROWS_LIMIT = 50  # how many of them the screen lists, next to the count
+
 AT_RISK_HOURS = 20
 BACKOFF_SECONDS = (60, 300, 900, 3600, 3600 * 3)
+CLAIM_SECONDS = 900  # how long a cycle owns the rows it took, before another cycle may take them again
 CHAIN_LOCK = threading.Lock()
 LIVE_STATUSES = ("blocked", "queued", "submitted", "invalid")
 ERROR_TEXT_LIMIT = 2000
@@ -539,6 +543,22 @@ def _take_batch(rows: list[EtaOutbox]) -> list[EtaOutbox]:
     return batch
 
 
+def _renew_claim(db: Session, rows: list[EtaOutbox]) -> None:
+    """Push the claim forward on rows a running cycle has not finished with.
+
+    The claim is what stops two cycles from submitting the same receipt. It is CLAIM_SECONDS long, but a batch that
+    ETA rejects falls back to one receipt per POST, and 500 of those on a slow ETA is hours: longer than the claim.
+    A cycle must renew its own claim as it goes, or the next cycle takes rows it is still sending and ETA answers
+    duplicate submission for a document that already arrived. Uses the real clock: `now` is the cycle's start, and
+    the claim has to be relative to the moment it is written.
+    """
+    if not rows:
+        return
+    db.query(EtaOutbox).filter(EtaOutbox.id.in_([r.id for r in rows]), EtaOutbox.status == "queued").update(
+        {EtaOutbox.next_attempt_at: clock.now() + timedelta(seconds=CLAIM_SECONDS)}, synchronize_session=False)
+    db.commit()
+
+
 def _fail_rows(db: Session, rows: list[EtaOutbox], message: str, now: datetime, retry_after: Optional[int] = None) -> None:
     for r in rows:
         r.attempts = (r.attempts or 0) + 1
@@ -548,7 +568,8 @@ def _fail_rows(db: Session, rows: list[EtaOutbox], message: str, now: datetime, 
     db.commit()
 
 
-def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[EtaOutbox], now: datetime) -> dict[str, int]:
+def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[EtaOutbox], now: datetime,
+          keep_alive=None) -> dict[str, int]:
     stats = {"sent": 0, "rejected": 0, "retry": 0}
     try:
         result = client.submit(_body(rows, signer))
@@ -562,9 +583,15 @@ def _send(db: Session, client: EtaClient, signer: Optional[Signer], rows: list[E
         return stats
     except EtaRejectedError as exc:
         if len(rows) > 1:
-            # One bad receipt can sink the batch. Send them one by one to find it.
-            for r in rows:
-                for k, v in _send(db, client, signer, [r], now).items():
+            # One bad receipt can sink the batch. Send them one by one to find it. This is the slow path (a POST per
+            # receipt), so the claim is renewed before each one: the rest of the queue stays ours while we work.
+            rest = list(rows)
+            while rest:
+                _renew_claim(db, rest)
+                if keep_alive is not None:
+                    keep_alive()
+                one, rest = rest[0], rest[1:]
+                for k, v in _send(db, client, signer, [one], now, keep_alive).items():
                     stats[k] += v
             return stats
         r = rows[0]
@@ -618,8 +645,18 @@ def process_due(db: Session, client_factory, signer_factory, now: Optional[datet
         db.query(EtaOutbox)
         .filter(EtaOutbox.status == "queued", EtaOutbox.next_attempt_at <= now)
         .order_by(EtaOutbox.pos_serial, EtaOutbox.id)
+        .with_for_update(skip_locked=True)
         .all()
     )
+    if due:
+        # Claim the rows before the network call. The worker loop and the owner's "run now" button are two cycles
+        # that can overlap, and without a claim both submit the same receipt: ETA then answers 422 duplicate
+        # submission, and the row sits in a retry loop for a document that already arrived. The claim is a short
+        # committed transaction that pushes next_attempt_at out; a cycle that dies mid-send leaves its rows to come
+        # back after CLAIM_SECONDS rather than staying claimed forever.
+        db.query(EtaOutbox).filter(EtaOutbox.id.in_([r.id for r in due])).update(
+            {EtaOutbox.next_attempt_at: now + timedelta(seconds=CLAIM_SECONDS)}, synchronize_session=False)
+        db.commit()
     by_branch: dict[int, list[EtaOutbox]] = {}
     for r in due:
         by_branch.setdefault(r.branch_id, []).append(r)
@@ -636,7 +673,8 @@ def process_due(db: Session, client_factory, signer_factory, now: Optional[datet
         while pending:
             batch = _take_batch(pending)
             pending = pending[len(batch):]
-            for k, v in _send(db, client, signer, batch, now).items():
+            _renew_claim(db, pending)  # the queue behind this batch stays claimed while it is on the wire
+            for k, v in _send(db, client, signer, batch, now, lambda rest=pending: _renew_claim(db, rest)).items():
                 totals[k] += v
     return totals
 
@@ -689,6 +727,7 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
     counts = {s: 0 for s in ("blocked", "queued", "submitted", "valid", "invalid", "superseded")}
     at_risk = 0
     oldest = None
+    stuck: list[dict[str, Any]] = []
     for r in q.all():
         counts[r.status] = counts.get(r.status, 0) + 1
         if r.status in ("blocked", "queued", "invalid"):
@@ -697,7 +736,23 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
                 at_risk += 1
             if oldest is None or (r.created_at and r.created_at < oldest):
                 oldest = r.created_at
-    return {"counts": counts, "at_risk": at_risk, "oldest_unsent": oldest.isoformat() if oldest else None,
+            # Stuck is a reading of the queue, not a state in the database: a receipt that has been tried ten times
+            # or that is past ETA's 24-hour window is not going to send itself, and the owner needs to see it in one
+            # list instead of counting rows.
+            if r.status in ("blocked", "queued") and ((r.attempts or 0) >= STUCK_ATTEMPTS or age >= codes.SUBMIT_DEADLINE_HOURS):
+                stuck.append({
+                    "id": r.id,
+                    "receipt_number": r.receipt_number or "",
+                    "kind": r.doc_kind,
+                    "status": r.status,
+                    "attempts": r.attempts or 0,
+                    "age_hours": round(age, 1),
+                    "last_error": (r.last_error or "")[:300],
+                })
+    stuck.sort(key=lambda row: (-row["age_hours"], -row["attempts"]))
+    return {"counts": counts, "at_risk": at_risk, "stuck": len(stuck), "stuck_attempts": STUCK_ATTEMPTS,
+            "stuck_rows": stuck[:STUCK_ROWS_LIMIT],
+            "oldest_unsent": oldest.isoformat() if oldest else None,
             "deadline_hours": codes.SUBMIT_DEADLINE_HOURS}
 
 

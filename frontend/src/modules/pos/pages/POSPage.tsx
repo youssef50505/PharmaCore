@@ -1565,8 +1565,8 @@ export const POSPage: React.FC = () => {
           <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
+          <div data-testid="pos-invoice-card" className="bg-white rounded-2xl border border-slate-200 shadow-sm">
+            <div data-testid="pos-invoice-toolbar" className="sticky top-0 z-20 rounded-t-2xl px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
               <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.reduce((s, x) => s + lineCount(x), 0))})</span>
               <span className="flex items-center gap-3">
                 <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">

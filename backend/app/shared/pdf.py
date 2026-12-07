@@ -23,7 +23,7 @@ from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer,
 
 from app.models import Sale
 from app.shared.print_format import document_datetime, document_digits, document_money
-from app.shared.values import D
+from app.shared.values import D, money_round, refund_tax_share
 
 
 def _resolve_font_dir() -> Path:
@@ -52,23 +52,19 @@ def _register_fonts() -> bool:
     return _FONT_READY
 
 
-
 def _install_logical_tounicode() -> None:
     """Point the PDF's ToUnicode map at the Arabic letters, not the shaped forms.
 
-    The shaper hands reportlab Arabic Presentation Forms-B (U+FE70..U+FEFF) and the lam-alef ligatures, and reportlab
-    writes its ToUnicode CMap straight from those codes, so anything that reads the text back out of the PDF - a copy
-    from the receipt, a screen reader, or a test that extracts the page - gets U+FEFB and friends instead of "لا", and
-    plain Arabic never appears. NFKC takes every presentation form back to the letters it stands for, so the CMap
-    points at the logical characters. The glyphs on the page are untouched: this only changes the map from the drawn
-    code back to text. Measured on an Arabic receipt: pdftotext returned "ﺇﻳﺼﺎﻝ ﺑﻴﻊ" before and "إيصال بيع" now.
-    """
+    The shaper hands reportlab Arabic Presentation Forms-B (U+FE70..U+FEFF) and the lam-alef ligatures. reportlab
+    writes its ToUnicode CMap straight from those codes, so anything that reads the text back out of the PDF - a
+    copy from the receipt, a screen reader, or a test that extracts the page - gets U+FEFB and friends instead of
+    "لا", and plain Arabic never appears. NFKC takes every presentation form back to the letters it stands for, so
+    the CMap points at the logical characters. The glyphs on the page are untouched: this only changes the map from
+    the drawn code back to text."""
     if getattr(ttfonts, "_pc_logical_tounicode", False):
         return
-
     def _utf16(text: str) -> str:
         return text.encode("utf-16-be").hex().upper()
-
     def make(fontname: str, subset) -> str:
         cmap = [
             "/CIDInit /ProcSet findresource begin",
@@ -96,9 +92,9 @@ def _install_logical_tounicode() -> None:
             "end",
         ]
         return "\n".join(cmap)
-
     ttfonts.makeToUnicodeCMap = make
     ttfonts._pc_logical_tounicode = True
+
 
 def shape_ar(text: str) -> str:
     """Join Arabic letters and put mixed Arabic/Latin text into visual order for the PDF."""
@@ -669,7 +665,15 @@ def _return_receipt_rows(ret) -> List[List[str]]:
         ]
         for i in ret.items
     ]
-    rows.append(["", "", "", "", "Refund total", f"{ret.refund_amount:.2f} EGP"])
+    refund = D(ret.refund_amount)
+    sale = getattr(ret, "sale", None)
+    # the VAT inside the refund, on its own line: the same pro-rated share the ledger reverses (values.refund_tax_share)
+    refund_tax = (money_round(refund_tax_share(refund, getattr(sale, "tax_amount", 0), getattr(sale, "total_amount", 0)))
+                  if sale is not None else D(0))
+    if refund_tax > 0:
+        rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
+        rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])
+    rows.append(["", "", "", "", "Refund total", f"{refund:.2f} EGP"])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
         rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:

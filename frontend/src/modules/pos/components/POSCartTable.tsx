@@ -243,7 +243,7 @@ export const POSCartTable: React.FC<Props> = ({
   }), []);
 
   return (
-    <div data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto">
+    <div data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto rounded-b-2xl">
       <table className="w-full text-xs min-w-0 xl:min-w-[820px]">
         <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>
