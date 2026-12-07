@@ -22,7 +22,13 @@ on:
 # below). test_deploy_files.py enforces both halves of that.
 #
 # Two lanes, because the queue - not the code - was the bottleneck: a pull request used to carry 26 jobs, and
-# with a dozen PRs open a push to main waited ~20 minutes before its first job even started. The pull request
+# with a dozen PRs open a push to main waited ~20 minutes before its first job even started.
+#
+# Within the pull request lane the heavy jobs ask the `changes` job which paths the run actually has to cover and skip
+# themselves when the answer is "none of mine", so a docs-only pull request costs seconds instead of seventeen jobs.
+# The flags fail open: an unclassified path, a workflow change, a push to main or the nightly run all set `run_all` and
+# the whole matrix runs. A skipped job reports Success, so the required contexts still appear on the commit and a merge
+# is not blocked by a skip; backend/scripts/ci_changed_paths.py holds the classification and its tests drive it. The pull request
 # lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
 # py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
 # context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
@@ -117,6 +123,49 @@ jobs:
             echo "- this run's head: \`$GITHUB_SHA\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  changes:
+    # Which paths this run actually has to cover, answered before any of the jobs below take a runner.
+    #
+    # The lane used to spend the same 17 jobs on a one-line docs change as on a change to the sale path. With a dozen
+    # pull requests open that made the queue, not the code, the bottleneck: 28 jobs per run against a 40-runner
+    # concurrency is about nineteen runs an hour however fast each job is. This job reads the diff and answers
+    # backend / frontend / desktop / docker, plus `run_all`.
+    #
+    # `run_all` is the fail-open half, and it is the half that matters: a path nobody classified - a root
+    # pyproject.toml, a new top-level directory, a workflow file - sets it, and every job runs. Running nothing is
+    # allowed only when every changed path is positively identified as something that cannot affect a build (docs and
+    # markdown). A push to main and the nightly run always set it, so "main is green" still means the whole matrix ran
+    # on that commit. backend/scripts/ci_changed_paths.py holds the classification and its tests.
+    #
+    # A job skipped by a job-level `if:` reports Success and does not block a merge (GitHub documents skipped as a
+    # successful status), so a required context that is skipped for an irrelevant diff is still a satisfied one. What
+    # must never happen is a required context that is *missing* from the commit: that is why every gated job keeps its
+    # own name and its own row in the run, and why the gate is a condition on the job rather than a path filter on the
+    # workflow.
+    needs: [tip-guard]
+    if: needs.tip-guard.outputs.is_tip == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.paths.outputs.backend }}
+      frontend: ${{ steps.paths.outputs.frontend }}
+      desktop: ${{ steps.paths.outputs.desktop }}
+      docker: ${{ steps.paths.outputs.docker }}
+      run_all: ${{ steps.paths.outputs.run_all }}
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Which paths changed
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python backend/scripts/ci_changed_paths.py --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA"
+
   secret-scan:
     # Scans the working tree and the whole git history for tokens, keys and passwords (values are redacted in the log).
     needs: [tip-guard]
@@ -193,8 +242,8 @@ jobs:
     # The required check names stay the same, because each required name is a fan-in job that needs every
     # shard of its Python version (see "backend (py3.12)" below).
     name: backend tests (py3.12 shard ${{ matrix.shard }}/4)
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -280,20 +329,33 @@ jobs:
           exit ${rc:-0}
 
   backend-py312:
-    # Required check name, kept exactly as branch protection knows it. The tests are the four shards
-    # above; this job exists so the required context is the AND of them, and it is skipped (not green)
-    # when any shard fails.
+    # Required check name, kept exactly as branch protection knows it. The tests are the four shards above; this job
+    # exists so the required context is the AND of them.
+    #
+    # It runs with `always()` rather than relying on `needs` to skip it, because a skipped required check reports
+    # Success: a red shard would have left this job skipped, and a merge would then have been allowed on a failing
+    # suite. The step below turns a failed or cancelled shard into a failure here, and accepts `skipped` only as
+    # "nothing backend changed on this pull request".
     name: backend (py3.12)
-    needs: [backend-312]
+    needs: [tip-guard, backend-312]
+    if: always() && needs.tip-guard.outputs.is_tip == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
-      - run: echo backend py3.12 shards passed, all four
+      - name: Every shard passed, or was skipped because nothing backend changed
+        env:
+          SHARDS: ${{ needs.backend-312.result }}
+        run: |
+          case "$SHARDS" in
+            success) echo "all four py3.12 shards passed" ;;
+            skipped) echo "no backend path changed on this pull request, so the shards did not run" ;;
+            *) echo "::error::backend (py3.12) cannot be green: its shards concluded $SHARDS"; exit 1 ;;
+          esac
   frontend:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -315,8 +377,8 @@ jobs:
         run: node scripts/check-bundle-budget.mjs
 
   frontend-tests:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -334,8 +396,8 @@ jobs:
         working-directory: frontend
 
   desktop:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -366,8 +428,8 @@ jobs:
   desktop-resilience:
     # Real Electron (under xvfb) + real FastAPI engine: safe-upgrade drill on a downgraded copy of demo data,
     # engine kill/restart, single instance, and clean quit. See desktop/e2e/.
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.desktop == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -424,8 +486,8 @@ jobs:
         run: xvfb-run -a node e2e/desktop-app.spec.mjs
 
   e2e:
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -490,8 +552,8 @@ jobs:
     # own runner and its own postgres service, so nothing shares a database or a port and the wall time is
     # the slowest stream. Every test and every drill still runs.
     name: postgres suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
     # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
@@ -568,8 +630,8 @@ jobs:
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -704,8 +766,8 @@ jobs:
     # included: with the strict checks switched off in CI the fail-fast path was never exercised and the
     # stack was proven in a configuration nobody deploys.
     # Not in branch protection yet: prove it stable first, then require it.
-    needs: [tip-guard]
-    if: needs.tip-guard.outputs.is_tip == 'true'
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.run_all == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
