@@ -58,13 +58,6 @@ def _money(v) -> str:
 # and the shop's wallet fee setting.
 CASES: list[dict] = [
     {
-        "name": "box line, no tax",
-        "why": "the plain case: one box at the shelf price",
-        "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
-        "cart": [{"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0}],
-        "payment": {"method": "cash", "tax_rate": 0.0},
-    },
-    {
         "name": "box line at 14% VAT",
         "why": "tax on the discounted net, added to the total",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
@@ -184,11 +177,11 @@ CASES: list[dict] = [
     },
     {
         "name": "wallet fee at a shop rate of 2.5%",
-        "why": "the fee follows the shop setting, not the till's default 1%",
+        "why": "the fee follows the shop setting, not the till's default 1%, on a basket at the shop's 14% VAT",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
         "cart": [{"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0}],
         "wallet_fee_pct": 2.5,
-        "payment": {"method": "wallet", "tax_rate": 0.0},
+        "payment": {"method": "wallet", "tax_rate": 14.0},
     },
 ]
 

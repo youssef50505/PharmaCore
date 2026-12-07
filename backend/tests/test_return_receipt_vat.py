@@ -41,8 +41,19 @@ class ReturnReceiptVatTests(unittest.TestCase):
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="RV1", quantity=50, purchase_price=60.0,
                                  selling_price=100.0, expiry_date=clock.today() + timedelta(days=300), status="active"))
+            # a tax-free sale is an exempt item now, not a shop with a zero rate: the rate is a setting a shop has to
+            # record, and exemption belongs to the medicine
+            exempt = Medicine(name_en="EXEMPT Med", name_ar="دواء معفى", barcode="RVAT-2", purchase_price=60.0,
+                              selling_price=100.0, min_stock=0, tax_treatment="exempt",
+                              tax_reason_code="vat_exempt_medicine")
+            db.add(exempt)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=exempt.id, branch_id=1, batch_number="RV2", quantity=50,
+                                 purchase_price=60.0, selling_price=100.0,
+                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
             db.commit()
             cls.med = med.id
+            cls.exempt = exempt.id
         finally:
             db.close()
         cls.c = TestClient(app)
@@ -69,6 +80,13 @@ class ReturnReceiptVatTests(unittest.TestCase):
             db.commit()
         finally:
             db.close()
+
+    def sale_exempt(self, qty):
+        r = self.c.post("/api/sales", headers=self.h, json={
+            "branch_id": 1, "items": [{"medicine_id": self.exempt, "quantity": qty}], "payment_method": "cash",
+            "amount_paid": 100000})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
 
     def sale(self, qty, discount=0):
         r = self.c.post("/api/sales", headers=self.h, json={
@@ -122,10 +140,11 @@ class ReturnReceiptVatTests(unittest.TestCase):
         self.assertAlmostEqual(body["tax_amount"], 12.60, places=2)
         self.assertAlmostEqual(body["net_amount"], 90.00, places=2)
 
-    def test_an_untaxed_return_has_no_vat_figure(self):
-        self.set_tax(0)
+    def test_an_exempt_return_has_no_vat_figure(self):
+        # moved from "the shop's rate is zero" to "the item is exempt": once a shop has to record its rate, a zero
+        # rate is no longer how a tax-free sale is said, and an exempt line still sells whatever the rate is
         try:
-            sale = self.sale(1)
+            sale = self.sale_exempt(1)
             self.assertAlmostEqual(sale["tax_amount"], 0.0, places=2)
             ret = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
                               json={"items": [{"sale_item_id": sale["items"][0]["id"], "quantity": 1}], "reason": "مرتجع"})

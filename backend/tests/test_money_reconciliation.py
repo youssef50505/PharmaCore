@@ -34,6 +34,8 @@ def login(c, u, p):
 
 
 class MoneyReconciliationTests(unittest.TestCase):
+    SHOP_TAX_PCT = "14"
+
     @classmethod
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
@@ -74,6 +76,26 @@ class MoneyReconciliationTests(unittest.TestCase):
         assert r.status_code == 200, r.text
         cls.shift_id = r.json()["id"]
         cls.n = 0
+        cls.set_tax(cls.SHOP_TAX_PCT)
+
+    @classmethod
+    def set_tax(cls, rate):
+        from app.models import SystemSetting
+        db = SessionLocal()
+        try:
+            row = db.query(SystemSetting).filter(SystemSetting.key == "tax_rate").first()
+            if row:
+                row.value = str(rate)
+            else:
+                db.add(SystemSetting(key="tax_rate", value=str(rate)))
+            db.commit()
+        finally:
+            db.close()
+
+    def tender(self, net) -> Decimal:
+        """What the customer hands over for a net basket: the server rounds the tax on the net, then adds it."""
+        net = q2(Decimal(str(net)))
+        return q2(net + q2(net * Decimal(self.SHOP_TAX_PCT) / Decimal("100")))
 
     @classmethod
     def tearDownClass(cls):
@@ -81,6 +103,8 @@ class MoneyReconciliationTests(unittest.TestCase):
 
     # ---- helpers -------------------------------------------------------------------------
     def sale(self, items, expect=200, headers=None, **kw):
+        if "amount_paid" in kw:
+            kw["amount_paid"] = float(kw["amount_paid"])  # tender() answers a Decimal; the body is JSON
         body = {"branch_id": 1, "items": [{"medicine_id": mid, "quantity": q} for mid, q in items], **kw}
         r = self.c.post("/api/sales", headers=headers or self.cashier, json=body)
         self.assertEqual(r.status_code, expect, r.text)
@@ -132,7 +156,7 @@ class MoneyReconciliationTests(unittest.TestCase):
     # ---- 2. partial returns across rails add back up to the sale --------------------------
     def test_partial_returns_across_rails_add_back_to_the_sale(self):
         mid, price, _ = self.meds[0]
-        total = q2(Decimal(str(price)) * 2)
+        total = self.tender(Decimal(str(price)) * 2)
         cash_leg = q2(total / 2)
         card_leg = q2(total - cash_leg)
         s = self.sale([(mid, 2)], payment_method="cash", amount_paid=float(total),
@@ -150,7 +174,7 @@ class MoneyReconciliationTests(unittest.TestCase):
 
     def test_three_returns_of_one_unit_never_lose_a_piaster(self):
         mid, price, _ = self.meds[1]
-        total = q2(Decimal(str(price)) * 3)
+        total = self.tender(Decimal(str(price)) * 3)
         s = self.sale([(mid, 3)], payment_method="cash", amount_paid=float(total))
         item_id = s["items"][0]["id"]
         got = [q2(self.return_items(s, [(item_id, 1)])["refund_amount"]) for _ in range(3)]
@@ -163,7 +187,7 @@ class MoneyReconciliationTests(unittest.TestCase):
     def test_drawer_matches_the_shift_figures(self):
         mid, price, _ = self.meds[2]
         e0 = self.expected_cash()
-        s_cash = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        s_cash = self.sale([(mid, 1)], payment_method="cash", amount_paid=self.tender(price))
         e1 = self.expected_cash()
         self.assertEqual(q2(e1 - e0), q2(s_cash["total_amount"]), "a cash sale must land in the drawer to the piaster")
         # a credit sale takes nothing at the till, so the drawer must not move at all
@@ -198,7 +222,7 @@ class MoneyReconciliationTests(unittest.TestCase):
         def sell():
             return TestClient(app).post("/api/sales", headers=self.cashier,
                                          json={"branch_id": 1, "items": [{"medicine_id": mid, "quantity": 1}],
-                                               "payment_method": "cash", "amount_paid": price})
+                                               "payment_method": "cash", "amount_paid": float(self.tender(price))})
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda _: sell(), range(2)))
         codes = sorted(r.status_code for r in results)
@@ -260,7 +284,7 @@ class MoneyReconciliationTests(unittest.TestCase):
     def test_books_cash_account_moves_with_the_drawer(self):
         mid, price, _ = self.meds[2]
         books0, drawer0 = self.cash_account(), self.expected_cash()
-        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=self.tender(price))
         books1, drawer1 = self.cash_account(), self.expected_cash()
         self.assertEqual(q2(books1 - books0), q2(s["total_amount"]), "the cash sale must reach the books")
         self.assertEqual(q2(drawer1 - drawer0), q2(books1 - books0), "drawer and cash account must move by the same money")
@@ -297,7 +321,7 @@ class MoneyReconciliationTests(unittest.TestCase):
     def test_drawer_shortfall_reaches_the_books(self):
         mid = self.meds[1][0]
         price = self.live_price(mid)
-        self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        self.sale([(mid, 1)], payment_method="cash", amount_paid=self.tender(price))
         expected = self.expected_cash()
         books_before = self.cash_account()
         counted = q2(expected - Decimal("5.00"))
@@ -321,7 +345,7 @@ class MoneyReconciliationTests(unittest.TestCase):
         self.sale([(mid, 1)], customer_id=cust, payment_method="credit", amount_paid=0)
         def pay():
             return TestClient(app).post(f"/api/customers/{cust}/payments", headers=self.admin,
-                                        json={"amount": price, "method": "cash", "branch_id": 1})
+                                        json={"amount": float(self.tender(price)), "method": "cash", "branch_id": 1})
         with ThreadPoolExecutor(max_workers=2) as pool:
             res = list(pool.map(lambda _: pay(), range(2)))
         codes = sorted(r.status_code for r in res)
@@ -333,7 +357,7 @@ class MoneyReconciliationTests(unittest.TestCase):
     def test_two_returns_of_the_only_unit_pay_out_once(self):
         mid = self.meds[0][0]
         price = self.live_price(mid)
-        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=self.tender(price))
         item = s["items"][0]["id"]
         drawer0 = self.expected_cash()
         def ret(key):
@@ -347,7 +371,7 @@ class MoneyReconciliationTests(unittest.TestCase):
     def test_the_same_return_key_replays_instead_of_paying_twice(self):
         mid = self.meds[0][0]
         price = self.live_price(mid)
-        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=price)
+        s = self.sale([(mid, 1)], payment_method="cash", amount_paid=self.tender(price))
         item = s["items"][0]["id"]
         body = {"items": [{"sale_item_id": item, "quantity": 1}]}
         a = self.c.post(f"/api/sales/{s['id']}/returns", headers={**self.admin, "Idempotency-Key": "recon-same-key"}, json=body)
