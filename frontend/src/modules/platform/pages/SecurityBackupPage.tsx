@@ -41,10 +41,123 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   USER_REACTIVATED: { en: 'Employee reactivated', ar: 'إعادة تفعيل موظف' },
   USER_BRANCH_CHANGED: { en: 'Employee moved branch', ar: 'نقل موظف لفرع آخر' },
   SYSTEM_INITIALIZED: { en: 'System initialized', ar: 'تهيئة النظام' },
+  MEDICINES_IMPORTED: { en: 'Medicines imported', ar: 'استيراد أدوية' },
+  CATALOG_IMPORTED: { en: 'Catalog imported', ar: 'استيراد كتالوج' },
+  CUSTOMERS_IMPORTED: { en: 'Customers imported', ar: 'استيراد عملاء' },
+  CUSTOMERS_IMPORT_UNDONE: { en: 'Customer import undone', ar: 'إلغاء استيراد عملاء' },
+  OPENING_STOCK_IMPORTED: { en: 'Opening stock imported', ar: 'استيراد رصيد افتتاحي' },
+  OPENING_BALANCES_SET: { en: 'Opening balances set', ar: 'تسجيل أرصدة افتتاحية' },
+  OPENING_PARTY_BALANCES_SET: { en: 'Opening customer and supplier balances', ar: 'أرصدة افتتاحية للعملاء والموردين' },
+  OPENING_PARTY_BALANCE_CORRECTED: { en: 'Opening balance corrected', ar: 'تصحيح رصيد افتتاحي' },
+  SCHEDULED_BACKUP: { en: 'Scheduled backup', ar: 'نسخة احتياطية مجدولة' },
+  BACKUP_DRY_RUN: { en: 'Backup checked', ar: 'فحص نسخة احتياطية' },
+  BACKUP_DRY_RUN_FAILED: { en: 'Backup check failed', ar: 'فحص نسخة احتياطية فشل' },
+  AUDIT_LOG_EXPORTED: { en: 'Audit log exported', ar: 'تصدير سجل التدقيق' },
+  DIAGNOSTICS_DOWNLOADED: { en: 'Diagnostics downloaded', ar: 'تنزيل تشخيصات' },
+  DEMO_DATA_RESET: { en: 'Demo data reset', ar: 'إعادة تعيين بيانات العرض' },
+  MEDICINE_CREATED: { en: 'Medicine added', ar: 'إضافة دواء' },
+  MEDICINE_UPDATED: { en: 'Medicine updated', ar: 'تعديل دواء' },
+  MEDICINE_DEACTIVATED: { en: 'Medicine deactivated', ar: 'إيقاف دواء' },
+  MEDICINE_IMAGE_SET: { en: 'Medicine image set', ar: 'تعيين صورة دواء' },
+  MEDICINE_IMAGE_REMOVED: { en: 'Medicine image removed', ar: 'حذف صورة دواء' },
+  BATCH_ADDED: { en: 'Batch added', ar: 'إضافة تشغيلة' },
+  BATCH_RECALL_OPENED: { en: 'Batch recall opened', ar: 'فتح استدعاء تشغيلة' },
+  BATCH_RECALL_CLOSED: { en: 'Batch recall closed', ar: 'قفل استدعاء تشغيلة' },
+  CONTROLLED_CLASS_CHANGED: { en: 'Controlled class changed', ar: 'تغيير تصنيف دواء مراقب' },
+  CONTROLLED_DISPENSED: { en: 'Controlled medicine dispensed', ar: 'صرف دواء مراقب' },
+  CONTROLLED_REGISTER_EXPORTED: { en: 'Controlled register exported', ar: 'تصدير سجل المراقبات' },
+  REGISTER_CREATED: { en: 'Controlled register created', ar: 'إنشاء سجل مراقب' },
+  CLINICAL_ALERT_ACK: { en: 'Clinical alert acknowledged', ar: 'إقرار تنبيه سريري' },
+  STOCKTAKE_APPLIED: { en: 'Stocktake applied', ar: 'تنفيذ جرد' },
+  STOCK_COUNT_OPENED: { en: 'Stock count opened', ar: 'فتح جرد' },
+  STOCK_COUNT_SENT_FOR_APPROVAL: { en: 'Stock count sent for approval', ar: 'إرسال جرد للاعتماد' },
+  STOCK_COUNT_APPROVED: { en: 'Stock count approved', ar: 'اعتماد جرد' },
+  STOCK_COUNT_REJECTED: { en: 'Stock count rejected', ar: 'رفض جرد' },
+  STOCK_COUNT_CANCELLED: { en: 'Stock count cancelled', ar: 'إلغاء جرد' },
+  STOCK_TRANSFER_SHIPPED: { en: 'Transfer shipped', ar: 'تحويل مخزون (إرسال)' },
+  STOCK_TRANSFER_RECEIVED: { en: 'Transfer received', ar: 'تحويل مخزون (استلام)' },
+  STOCK_TRANSFER_CANCELLED: { en: 'Transfer cancelled', ar: 'إلغاء تحويل مخزون' },
+  CUSTOMER_CREATED: { en: 'Customer added', ar: 'إضافة عميل' },
+  CUSTOMER_UPDATED: { en: 'Customer updated', ar: 'تعديل عميل' },
+  CUSTOMER_DELETED: { en: 'Customer deleted', ar: 'حذف عميل' },
+  CUSTOMER_DEACTIVATED: { en: 'Customer deactivated', ar: 'إيقاف عميل' },
+  CUSTOMER_DEBT_PAYMENT: { en: 'Customer debt payment', ar: 'سداد مديونية عميل' },
+  CUSTOMER_DEBT_WRITTEN_OFF: { en: 'Debt written off', ar: 'إعدام مديونية' },
+  SUPPLIER_CREATED: { en: 'Supplier added', ar: 'إضافة مورد' },
+  SUPPLIER_UPDATED: { en: 'Supplier updated', ar: 'تعديل مورد' },
+  SUPPLIER_DEACTIVATED: { en: 'Supplier deactivated', ar: 'إيقاف مورد' },
+  SUPPLIER_REACTIVATED: { en: 'Supplier reactivated', ar: 'إعادة تفعيل مورد' },
+  SUPPLIER_PRICES_SAVED: { en: 'Supplier prices saved', ar: 'حفظ أسعار مورد' },
+  SUPPLIER_PRICE_DELETED: { en: 'Supplier price deleted', ar: 'حذف سعر مورد' },
+  PO_APPROVED: { en: 'Purchase order approved', ar: 'اعتماد أمر شراء' },
+  PO_CANCELLED: { en: 'Purchase order cancelled', ar: 'إلغاء أمر شراء' },
+  SHIFT_CASH_OUT: { en: 'Drawer cash-out', ar: 'مصروف من الدرج' },
+  SHIFT_CASH_OUT_REQUESTED: { en: 'Cash-out requested', ar: 'طلب مصروف من الدرج' },
+  SHIFT_CASH_OUT_APPROVED: { en: 'Cash-out approved', ar: 'اعتماد مصروف من الدرج' },
+  SHIFT_CASH_OUT_REFUSED: { en: 'Cash-out refused', ar: 'رفض مصروف من الدرج' },
+  SHIFT_CASH_OUT_REJECTED: { en: 'Cash-out rejected', ar: 'رفض مصروف من الدرج' },
+  SHIFT_CASH_OUT_VOIDED: { en: 'Cash-out voided', ar: 'إلغاء مصروف من الدرج' },
+  SHIFT_CASH_OUT_REQUEST_CANCELLED: { en: 'Cash-out request cancelled', ar: 'إلغاء طلب مصروف' },
+  SHIFT_CASH_OUT_REQUEST_EXPIRED: { en: 'Cash-out request expired', ar: 'انتهاء طلب مصروف' },
+  SHIFT_CLOSE_REFUSED: { en: 'Shift close refused', ar: 'قفل شفت مرفوض' },
+  SESSION_CORRECTED: { en: 'Session corrected', ar: 'تصحيح جلسة' },
+  SESSION_UNLOCK_DENIED: { en: 'Session unlock refused', ar: 'فتح قفل جلسة مرفوض' },
+  SESSION_USER_MISMATCH: { en: 'Different user on this device', ar: 'مستخدم مختلف على الجهاز' },
+  USER_ROLE_CHANGED: { en: 'Employee role changed', ar: 'تغيير دور موظف' },
+  USER_SALARY_CHANGED: { en: 'Salary changed', ar: 'تغيير راتب' },
+  USER_ALLOWANCE_CHANGED: { en: 'Allowance changed', ar: 'تغيير بدلات' },
+  ATTENDANCE_CHECKED_OUT: { en: 'Checked out', ar: 'تسجيل انصراف' },
+  ADVANCE_CREATED: { en: 'Advance', ar: 'سلفة' },
+  ADVANCE_CANCELLED: { en: 'Advance cancelled', ar: 'إلغاء سلفة' },
+  ADVANCE_INSTALLMENT_SKIPPED: { en: 'Advance installment skipped', ar: 'تخطي قسط سلفة' },
+  ADVANCE_MONTH_SETTLED: { en: 'Advance month settled', ar: 'تسوية سلفة شهر' },
+  PAYROLL_RUN: { en: 'Payroll run', ar: 'تشغيل مرتبات' },
+  PAYROLL_MONTH_LOCKED: { en: 'Payroll month locked', ar: 'قفل شهر مرتبات' },
+  PAYROLL_MONTH_UNLOCKED: { en: 'Payroll month unlocked', ar: 'فتح شهر مرتبات' },
+  PAYROLL_BONUS_SET: { en: 'Bonus set', ar: 'تحديد حافز' },
+  LEAVE_CREATED: { en: 'Leave added', ar: 'إضافة إجازة' },
+  LEAVE_DELETED: { en: 'Leave deleted', ar: 'حذف إجازة' },
+  ROTA_CREATED: { en: 'Rota created', ar: 'إنشاء جدول ورديات' },
+  ROTA_UPDATED: { en: 'Rota updated', ar: 'تعديل جدول ورديات' },
+  ROTA_DELETED: { en: 'Rota deleted', ar: 'حذف جدول ورديات' },
+  ROTA_COPIED: { en: 'Rota copied', ar: 'نسخ جدول ورديات' },
+  ROTA_SYNC_WEEKLY_OFF: { en: 'Weekly-off synced', ar: 'مزامنة الراحة الأسبوعية' },
+  BRANCH_UPDATED: { en: 'Branch updated', ar: 'تعديل فرع' },
+  BRANCH_DELETED: { en: 'Branch deleted', ar: 'حذف فرع' },
+  PERIOD_CLOSED: { en: 'Period closed', ar: 'قفل فترة' },
+  PERIOD_REOPENED: { en: 'Period reopened', ar: 'إعادة فتح فترة' },
+  DELIVERY_REMITTED: { en: 'Delivery collection remitted', ar: 'توريد تحصيل الدليفري' },
+  DELIVERY_SHORTFALL: { en: 'Delivery collection shortfall', ar: 'عجز في تحصيل الدليفري' },
+  HELD_INVOICE_HELD: { en: 'Invoice held', ar: 'تعليق فاتورة' },
+  HELD_INVOICE_RESUMED: { en: 'Invoice resumed', ar: 'استئناف فاتورة' },
+  HELD_INVOICE_DISCARDED: { en: 'Held invoice discarded', ar: 'إلغاء فاتورة معلقة' },
+  HELD_INVOICE_EXPIRED: { en: 'Held invoice expired', ar: 'انتهاء فاتورة معلقة' },
+  RETURN_APPROVAL_REQUESTED: { en: 'Return approval requested', ar: 'طلب اعتماد مرتجع' },
+  RETURN_APPROVAL_APPROVED: { en: 'Return approved', ar: 'اعتماد مرتجع' },
+  RETURN_APPROVAL_REJECTED: { en: 'Return rejected', ar: 'رفض مرتجع' },
+  RETURN_APPROVAL_BLOCKED: { en: 'Return blocked', ar: 'مرتجع موقوف' },
+  RETURN_APPROVED_BY_OWNER: { en: 'Return approved by owner', ar: 'اعتماد المالك لمرتجع' },
+  INSURANCE_COMPANY_CREATED: { en: 'Insurance company added', ar: 'إضافة شركة تأمين' },
+  INSURANCE_COMPANY_UPDATED: { en: 'Insurance company updated', ar: 'تعديل شركة تأمين' },
+  POLICY_CREATED: { en: 'Insurance policy created', ar: 'إنشاء بوليصة تأمين' },
+  POLICY_UPDATED: { en: 'Insurance policy updated', ar: 'تعديل بوليصة تأمين' },
+  CLAIM_SETTLED: { en: 'Insurance claim settled', ar: 'تسوية مطالبة تأمين' },
+  STATUTORY_SETTLEMENT: { en: 'Statutory settlement', ar: 'تسوية قانونية' },
+  DRIVER_CREATED: { en: 'Driver added', ar: 'إضافة سائق' },
+  DRIVER_UPDATED: { en: 'Driver updated', ar: 'تعديل سائق' },
+  PIN_CHANGE_FAILED: { en: 'PIN change failed', ar: 'محاولة تغيير PIN فاشلة' },
+  PIN_RESET: { en: 'PIN reset', ar: 'إعادة تعيين PIN' },
+  LICENSE_ACTIVATED: { en: 'License activated', ar: 'تفعيل الترخيص' },
+  SETUP_COMPLETED: { en: 'Setup completed', ar: 'إكمال التهيئة' },
+  SERVER_ERROR: { en: 'Server error', ar: 'خطأ في السيرفر' },
 };
 const actionLabel = (action: string, ar: boolean) => {
   const hit = ACTION_LABELS[action];
-  return hit ? (ar ? hit.ar : hit.en) : action;
+  if (hit) return ar ? hit.ar : hit.en;
+  // An action code with no label must never reach the operator as SHOUTING_SNAKE_CASE. Read it as words; a code
+  // that still shows up in English is a missing row in the table above, not a broken screen.
+  const words = action.replace(/_+/g, ' ').trim().toLowerCase();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : action;
 };
 
 const PAGE_SIZE = 50;
@@ -368,30 +481,52 @@ export const SecurityBackupPage: React.FC = () => {
           <input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <button onClick={load} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{lang === 'ar' ? 'بحث' : 'Search'}</button>
         </div>
-        <table className="w-full text-xs">
+        {/* A fixed layout with real column widths: the audit trail has to fit the card at 1024. With the natural
+            layout the longest details value set the table width and pushed Session/IP off the right edge, so the
+            operator had to scroll sideways to see when a row happened and who it came from. Each column now keeps a
+            width its content fits in and every value is cut with an ellipsis, full text on hover and in the drawer. */}
+        <table className="w-full table-fixed text-xs">
           <thead className="bg-slate-50 text-slate-500 uppercase">
             <tr>
-              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
-              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
-              <th className="px-4 py-2.5 text-start">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
-              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
-              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
-              <th className="px-4 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
+              <th className="px-3 py-2.5 text-start w-[124px]">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
+              <th className="px-3 py-2.5 text-start w-[72px]">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
+              <th className="px-3 py-2.5 text-start w-[168px]">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
+              <th className="px-3 py-2.5 text-start hidden xl:table-cell w-[80px]">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+              <th className="px-3 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
+              <th className="px-3 py-2.5 text-start hidden md:table-cell w-[116px]">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {logs.map((l) => (
               <tr key={l.id} onClick={() => setDetail(l)} className="hover:bg-slate-50 cursor-pointer">
-                <td className="px-4 py-2.5 text-slate-400 whitespace-nowrap">{formatDate(l.created_at, lang, true)}</td>
-                <td className="px-4 py-2.5 font-mono font-bold text-slate-700 whitespace-nowrap">{l.username}</td>
-                <td className="px-4 py-2.5 whitespace-nowrap">
-                  <span className={`px-2 py-0.5 rounded-full font-bold ${sevBadge(l.severity)}`}>
+                <td className="px-3 py-2.5 text-slate-400">
+                  {/* date over time, two short lines: a 12px "07/12/2026 04:56" never fits a narrow column in one
+                      line, and cutting the year off a timestamp is worse than spending a second line on it. */}
+                  <span className="block leading-tight">{formatDate(l.created_at, lang, true)}</span>
+                </td>
+                <td className="px-3 py-2.5 font-mono font-bold text-slate-700">
+                  <span className="block truncate" title={l.username}>{l.username}</span>
+                </td>
+                <td className="px-3 py-2.5">
+                  <span className={`inline-block max-w-full truncate align-middle px-2 py-0.5 rounded-full font-bold ${sevBadge(l.severity)}`} title={actionLabel(l.action, ar)}>
                     {actionLabel(l.action, ar)}
                   </span>
                 </td>
-                <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap hidden md:table-cell">{branchName(l.branch_id)}</td>
-                <td className="px-4 py-2.5 text-slate-600 hidden md:table-cell">{l.details}</td>
-                <td className="px-4 py-2.5 font-mono text-slate-400 hidden md:table-cell">{l.session_id ? <span className="text-teal-700 font-bold" dir="ltr">#{l.session_id} </span> : null}{l.ip_address}</td>
+                {/* below 1280 the branch column goes away and its width goes to the details: at 1024 every row
+                    said the same branch name while the details the operator actually came to read were cut short. */}
+                <td className="px-3 py-2.5 text-slate-500 hidden xl:table-cell">
+                  <span className="block truncate" title={branchName(l.branch_id)}>{branchName(l.branch_id)}</span>
+                </td>
+                <td className="px-3 py-2.5 text-slate-600 hidden md:table-cell">
+                  {/* Audit details can be a whole import summary. Cut it with an ellipsis and keep the full text on
+                      hover (and in the row's drawer) instead of letting one long value widen the table. */}
+                  <span className="block truncate" title={`${branchName(l.branch_id)} — ${l.details ?? ''}`}>{l.details}</span>
+                </td>
+                <td className="px-3 py-2.5 font-mono text-slate-400 hidden md:table-cell">
+                  <span className="block truncate" dir="ltr" title={`${l.session_id ? `#${l.session_id} ` : ''}${l.ip_address ?? ''}`}>
+                    {l.session_id ? <span className="text-teal-700 font-bold" dir="ltr">#{l.session_id} </span> : null}{l.ip_address}
+                  </span>
+                </td>
               </tr>
             ))}
             {logs.length === 0 && (
