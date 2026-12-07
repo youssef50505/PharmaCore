@@ -441,11 +441,18 @@ def _put_sale_item_back(db: Session, it, qty: int, unit: str = "") -> Optional[i
     if rb is None:
         return None
     partial = unit != line_unit
+    # A batch row holds whole boxes of the pack the medicine has TODAY - it carries no pack of its own - while
+    # `tablets` is what physically left the shelf under the pack this line was sold at. Once the pharmacy corrects
+    # the pack size, a box back is no longer a box of today's stock: ten tablets sold as a one-tablet box cannot
+    # come back as twenty-four. The units go back in tablets, so the shelf and the refund movement agree.
+    line_pack = _line_pack(it)[0]
+    today_pack = max(1, tablets_per_box(rm)) if rm is not None else max(1, line_pack or 1)
+    repacked = bool(line_pack) and line_pack != today_pack
+    loose_back = partial or repacked
     target = rb if rb.status not in ("disposed", "returned") else _receiving_batch_for_closed_lot(
-        db, rb, 0 if partial else qty, loose=tablets if partial else 0)
-    if partial or line_unit == "tablet":
-        pack = _line_pack(it)[0] or (tablets_per_box(rm) if rm else 1)
-        restore_tablets(target, tablets, max(1, pack), db=db)
+        db, rb, 0 if loose_back else qty, loose=tablets if loose_back else 0)
+    if loose_back or line_unit == "tablet":
+        restore_tablets(target, tablets, today_pack, db=db)
     else:
         db.execute(update(MedicineBatch).where(MedicineBatch.id == target.id).values(quantity=MedicineBatch.quantity + qty))
     return target.id
