@@ -3,15 +3,16 @@
 Moved verbatim from platform/api/settings_api.py so the router stays thin; behaviour is unchanged.
 """
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.core.permissions import ALL_PAGES, CAPABILITIES, ROLES, permissions_for
 from app.core.security import log_audit
-from app.models import SystemSetting, User
-from app.modules.platform.settings_rules import audit_summary, validate_settings
+from app.models import Branch, SystemSetting, User
+from app.modules.finance.einvoice_config import BRANCH_KEYS
+from app.modules.platform.settings_rules import VALIDATORS, audit_summary, validate_settings
 from app.schemas import SettingsUpdate
 from app.shared.services import get_settings_dict
 
@@ -22,7 +23,23 @@ def get_settings_view(db: Session) -> dict:
 
 
 def save_settings(payload: SettingsUpdate, db: Session, current_user: User) -> dict:
-    clean, errors = validate_settings(payload.settings)
+    incoming = dict(payload.settings)
+    # `{eta_key}_{branch_id}` is how a branch states its own e-invoice identity; the reader has always looked for it
+    # first, so the whitelist has to know the shape. Generated from einvoice_config.BRANCH_KEYS, and the branch has
+    # to exist - `_999` is a typo, not a branch.
+    per_branch = {}
+    for key in list(incoming):
+        base, _, suffix = key.rpartition("_")
+        if base in BRANCH_KEYS and suffix.isdigit():
+            if not db.query(Branch.id).filter(Branch.id == int(suffix)).first():
+                raise ApiError(422, "settings_invalid", f"Invalid settings. {key}: branch {suffix} does not exist")
+            per_branch[key] = (base, incoming.pop(key))
+    clean, errors = validate_settings(incoming)
+    for key, (base, value) in per_branch.items():
+        try:
+            clean[key] = VALIDATORS[base](str(value))
+        except (ValueError, InvalidOperation) as exc:
+            errors[key] = str(exc)
     if errors:
         detail = "; ".join(f"{k}: {msg}" for k, msg in errors.items())
         raise ApiError(422, "settings_invalid", f"Invalid settings. {detail}")

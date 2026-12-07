@@ -98,6 +98,21 @@ class EtaConfig:
         return missing
 
 
+# The ETA keys that can be set per branch: `_setting` reads `{key}_{branch_id}` before the shared value, so a
+# pharmacy with two branches can send each one's identity. This tuple is the single source - the settings whitelist
+# generates the per-branch shape from it instead of listing it again by hand (a hand-written copy is what let
+# branch 2 send branch 1's identity, issue 2110).
+BRANCH_KEYS = (
+    "eta_pos_serial",
+    "eta_branch_code",
+    "eta_branch_governorate",
+    "eta_branch_region_city",
+    "eta_branch_street",
+    "eta_branch_building",
+    "eta_branch_postal_code",
+)
+
+
 def _setting(settings: Mapping[str, str], key: str, branch_id: int | None = None, default: str = "") -> str:
     if branch_id is not None:
         override = (settings.get(f"{key}_{branch_id}") or "").strip()
