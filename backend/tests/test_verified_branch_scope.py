@@ -65,7 +65,8 @@ class VerifiedBranchScope(unittest.TestCase):
         with SessionLocal() as db:
             seed_database(db)
             medicine = Medicine(name_en="VERIFIED-MED", name_ar="دواء", barcode="6221031000099",
-                                purchase_price=60, selling_price=100, min_stock=0)
+                                purchase_price=60, selling_price=100, min_stock=0,
+                           tax_treatment="shop", tax_reason_code="shop_default")
             db.add(medicine)
             db.flush()
             batch = MedicineBatch(medicine_id=medicine.id, branch_id=1, batch_number="VB1",

@@ -34,6 +34,11 @@ def _demo_enabled() -> bool:
 
 DEMO_RESET_PATH = "POST /api/admin/reset-demo-data"
 
+# The demo shop's recorded VAT rate, in percent. It is one number used twice: the setting the shop stores, and the
+# rate the historical demo lines were sold under. Two copies of it drift, and a line whose rate disagrees with the
+# shop's is exactly the kind of thing a VAT book cannot explain.
+DEMO_TAX_RATE = 14.0
+
 
 def demo_data_state(result: dict | None, flag_on: bool) -> str:
     """What the startup line may say about demo data. The flag alone is not the answer: a database that already
@@ -566,6 +571,15 @@ def seed_database(db: Session) -> dict:
                     unit_cost=m.purchase_price,
                     discount_amount=0.0,
                     line_total=line_total,
+                    # The line carries the treatment it was sold under, exactly as the till writes it. The demo basket
+                    # is medicines, which are exempt, so its tax is zero - but with no treatment on the line the VAT
+                    # book cannot tell that from a taxable sale nobody taxed, and it counted 15,756.70 of exempt
+                    # turnover as `taxable_sales` against `tax_collected 0.00`: a wrong line on a return, not a
+                    # missing one. The book reads the lines; the seed has to write them.
+                    tax_treatment=m.tax_treatment,
+                    tax_reason_code=m.tax_reason_code,
+                    tax_rate_pct=DEMO_TAX_RATE,
+                    tax_amount=0.0 if m.tax_treatment != "shop" else round(line_total * DEMO_TAX_RATE / 100, 2),
                 )
             )
             sold_from.append((m, batch, qty))
@@ -801,7 +815,13 @@ def seed_database(db: Session) -> dict:
         "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
         "currency": "EGP",
         "currency_symbol_ar": "ج.م",
-        "tax_rate": "0",
+        # The general VAT rate, read from the Tax Authority, not from memory: Law 149 of 2026 (Official Gazette,
+        # 28 July 2026), Article 3 first paragraph - "يكون السعر العام للضريبة على السلع والخدمات (٪١٣) عن العام
+        # المالى ٢٠١٦/٢٠١٧، و(٪١٤) بدءا من العام المالى ٢٠١٧/٢٠١٨".
+        # https://portal.eta.gov.eg/sites/default/files/2026-08/law.no_.149.of_.2026.pdf
+        # Seeding zero told every new pharmacy its tax was nothing, so every bill and every monthly return went in at
+        # 0% without a word. The shop still records its own rate; this is only what a fresh install starts from.
+        "tax_rate": "14",
         "near_expiry_days": "60",
         "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
         "default_min_stock": "15",

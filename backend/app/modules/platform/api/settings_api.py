@@ -7,7 +7,8 @@ from app.core.database import get_db
 from app.models import User
 from app.core.security import get_current_user, require_roles
 from app.schemas import SettingsUpdate
-from app.modules.platform.settings_service import get_settings_view, role_matrix_view, save_settings
+from app.modules.platform.settings_service import (get_settings_view, role_matrix_view, save_settings,
+                                                   tax_review_view)
 
 router = APIRouter()
 
@@ -18,6 +19,14 @@ def get_settings(
     current_user: User = Depends(get_current_user),
 ):
     return get_settings_view(db)
+
+
+@router.get("/api/settings/tax-review")
+def tax_review(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return tax_review_view(db)
 
 
 @router.put("/api/settings")

@@ -50,6 +50,11 @@ class MedicineCreate(_Base):
     image_url: str = Field(default="", max_length=255)
     requires_prescription: bool = False
     controlled_class: Literal['', 'narcotic', 'psychotropic'] = ''
+    # The VAT treatment the item is created with. A medicine is exempt in Egypt, so exempt is the default a pharmacy
+    # wants; a non-medicine line is created as 'shop' and charged at the shop's recorded rate. None means nobody
+    # chose: the item still gets the exempt default, and is flagged for a second look.
+    tax_treatment: Optional[Literal['shop', 'exempt', 'zero']] = None
+    tax_reason_code: str = Field(default="", max_length=32)
     strips_per_box: int = Field(default=1, ge=1, le=100)
     tablets_per_strip: int = Field(default=1, ge=1, le=1000)
     initial_quantity: int = Field(default=0, ge=0, le=MAX_UNITS)

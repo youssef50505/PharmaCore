@@ -43,7 +43,8 @@ class HeldEstimateRecomputed(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             med = Medicine(name_en="HELD-TOTAL", name_ar="إجمالي معلق", barcode="PHC-HELD-TOTAL",
-                           purchase_price=50, selling_price=100, min_stock=0, strips_per_box=1, tablets_per_strip=1)
+                           purchase_price=50, selling_price=100, min_stock=0, strips_per_box=1, tablets_per_strip=1,
+                           tax_treatment="shop", tax_reason_code="shop_default")
             db.add(med)
             db.commit()
             cls.med_id = med.id

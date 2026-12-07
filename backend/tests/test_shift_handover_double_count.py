@@ -76,7 +76,7 @@ class HandoverDoubleCountTests(unittest.TestCase):
         sid = self.call("shift_manager", "POST", "/api/shifts/open", {"opening_cash": 750}).json()["id"]
         r = self.call("shift_manager", "POST", "/api/sales",
                       {"branch_id": 1, "items": [{"medicine_id": med.id, "quantity": 1}], "payment_method": "cash",
-                       "amount_paid": 1000, "tax_rate": 0})
+                       "amount_paid": 1000})
         self.assertEqual(r.status_code, 200, r.text)
         sale_total = r.json()["total_amount"]
         r = self.call("shift_manager", "POST", f"/api/shifts/{sid}/cash-out",

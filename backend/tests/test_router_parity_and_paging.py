@@ -334,6 +334,10 @@ class NonDemoFirstInvoiceTests(unittest.TestCase):
                     selling_price=10.0,
                     min_stock=2,
                     is_active=True,
+                    # exempt: this database has no settings rows, so no shop VAT rate is recorded, and a taxable
+                    # line is refused by name until one is. The test is about the first invoice number, not the rate.
+                    tax_treatment="exempt",
+                    tax_reason_code="vat_exempt_medicine",
                 )
                 db.add(m)
                 db.flush()

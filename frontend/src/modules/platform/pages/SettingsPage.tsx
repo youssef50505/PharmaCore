@@ -109,6 +109,16 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  // Items nobody has classified: the exempt default is a guess until someone looks at it, and this is where it
+  // stops being invisible. Owner-only, like the rest of the classification work.
+  const [taxReview, setTaxReview] = useState<{ count: number } | null>(null);
+  useEffect(() => {
+    if (!isOwnerRole(user?.role)) return;
+    apiRequest<{ count: number }>('/api/settings/tax-review', { signal: getMountSignal() })
+      .then((r) => setTaxReview({ count: r?.count ?? 0 }))
+      .catch((e) => { if (e?.name !== 'AbortError') setTaxReview(null); });
+  }, [user?.role]);
+
   const [matrix, setMatrix] = useState<any>(null);
   useEffect(() => {
     if (isOwnerRole(user?.role)) apiRequest('/api/security/role-matrix', { signal: getMountSignal() }).then(setMatrix).catch((e) => { if (e?.name !== 'AbortError') setMatrix(null); });
@@ -371,6 +381,15 @@ export const SettingsPage: React.FC = () => {
                 {lang === 'ar' ? 'اكتب نسبة من 0 إلى 100.' : 'Enter a rate between 0 and 100.'}
               </p>
             )}
+          </div>
+          <div>
+            <span className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'أصناف من غير تحديد ضريبي' : 'Items without a VAT classification'}</span>
+            <p id="tax-review-count" className="mt-1 text-lg font-bold text-slate-800">{taxReview ? taxReview.count : '—'}</p>
+            <p className="text-[11px] text-slate-500 mt-1">
+              {lang === 'ar'
+                ? 'الصنف اللي بيتعمل من استيراد، أو من غير ما حد يختار تصنيفه، بياخد الإعفاء الافتراضي وبيتحسب هنا لحد ما حد يصنّفه.'
+                : 'An item created by an import, or without anyone choosing its treatment, takes the exempt default and is counted here until someone classifies it.'}
+            </p>
           </div>
           <div>
             <label htmlFor="set-field-5" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'فترة التحذير قبل انتهاء الصلاحية (أيام)' : 'Near-Expiry Warning Window (Days)'}</label>

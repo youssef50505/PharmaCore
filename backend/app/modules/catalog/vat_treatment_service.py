@@ -132,10 +132,19 @@ def set_treatment(db: Session, user: User, medicine_id: int, treatment: str, rea
     note = (note or "").strip()[:200]
     before = (medicine.tax_treatment, medicine.tax_reason_code, medicine.tax_note or "")
     if before == (treatment, reason_code, note):
+        # The same values again is a no-op only if nobody was asking: an item carrying the exempt default and the
+        # review flag is being confirmed here, and confirming it has to clear the flag or the counter never falls.
+        if medicine.tax_review_needed:
+            medicine.tax_review_needed = False
+            log_audit(db, "MEDICINE_VAT_TREATMENT_CONFIRMED", "medicine", str(medicine.id),
+                      f"{medicine.name_en}: VAT {treatment} ({reason_code}) confirmed as created", user=user)
+            db.commit()
+            db.refresh(medicine)
         return _summary(medicine)
     medicine.tax_treatment = treatment
     medicine.tax_reason_code = reason_code
     medicine.tax_note = note
+    medicine.tax_review_needed = False  # someone has now looked at it, which is what the flag was asking for
     log_audit(db, "MEDICINE_VAT_TREATMENT_SET", "medicine", str(medicine.id),
               f"{medicine.name_en}: VAT {before[0]} ({before[1]}) -> {treatment} ({reason_code})"
               + (f" - {note}" if note else ""), user=user)
@@ -147,4 +156,5 @@ def set_treatment(db: Session, user: User, medicine_id: int, treatment: str, rea
 def _summary(medicine: Medicine) -> dict:
     return {"id": medicine.id, "name_en": medicine.name_en, "name_ar": medicine.name_ar,
             "tax_treatment": medicine.tax_treatment, "tax_reason_code": medicine.tax_reason_code,
-            "tax_note": medicine.tax_note or "", "reason_label": REASON_LABELS.get(medicine.tax_reason_code, "")}
+            "tax_note": medicine.tax_note or "", "reason_label": REASON_LABELS.get(medicine.tax_reason_code, ""),
+            "tax_review_needed": bool(medicine.tax_review_needed)}

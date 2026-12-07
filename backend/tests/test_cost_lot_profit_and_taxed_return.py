@@ -53,7 +53,9 @@ class CostLotProfitTests(unittest.TestCase):
 
     @staticmethod
     def _medicine(db, en, ar, barcode, price, lots):
-        med = Medicine(name_en=en, name_ar=ar, barcode=barcode, purchase_price=lots[0][1], selling_price=price, min_stock=0)
+        # this file measures VAT on purpose, so its items are taxable: a medicine is exempt by default now
+        med = Medicine(name_en=en, name_ar=ar, barcode=barcode, purchase_price=lots[0][1], selling_price=price,
+                       min_stock=0, tax_treatment="shop", tax_reason_code="shop_default")
         db.add(med)
         db.flush()
         for i, (qty, cost, days) in enumerate(lots):
@@ -85,23 +87,23 @@ class CostLotProfitTests(unittest.TestCase):
         return {b["batch_number"]: b["quantity"] for b in r.json()["batches"] if b["medicine_id"] == medicine_id}
 
     def test_a_sale_spanning_two_lots_costs_the_lots_it_took(self):
-        self.set_tax(0)
+        self.set_tax(14)
         before = self.summary()
         r = self.c.post("/api/sales", headers=self.h, json={
-            "branch_id": 1, "items": [{"medicine_id": self.lots, "quantity": 12}], "payment_method": "cash", "amount_paid": 300})
+            "branch_id": 1, "items": [{"medicine_id": self.lots, "quantity": 12}], "payment_method": "cash", "amount_paid": 1000})
         self.assertEqual(r.status_code, 200, r.text)
         sale = r.json()
-        self.assertAlmostEqual(sale["total_amount"], 300.0, places=2)
+        self.assertAlmostEqual(sale["total_amount"], 342.0, places=2)  # 300.00 of goods at the shop rate
         self.assertEqual(self.stock(self.lots), {"L1": 0, "L2": 8}, "FEFO empties the cheap lot first")
-        self.assertAlmostEqual(self.summary()["total_sales"] - before["total_sales"], 300.0, places=2)
+        self.assertAlmostEqual(self.summary()["total_sales"] - before["total_sales"], 342.0, places=2)
         # 10 boxes at 10.00 + 2 at 16.00 = 132.00 of goods, so 300 - 132 = 168, not the 180 a
         # medicine-level purchase price would have claimed
         self.assertAlmostEqual(self.summary()["total_profit"] - before["total_profit"], 168.0, places=2)
 
     def test_a_return_goes_back_to_its_own_lot_and_gives_back_its_cost(self):
-        self.set_tax(0)
+        self.set_tax(14)
         r = self.c.post("/api/sales", headers=self.h, json={
-            "branch_id": 1, "items": [{"medicine_id": self.lots2, "quantity": 12}], "payment_method": "cash", "amount_paid": 300})
+            "branch_id": 1, "items": [{"medicine_id": self.lots2, "quantity": 12}], "payment_method": "cash", "amount_paid": 1000})
         self.assertEqual(r.status_code, 200, r.text)
         sale = r.json()
         dear = [it for it in sale["items"] if round(float(it["unit_cost"]), 2) == 16.0]
@@ -110,10 +112,10 @@ class CostLotProfitTests(unittest.TestCase):
         ret = self.c.post(f"/api/sales/{sale['id']}/returns", headers=self.h,
                           json={"items": [{"sale_item_id": dear[0]["id"], "quantity": 2}], "reason": "مرتجع"})
         self.assertEqual(ret.status_code, 200, ret.text)
-        self.assertAlmostEqual(ret.json()["refund_amount"], 50.0, places=2)
+        self.assertAlmostEqual(ret.json()["refund_amount"], 57.0, places=2)  # 50.00 of goods plus its VAT
         self.assertEqual(self.stock(self.lots2), {"L1": 0, "L2": 10}, "the boxes go back into the lot they were sold from")
         after = self.summary()
-        self.assertAlmostEqual(after["total_sales"] - before["total_sales"], -50.0, places=2)
+        self.assertAlmostEqual(after["total_sales"] - before["total_sales"], -57.0, places=2)
         self.assertAlmostEqual(after["total_profit"] - before["total_profit"], -18.0, places=2)
 
     def test_a_taxed_discounted_return_gives_back_the_share_the_customer_paid(self):

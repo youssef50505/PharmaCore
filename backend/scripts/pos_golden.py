@@ -58,11 +58,13 @@ def _money(v) -> str:
 # and the shop's wallet fee setting.
 CASES: list[dict] = [
     {
-        "name": "box line, no tax",
-        "why": "the plain case: one box at the shelf price",
+        "name": "box line at a recorded 0%",
+        "why": "a shop that recorded 0% sells untaxed - 68.00 and no tax. That is a real shop in Egypt (under the "
+               "registration threshold), and it is the case the till's rounding has to keep exact at zero",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
         "cart": [{"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0}],
         "payment": {"method": "cash", "tax_rate": 0.0},
+        "shop_rate": 0.0,
     },
     {
         "name": "box line at 14% VAT",
@@ -184,11 +186,11 @@ CASES: list[dict] = [
     },
     {
         "name": "wallet fee at a shop rate of 2.5%",
-        "why": "the fee follows the shop setting, not the till's default 1%",
+        "why": "the fee follows the shop setting, not the till's default 1%, on a basket at the shop's 14% VAT",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
         "cart": [{"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0}],
         "wallet_fee_pct": 2.5,
-        "payment": {"method": "wallet", "tax_rate": 0.0},
+        "payment": {"method": "wallet", "tax_rate": 14.0},
     },
 ]
 
@@ -331,11 +333,13 @@ def build_fixture() -> dict:
         for ci, case in enumerate(CASES):
             ids: list[int] = []
             for mi, spec in enumerate(case["medicines"]):
+                # the fixture is about the VAT maths, so its lines are taxable on purpose: a medicine is exempt by default
                 med = Medicine(name_en=f"Golden {ci}-{mi}", name_ar="دواء جولدن",
                                barcode=f"GOLDEN-{ci}-{mi}", purchase_price=spec["selling_price"] / 2,
                                selling_price=spec["selling_price"], min_stock=0,
                                strips_per_box=spec["strips_per_box"],
-                               tablets_per_strip=spec["tablets_per_strip"])
+                               tablets_per_strip=spec["tablets_per_strip"],
+                               tax_treatment="shop", tax_reason_code="shop_default")
                 db.add(med)
                 db.flush()
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number=f"G{ci}-{mi}",
@@ -375,6 +379,9 @@ def build_fixture() -> dict:
     cases: list[dict] = []
     for case, ids in zip(CASES, ids_by_case):
         set_setting("wallet_fee_pct", str(case.get("wallet_fee_pct", 1.0)))
+        # The shop's recorded rate is a setting, not something the till picks: a case that wants a shop at 0% says so,
+        # and the till still sends 0 in `payment.tax_rate`, which the server reads as "the shop's rate" (#2165).
+        set_setting("tax_rate", str(case.get("shop_rate", case["payment"]["tax_rate"])))
         want_customer = case.get("customer") == "points"
         want_policy = policy_id if case.get("insurance_pct") is not None else None
         # the probe asks the server what the basket is worth; the tender is then sized from that answer

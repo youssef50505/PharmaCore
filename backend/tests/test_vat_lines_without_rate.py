@@ -62,6 +62,14 @@ class VatLinesWithoutRate(unittest.TestCase):
     def tearDownClass(cls):
         engine.dispose()
 
+    def _shop_rate(self, value):
+        db = SessionLocal()
+        try:
+            db.merge(SystemSetting(key="tax_rate", value=value))
+            db.commit()
+        finally:
+            db.close()
+
     def _sell(self, month, quantity, rate, stored_rate=True):
         body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000.0,
                 "items": [{"medicine_id": self.med_id, "quantity": quantity}]}
@@ -133,6 +141,9 @@ class VatLinesWithoutRate(unittest.TestCase):
     def test_a_line_sold_without_a_rate_is_stored_with_no_rate(self):
         # "no rate" and "a rate of zero" are two different facts: a line sold without one is stored with none, and the
         # return can then say how much of the base nobody priced for tax (#2281)
+        # the premise: a shop with no rate is the only place a line can be sold with no rate at all (#2281)
+        self._shop_rate("0")
+        self.addCleanup(self._shop_rate, "14")
         sale_id = self._sell((2024, 12), 1, None)
         db = SessionLocal()
         try:
@@ -146,6 +157,9 @@ class VatLinesWithoutRate(unittest.TestCase):
         self.assertEqual(100.0, body["lines_without_rate_net"], body)
 
     def test_a_line_sold_at_an_explicit_zero_keeps_its_zero(self):
+        # same premise: with no shop rate, a stated zero is a real rate the line keeps
+        self._shop_rate("0")
+        self.addCleanup(self._shop_rate, "14")
         sale_id = self._sell((2025, 1), 1, 0)
         db = SessionLocal()
         try:

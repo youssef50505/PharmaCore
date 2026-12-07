@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Medicine, MedicineBatch, Shift, ShiftMember  # noqa: E402
+from app.models import Medicine, MedicineBatch, Shift, ShiftMember, SystemSetting  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -48,6 +48,9 @@ class MoneyReconciliationTests(unittest.TestCase):
                 .join(MedicineBatch, MedicineBatch.medicine_id == Medicine.id)
                 .filter(
                     Medicine.requires_prescription == False,  # noqa: E712
+                    # this file reconciles money, not VAT: its baskets are exempt medicines, so the figures it
+                    # checks are the figures the shop charges. The one test that measures VAT makes its own items.
+                    Medicine.tax_treatment == "exempt",
                     Medicine.controlled_class == "",
                     MedicineBatch.branch_id == 1,
                     MedicineBatch.status == "active",
@@ -64,6 +67,19 @@ class MoneyReconciliationTests(unittest.TestCase):
                 cls.meds.append((med.id, float(med.selling_price), int(batch.quantity)))
                 cls.batches[med.id] = batch.id
             assert len(cls.meds) >= 3, cls.meds
+            # three taxable lines for the one test that is about VAT rounding, at prices that keep the maths readable
+            cls.taxables = []
+            for i, price in enumerate((100.0, 50.0, 20.0)):
+                item = Medicine(name_en=f"TAXABLE-RECON-{i}", name_ar="صنف خاضع", barcode=f"RECON-TAX-{i}",
+                                purchase_price=price / 2, selling_price=price, min_stock=0, category="Cosmetics",
+                                tax_treatment="shop", tax_reason_code="shop_default")
+                db.add(item)
+                db.flush()
+                db.add(MedicineBatch(medicine_id=item.id, branch_id=1, batch_number=f"RECON-TB-{i}", quantity=100,
+                                     loose_units=0, initial_quantity=100, purchase_price=price / 2,
+                                     expiry_date=__import__("app.core.clock", fromlist=["clock"]).today()
+                                     + __import__("datetime").timedelta(days=300), status="active"))
+                cls.taxables.append((item.id, price, 100))
             db.commit()
         finally:
             db.close()
@@ -112,8 +128,17 @@ class MoneyReconciliationTests(unittest.TestCase):
         return r.json()
 
     # ---- 1. discount + tax rounding to the piaster ---------------------------------------
+    def _shop_rate(self, value):
+        session = SessionLocal()
+        try:
+            session.merge(SystemSetting(key="tax_rate", value=value))
+            session.commit()
+        finally:
+            session.close()
+
     def test_discount_and_tax_rounding_lands_on_the_piaster(self):
-        (m1, p1, _), (m2, p2, _), (m3, p3, _) = self.meds[0], self.meds[1], self.meds[2]
+        # medicines are exempt, so the VAT test sells the taxable lines it made for itself
+        (m1, p1, _), (m2, p2, _), (m3, p3, _) = self.taxables[0], self.taxables[1], self.taxables[2]
         items = [(m1, 1), (m2, 2), (m3, 3)]
         # Deliberate: the seed marks medicines exempt (VAT Art. 22). This is the taxed bill this file is about,
         # so its three lines are marked taxable here on purpose instead of inheriting the seed's exemption.
@@ -126,6 +151,9 @@ class MoneyReconciliationTests(unittest.TestCase):
             finally:
                 session.close()
         _taxable((m1, m2, m3), "shop")
+        # #2281: a stated rate has to be the shop's rate, so this 7% bill says the shop charges 7% while it runs
+        self._shop_rate("7")
+        self.addCleanup(self._shop_rate, "14")
         self.addCleanup(_taxable, (m1, m2, m3), "exempt")  # the rest of the file keeps the seed's exemption
         gross = q2(Decimal(str(p1)) + Decimal(str(p2)) * 2 + Decimal(str(p3)) * 3)
         disc = Decimal("5.55")

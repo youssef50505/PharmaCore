@@ -48,8 +48,11 @@ class TenderMatchesTheServer(unittest.TestCase):
             # one medicine per net, priced at it, so the taxable net is the net exactly
             cls.med_ids = {}
             for i, net in enumerate(NETS):
+                # Taxable, said out loud: this file pins the helper against a shop at 14%, and the catalogue
+                # default is exempt, so the medicine has to declare what the assertion assumes.
                 med = Medicine(name_en=f"TENDER-{i}", name_ar="صنف", barcode=f"TEND-{i:02d}", purchase_price=0.5,
-                               selling_price=float(Decimal(net)), min_stock=0, egs_tax_code="EG-200002-02")
+                               selling_price=float(Decimal(net)), min_stock=0, egs_tax_code="EG-200002-02",
+                               tax_treatment="shop", tax_reason_code="shop_default")
                 db.add(med)
                 db.flush()
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number=f"TEND-B{i}", quantity=1000,

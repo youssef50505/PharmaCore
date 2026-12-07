@@ -244,8 +244,37 @@ def _is_figure(cell) -> bool:
     return bool(_FIGURE.match(str(cell)))
 
 
+_FIGURE_CELL = re.compile(r"^\s*[+-]?[0-9\u0660-\u0669][0-9\u0660-\u0669.,\u066c\u066b]*\s*"
+                          r"(?:%|[A-Za-z]{1,8}|[\u0600-\u06FF][\u0600-\u06FF.\s]{0,5})?\s*$")
+
+
+def _is_figure_cell(cell) -> bool:
+    """A cell that is a figure with at most a short unit after it: "3", "204.00", "1 box", "312.00 EGP".
+
+    Looser than `_is_figure`, which also decides the larger type: here the question is only whether a column is read
+    against the end of the line, and a unit word does not stop it being a column of figures. A compound cell
+    ("100000.00 / 99688.00") is not one, and neither is a date.
+    """
+    return bool(_FIGURE_CELL.match(str(cell)))
+
+
+def _numeric_columns(headers, rows) -> List[bool]:
+    """Which columns carry figures: most of the filled cells in the column are figures, and there is at least one.
+
+    Most, not all: a totals row prints its figure with the currency ("313.20 EGP") and a paid/change row prints two
+    figures in one cell, and neither should drop a money column out of alignment.
+    """
+    flags = []
+    for i in range(len(headers)):
+        cells = [r[i] for r in rows if i < len(r) and str(r[i]).strip()]
+        figures = sum(1 for c in cells if _is_figure_cell(c))
+        flags.append(figures > 0 and figures * 2 > len(cells))
+    return flags
+
+
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
-                     extra: Optional[List] = None, arabic_face: bool = False) -> bytes:
+                     extra: Optional[List] = None, arabic_face: bool = False,
+                     after: Optional[List] = None) -> bytes:
     latin_font = _register_fonts()
     # Only a paper that asks for it is set in the Arabic face. The reports keep the face they always used, so this
     # change cannot move a byte of a report PDF (test_report_exports pins DejaVuSans there).
@@ -292,8 +321,19 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
     if extra:
         elements.extend(extra)
         elements.append(Spacer(1, 8))
-    head = [para(h, head_style) for h in headers]
-    body = [[para(c, num_style if _is_figure(c) else cell_style) for c in r] for r in rows]
+    # A column of figures is read against the end of the line, so its header is set from that same end. A header set
+    # from the other end stops short of its numbers, and the empty band it leaves at the edge of the table reads as a
+    # column with nothing in it.
+    end = TA_LEFT if rtl else TA_RIGHT
+    numeric = _numeric_columns(headers, rows)
+    head_styles = [ParagraphStyle(f"h{i}", parent=head_style, alignment=end) if numeric[i] else head_style
+                   for i in range(len(headers))]
+    num_end = ParagraphStyle("ne", parent=num_style, alignment=end)
+    cell_end = ParagraphStyle("ce", parent=cell_style, alignment=end)
+    head = [para(h, head_styles[i]) for i, h in enumerate(headers)]
+    body = [[para(c, ((num_end if _is_figure(c) else cell_end) if (i < len(numeric) and numeric[i]) else
+                      (num_style if _is_figure(c) else cell_style)))
+             for i, c in enumerate(r)] for r in rows]
     if rtl:
         head.reverse()
         for r in body:
@@ -314,6 +354,10 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         )
     )
     elements.append(table)
+    # a note about the table as a whole, printed under it at full width: inside a cell it would wrap to three lines
+    # beside a figure it does not belong to
+    if after:
+        elements.extend(after)
     doc.build(elements)
     return buf.getvalue()
 
@@ -430,12 +474,29 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
     def name(it) -> str:
         return (getattr(it, "medicine_name_ar", "") or it.medicine_name_en) if ar else it.medicine_name_en
 
+    def marked(it) -> str:
+        """The line says what it is, but only where that separates it from another line.
+
+        On a bill that is all one kind, a mark on every line is the same word repeated as many times as there are items:
+        that reads like a program's output, not a pharmacy document, and the bill-level statement says it once. On a
+        mixed bill the mark is what explains why the tax line covers only part of the goods. `zero-rated` is a different
+        statement from `exempt` on a return, so the paper names both. A shop-rate line stays unmarked either way.
+        """
+        if not mixed:
+            return name(it)
+        treatment = getattr(it, "tax_treatment", None) or "shop"
+        if treatment == "exempt":
+            return f"{name(it)} ({'معفى' if ar else 'exempt'})"
+        if treatment == "zero":
+            return f"{name(it)} ({'صفر٪' if ar else 'zero-rated'})"
+        return name(it)
+
+    treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
+    mixed = len(treatments) > 1
+
     rows = [
         [
-            # an exempt line says so on its own row: on a mixed bill the customer has to be able to see which item
-            # carried the VAT and which did not (the totals below only show the invoice's tax)
-            (f"{name(it)} (معفى)" if ar else f"{name(it)} (exempt)")
-            if getattr(it, "tax_treatment", None) == "exempt" else name(it),
+            marked(it),
             it.batch_number or "-",
             sold_unit_qty(it) if not ar else _qty_ar(sold_unit_qty(it)),
             sold_unit_price_text(it),
@@ -684,7 +745,10 @@ def _identity_paragraph(text: str, style, use_font: bool):
 def _eta_notice_box(notice: tuple[str, str], base_font: str, bold_font: str, align, use_font: bool = False,
                     notice_eta: Optional[dict[str, str]] = None, lang: str = "en") -> List:
     """A boxed warning in place of the identity block: the difference from an e-receipt shows in the shape."""
-    style = ParagraphStyle("etan", fontName=bold_font, fontSize=8.4, leading=10.6, alignment=align)
+    # 10pt, not 8.4: at the size a slip is read (and printed) the two dots of ق and the single dot of ف beside it
+    # merged into one blob and the word read as another word. The warning has to be legible more than it has to be
+    # small.
+    style = ParagraphStyle("etan", fontName=bold_font, fontSize=10, leading=12.6, alignment=align)
     ar_style = ParagraphStyle("etana", parent=style)
     english, arabic = notice[0], notice[1]
     if lang == "ar" and arabic:
@@ -789,6 +853,28 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
     return [_identity_paragraph(" | ".join(parts), style, use_font)]
 
 
+def _tax_statement(sale, ar: bool, base: str, align, use_font: bool) -> List:
+    """One line saying what the bill's VAT is, in the shape the bill has.
+
+    A bill of one kind says it once. An all-exempt bill - the ordinary bill in a pharmacy - carries `Tax: exempt` and
+    no mark on any line, so fifteen exempt items do not print the same word fifteen times; a bill entirely at zero
+    rate says that; a bill entirely at the shop rate says nothing, because the tax line already carries the figure. A
+    mixed bill keeps the sentence that explains why the tax line covers only part of the goods, and there the lines
+    carry their own marks.
+    """
+    treatments = {(getattr(it, "tax_treatment", None) or "shop") for it in sale.items}
+    if len(treatments) > 1:
+        text = "الضريبة على الأصناف الخاضعة بس" if ar else "VAT applies to taxable items only"
+    elif treatments == {"exempt"}:
+        text = "الضريبة: معفى" if ar else "Tax: exempt"
+    elif treatments == {"zero"}:
+        text = "الضريبة: صفر٪" if ar else "Tax: zero-rated"
+    else:
+        return []
+    style = ParagraphStyle("mixednote", fontName=base, fontSize=7.8, leading=10.4, alignment=align)
+    return [Spacer(1, 6), _identity_paragraph(text, style, use_font)]
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
                            lang: str = "en") -> bytes:
     """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
@@ -818,4 +904,7 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
-    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar)
+    # the note lines up with the figures column on both papers: an English slip whose totals sit on the right and
+    # whose only sentence sits hard against the left margin reads like two documents stapled together
+    note = _tax_statement(sale, ar, base, TA_RIGHT, fonts or ar_fonts)
+    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar, after=note)

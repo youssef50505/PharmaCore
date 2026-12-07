@@ -38,7 +38,8 @@ class RefundKeepsTheSaleMonth(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             med = Medicine(name_en="RM-TAX", name_ar="خاضع", barcode="RM-TAX", purchase_price=50,
-                           selling_price=100, min_stock=0, egs_tax_code="EG-200002-02")
+                           selling_price=100, min_stock=0, egs_tax_code="EG-200002-02",
+                           tax_treatment="shop", tax_reason_code="shop_default")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="RM-B", quantity=50, loose_units=0,
