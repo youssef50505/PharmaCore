@@ -787,18 +787,24 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         # into the review line below either way.
         price_limit = price_change_guard.limit_pct(get_settings_dict(db))
         price_move_pct = None
+        # apply moves the price, so the review line below reads the old one from here rather than from the row it has
+        # already changed - otherwise the line would say the price never moved and the audit would stay silent.
+        old_selling_snapshot = D(med.selling_price)
         if "selling_price" in update_data:
-            price_move_pct = price_change_guard.check(
-                med.selling_price, money_round(D(update_data["selling_price"])),
-                limit=price_limit, approved=approved_price_move)
+            # The form is one writer among several: it moves the price through the one entry point, which measures the
+            # move, raises the refusal and records the history row itself (#1969 follow-up).
+            price_move_pct = price_change_guard.apply(
+                db, med, money_round(D(update_data["selling_price"])), approved=approved_price_move,
+                source="form", user=current_user, effective_date=clock.today(), rule="manual")
         price_changes = []
         for field in ("selling_price", "purchase_price"):
             if field not in update_data:
                 continue
-            old_value, new_value = D(getattr(med, field, None)), money_round(D(update_data[field]))
+            old_value = old_selling_snapshot if field == "selling_price" else D(getattr(med, field, None))
+            new_value = money_round(D(update_data[field]))
             if old_value == new_value:
                 continue
-            line = f"{field}: {getattr(med, field, None)} -> {update_data[field]}"
+            line = f"{field}: {old_value} -> {update_data[field]}"
             if field == "selling_price":
                 if price_move_pct is None:
                     line += " (no old price to measure a change from)"
@@ -811,14 +817,10 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         class_before = (med.controlled_class or "").strip()
         if "controlled_class" in update_data and class_before != (update_data["controlled_class"] or "").strip():
             class_change = f"{med.controlled_class or 'none'} -> {update_data['controlled_class'] or 'none'}"
-        old_selling = D(med.selling_price)
         for key, value in update_data.items():
+            if key == "selling_price":
+                continue  # apply already moved it, and recorded the move
             setattr(med, key, money_float(D(value)) if key in ("purchase_price", "selling_price") else value)
-        if "selling_price" in update_data and old_selling != money_round(D(update_data["selling_price"])):
-            # the price history on the medicine form lists every selling-price change, not only the ones an import made
-            db.add(MedicinePriceHistory(
-                medicine_id=med.id, field="selling_price", old_value=money_float(old_selling), new_value=med.selling_price,
-                rule="manual", run_id=None, effective_date=clock.today(), user_id=current_user.id))
         if price_changes:
             log_audit(
                 db, "MEDICINE_PRICE_CHANGED", "medicine", str(med.id),
