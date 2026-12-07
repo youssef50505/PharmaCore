@@ -45,6 +45,29 @@ async function addItem(page: Page, q = 'Panadol') {
   await page.keyboard.press('Escape');
 }
 
+// The till limits a line to what the branch actually has, so a test that types a quantity has to own the stock it
+// types against. This creates the medicine it sells - a known pack, a known quantity - instead of borrowing the
+// demo's Panadol, whose stock is whatever the seeded month left and whatever an earlier spec sold. A clamp there
+// is indistinguishable from a keystroke that never landed (POS-UI-02 read "expected 2, received 0" for exactly
+// that reason), so the quantity test brings its own shelf.
+async function seedCartMedicine(request: APIRequestContext): Promise<string> {
+  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  const headers = { Authorization: `Bearer ${adm.access_token}` };
+  const stamp = String(Date.now() % 100000);
+  const name = `Cart Probe ${stamp}`;
+  const r = await request.post('/api/medicines', {
+    headers,
+    data: {
+      barcode: `CART-${stamp}`, name_en: name, name_ar: name,
+      purchase_price: 10, selling_price: 15,
+      initial_quantity: 20, batch_number: `CART-${stamp}`, branch_id: adm.user.branch_id,
+      expiry_date: '2028-12-31',
+    },
+  });
+  expect(r.ok(), await r.text()).toBeTruthy();
+  return name;
+}
+
 const shot = (name: string) => (process.env.SHOT_DIR ? { path: `${process.env.SHOT_DIR}/${name}.png` } : {});
 
 const errors = (page: Page) => { const e: string[] = []; page.on('pageerror', (x) => e.push(x.message)); page.on('console', (m) => { if (m.type() === 'error') e.push(m.text()); }); return e; };
@@ -73,12 +96,19 @@ test.describe('POS UI clicks', () => {
     expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
   });
 
-  test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page }) => {
+  test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page, request }) => {
+    const probe = await seedCartMedicine(request);
     await openPos(page, 'en', 'light');
-    await addItem(page);
+    await addItem(page, probe);
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
     const boxes = page.getByLabel(/ - boxes$/).first();
     await boxes.fill('2');
+    // If the cart refuses the quantity, say what it refused against: "expected 2, received 0" cannot be told
+    // apart from a keystroke that never landed.
+    if ((await boxes.inputValue()) !== '2') {
+      const clamp = await page.getByText(/Exceeds available non-expired stock/).first().isVisible().catch(() => false);
+      throw new Error(`the cart did not keep the typed quantity (value now "${await boxes.inputValue()}", stock-limit toast shown: ${clamp})`);
+    }
     await expect(page.getByLabel(/ - boxes$/).first()).toHaveValue('2');
     await page.getByTitle('Discount %').first().fill('10');
     await page.getByRole('button', { name: /Hold F6/ }).isVisible();
