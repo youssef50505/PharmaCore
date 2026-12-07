@@ -1,0 +1,110 @@
+"""The taxable lines that carry no rate, with their money (#2160).
+
+A month whose base is almost entirely lines with no stored rate printed a single net and a small tax and said nothing
+about it: 15,956.70 of base against 28.00 of tax on a paper that goes to the tax authority, where 98% of the base was
+never given a rate. The count alone (`lines_without_rate`) does not say how much money is unexplained, so the return
+now sends `lines_without_rate_net` on the same per-line basis the base is built from.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+TMP = Path(tempfile.mkdtemp(prefix="pharmacore_vatnorate_"))
+os.environ["PHARMACORE_DEMO_DATA"] = "1"
+os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'norate.db').as_posix()}"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core import clock  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Medicine, MedicineBatch, Sale, SaleItem, Shift, ShiftMember  # noqa: E402
+from app.modules.platform.seed import seed_database  # noqa: E402
+
+
+class VatLinesWithoutRate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+            # every month here holds exactly what its own case put there
+            db.query(SaleItem).delete()
+            db.query(Sale).delete()
+            db.query(ShiftMember).delete()
+            db.query(Shift).delete()
+            med = Medicine(name_en="NR-TAX", name_ar="بلا نسبة", barcode="NR-TAX", purchase_price=100,
+                           selling_price=100, min_stock=0, tax_treatment="shop", egs_tax_code="EG-200002-02")
+            db.add(med)
+            db.flush()
+            db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="NR-B", quantity=200,
+                                 loose_units=0, initial_quantity=200, purchase_price=100,
+                                 expiry_date=clock.today() + timedelta(days=300), status="active"))
+            cls.med_id = med.id
+            db.commit()
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+        login = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
+        cls.h = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        opened = cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 0})
+        assert opened.status_code == 200, opened.text
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def _sell(self, month, quantity, rate, stored_rate=True):
+        body = {"branch_id": 1, "payment_method": "cash", "amount_paid": 100000.0,
+                "items": [{"medicine_id": self.med_id, "quantity": quantity}]}
+        if rate is not None:
+            body["tax_rate"] = rate
+        r = self.c.post("/api/sales", headers=self.h, json=body)
+        self.assertEqual(200, r.status_code, r.text)
+        sale_id = r.json()["id"]
+        db = SessionLocal()
+        try:
+            row = db.query(Sale).filter(Sale.id == sale_id).one()
+            row.created_at = datetime(month[0], month[1], 15, 12, 0, 0)
+            if not stored_rate:
+                # a line written without the per-line rate column: the API stores 0.00 when the rate is left out, so
+                # the only way a line carries no rate at all is data from before the column existed (the seed's shape)
+                for item in row.items:
+                    item.tax_rate_pct = None
+            db.commit()
+        finally:
+            db.close()
+        return sale_id
+
+    def _report(self, month):
+        r = self.c.get(f"/api/reports/vat?month={month[0]:04d}-{month[1]:02d}", headers=self.h)
+        self.assertEqual(200, r.status_code, r.text)
+        return r.json()
+
+    def test_the_lines_with_no_rate_come_with_their_net(self):
+        self._sell((2024, 9), 2, 14)      # 200.00 at 14%: 28.00 of tax
+        self._sell((2024, 9), 1, None, stored_rate=False)   # 100.00 with no rate recorded at all
+        body = self._report((2024, 9))
+        self.assertEqual(1, body["lines_without_rate"], body)
+        self.assertEqual(100.0, body["lines_without_rate_net"], body)
+        self.assertEqual(300.0, body["taxable_sales"], body)
+        self.assertEqual("rate_not_stored", body["tax_rate_reason"], body)
+        # the two figures are the same base: the rate-less part is inside the taxable one
+        self.assertLessEqual(body["lines_without_rate_net"], body["taxable_sales"])
+
+    def test_a_month_whose_lines_all_carry_a_rate_sends_nothing_to_explain(self):
+        self._sell((2024, 10), 2, 14)
+        self._sell((2024, 10), 1, 14)
+        body = self._report((2024, 10))
+        self.assertEqual(0, body["lines_without_rate"], body)
+        self.assertEqual(0.0, body["lines_without_rate_net"], body)
+
+
+if __name__ == "__main__":
+    unittest.main()

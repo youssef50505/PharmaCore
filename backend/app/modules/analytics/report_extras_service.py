@@ -28,6 +28,7 @@ from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, S
                             Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
+from app.shared.values import line_net_after_discount
 from app.core import clock
 from app.modules.analytics.reports_service import check_branch
 from app.modules.analytics.vat_book import TREATMENTS, vat_book
@@ -301,6 +302,21 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     taxable_lines = [(t, r) for t, r in line_q.all() if (t or "shop") == "shop"]
     rates_seen = sorted({float(r) for _t, r in taxable_lines if r is not None})
     without_rate = sum(1 for _t, r in taxable_lines if r is None)
+    # the net of those lines, on the same per-line basis the base above is built from (`line_net_after_discount`), so
+    # the sheet prints a figure beside the count and not a count alone: a return whose 98% of the base carries no
+    # rate must say so with its money, not its row count (#2160). Taken as sold - a return takes its share off the
+    # base above, not off this figure.
+    without_rate_net = Decimal("0")
+    if without_rate:
+        sold_q = (db.query(Sale).options(joinedload(Sale.items))
+                  .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
+        if branch_id:
+            sold_q = sold_q.filter(Sale.branch_id == branch_id)
+        for sale in sold_q.all():
+            nets = line_net_after_discount(sale)
+            for it in sale.items:
+                if (it.tax_treatment or "shop") == "shop" and it.tax_rate_pct is None:
+                    without_rate_net += nets.get(it.id, Decimal("0"))
     if not taxable_lines:
         tax_rate, tax_rate_reason = None, "no_taxable_lines"
     elif without_rate:
@@ -317,7 +333,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     refund_gap_vat = D(str(t["refund_tax"])) - sum(book["refund_vat"].values(), Decimal("0"))
     return {
         "tax_rate": tax_rate, "tax_rate_reason": tax_rate_reason, "tax_rates_seen": rates_seen,
-        "lines_without_rate": without_rate,
+        "lines_without_rate": without_rate, "lines_without_rate_net": money_float(without_rate_net),
         "refund_gap": money_float(refund_gap), "refund_gap_vat": money_float(refund_gap_vat),
         "month": label, "branch_id": branch_id, "date_from": first.isoformat(), "date_to": last.isoformat(),
         "taxable_sales": money_float(split["shop"]),

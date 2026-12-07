@@ -188,6 +188,22 @@ describe('VatReturnPanel', () => {
     expect(screen.getByTestId('vat-print-sheet')).toBeInTheDocument();
   });
 
+  it('prints the net of the lines that carry no rate, not just their count (#2160)', async () => {
+    // 63 of 64 lines with no stored rate: the base is 15,956.70 and only 200.00 of it was ever given a rate
+    setup({ vatBody: vat({ tax_rate: null, tax_rate_reason: 'rate_not_stored', tax_rates_seen: [14],
+      lines_without_rate: 63, lines_without_rate_net: 15756.7, refund_gap: 0 }) });
+    const line = await screen.findByTestId('vat-lines-without-rate');
+    expect(line.textContent).toContain('٦٣');
+    expect(line.textContent).toContain(formatEGP(15756.7, 'ar'));
+  });
+
+  it('prints no such line on a month whose lines all carry a rate (#2160)', async () => {
+    setup({ vatBody: vat({ tax_rate: 14, tax_rate_reason: 'single_rate', tax_rates_seen: [14],
+      lines_without_rate: 0, lines_without_rate_net: 0, refund_gap: 0 }) });
+    await screen.findByTestId('vat-print-sheet');
+    expect(screen.queryByTestId('vat-lines-without-rate')).toBeNull();
+  });
+
   it('says when refunds are in none of the sales figures (#2077 QC)', async () => {
     setup({ vatBody: vat({ tax_rate: 14, refund_gap: 100 }) });
     const gap = await screen.findByTestId('vat-warning-refund-gap');

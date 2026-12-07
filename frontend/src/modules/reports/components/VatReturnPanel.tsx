@@ -66,6 +66,10 @@ type Vat = {
   // why the rate is what it is: a month sold at one rate, at several, or with lines that carry no stored rate (#2160)
   tax_rate_reason?: string | null;
   tax_rates_seen?: number[];
+  // taxable lines with no stored rate, and their net: the sheet prints both, because a count alone does not say how
+  // much of the base is unexplained (#2160)
+  lines_without_rate?: number;
+  lines_without_rate_net?: number | null;
   refund_gap?: number;
   days: VatDay[];
 };
@@ -187,6 +191,10 @@ export const VatReturnPanel: React.FC = () => {
   const ratesSeen = shown && Array.isArray(shown.tax_rates_seen)
     ? shown.tax_rates_seen.filter((r) => Number.isFinite(Number(r))).map(Number)
     : [];
+  // the base that carries no rate at all, whatever the server's reason for it: `rate_not_stored`, `multiple_rates` or
+  // anything else. The reason explains the single rate; it does not decide whether this line prints (#2160).
+  const withoutRate = shown?.lines_without_rate ?? 0;
+  const withoutRateNet = shown ? sentNumber(shown.lines_without_rate_net) : null;
   const multiRate = !!shown && (shown.tax_rate_reason === 'multiple_rates' || ratesSeen.length > 1);
 
   const split = !!shown && (shown.exempt_sales !== 0 || shown.zero_rated_sales !== 0);
@@ -291,6 +299,15 @@ export const VatReturnPanel: React.FC = () => {
               {pick(
                 'A close is recorded for this month with no date on it, so the month is not closed: this return is not a closed month.',
                 'يوجد إقفال مسجل لهذا الشهر دون تاريخ، ولا يُحسب الشهر مقفولًا إلا بتاريخ الإقفال.',
+              )}
+            </div>
+          )}
+
+          {withoutRate > 0 && shown && (
+            <div className="text-slate-700" data-testid="vat-lines-without-rate">
+              {pick(
+                `${formatNum(withoutRate, lang)} taxable line${withoutRate === 1 ? '' : 's'} carry no tax rate at all${withoutRateNet === null ? ', and the server did not send their net' : `, and their net is ${money(withoutRateNet)}`}.`,
+                `${formatNum(withoutRate, lang)} سطر خاضع بدون نسبة ضريبة مسجّلة${withoutRateNet === null ? '' : `، وصافيها ${money(withoutRateNet)}`}.`,
               )}
             </div>
           )}
