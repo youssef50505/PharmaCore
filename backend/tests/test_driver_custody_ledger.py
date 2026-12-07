@@ -37,7 +37,8 @@ class DriverCustodyLedger(unittest.TestCase):
             db.query(ShiftMember).delete()
             db.query(Shift).delete()
             m = Medicine(name_en="Custody", name_ar="عهدة", barcode="CUS1", purchase_price=10, selling_price=40,
-                         min_stock=0, strips_per_box=1, tablets_per_strip=1)
+                         min_stock=0, strips_per_box=1, tablets_per_strip=1,
+                         tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
             db.add(m)
             db.flush()
             db.add(MedicineBatch(medicine_id=m.id, branch_id=1, batch_number="C-1", quantity=100, purchase_price=10,

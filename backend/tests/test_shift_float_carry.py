@@ -37,7 +37,8 @@ class ShiftFloatCarryTests(unittest.TestCase):
         try:
             seed_database(db)
             med = Medicine(name_en="FLOAT-A", name_ar="FLOAT-A", barcode="FLOAT-A", purchase_price=10,
-                           selling_price=30, min_stock=0, strips_per_box=3, tablets_per_strip=10)
+                           selling_price=30, min_stock=0, strips_per_box=3, tablets_per_strip=10,
+                           tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="FLOAT-B", quantity=200,

@@ -178,7 +178,8 @@ class ADriverRemittanceOnTheClosingSlipTests(unittest.TestCase):
             db.commit()
             cls.customer_id = db.query(Customer).first().id
             med = Medicine(name_en="Panadol", name_ar="بانادول", barcode="SLIP-REM-1", strips_per_box=2,
-                           tablets_per_strip=12, purchase_price=25, selling_price=36.50)
+                           tablets_per_strip=12, purchase_price=25, selling_price=36.50,
+                           tax_treatment="exempt", tax_reason_code="vat_exempt_medicine")
             db.add(med)
             db.flush()
             db.add(MedicineBatch(medicine_id=med.id, branch_id=1, batch_number="SLIP-REM-B1", quantity=20,
