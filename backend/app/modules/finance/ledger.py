@@ -53,9 +53,43 @@ ACCOUNTS = {
     "6600": ("Cash drawer shortage", "عجز الصندوق", "expense"),
     "6900": ("Other expenses", "مصروفات أخرى", "expense"),
 }
+# A supplier payment written as an expense row is a payable paid down, never a cost of the month: the purchase that
+# created the debt is already on the books, and the profit and loss and the drawer's read model both leave the row out.
+# 2000 is the account the supplier payments module credits, so the two ways of recording the same money land together.
+SUPPLIER_PAYMENT_CATEGORY = "supplier_payment"
 EXPENSE_ACCOUNT = {"salaries": "6100", "rent": "6200", "utilities": "6300", "marketing": "6400", "maintenance": "6500",
                    # a debt the owner gave up collecting (issue #1484)
-                   "bad_debt": "6110"}
+                   "bad_debt": "6110",
+                   SUPPLIER_PAYMENT_CATEGORY: "2000"}
+# Where a category the chart does not name is booked. The write path says so in the audit rather than letting a cost
+# sit in miscellaneous with nobody told.
+DEFAULT_EXPENSE_ACCOUNT = "6900"
+# The same row can be spelled a few ways - a hyphen, a space, the Arabic name of the payment - and only the canonical
+# spelling was recognised, so a row typed as "سداد مورد" counted as a miscellaneous cost here while the P&L left it out.
+_EXPENSE_CATEGORY_ALIASES = {
+    "supplier_payments": SUPPLIER_PAYMENT_CATEGORY,
+    "سداد_مورد": SUPPLIER_PAYMENT_CATEGORY,
+    "سداد_المورد": SUPPLIER_PAYMENT_CATEGORY,
+    "سداد_الموردين": SUPPLIER_PAYMENT_CATEGORY,
+    "سداد_موردين": SUPPLIER_PAYMENT_CATEGORY,
+}
+
+
+def expense_category(raw: Optional[str]) -> str:
+    """The category an expense row means, however it was typed: lower-cased, spaces and dashes read as underscores,
+    and the Arabic name of a supplier payment read as the canonical one."""
+    key = (raw or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return _EXPENSE_CATEGORY_ALIASES.get(key, key)
+
+
+def expense_account(category: Optional[str]) -> str:
+    """The account an expense row is booked to; anything the chart does not name falls to 6900 (miscellaneous)."""
+    return EXPENSE_ACCOUNT.get(expense_category(category), DEFAULT_EXPENSE_ACCOUNT)
+
+
+def defaulted_expense_account(category: Optional[str]) -> bool:
+    """True when the row's category has no account of its own and was classified as miscellaneous by default."""
+    return expense_category(category) not in EXPENSE_ACCOUNT
 
 
 RECEIVABLE_ACCOUNT = "1100"
@@ -324,14 +358,22 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
     parts = withheld_parts(db, first, last, branch_id)
     for e in eq.all():
         a = _dec(e.amount)
-        account = EXPENSE_ACCOUNT.get(e.category, "6900")
-        if e.category == BAD_DEBT_CATEGORY:
+        category = expense_category(e.category)
+        account = EXPENSE_ACCOUNT.get(category, DEFAULT_EXPENSE_ACCOUNT)
+        if category == BAD_DEBT_CATEGORY:
             # Checked before the payment method on purpose: a write-off and a stock loss both move no money (both
             # are booked with payment_method "internal"), so only the category says which asset came off the books -
             # the receivable, not the shelf. Money the pharmacy decided not to collect: the loss, and the receivable
             # it was. A money account here would say cash or a bank paid it, which is the opposite of what happened.
             out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category} (debt written off)",
                               [(account, a, ZERO), (RECEIVABLE_ACCOUNT, ZERO, a)]))
+            continue
+        if category == SUPPLIER_PAYMENT_CATEGORY:
+            # A supplier payment recorded as an expense row pays a payable down; it is not a cost of the month. An
+            # expense account here counted the purchase twice - the bill that created the debt already did - and the
+            # P&L and the drawer both leave the row out, so the two reports differed by exactly the payment.
+            out.append(_entry(e.expense_date, "expenses", f"Expense #{e.id} {e.category} (supplier payment)",
+                              [(account, a, ZERO), (money_account(e.payment_method), ZERO, a)]))
             continue
         if (e.payment_method or "") == STOCK_LOSS_METHOD:
             # Stock lost off the shelf: the loss is real and inventory is what it came out of. Crediting a money
