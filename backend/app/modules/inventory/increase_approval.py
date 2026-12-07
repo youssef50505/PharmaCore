@@ -51,10 +51,14 @@ def assess(db: Session, batch, quantity: int) -> dict:
     }
 
 
-def refuse_if_needed(db: Session, user: User, batch, quantity: int) -> dict:
-    """The assessment, and a 422 for a non-admin whose increase is over the limit. Nothing is written on a refusal."""
+def refuse_if_needed(db: Session, user: User, batch, quantity: int, allow_large: bool = False) -> dict:
+    """The assessment, and the refusal when the increase is over the limit. Nothing is written on a refusal.
+
+    Two refusals, the shape the price limit already uses: without the explicit flag the request is incomplete and
+    answers 422 whoever sends it; with the flag and not the owner it is a permission problem and answers 403. The
+    owner's own over-limit increase needs the flag too, so the review line can say he approved it."""
     a = assess(db, batch, quantity)
-    if a["over_limit"] and not has_role(user, "admin"):
+    if a["over_limit"] and not allow_large:
         raise ApiError(
             422,
             "stock_increase_needs_approval",
@@ -62,5 +66,13 @@ def refuse_if_needed(db: Session, user: User, batch, quantity: int) -> dict:
             f"الزيادة اليدوية الكبيرة محتاجة موافقة المالك. "
             f"(Adding {a['increase']:.0f} to {a['current_quantity']:.0f} is over the owner's "
             f"{a['limit_pct']:.0f}% limit for a manual increase; the owner has to approve it.)",
+        )
+    if a["over_limit"] and not has_role(user, "admin"):
+        raise ApiError(
+            403,
+            "stock_increase_needs_owner",
+            f"زيادة {a['increase']:.0f} على رصيد {a['current_quantity']:.0f} أكبر من الحد ({a['limit_pct']:.0f}%)، "
+            f"والموافقة عليها للمالك بس. "
+            f"(An increase over the owner's {a['limit_pct']:.0f}% limit can only be approved by the owner.)",
         )
     return a

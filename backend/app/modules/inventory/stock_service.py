@@ -478,7 +478,8 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
             # the quantity limit: over it a non-owner waits, and the owner's own increase goes through and leaves
             # the review line. Checked before the update, so a refusal leaves the balance exactly as it was.
-            assessment = increase_approval.refuse_if_needed(db, current_user, batch, payload.quantity)
+            assessment = increase_approval.refuse_if_needed(db, current_user, batch, payload.quantity,
+                                                            allow_large=payload.allow_large_stock_increase)
             delta = payload.quantity
             db.execute(
                 update(MedicineBatch)
@@ -543,7 +544,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                 str(batch.id),
                 f"manual increase on batch {batch.batch_number}: {assessment['current_quantity']:.0f} -> "
                 f"{assessment['new_quantity']:.0f} units (+{assessment['increase']:.0f}, over the "
-                f"{assessment['limit_pct']:.0f}% limit)"
+                f"{assessment['limit_pct']:.0f}% limit, approved above it)"
                 + (f" - reason: {payload.reason}" if payload.reason else ""),
                 user=current_user,
                 severity="warning",
