@@ -29,7 +29,7 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
     CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name,
-    close_slip, shift_out,
+    close_slip, shift_out, shift_rollup, shift_variance, previous_close,
 )
 from app.modules.pos.schemas import ShiftCorrectionIn
 from app.schemas import ShiftClose, ShiftHandoverIn, ShiftOpen, ShiftReopen
@@ -196,14 +196,14 @@ def open_drawer_or_none(db: Session, branch_id: int, current_user: User):
         return None
 
 
-def closed_view(db, shift, current_user, ended, fig=None):
-    fig = fig or shift_figures(db, shift)
+def closed_view(db, shift, current_user, ended, rollup=None):
+    r = rollup or shift_rollup(db, shift)
     out = shift_out(db, shift, current_user)
     owner = can_see_expected_cash(current_user)
-    slip = close_slip(db, shift, fig, person_name(current_user), owner)
+    slip = close_slip(db, shift, person_name(current_user), owner, r)
     if owner:  # the owner's copy carries the expected cash and the variance; the closer's copy never does
         return {**out, "slip": slip, "sessions_ended": ended}
-    return {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": fig["invoices"], "slip": slip, "sessions_ended": ended}
+    return {"id": shift.id, "status": "closed", "closed_at": out["closed_at"], "invoices": slip["invoices"], "slip": slip, "sessions_ended": ended}
 
 
 def correction_out(c: ShiftCorrection) -> dict:
@@ -317,7 +317,7 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             # its own code: the page has to tell "this is someone else's drawer" apart from "the count does not
             # match", because the two ask for different reasons
             raise ApiError(409, "close_reason_required",
-                           "close_reason_required: you are closing someone else's drawer, write the reason.")
+                           "close_reason_required: you are closing someone else's drawer, write why in close_reason.")
         shift.closed_at = clock.now()
         fig = shift_figures(db, shift)
         counted = D(payload.counted_cash)
@@ -328,10 +328,12 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
         reason = payload.difference_reason.strip()
         if abs(diff) >= 0.01 and len(reason) < 3:
             db.rollback()
-            raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
+            raise ApiError(409, "reason_required",
+                           "reason_required: the count does not match Expected, write why in difference_reason.")
         shift.difference = diff
         shift.difference_reason = reason
-        shift.last_closed_expected_cash = shift.last_closed_counted_cash = shift.last_closed_difference = None
+        if shift.reopened_at is None:  # a fresh close has no earlier count to preserve; a re-close keeps the one it was reopened from, so the sheet can print it (#1705)
+            shift.last_closed_expected_cash = shift.last_closed_counted_cash = shift.last_closed_difference = None
         shift.closed_by = current_user.id
         shift.closed_session_id = current_session_id()
         shift.status = "closed"
@@ -359,7 +361,7 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
                   user=current_user, severity="warning" if abs(shift.difference) >= 0.01 else "info")
         db.commit()
     db.refresh(shift)
-    return closed_view(db, shift, current_user, ended, fig)
+    return closed_view(db, shift, current_user, ended)
 
 
 def shift_summary(db: Session, current_user: User, shift_id: int):
@@ -378,7 +380,7 @@ def shift_summary(db: Session, current_user: User, shift_id: int):
         raise ApiError(403, "shift_wrong_branch", "This shift belongs to another branch.")
     if shift.status != "closed":
         raise ApiError(400, "shift_not_closed", "The shift is still open.")
-    return close_slip(db, shift, shift_figures(db, shift), person_name(shift.closer), can_see_expected_cash(current_user))
+    return close_slip(db, shift, person_name(shift.closer), can_see_expected_cash(current_user))
 
 
 def list_shift_corrections(db: Session, current_user: User, shift_id: int):
@@ -562,7 +564,11 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
         diff = money_float(money_round(counted - expected))
         reason = payload.difference_reason.strip()
         if abs(diff) >= 0.01 and len(reason) < 3:
-            raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
+            # its own code: a handover count that does not match is not the same refusal as closing a drawer short,
+            # and both have to say which field they want before the drawer changes hands (#1721)
+            raise ApiError(409, "handover_reason_required",
+                           "handover_reason_required: the handover count does not match Expected, write why in "
+                           "difference_reason before the drawer changes hands.")
         who = current_user.id
         row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
                             counted_cash=money_float(counted), expected_cash=money_float(expected),

@@ -134,8 +134,9 @@ EXACT: dict[str, str] = {
     "The owner approved this payment. Only the owner can cancel it.": "المالك وافق على الدفعة دي. بس المالك يقدر يلغيها.",
     "Only the person who asked or the owner can cancel it.": "بس صاحب الطلب أو المالك يقدروا يلغوه.",
     # 'reason_required' is a protocol prefix the frontend pattern-matches; keep it, translate the rest.
-    "reason_required: the drawer does not match, write the reason.": "reason_required: الدرج مش مطابق، اكتب السبب.",
-    "close_reason_required: you are closing someone else's drawer, write the reason.": "close_reason_required: انت بتقفل درج حد تاني، اكتب السبب.",
+    "reason_required: the count does not match Expected, write why in difference_reason.": "reason_required: الدرج مش مطابق للمتوقع، اكتب السبب في difference_reason.",
+    "close_reason_required: you are closing someone else's drawer, write why in close_reason.": "close_reason_required: انت بتقفل درج حد تاني، اكتب السبب في close_reason.",
+    "handover_reason_required: the handover count does not match Expected, write why in difference_reason before the drawer changes hands.": "handover_reason_required: عدد التسليم مش مطابق للمتوقع، اكتب السبب في difference_reason قبل ما الدرج يتسلم.",
     # advances
     "Advance not found.": "السلفة غير موجودة.",
     "Advance is not active.": "السلفة دي مش نشطة.",

@@ -69,7 +69,9 @@ def drawer_condition(model, shift: Shift, start, end, time_col=None):
     registers existed (`shift_id` NULL) is counted by branch and the drawer segment's window, which is exactly
     how it was counted then, so an old closed shift still reports the figures it was closed on.
     """
-    shift_end = shift.closed_at or clock.now()
+    # `end` caps the segment as well: a handover closes one tenure and its counted cash already carries everything
+    # before it, so a tagged row written after the handover must not count in the tenure before it (#1705)
+    shift_end = min(shift.closed_at or clock.now(), end)
     ts = time_col if time_col is not None else model.created_at
     seg_start = start if start is not None else shift.opened_at
     return and_(
@@ -437,9 +439,15 @@ def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
     }
 
 
-def shift_figures(db: Session, shift: Shift) -> dict:
-    start, opening = drawer_segment(db, shift)
-    start, end = shift_window(shift, start)
+def shift_figures(db: Session, shift: Shift, start=None, end=None, opening=None) -> dict:
+    """The drawer's figures over one window. Defaults to the current tenure (since the last handover); the closing
+    sheet asks for one window per tenure and for the whole shift from its opening float (#1705)."""
+    if start is None:
+        start, opening = drawer_segment(db, shift)
+    elif opening is None:
+        opening = D(shift.opening_cash)
+    if end is None:
+        start, end = shift_window(shift, start)
     sales = (
         db.query(Sale).options(selectinload(Sale.payments))
         .filter(drawer_condition(Sale, shift, start, end), Sale.status.in_(("completed", "refunded")))
@@ -556,10 +564,13 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     }
 
 
-def figures_by_person(db: Session, shift: Shift) -> list:
-    """Owner only: cash in and out of the drawer during the shift, per person, with the sessions they worked under."""
-    start, opening = drawer_segment(db, shift)
-    start, end = shift_window(shift, start)
+def figures_by_person(db: Session, shift: Shift, start=None, end=None) -> list:
+    """Owner only: cash in and out of the drawer per person, with the sessions they worked under. Defaults to the
+    current tenure; the closing sheet asks for the whole shift, so everyone who rang or refunded is on it (#1705)."""
+    if start is None:
+        start, opening = drawer_segment(db, shift)
+    if end is None:
+        start, end = shift_window(shift, start)
     acc: dict[int, dict] = {}
 
     def row(uid, sid):
@@ -733,10 +744,9 @@ def all_cash_out_requests(db: Session, shift: Shift) -> list:
 
 
 def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
-    """Best-selling medicines of the drawer segment, by kept revenue (completed sales only; refunded invoices
+    """Best-selling medicines of the whole shift, by kept revenue (completed sales only; refunded invoices
     are what the returns_total line is for). Names only: the slip is printed and forwarded."""
-    start, _opening = drawer_segment(db, shift)
-    start, end = shift_window(shift, start)
+    start, end = shift.opened_at, (shift.closed_at or clock.now())
     rows = (
         db.query(SaleItem.medicine_name_en, SaleItem.medicine_name_ar, func.sum(SaleItem.line_total))
         .join(Sale, SaleItem.sale_id == Sale.id)
@@ -749,38 +759,166 @@ def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     return [{"name_en": r[0], "name_ar": r[1] or "", "total": money_float(D(r[2]))} for r in rows]
 
 
-def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
+def shift_variance(shift: Shift, handovers: list) -> dict:
+    """The variance of the whole shift, carried from the pieces it was counted in (#1705).
+
+    A handover counts the drawer and restarts expected cash from what was counted, so `shift.difference` is only the
+    last tenure's: a shortage handed over mid-shift is stored on the handover row and nowhere else. The shift's own
+    variance is every handover difference plus the last tenure's, measured against the shift's expected cash from its
+    opening float - which is exactly `counted - (difference + handover differences)`, so no shortage disappears."""
+    handed = sum((D(h.difference or 0) for h in handovers), Decimal("0"))
+    last = D(shift.difference) if shift.difference is not None else None
+    diff = None if last is None else money_round(last + handed)
+    counted = D(shift.counted_cash) if shift.counted_cash is not None else None
+    expected = money_round(counted - diff) if (counted is not None and diff is not None) else None
+    return {"handover_difference_total": money_float(handed),
+            "last_segment_difference": None if last is None else money_float(last),
+            "difference": None if diff is None else money_float(diff),
+            "expected_cash": None if expected is None else money_float(expected)}
+
+
+def previous_close(shift: Shift) -> Optional[dict]:
+    """The close this shift was reopened from, if it was: the count and the variance the first closing found stay on
+    the row through the reopen and now print on the sheet, so reopening does not erase them (#1705)."""
+    if shift.last_closed_counted_cash is None:
+        return None
+    return {"expected_cash": money_float(D(shift.last_closed_expected_cash)) if shift.last_closed_expected_cash is not None else None,
+            "counted_cash": money_float(D(shift.last_closed_counted_cash)),
+            "difference": money_float(D(shift.last_closed_difference)) if shift.last_closed_difference is not None else None,
+            "reopened_at": shift.reopened_at.isoformat() if shift.reopened_at else None,
+            "reopen_reason": shift.reopen_reason or ""}
+
+
+def shift_segments(db: Session, shift: Shift) -> list:
+    """Every tenure of the drawer inside one shift: the opener's, one per handover, and the last until the close.
+
+    Each segment carries its own sales and its own count. A handover row is never rewritten, so the expected cash,
+    counted cash and difference a person was held to come from the row; the sales are recomputed on the segment's
+    own window with the same rules the drawer uses (#1705)."""
+    handovers = shift_handovers(db, shift)
+    end = shift.closed_at or clock.now()
+    segments, start, opening = [], shift.opened_at, D(shift.opening_cash)
+    for i, h in enumerate(handovers):
+        fig = shift_figures(db, shift, start=start, end=h.created_at, opening=opening)
+        counted = D(h.counted_cash)
+        segments.append({
+            "index": i + 1, "handover_id": h.id, "holder": person_name(h.from_user), "next": person_name(h.to_user),
+            "started_at": start.isoformat() if start else None, "ended_at": h.created_at.isoformat() if h.created_at else None,
+            "opening_cash": money_float(opening), "invoices": fig["invoices"], "invoices_rung": fig["invoices_rung"],
+            "gross_sales": fig["gross_sales"], "sales_total": fig["sales_total"], "cash_sales": fig["cash_sales"],
+            "cash_refunds": fig["cash_refunds"], "cash_expenses": fig["cash_expenses"],
+            "expected_cash": money_float(D(h.expected_cash)) if h.expected_cash is not None else fig["expected_cash"],
+            "counted_cash": money_float(counted),
+            "difference": money_float(D(h.difference)) if h.difference is not None else money_float(money_round(counted - D(fig["expected_cash"]))),
+            "difference_reason": h.reason or "", "counted_by_handover": True,
+        })
+        start, opening = h.created_at, counted
+    fig = shift_figures(db, shift, start=start, end=end, opening=opening)
+    counted = D(shift.counted_cash) if shift.counted_cash is not None else None
+    holder = next((m.user for m in shift.members if m.is_responsible), None) or shift.opener
+    segments.append({
+        "index": len(handovers) + 1, "handover_id": None, "holder": person_name(holder), "next": None,
+        "started_at": start.isoformat() if start else None, "ended_at": end.isoformat() if end else None,
+        "opening_cash": money_float(opening), "invoices": fig["invoices"], "invoices_rung": fig["invoices_rung"],
+        "gross_sales": fig["gross_sales"], "sales_total": fig["sales_total"], "cash_sales": fig["cash_sales"],
+        "cash_refunds": fig["cash_refunds"], "cash_expenses": fig["cash_expenses"],
+        "expected_cash": fig["expected_cash"],
+        "counted_cash": None if counted is None else money_float(counted),
+        "difference": None if counted is None else money_float(money_round(counted - D(fig["expected_cash"]))),
+        "difference_reason": shift.difference_reason or "", "counted_by_handover": False,
+    })
+    return segments
+
+
+def shift_rollup(db: Session, shift: Shift) -> dict:
+    """The whole shift from open to close: the drawer's figures over every tenure, the segments underneath, the
+    handover differences carried, and the shift's own expected cash from its opening float (#1705)."""
+    end = shift.closed_at or clock.now()
+    fig = shift_figures(db, shift, start=shift.opened_at, end=end, opening=D(shift.opening_cash))
+    handovers = shift_handovers(db, shift)
+    segments = shift_segments(db, shift)
+    counted = D(shift.counted_cash) if shift.counted_cash is not None else None
+    out = dict(fig)
+    out.update(
+        opening_cash=money_float(D(shift.opening_cash)),
+        counted_cash=None if counted is None else money_float(counted),
+        difference=None if counted is None else money_float(money_round(counted - D(fig["expected_cash"]))),
+        segments=segments,
+        handover_differences=[{"handover_id": h.id, "at": h.created_at.isoformat() if h.created_at else None,
+                               "from": person_name(h.from_user), "to": person_name(h.to_user),
+                               "expected_cash": money_float(D(h.expected_cash)) if h.expected_cash is not None else None,
+                               "counted_cash": money_float(D(h.counted_cash)),
+                               "difference": money_float(D(h.difference)) if h.difference is not None else None,
+                               "reason": h.reason or ""} for h in handovers],
+        handover_difference_total=shift_variance(shift, handovers)["handover_difference_total"],
+        last_segment_difference=segments[-1]["difference"],
+        previous_close=previous_close(shift),
+        by_person=figures_by_person(db, shift, start=shift.opened_at, end=end),
+        top_items=slip_top_items(db, shift),
+        cash_outs=cash_outs(db, shift),
+    )
+    return out
+
+
+def close_slip(db: Session, shift: Shift, closed_by: dict, owner: bool, rollup: Optional[dict] = None) -> dict:
+    """The sheet the owner signs. It reports the whole shift from open to close - every tenure with its own sales and
+    its own count, every handover difference, and the shift's expected cash from its opening float - so a shortage
+    handed over mid-shift cannot vanish behind the last count (#1705)."""
+    r = rollup or shift_rollup(db, shift)
     slip = {
         "shift_id": shift.id, "branch_name_en": shift.branch.name_en if shift.branch else "", "branch_name_ar": shift.branch.name_ar if shift.branch else "",
         "register_name": shift.register.name if shift.register else "",
         "opened_at": shift.opened_at.isoformat() if shift.opened_at else None,
         "closed_at": shift.closed_at.isoformat() if shift.closed_at else None, "opened_by": person_name(shift.opener),
-        "closed_by": closed_by, "invoices": fig["invoices"], "sales_total": fig["sales_total"],
-        "by_method": fig["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
-        "cash_outs": cash_outs(db, shift),
+        "closed_by": closed_by, "invoices": r["invoices"], "sales_total": r["sales_total"],
+        "by_method": r["by_method"], "counted_cash": shift.counted_cash, "notes": shift.notes,
+        "cash_outs": r["cash_outs"],
         # the staff copy shows what was sold and handed back, never what the drawer should hold
         # what the customers gave back, not what left the drawer: the cash is one part of it (cash_refunds), the
         # insurer's share and the debt cancelled are the others, and the three add up to returns_total (#1543)
-        "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
-        "invoices_rung": fig["invoices_rung"], "gross_sales": fig["gross_sales"],
-        "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
-                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"]},
+        "returns_total": r["returns_total"], "top_items": r["top_items"],
+        "invoices_rung": r["invoices_rung"], "gross_sales": r["gross_sales"],
+        "returns": {"total": r["returns_total"], "cash": r["returns_cash"],
+                    "insurance": r["returns_insurance"], "debt_cancelled": r["returns_debt_cancelled"]},
+        # the shift, not only its last tenure: each segment with its own sales and count, the differences it was
+        # counted at, and the close it was reopened from when there was one (#1705)
+        "segments": r["segments"], "handovers": r["handover_differences"],
+        "handover_difference_total": r["handover_difference_total"],
+        "last_segment_difference": r["last_segment_difference"],
+        "shift_expected_cash": r["expected_cash"], "shift_difference": r["difference"],
+        "previous_close": r["previous_close"],
     }
+    if not owner:
+        # the drawer is counted blind: the staff copy keeps the shift's sales and who held the drawer, never an
+        # expected amount, a count or a variance - not at the top, not per tenure, not per handover
+        for key in ("shift_expected_cash", "shift_difference", "handover_difference_total", "last_segment_difference",
+                    "previous_close"):
+            slip.pop(key, None)
+        slip["segments"] = [{k: v for k, v in s.items() if k not in ("opening_cash", "expected_cash", "counted_cash",
+                                                                   "difference", "difference_reason")}
+                            for s in r["segments"]]
+        slip["handovers"] = [{k: v for k, v in h.items() if k not in ("expected_cash", "counted_cash",
+                                                                     "difference", "reason")}
+                             for h in r["handover_differences"]]
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,
-                    difference_reason=shift.difference_reason, cash_sales=fig["cash_sales"], cash_refunds=fig["cash_refunds"],
-                    by_person=figures_by_person(db, shift), cash_out_requests=all_cash_out_requests(db, shift),
+                    difference_reason=shift.difference_reason, cash_sales=r["cash_sales"], cash_refunds=r["cash_refunds"],
+                    by_person=r["by_person"], cash_out_requests=all_cash_out_requests(db, shift),
                     # every line the drawer is made of, so the printed sheet adds up to Expected in front of the
-                    # reader instead of asking them to take the total on trust (#1613)
-                    drawer={"opening": fig.get("opening_cash", shift.opening_cash),
-                            "cash_sales": fig["cash_sales"],
-                            "other_cash_in": money_float(D(str(fig["cash_debt_collections"]))
-                                                         + D(str(fig["cash_delivery_remittances"]))
-                                                         + D(str(fig["cash_claim_settlements"]))),
-                            "refunds_cash": fig["cash_refunds"], "expenses_cash": fig["cash_expenses"],
-                            "supplier_cash": fig["cash_supplier_payments"],
-                            "statutory_cash": fig["cash_statutory_settlements"],
-                            "expected": fig["expected_cash"]})
+                    # reader instead of asking them to take the total on trust (#1613). The opening is the shift's
+                    # float and the expected is the shift's own, so the variance printed here is the shift's (#1705)
+                    drawer={"opening": r["opening_cash"],
+                            "cash_sales": r["cash_sales"],
+                            "other_cash_in": money_float(D(str(r["cash_debt_collections"]))
+                                                         + D(str(r["cash_delivery_remittances"]))
+                                                         + D(str(r["cash_claim_settlements"]))),
+                            "refunds_cash": r["cash_refunds"], "expenses_cash": r["cash_expenses"],
+                            "supplier_cash": r["cash_supplier_payments"],
+                            "statutory_cash": r["cash_statutory_settlements"],
+                            "expected": r["expected_cash"],
+                            "counted": r["counted_cash"], "difference": r["difference"],
+                            "handover_difference_total": r["handover_difference_total"],
+                            "last_segment_difference": r["last_segment_difference"]})
     return slip
 
 
@@ -829,6 +967,16 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True, 
         data["counted_cash"] = shift.counted_cash
         data["difference"] = shift.difference
         data["difference_reason"] = shift.difference_reason
+        # the shift's own variance, not only its last tenure's: every handover difference carried, measured against
+        # the shift's expected cash from its opening float, plus the close it was reopened from when there was one
+        # (#1705). `difference` above stays the last tenure's - that is the count the closer signed and what the
+        # ledger posts for the shift, the handover rows post their own part.
+        var = shift_variance(shift, pre["handovers"] if pre is not None else shift_handovers(db, shift))
+        data["shift_expected_cash"] = var["expected_cash"]
+        data["shift_difference"] = var["difference"]
+        data["handover_difference_total"] = var["handover_difference_total"]
+        data["last_segment_difference"] = var["last_segment_difference"]
+        data["previous_close"] = previous_close(shift)
         data["reopen_reason"] = shift.reopen_reason
         data["reopened_at"] = shift.reopened_at.isoformat() if shift.reopened_at else None
         data["reopened_by"] = person_name(db.get(User, shift.reopened_by)) if shift.reopened_by else None
