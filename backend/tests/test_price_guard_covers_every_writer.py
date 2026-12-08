@@ -121,7 +121,11 @@ class PriceGuardCoversEveryWriterTests(unittest.TestCase):
         self.assertEqual(200, r.status_code, r.text)
         price, trace = self.price_and_trace()
         self.assertEqual(320.0, price)
-        self.assertEqual([("selling_price", 100.0, 320.0, "receive")], trace,
+        # Two fields move here and both are recorded: the medicine's default price, and the new lot's own price,
+        # which inherits that figure when the receipt updates the default (#2385: the lot's price used to be written
+        # by the receipt itself, with no row at all). Same decision, two fields - so two rows, both source="receive".
+        self.assertEqual([("batch_selling_price", 100.0, 320.0, "receive"),
+                          ("selling_price", 100.0, 320.0, "receive")], trace,
                          f"the move must be recorded, with where it came from: {trace}")
 
 
