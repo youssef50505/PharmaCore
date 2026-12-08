@@ -29,6 +29,7 @@ import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList'
 import { ScanBox } from '../components/ScanBox';
 import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { hasAnyRole } from '@/shared/lib/roles';
+import { internalEan13 } from '../lib/barcode';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -160,7 +161,7 @@ export const MedicinesPage: React.FC = () => {
       name_ar: '',
       brand_name: '',
       active_ingredient: '',
-      barcode: `6221001${Math.floor(100000 + Math.random() * 899999)}`,
+      barcode: internalEan13(),
       category: 'General',
       manufacturer: '',
       dosage_form: 'Tablet',
