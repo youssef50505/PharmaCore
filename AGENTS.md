@@ -32,5 +32,5 @@ PharmaCore: pharmacy ERP for Egypt (EGP, Arabic RTL and English). Backend FastAP
 ## Commit identity
 - Author every commit you push as `Youssef Hassan <yhsn50505@gmail.com>`. The squash-merge commit carries the owner's identity already; the work commits under it must too.
 - An author email that belongs to no GitHub account (`agent@instinct.com`, `worker@marssentinel.local`, the bot addresses) still lands on main, but it resolves to nobody: it can never appear on the owner's contribution graph and never counts for the person who did the work. 557 commits on main were authored that way before this rule existed.
-- The only allowed author emails are the three developers': `yhsn50505@gmail.com`, `youssef50505@users.noreply.github.com`, `127223595+kerolosmichelle@users.noreply.github.com`, `196865561+youssef1-m@users.noreply.github.com`.
+- The only allowed author emails are the three developers' five addresses: `yhsn50505@gmail.com`, `youssef50505@users.noreply.github.com`, `127223595+kerolosmichelle@users.noreply.github.com`, `kerolosmichelle171@gmail.com` (Kerolos's own address), `196865561+youssef1-m@users.noreply.github.com`.
 - `main-validation.yml` runs `backend/scripts/check_commit_authors.py` on every push to main and fails when a commit in that push carries any other author email.

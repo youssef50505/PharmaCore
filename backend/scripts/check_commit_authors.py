@@ -19,6 +19,7 @@ ALLOWED = frozenset({
     "yhsn50505@gmail.com",
     "youssef50505@users.noreply.github.com",
     "127223595+kerolosmichelle@users.noreply.github.com",
+    "kerolosmichelle171@gmail.com",
     "196865561+youssef1-m@users.noreply.github.com",
 })
 
