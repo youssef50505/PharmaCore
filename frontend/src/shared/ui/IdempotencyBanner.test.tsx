@@ -41,8 +41,9 @@ describe('refusalOf', () => {
   it('maps the three codes and keeps the server sentence', () => {
     expect(refusalOf({ code: 'idempotency_request_in_progress', message: 'a' })).toEqual({ kind: 'in-progress', message: 'a' });
     expect(refusalOf({ code: 'idempotency_key_reused', message: 'b' })).toEqual({ kind: 'recorded', message: 'b' });
+    // the server's retry_path is an API path, not a screen: no button is offered for it
     expect(refusalOf({ code: 'idempotency_outcome_unknown', message: 'c', retryPath: '/api/suppliers/payments' }))
-      .toEqual({ kind: 'unknown', message: 'c', reviewPath: '/api/suppliers/payments' });
+      .toEqual({ kind: 'unknown', message: 'c' });
   });
 
   it('leaves ordinary refusals alone', () => {

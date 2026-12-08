@@ -63,12 +63,18 @@ export function resendConfirmation(ar: boolean): string {
     : 'The first attempt may already be recorded. Are you sure you want to send it again?';
 }
 
-/** The state an apiRequest error carries, or null when the refusal is an ordinary one. */
-export function refusalOf(err: unknown): { kind: IdempotencyRefusalKind; message: string; reviewPath?: string } | null {
+/**
+ * The state an apiRequest error carries, or null when the refusal is an ordinary one.
+ *
+ * No review path is taken from the error: the server's `retry_path` (sent only with the 499 answer) is an API path,
+ * not a screen, so pressing a button that opened it would land the pharmacist nowhere. A screen that has a real place
+ * to send them passes `onReview` itself - the till sends them to the day's list, which is a page that exists.
+ */
+export function refusalOf(err: unknown): { kind: IdempotencyRefusalKind; message: string } | null {
   const e = err as { code?: string; message?: string; retry?: string; recorded?: boolean; retryPath?: string } | null;
   if (!e?.code) return null;
   if (e.code === 'idempotency_request_in_progress') return { kind: 'in-progress', message: String(e.message || '') };
   if (e.code === 'idempotency_key_reused') return { kind: 'recorded', message: String(e.message || '') };
-  if (e.code === 'idempotency_outcome_unknown') return { kind: 'unknown', message: String(e.message || ''), reviewPath: e.retryPath };
+  if (e.code === 'idempotency_outcome_unknown') return { kind: 'unknown', message: String(e.message || '') };
   return null;
 }
