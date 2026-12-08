@@ -1,4 +1,4 @@
-import { Page, expect } from '@playwright/test';
+import { Page, expect, APIRequestContext } from '@playwright/test';
 
 export async function login(page: Page, username: string, password: string) {
   // these specs assert English UI strings; the app is Arabic-first by default (#289)
@@ -13,4 +13,35 @@ export async function login(page: Page, username: string, password: string) {
 
 export function navItem(page: Page, label: string) {
   return page.getByRole('navigation').getByText(label, { exact: true });
+}
+
+/**
+ * The till's own medicine list, per branch and paged at the size the cashier's screen uses (`fetchAllMedicines` in
+ * `shared/api/api.ts`). A spec that needs a name the cashier can search must take it from here: `/api/medicines`
+ * without a branch answers from the whole catalogue, which is a different set, and the search dialog then says
+ * «مفيش نتائج» while the log says `element not found` (#2333).
+ */
+export async function cashierMedicines<T = any>(
+  request: APIRequestContext,
+  branchId: number,
+  headers?: Record<string, string>,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; ; offset += 500) {
+    const page = await (await request.get(`/api/medicines?branch_id=${branchId}&limit=500&offset=${offset}`, { headers })).json();
+    if (!Array.isArray(page) || page.length === 0) break;
+    all.push(...page);
+    if (page.length < 500) break;
+  }
+  return all;
+}
+
+/** Distinct medicine names from the till's list, for specs that type a name into the cashier's search dialog. */
+export async function cashierMedicineNames(
+  request: APIRequestContext,
+  branchId: number,
+  headers?: Record<string, string>,
+): Promise<string[]> {
+  const meds = await cashierMedicines<any>(request, branchId, headers);
+  return Array.from(new Set(meds.map((m) => m.name_en).filter(Boolean)));
 }
