@@ -271,15 +271,23 @@ def _cart_of_sale(sale: Sale) -> tuple:
     return (tuple(sorted(lines)), sale.customer_id, (sale.order_type or "pickup").lower())
 
 
-def _replay_sale(db: Session, existing: Sale, payload: SaleCreate, current_user: User) -> dict:
+def _replay_sale(db: Session, existing: Sale, payload: SaleCreate, current_user: User,
+                 response: Optional[Response] = None) -> dict:
     """A retry gets the saved sale back, but only for the same person, branch and cart.
 
     A key reused by someone else, or with a different cart, is an error rather than a silent replay: the cashier
-    would otherwise ring up a new basket and be handed the old invoice, and the new items would leave unpaid."""
+    would otherwise ring up a new basket and be handed the old invoice, and the new items would leave unpaid.
+
+    The answer carries `Idempotent-Replayed` when the caller passed a response, the same header the middleware sets
+    on a header-keyed retry. `Sale.idempotency_key` is the till's older way of naming a retry and it travels in the
+    body, so the middleware never sees it; without the header the cashier cannot tell a replay from a new sale and
+    one press becomes two printed receipts. The body key stays accepted for older tills."""
     if existing.cashier_id != current_user.id or existing.branch_id != payload.branch_id:
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different request.")
     if _cart_of_sale(existing) != _cart_of_request(db, payload):
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
+    if response is not None:
+        response.headers["Idempotent-Replayed"] = "true"
     return serialize_sale(existing, current_user)
 
 
@@ -373,7 +381,8 @@ def _store_line_tax(rows: list, line_tax, treatment: str, reason: str, shop_rate
         row.tax_amount = money_float(share)
 
 
-def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User):
+def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: Session, current_user: User,
+                response: Optional[Response] = None):
     if not payload.items:
         raise ApiError(400, "sale_cart_empty", "Cart cannot be empty.")
     if payload.payment_method not in SALE_PAYMENT_METHODS:
@@ -409,7 +418,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if idem_key:
             existing_sale = _sale_by_idempotency_key(db, idem_key)
             if existing_sale:
-                return _replay_sale(db, existing_sale, payload, current_user)
+                return _replay_sale(db, existing_sale, payload, current_user, response)
 
         branch = db.query(Branch).filter(Branch.id == payload.branch_id, Branch.is_active == True).first()
         if not branch:
@@ -729,7 +738,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             saved = _sale_by_idempotency_key(db, idem_key) if idem_key else None
             if saved is None:
                 raise
-            return _replay_sale(db, saved, payload, current_user)
+            return _replay_sale(db, saved, payload, current_user, response)
 
         # one payment row per tender leg; a single-tender sale still writes its one row so reads are uniform
         if split_legs is not None:

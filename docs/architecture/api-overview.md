@@ -323,6 +323,7 @@
 | `idempotency_key_invalid` | Idempotency-Key header is malformed (422). |
 | `idempotency_key_reused` | Idempotency-Key reused with a different request body (422). |
 | `idempotency_request_in_progress` | Another request with the same Idempotency-Key is still running (409). |
+| `idempotency_outcome_unknown` | The earlier attempt with this key stopped without answering; it may already have been saved, so it is **not** re-run (499). The body carries `retry_path` and `retry_at` (when that attempt started) so the screen can say where to look. The key is refused for 24 hours, then pruned like a stored answer. |
 | `active_user_mismatch` | The screen belongs to a different signed-in user than the session header (409). |
 | `page_forbidden` | The role has no access to this menu page (403). |
 | `branch_forbidden` | The user may only work in their own branch (403). |

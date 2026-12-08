@@ -23,12 +23,13 @@ router = APIRouter()
 
 @router.post("/api/sales")
 def create_sale(
+    response: Response,
     payload: SaleCreate,
     idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier"])),
 ):
-    return sales_service.create_sale(payload=payload, idempotency_key_header=idempotency_key_header, db=db, current_user=current_user)
+    return sales_service.create_sale(payload=payload, idempotency_key_header=idempotency_key_header, db=db, current_user=current_user, response=response)
 
 
 @router.get("/api/sales")

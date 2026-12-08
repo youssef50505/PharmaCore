@@ -1,13 +1,21 @@
-"""Idempotency-Key for money-moving POSTs (supplier payments, supplier returns, purchase orders, advances, expenses, cash-outs, insurance settlements).
+"""Idempotency-Key for every POST that moves money, stock or the document behind it.
 
 Stripe-style semantics, header optional so older clients keep working:
-  * no header                      -> the request runs as before
+  * no header                      -> the request runs exactly as it did before this middleware existed. Nothing is
+                                      derived from the body: the server cannot tell a resend from two real customers
+                                      with the same cart, and a key invented from the bytes answers the wrong
+                                      question. Two identical sales a second apart are two sales. The client sends
+                                      the key; a client that does not is protected by the business rules instead.
   * new key                        -> runs once; a 2xx answer is stored for 24 hours
   * same key, same body, same path -> the stored answer is replayed (header `Idempotent-Replayed: true`),
                                       nothing runs a second time
   * same key, different body/path  -> 422 `idempotency_key_reused`
   * same key while the first is still running -> 409 `idempotency_request_in_progress`
-Failed requests (4xx/5xx) are not stored, so the client can fix the input and retry with the same key.
+  * same key, first request died without answering (older than STALE_RUNNING) -> 499 `idempotency_outcome_unknown`.
+                                      It is NOT re-run: the write may already have committed, and running it again
+                                      would duplicate a shipment or a payment. The row is kept as a tombstone.
+Rejected requests (4xx) are not stored, so the client can fix the input and retry with the same key. A 5xx keeps the
+key as an unknown outcome for the same reason a dead request does: the side effect may have landed before the error.
 Keys are scoped to the signed-in user. Sales keep their own older idempotency_key field.
 """
 import hashlib
@@ -23,12 +31,77 @@ from app.core.attribution import _claims, _int
 from app.core.errors import error_body
 
 TTL = timedelta(hours=24)
+# A request that stopped without answering, and was never finished, is answered with this instead of being re-run. 499
+# is not a status a client should treat as success or as a clean refusal: it says "we do not know whether this ran".
+OUTCOME_UNKNOWN = 499
+OUTCOME_UNKNOWN_DETAIL = ("The earlier attempt with this Idempotency-Key has not answered yet, and it may already have "
+                          "been saved. Check the document before you send it again.")
+OUTCOME_UNKNOWN_DETAIL_AR = ("المحاولة السابقة بالمفتاح ده لسه مش معروف إذا اتنفذت ولا لأ، وممكن تكون اتسجلت. "
+                             "راجع المستند قبل ما تبعت تاني.")
+# The three answers a key can get, each saying a different thing: wait for the running request, check before
+# resending a dead one, or stop - this key already belongs to another request.
+IN_PROGRESS_DETAIL_AR = "الطلب ده لسه شغّال. استنى شوية وبعدين جرّب تاني، ومتبعتوش مرتين."
+KEY_REUSED_DETAIL_AR = ("المفتاح ده استخدم قبل كده لطلب تاني. اعمل تحديث للصفحة وجرّب من جديد بمفتاح جديد.")
 STALE_RUNNING = timedelta(minutes=5)
 MAX_BODY = 1_000_000
 
-PATHS = re.compile(
-    r"^/api/(suppliers/payments|suppliers/\d+/returns|purchases|purchases/\d+/receive|advances|advances/settle|finance/expenses|shifts/\d+/cash-out|insurance/companies/\d+/settlements)$"
+# One entry per POST that creates money, moves stock, or creates/decides the document those are read from. The list is
+# read by tests/test_idempotency_money_paths.py, so a money route added without a line here fails there.
+#
+# What is deliberately absent: edits of an existing document (PUT/PATCH) and deletes are idempotent by nature - sending
+# the same edit twice leaves the same row - and the middleware only intercepts POST. Reads and documents that carry no
+# figure (a supplier's address, a held invoice) are out: the list stays about money.
+MONEY_PATHS = (
+    # supplier money
+    r"/api/suppliers/payments",
+    r"/api/suppliers/\d+/returns",
+    # purchasing: the order, its receipt, and the two decisions on it
+    r"/api/purchases",
+    r"/api/purchases/\d+/receive",
+    r"/api/purchases/\d+/approve",
+    r"/api/purchases/\d+/cancel",
+    # customer money: a payment was ignored here once, and two payments went in (#2314 follow-up)
+    r"/api/customers/\d+/payments",
+    r"/api/customers/\d+/write-off",
+    # sales, refunds and returns
+    r"/api/sales",
+    r"/api/sales/\d+/refund",
+    r"/api/sales/\d+/returns",
+    r"/api/sales/\d+/delivery/remit",
+    r"/api/returns",
+    r"/api/return-approval-requests/\d+/(?:approve|reject)",
+    # stock
+    r"/api/inventory/adjust",
+    r"/api/inventory/stocktake",
+    r"/api/inventory/counts/\d+/approve",
+    r"/api/branches/transfers",
+    r"/api/transfers/ship",
+    r"/api/transfers/\d+/receive",
+    r"/api/expirations/\d+/action",
+    r"/api/medicines/batches",
+    # the drawer
+    r"/api/shifts/open",
+    r"/api/shifts/\d+/close",
+    r"/api/shifts/\d+/reopen",
+    r"/api/shifts/\d+/corrections",
+    r"/api/shifts/\d+/handover",
+    r"/api/shifts/\d+/cash-out",
+    r"/api/cash-out-requests/\d+/(?:approve|reject)",
+    # the books
+    r"/api/ledger/opening-balances",
+    r"/api/ledger/opening-balances/parties",
+    r"/api/ledger/opening-balances/parties/correct",
+    r"/api/ledger/statutory-dues/settlements",
+    # payroll and advances
+    r"/api/advances",
+    r"/api/advances/settle",
+    r"/api/advances/\d+/(?:cancel|skip)",
+    r"/api/payroll/run",
+    r"/api/finance/expenses",
+    # insurance money
+    r"/api/insurance/companies/\d+/settlements",
 )
+PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS) + r")$")
 
 
 def _begin(user_id: int, key: str, path: str, body_hash: str):
@@ -39,16 +112,30 @@ def _begin(user_id: int, key: str, path: str, body_hash: str):
     with WRITE_LOCK:
         db = SessionLocal()
         try:
+            # expired rows go, and a tombstone (499) carries the same 24h expiry as a stored answer, so a dead key is
+            # freed on the same clock instead of living forever
             db.query(IdempotencyKey).filter(IdempotencyKey.expires_at < now).delete(synchronize_session=False)
             row = db.query(IdempotencyKey).filter(IdempotencyKey.user_id == user_id, IdempotencyKey.key == key).first()
+            if row and row.status_code is None and row.created_at and now - row.created_at > STALE_RUNNING \
+                    and (row.path != path or row.body_hash != body_hash):
+                db.commit()
+                return "mismatch", None  # a different request reusing the key: refused, and the dead row is left as is
             if row and row.status_code is None and row.created_at and now - row.created_at > STALE_RUNNING:
-                db.delete(row)  # the first request died without answering: let this one run
-                db.flush()
-                row = None
+                # The first request died without answering. Its write may already have committed, so this key is not
+                # freed: it is turned into a tombstone that says the outcome is unknown. Re-running here is how a
+                # shipment or a payment was recorded twice (#2314 follow-up).
+                row.status_code = OUTCOME_UNKNOWN
+                row.response_body = ""
+                row.content_type = "application/json"
+                db.commit()
+                return "unknown", {"path": row.path, "at": row.created_at.isoformat() if row.created_at else None}
             if row:
                 db.commit()
+                # the key names one request: a different body is a different request, whatever happened to the first
                 if row.path != path or row.body_hash != body_hash:
                     return "mismatch", None
+                if row.status_code == OUTCOME_UNKNOWN:
+                    return "unknown", {"path": row.path, "at": row.created_at.isoformat() if row.created_at else None}
                 if row.status_code is None:
                     return "busy", None
                 return "replay", (row.status_code, row.response_body or "", row.content_type or "application/json")
@@ -92,8 +179,11 @@ def _finish(row_id: int, status: int, body: str, content_type: str) -> None:
             if row is not None:
                 if 200 <= status < 300:
                     row.status_code, row.response_body, row.content_type = status, body, content_type[:80]
+                elif status >= 500:
+                    # the write may have committed before the error: the key stays, as an unknown outcome
+                    row.status_code, row.response_body, row.content_type = OUTCOME_UNKNOWN, "", "application/json"
                 else:
-                    db.delete(row)  # not stored: the client may fix the input and retry with the same key
+                    db.delete(row)  # 4xx: nothing was written, the client may fix the input and retry with this key
                 db.commit()
         finally:
             db.close()
@@ -108,9 +198,13 @@ class IdempotencyMiddleware:
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
         raw_key = headers.get(b"idempotency-key")
+        if raw_key is None:
+            # No key: this request is not a retry the server can recognise, and inventing one from the body would
+            # refuse the second of two real sales. It runs untouched, exactly as before this middleware.
+            return await self.app(scope, receive, send)
         user_id = _int(_claims(headers).get("sub"))
-        if raw_key is None or user_id is None:
-            return await self.app(scope, receive, send)  # header is optional; no valid token: the endpoint answers 401
+        if user_id is None:
+            return await self.app(scope, receive, send)  # no valid token: the endpoint answers 401
         key = raw_key.decode("latin-1").strip()
         if not 1 <= len(key) <= 120:
             return await JSONResponse(error_body(422, "idempotency_key_invalid"), status_code=422)(scope, receive, send)
@@ -129,9 +223,23 @@ class IdempotencyMiddleware:
         state, info = await run_in_threadpool(_begin, user_id, key, path, hashlib.sha256(body).hexdigest())
 
         if state == "mismatch":
-            return await JSONResponse(error_body(422, "idempotency_key_reused"), status_code=422)(scope, receive, send)
+            return await JSONResponse(
+                error_body(422, "idempotency_key_reused", detail_ar=KEY_REUSED_DETAIL_AR),
+                status_code=422,
+            )(scope, receive, send)
         if state == "busy":
-            return await JSONResponse(error_body(409, "idempotency_request_in_progress"), status_code=409)(scope, receive, send)
+            return await JSONResponse(
+                error_body(409, "idempotency_request_in_progress", detail_ar=IN_PROGRESS_DETAIL_AR),
+                status_code=409,
+            )(scope, receive, send)
+        if state == "unknown":
+            # where to look and when, beside the sentence: the first attempt's path and the minute it started
+            return await JSONResponse(
+                error_body(OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_DETAIL, "idempotency_outcome_unknown",
+                           detail_ar=OUTCOME_UNKNOWN_DETAIL_AR,
+                           retry_path=(info or {}).get("path"), retry_at=(info or {}).get("at")),
+                status_code=OUTCOME_UNKNOWN,
+            )(scope, receive, send)
         if state == "replay":
             status, text, ctype = info
             resp = Response(text, status_code=status, media_type=ctype, headers={"Idempotent-Replayed": "true"})
