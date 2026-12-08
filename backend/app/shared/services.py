@@ -12,6 +12,7 @@ from app.core import clock
 from app.core.database import IS_SQLITE
 from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting
 
+from app.shared.pack_cost import batch_stock_cost, pack_from_columns
 from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep using app.shared.services
     _resolve_font_dir,
     _register_fonts,
@@ -296,15 +297,22 @@ def tablets_per_box_expr():
 def inventory_cost_on_hand(db: Session) -> Decimal:
     """What the stock still on the shelves cost: every box at its purchase price, plus the loose tablets of an
     opened box pro rata. The books only let go of 1200 when goods are sold, returned or written off, so every unit
-    still on hand is still in 1200 - this is the number account 1200 has to equal. The sum comes back as a float from
-    the database, so it is rounded to the piastre: three boxes at 0.10 is 0.30 in the books, not 0.30000000000000004."""
-    loose_boxes = MedicineBatch.loose_units * 1.0 / tablets_per_box_expr()
-    total = (db.query(func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0))
-             .select_from(MedicineBatch)
-             .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
-             .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
-             .scalar())
-    return D(str(total or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    still on hand is still in 1200 - this is the number account 1200 has to equal, and `reconciliation` prints it
+    beside the ledger's own balance.
+
+    One rule, one place: the per-batch figure comes from `batch_stock_cost`, the same function the expiry screen and
+    the write-off call (#1939 follow-up), so one shelf cannot be worth two numbers. The batches are summed exactly and
+    the total is rounded once: rounding each batch first and adding the remainders put 0.03 in the books where the
+    shelf is worth 0.02."""
+    rows = (db.query(MedicineBatch.quantity, MedicineBatch.loose_units, MedicineBatch.purchase_price,
+                     Medicine.strips_per_box, Medicine.tablets_per_strip)
+            .select_from(MedicineBatch)
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+            .filter(or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0))
+            .all())
+    total = sum((batch_stock_cost(qty, loose, pack_from_columns(spb, tps), price)
+                 for qty, loose, price, spb, tps in rows), Decimal("0"))
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def sellable_tablets(db: Session, branch_id: Optional[int] = None, today=None):

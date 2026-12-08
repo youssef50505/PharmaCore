@@ -3,7 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_bs_"))
@@ -61,6 +61,26 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertFalse(tb["opening_balances_recorded"])
         self.assertFalse(tb["opening_included"])
 
+    def _recorded_opening_date(self):
+        rec = self.c.get("/api/ledger/opening-balances", headers=self.h).json()
+        self.assertTrue(rec.get("recorded"), rec)
+        return date.fromisoformat(rec["as_of"])
+
+    def test_a1_a_period_that_ends_before_the_opening_does_not_claim_it(self):
+        """An opening dated after the period says nothing about the period, so the trial balance must not claim it.
+        It used to say "recorded" for any period at all, because it only asked whether a row existed."""
+        as_of = self._recorded_opening_date()
+        end = as_of - timedelta(days=1)
+        tb = self.c.get(f"/api/ledger/trial-balance?date_from={end.replace(day=1)}&date_to={end}", headers=self.h).json()
+        self.assertFalse(tb["opening_balances_recorded"], tb)
+        self.assertFalse(tb["opening_included"], tb)
+
+    def test_a2_a_period_that_ends_on_or_after_the_opening_claims_it(self):
+        as_of = self._recorded_opening_date()
+        tb = self.c.get(f"/api/ledger/trial-balance?date_from={as_of.replace(day=1)}&date_to={as_of}", headers=self.h).json()
+        self.assertTrue(tb["opening_balances_recorded"], tb)
+        self.assertTrue(tb["opening_included"], tb)
+
     def test_b_opening_balances_flow_into_journal_and_balance_sheet_and_keep_versions(self):
         put = lambda **kw: self.c.put("/api/ledger/opening-balances", headers=self.h, json={"as_of": "2019-03-01", **kw})
         self.assertEqual(put(cash=1000, bank=500, inventory=2000, payables=700).status_code, 200)
@@ -69,7 +89,9 @@ class OpeningBalanceSheetTests(unittest.TestCase):
         self.assertEqual(r.json()["payables"], 800.0)
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(OpeningBalance).count(), 12)  # both versions kept
+            # both versions the owner saved are kept. Version 0 is the demo seed's own baseline row, not an
+            # owner entry, so it is not one of the two versions this test writes.
+            self.assertEqual(db.query(OpeningBalance).filter(OpeningBalance.version > 0).count(), 12)
         finally:
             db.close()
         j = self.c.get("/api/ledger/journal?date_from=2019-03-01&date_to=2019-03-31", headers=self.h).json()

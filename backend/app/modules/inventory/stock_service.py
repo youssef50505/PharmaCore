@@ -14,6 +14,7 @@ from app.models import Branch, Expense, Medicine, MedicineBatch, PurchaseOrder, 
 from app.core.permissions import can_see_cost, can_see_profit
 from app.schemas import StockAdjustmentIn, StocktakeItemIn
 from app.core.security import in_own_branch, log_audit
+from app.shared.pack_cost import batch_stock_cost
 from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
     D, has_batch_rows_expr, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
@@ -612,9 +613,9 @@ def _expiry_bucket_key(expiry_date: date, status: str, today: date) -> str:
 
 def _expiry_cost(qty, loose, tpb, price) -> Decimal:
     """Cost of a batch's remaining stock: whole boxes plus the loose tablets of an opened box
-    (a fraction of a box at the same price per box)."""
-    tpb = max(1, tpb or 1)
-    return (D(qty) + D(loose or 0) / D(tpb)) * D(price)
+    (a fraction of a box at the same price per box). One rule for the whole system - the shelf's value is
+    `batch_stock_cost` in `app/shared/pack_cost`, the same function the balance-sheet check reads (#1939 follow-up)."""
+    return batch_stock_cost(qty, loose, tpb, price)
 
 
 def _batch_cost(b: MedicineBatch) -> Decimal:

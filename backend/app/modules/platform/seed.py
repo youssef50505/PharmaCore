@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 import os
 import random
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.models import (
     Attendance,
@@ -12,6 +13,7 @@ from app.models import (
     Medicine,
     MedicineBatch,
     Notification,
+    OpeningBalance,
     PurchaseOrder,
     PurchaseOrderItem,
     Sale,
@@ -25,7 +27,8 @@ from app.models import (
 )
 from app.core.security import hash_password
 from app.core import clock
-from app.shared.services import ledger_row, movement_cost
+from app.modules.finance.ledger import balance_sheet, current_opening
+from app.shared.services import D, inventory_cost_on_hand, ledger_row, money_float, movement_cost
 
 
 def _demo_enabled() -> bool:
@@ -821,6 +824,29 @@ def seed_database(db: Session) -> dict:
     }
     for k, v in default_settings.items():
         db.add(SystemSetting(key=k, value=v))
+
+    # The demo shop starts with stock on the shelves that no purchase ever booked: 1200 only carries the cost of what
+    # was sold, so the sheet's inventory disagrees with the shelves by the whole opening stock. The entry is derived,
+    # never typed - whatever makes 1200 equal the shelves once every document above is booked. Dated at the first
+    # document, because the sheet counts from the opening's own date: dated today it drops the earlier days' sales and
+    # lands 9,548.00 off. Guarded on "no opening yet", so a second seed (which skips on existing data) and a demo
+    # reset (which wipes every row first) can never stack a second one.
+    db.flush()
+    if current_opening(db) is None:
+        shelves = inventory_cost_on_hand(db)
+        booked = next((D(str(a["amount"])) for a in balance_sheet(db, today)["assets"] if a["code"] == "1200"), D("0"))
+        opening = shelves - booked
+        if opening != 0:
+            first_doc = db.query(func.min(Sale.created_at)).scalar()
+            # Version 0: the demo's own baseline, not an owner entry. The owner's first entry is version 1 and
+            # replaces it (the sheet reads the highest version), so a shop that opens its books keeps its own numbers.
+            db.add(OpeningBalance(
+                version=0,
+                as_of=first_doc.date() if first_doc else today,
+                account="1200",
+                amount=money_float(opening),
+                note="demo: the stock the shop already had on the shelves",
+            ))
 
     db.commit()
     return {
