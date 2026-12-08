@@ -117,7 +117,10 @@ class SaleTaxRateContract(unittest.TestCase):
     def test_3_a_rate_the_shop_does_not_charge_is_refused_and_names_both(self):
         self.set_rate(14)
         before = self.sales_count()
-        for stated in (0, 5):
+        # Repointed (0, 5) -> (5, 21): a stated zero on a rated shop is now read as "left out" (a shipped desktop
+        # sends it as a placeholder - see test_legacy_zero_tax_rate.py), so the refusal cases use rates the shop
+        # really does not charge.
+        for stated in (5, 21):
             r = self.sale(tax_rate=stated)
             self.assertEqual(r.status_code, 422, r.text)
             body = r.json()

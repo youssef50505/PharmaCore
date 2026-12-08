@@ -68,12 +68,15 @@ class PosTaxRateTests(unittest.TestCase):
         return self.c.post("/api/sales", headers=self.h[who], json=body)
 
     def test_20_a_till_that_states_a_rate_the_shop_does_not_charge_is_refused(self):
+        # Repointed 0 -> 5: a stated zero is no longer a refused rate on a rated shop (a shipped desktop sends it as a
+        # placeholder, and it is now read as "left out" - see test_legacy_zero_tax_rate.py). A number the shop really
+        # does not charge is still refused, which is the rule this test is about.
         self.set_rate(14)
-        r = self.sale("till", tax_rate=0)
+        r = self.sale("till", tax_rate=5)
         self.assertEqual(r.status_code, 422, r.text)
         self.assertEqual(r.json()["code"], "tax_rate_missing")
         self.assertIn("14%", r.json()["detail"])
-        self.assertIn("0%", r.json()["detail"])
+        self.assertIn("5%", r.json()["detail"])
 
     def test_21_a_till_cannot_pick_another_rate(self):
         self.set_rate(14)
