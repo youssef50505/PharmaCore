@@ -150,7 +150,7 @@ def _sold_units_ar(med) -> str:
         units.append("strip")
     if tablets_per_box(med) > 1:
         units.append("tablet")
-    return " أو ".join(_UNIT_AR[unit] for unit in units)
+    return " أو ب".join(_UNIT_AR[unit] for unit in units)
 
 
 def require_unit_size(med, unit: str) -> int:
@@ -165,8 +165,8 @@ def require_unit_size(med, unit: str) -> int:
         return unit_size(med, unit)
     except ValueError:
         raise ApiError(400, "unit_not_sold",
-                       f"{med.name_en}: الصنف ده مبيتباعش بال{_UNIT_AR.get(unit, unit)}، "
-                       f"اتباعه بال{_sold_units_ar(med)}.")
+                       f"{med.name_en}: الصنف ده مبيتباعش ب{_UNIT_AR.get(unit, unit)}، "
+                       f"اتباعه ب{_sold_units_ar(med)}.")
 
 
 def _sold_units(med) -> str:
