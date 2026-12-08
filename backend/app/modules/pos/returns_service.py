@@ -1595,10 +1595,14 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
         requester = db.get(User, req.requested_by)
         if requester is None:
             raise ApiError(409, "return_request_requester_missing", "The person who asked for this return no longer exists.")
-        if req.sale_id:
+        stored_lines = json.loads(req.lines or "[]")
+        # Which route asked for this return decides how it is executed: the invoice's own route stores sale items, and
+        # a return asked for through /api/returns stores medicine lines. Reading the shape here keeps both able to be
+        # approved, instead of one of them failing validation at the moment the owner says yes (#2387).
+        if req.sale_id and stored_lines and "sale_item_id" in stored_lines[0]:
             # a return against an invoice: priced by the invoice itself, so what the owner signs is the cash that leaves
             # the drawer, and create_return refuses if that figure moved
-            sale_payload = SaleReturnCreate(items=json.loads(req.lines or "[]"), reason=req.reason or "",
+            sale_payload = SaleReturnCreate(items=stored_lines, reason=req.reason or "",
                                             idempotency_key=f"returnreq-{req.id}")
             result = create_return(db, requester, req.sale_id, sale_payload, idem_key=f"returnreq-{req.id}",
                                    approved_by=current_user, approved_cash=money_round(D(req.total)))
@@ -1613,7 +1617,7 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
             return {"id": req.id, "status": "approved", "sale_return": result}
         payload = ReturnInvoiceCreate(
             branch_id=req.branch_id, sale_id=req.sale_id, refund_method=req.refund_method or "cash",
-            reason=req.reason or "", items=json.loads(req.lines or "[]"),
+            reason=req.reason or "", items=stored_lines,
             idempotency_key=f"returnreq-{req.id}",
         )
         # The return is priced again here, so it must price at what the owner actually approved. A medicine whose
