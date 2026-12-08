@@ -95,3 +95,62 @@ class OneWriterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BatchPriceConstructorTests(unittest.TestCase):
+    """A lot is built with a price copied from somewhere, or with one the guard already approved - never with a
+    number invented at the call site (#2385: a lot added at 400.00 on a 68.00 medicine was charged by the till under
+    `pricing_policy=batch_price`, with no history row and no limit).
+
+    Copies are not price moves: transit, branch transfer and a return to stock all carry `batch.selling_price` from
+    the row they came from, and they must not be sent through the guard - that would block stock movement to protect
+    a price nobody changed.
+
+    One exception is counted, not read: the purchase receipt's own batch price (`purchases_service.py`), which is a
+    new price entering the shelf and belongs to the receipt's guard (#2385, area 3). It is named here so the list of
+    writers stays honest; this test does not fix it.
+    """
+    # TEMPORARY. Remove this entry when purchases_service.receive_purchase_order sends its batch price through
+    # price_change_guard.apply_to_batch - #2385, area 2/3. A permanent exception for an unguarded write is the guard
+    # eating its own tail: it would keep saying "all clear" with the door still open.
+    # Keyed by file and enclosing function, not by line: a line number moves the moment anyone edits the file.
+    KNOWN_UNGUARDED = {
+        ("app/modules/purchasing/purchases_service.py", "receive_purchase_order"):
+            "receive: the receipt's batch price, a new price entering the shelf - #2385 area 3",
+    }
+
+    def test_a_lot_is_never_built_with_a_price_from_thin_air(self):
+        offenders = []
+        seen_known = set()
+        for path in sorted(APP.rglob("*.py")):
+            rel = path.relative_to(_BACKEND).as_posix()
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except SyntaxError:
+                continue
+            funcs = [(f.lineno, f.end_lineno or f.lineno, f.name) for f in ast.walk(tree)
+                     if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                if getattr(node.func, "id", None) != "MedicineBatch":
+                    continue
+                for kw in node.keywords:
+                    if kw.arg != "selling_price":
+                        continue
+                    value = kw.value
+                    copied = (isinstance(value, ast.Attribute) and value.attr == "selling_price") or \
+                             isinstance(value, ast.Subscript)
+                    if copied:
+                        continue
+                    owner = next((name for start, end, name in funcs if start <= node.lineno <= end), "")
+                    key = (rel, owner)
+                    if key in self.KNOWN_UNGUARDED:
+                        seen_known.add(key)
+                        continue
+                    offenders.append(f"{rel}:{node.lineno} ({ast.unparse(value)})")
+        self.assertEqual([], offenders,
+                         "a batch price entered outside the guard: " + ", ".join(offenders))
+        self.assertEqual(set(self.KNOWN_UNGUARDED), seen_known,
+                         "the counted exception moved or disappeared; re-check it: "
+                         + ", ".join(f"{f}:{fn}" for f, fn in sorted(seen_known)))
