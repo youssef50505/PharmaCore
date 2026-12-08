@@ -34,6 +34,7 @@ from app.modules.purchasing.supplier_credit import unapplied_credit
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
 from app.shared.print_format import document_date, document_money
+from app.shared.document_identity import SUPPLIER_CREDIT_NOTE, freeze_identity, paper_identity
 from app.shared.supplier_returns import tax_share_of_return
 from fastapi import Response
 
@@ -298,6 +299,8 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         seq_val = next_sequence_number(db, "credit_note", start_at=0)
         cn = _credit_note(sup, batch, payload, amount, applied, seq_val, current_user, tax_share)
         db.add(cn)
+        db.flush()  # the note needs its id: the identity it is issued under is frozen against it, in this transaction
+        freeze_identity(db, SUPPLIER_CREDIT_NOTE, cn.id, get_settings_dict(db), batch.branch)
         db.add(_return_movement(sup, batch, payload, returned_tablets, pack, current_user))
         sup.balance_due = money_float(bal - applied)
         log_audit(
@@ -494,13 +497,16 @@ def download_credit_note_pdf(supplier_id: int, credit_id: int, lang: str, db: Se
     title = (f"إشعار دائن {note.credit_number}" if lang == "ar" else f"Credit note {note.credit_number}")
     # the supplier has to see which pharmacy issued the note and its tax registration: without them the paper names
     # the goods and the money but not the company asking to be paid (#2109)
+    # The identity is the one frozen with the note (#2462), and a note that predates the row says its identity is the
+    # current one instead of pretending otherwise.
+    paper_settings, identity_note = paper_identity(db, SUPPLIER_CREDIT_NOTE, note.id, get_settings_dict(db), lang=lang)
     pdf_bytes = build_pdf_report(
         title,
         subtitle,
         credit_note_document_headers(lang),
         credit_note_document_rows(note, lang),
         lang=lang,
-        extra=shop_identity_extra(get_settings_dict(db), lang),
+        extra=shop_identity_extra(paper_settings, lang, identity_note=identity_note),
     )
     return Response(
         content=pdf_bytes,

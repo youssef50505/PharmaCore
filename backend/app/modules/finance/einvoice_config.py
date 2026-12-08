@@ -121,27 +121,48 @@ def _setting(settings: Mapping[str, str], key: str, branch_id: int | None = None
     return (settings.get(key) or default).strip()
 
 
+def branch_identity(settings: Mapping[str, str], branch: Any = None) -> dict[str, str]:
+    """The identity a document is issued under, resolved per branch.
+
+    One resolver for both readers: the submission (`load_config`) and the row a printed paper is frozen against
+    (`shared/document_identity.freeze_identity`). Two copies of the `eta_rin` fallback or of the street fallback to
+    the branch address is how the paper and the submission start disagreeing about who issued the document, which is
+    the defect the frozen row exists to prevent (#2245).
+    """
+    branch_id = getattr(branch, "id", None)
+    street = _setting(settings, "eta_branch_street", branch_id) or (getattr(branch, "address", "") or "").strip()
+    return {
+        "rin": digits_only(settings.get("eta_rin") or settings.get("tax_number")),
+        "activity_code": _setting(settings, "eta_activity_code", default=DEFAULT_ACTIVITY_CODE),
+        "pos_serial": _setting(settings, "eta_pos_serial", branch_id),
+        "branch_code": _setting(settings, "eta_branch_code", branch_id),
+        "governorate": _setting(settings, "eta_branch_governorate", branch_id),
+        "region_city": _setting(settings, "eta_branch_region_city", branch_id),
+        "street": street,
+        "building_number": _setting(settings, "eta_branch_building", branch_id),
+        "postal_code": _setting(settings, "eta_branch_postal_code", branch_id),
+    }
+
+
 def load_config(settings: Mapping[str, str], branch: Any = None, env: Mapping[str, str] | None = None) -> EtaConfig:
     """Build the config for one branch. `branch` only needs `.id`, `.address`."""
     env = os.environ if env is None else env
-    branch_id = getattr(branch, "id", None)
     environment = (env.get("PHARMACORE_ETA_ENV") or "preprod").strip().lower()
     if environment not in ENVIRONMENTS:
         raise ValueError("PHARMACORE_ETA_ENV must be 'preprod' or 'prod'.")
-    rin = digits_only(settings.get("eta_rin") or settings.get("tax_number"))
-    street = _setting(settings, "eta_branch_street", branch_id) or (getattr(branch, "address", "") or "").strip()
+    identity = branch_identity(settings, branch)
     return EtaConfig(
         enabled=(settings.get("eta_enabled") or "").strip().lower() in ("1", "true", "yes"),
         environment=environment,
-        rin=rin,
-        activity_code=_setting(settings, "eta_activity_code", default=DEFAULT_ACTIVITY_CODE),
-        pos_serial=_setting(settings, "eta_pos_serial", branch_id),
-        branch_code=_setting(settings, "eta_branch_code", branch_id),
-        governorate=_setting(settings, "eta_branch_governorate", branch_id),
-        region_city=_setting(settings, "eta_branch_region_city", branch_id),
-        street=street,
-        building_number=_setting(settings, "eta_branch_building", branch_id),
-        postal_code=_setting(settings, "eta_branch_postal_code", branch_id),
+        rin=identity["rin"],
+        activity_code=identity["activity_code"],
+        pos_serial=identity["pos_serial"],
+        branch_code=identity["branch_code"],
+        governorate=identity["governorate"],
+        region_city=identity["region_city"],
+        street=identity["street"],
+        building_number=identity["building_number"],
+        postal_code=identity["postal_code"],
         sale_receipt_type=_setting(settings, "eta_sale_receipt_type", default=codes.RECEIPT_TYPE_SALE),
         return_receipt_type=_setting(settings, "eta_return_receipt_type", default=codes.RECEIPT_TYPE_RETURN),
         client_id=(env.get("PHARMACORE_ETA_CLIENT_ID") or "").strip(),

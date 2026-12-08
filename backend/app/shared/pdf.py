@@ -763,7 +763,7 @@ def shop_tax_number(settings: Mapping[str, str]) -> str:
     return (settings.get("tax_number") or "").strip()
 
 
-def shop_identity_extra(settings: dict, lang: str = "en") -> List:
+def shop_identity_extra(settings: dict, lang: str = "en", identity_note: str = "") -> List:
     """Who issued the paper, and its tax registration, for documents that are not receipts.
 
     A credit note handed to a supplier carried neither the pharmacy's name nor its tax registration, and a document
@@ -783,7 +783,8 @@ def shop_identity_extra(settings: dict, lang: str = "en") -> List:
     if name:
         style = ParagraphStyle("shopname", fontName=bold, fontSize=10.5, leading=13, alignment=align)
         out.append(_identity_paragraph(name, style, fonts))
-    return out + _shop_line(settings, ar, base, bold, align, fonts)
+    out += _shop_line(settings, ar, base, bold, align, fonts)
+    return out + _identity_note_line(identity_note, base, align, fonts)
 
 
 def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, use_font: bool = False) -> List:
@@ -806,8 +807,23 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
     return [_identity_paragraph(" | ".join(parts), style, use_font)]
 
 
+def _identity_note_line(text: str, base_font: str, align, use_font: bool = False) -> List:
+    """The line a document carries when its identity was never frozen (#2245, #2462).
+
+    A paper issued before the identity was stored cannot be recovered: the identity it was issued under was never
+    written down. It keeps printing the current settings and says so on its own line, because a reprint that
+    silently shows today's identity is the defect the frozen row exists to remove. The sentence is the same on every
+    document and it is never left out.
+    """
+    if not text:
+        return []
+    style = ParagraphStyle("idnote", fontName=base_font, fontSize=7.0, leading=9.2, alignment=align,
+                           textColor=colors.HexColor("#8a1c1c"))
+    return [_identity_paragraph(text, style, use_font)]
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
-                           lang: str = "en") -> bytes:
+                           lang: str = "en", identity_note: str = "") -> bytes:
     """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
     font that has Arabic glyphs and with a ToUnicode map that gives the letters back to anything reading the text out
     of the PDF (#1497). The English paper is unchanged word for word."""
@@ -833,6 +849,7 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
     bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
     extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra += _identity_note_line(identity_note, base, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
     return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar)
