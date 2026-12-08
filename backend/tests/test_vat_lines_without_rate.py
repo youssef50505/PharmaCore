@@ -146,6 +146,34 @@ class VatLinesWithoutRate(unittest.TestCase):
             body = self._report((2025, 7))
         self.assertEqual(200.0, body["lines_without_rate_net"], body)
 
+    def test_the_rate_less_component_never_exceeds_the_base_it_foots_into(self):
+        """The rate-less net is a PART of the base, so it can never be larger than it (#2445). A December return of a
+        November invoice's rate-less line comes off the base - the report walks on the movement date - but it never
+        came off the component, because the component only knew the lines sold in its own month. The sheet then
+        printed a part bigger than its whole."""
+        september = self._sell((2025, 9), 2, None, stored_rate=False)    # 200.00 sold in September
+        self._sell((2025, 10), 2, None, stored_rate=False)               # 200.00 sold in October
+        self._return(september, (2025, 10), quantity=2)                  # ... and September's line comes back in October
+        body = self._report((2025, 10))
+        self.assertLessEqual(body["lines_without_rate_net"], body["taxable_sales"],
+                             f"the rate-less part ({body['lines_without_rate_net']}) cannot be larger than the base "
+                             f"it foots into ({body['taxable_sales']})")
+        # and the two figures reconcile: what is left of the base is exactly the rated part
+        self.assertAlmostEqual(body["taxable_sales"] - body["lines_without_rate_net"], 0.0, places=2, msg=body)
+
+    def test_a_whole_invoice_refund_of_an_older_rate_less_line_comes_off_too(self):
+        """The other way a line comes back: the invoice is marked refunded and no return row speaks for it, so the
+        report reads the first REFUND movement. Same hole, same invariant (#2445) - the component is a part of the
+        base, and the base already took this refund off in the month it happened."""
+        march = self._sell((2025, 3), 2, None, stored_rate=False)     # 200.00 sold in March
+        self._sell((2025, 4), 2, None, stored_rate=False)             # 200.00 sold in April
+        self._refund_whole(march, (2025, 4))                          # the March invoice goes back in April
+        body = self._report((2025, 4))
+        self.assertLessEqual(body["lines_without_rate_net"], body["taxable_sales"],
+                             f"the rate-less part ({body['lines_without_rate_net']}) cannot be larger than the base "
+                             f"it foots into ({body['taxable_sales']})")
+        self.assertAlmostEqual(body["taxable_sales"] - body["lines_without_rate_net"], 0.0, places=2, msg=body)
+
     def test_the_lines_with_no_rate_come_with_their_net(self):
         self._sell((2024, 9), 2, 14)      # 200.00 at 14%: 28.00 of tax
         self._sell((2024, 9), 1, None, stored_rate=False)   # 100.00 with no rate recorded at all
