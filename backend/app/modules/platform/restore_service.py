@@ -119,7 +119,10 @@ def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
         except RuntimeError as exc:
             # A restore that stops half way leaves the database in an unknown state: tell the owner where the way back is.
             note = f" The database as it was before this restore is saved as {saved}." if saved else " Nothing was changed."
-            raise ApiError(500, "backup_failed", str(exc) + note)
+            note_ar = f" الداتابيز زي ما كانت قبل الاسترجاع محفوظة في {saved}." if saved else " مفيش حاجة اتغيرت."
+            logging.getLogger("pharmacore").warning("restore failed: %s", exc, exc_info=True)
+            raise ApiError(500, "backup_failed", "The restore failed." + note,
+                           detail_ar="الاسترجاع فشل." + note_ar)
     return safety_path
 
 def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
