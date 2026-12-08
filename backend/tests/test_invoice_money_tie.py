@@ -119,9 +119,13 @@ class InvoiceMoneyTieTests(unittest.TestCase):
         self.assertEqual(labels["TOTAL"], f"{money(stored.total_amount):.2f} EGP")
 
     def test_each_printed_line_is_its_stored_line(self):
+        """The row prints the line's gross: its stored amount plus the discount stored on it.
+
+        It used to print `line_total` alone (net), which is why the item rows came up a piastre short of the Subtotal
+        row on a discounted line; the Subtotal row is the gross of the lines, so the row is the gross too (#2098)."""
         sale, _stored, rows = self.sell()
         printed_amounts = [r[4] for r in rows if r[0]][:2]  # a line row is the one that starts with the medicine name
-        stored_amounts = [f"{money(it['line_total']):.2f}" for it in sale["items"]]
+        stored_amounts = [f"{money(it['line_total']) + money(it['discount_amount']):.2f}" for it in sale["items"]]
         self.assertEqual(printed_amounts, stored_amounts, rows)
 
     def test_the_line_discount_is_inside_the_line_it_was_given_on(self):

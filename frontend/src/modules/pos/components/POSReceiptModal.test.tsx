@@ -345,6 +345,82 @@ describe('a failed silent print on an Arabic till', () => {
     await waitFor(() => expect(screen.getByTestId('receipt-discount-line')).toHaveTextContent('13.60'));
   });
 
+  it('prints each item row as its gross, so the rows add up to the subtotal (#2098)', async () => {
+    // A piastre off one line used to print 196.40 on the row while the subtotal row said 304.00, and the discount row
+    // took the 3.60 off again: the customer adding the rows came up short of the slip's own subtotal.
+    const sale: SaleRecord = {
+      ...SAMPLE_SALE,
+      subtotal: 304,
+      discount_amount: 10,
+      total_amount: 290.4,
+      amount_paid: 290.4,
+      change_amount: 0,
+      items: [
+        { ...SAMPLE_SALE.items[0], quantity: 2, unit_price: 100, discount_amount: 3.6, line_total: 196.4 },
+        { ...SAMPLE_SALE.items[0], id: 2, medicine_id: 11, quantity: 1, unit_price: 104, discount_amount: 0, line_total: 104 },
+      ],
+    };
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={sale} shop={{}} onClose={() => {}} onPrint={() => {}} />
+      </AppProvider>
+    );
+    // 200.00 + 104.00 = 304.00, the subtotal row, and the discount row below carries the 3.60 once
+    await waitFor(() => expect(document.body.textContent || '').toContain('200.00'));
+    expect(document.body.textContent || '').toContain('104.00');
+    expect(document.body.textContent || '').not.toContain('196.40');
+  });
+
+  it('prints the unit price at the precision that makes the row multiply out (#2458)', async () => {
+    // Three boxes at 33.3267 are 99.98. Printed as 33.33 the qty line reads 99.99 beside an amount of 99.98, a piastre
+    // the customer can work out at the counter; the backend PDF already prints 33.3267 for this row.
+    const sale: SaleRecord = {
+      ...SAMPLE_SALE,
+      subtotal: 99.98,
+      discount_amount: 0,
+      total_amount: 113.98,
+      amount_paid: 113.98,
+      change_amount: 0,
+      items: [
+        { ...SAMPLE_SALE.items[0], quantity: 3, sold_quantity: 3, sold_unit: 'box', unit: 'box',
+          unit_price: 33.33, sold_unit_price: 33.33, discount_amount: 0, line_total: 99.98 },
+      ],
+    };
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={sale} shop={{}} onClose={() => {}} onPrint={() => {}} />
+      </AppProvider>
+    );
+    await waitFor(() => expect(document.body.textContent || '').toContain('33.3267'));
+    // 3 x 33.3267 = 99.9801, which is the 99.98 on the row; 3 x 33.33 would be 99.99
+    expect(document.body.textContent || '').toContain('99.98');
+  });
+
+  it('keeps two decimals on the unit price when they already multiply out', async () => {
+    const sale: SaleRecord = {
+      ...SAMPLE_SALE,
+      subtotal: 99.99,
+      discount_amount: 0,
+      total_amount: 113.99,
+      amount_paid: 113.99,
+      change_amount: 0,
+      items: [
+        { ...SAMPLE_SALE.items[0], quantity: 3, sold_quantity: 3, sold_unit: 'box', unit: 'box',
+          unit_price: 33.33, sold_unit_price: 33.33, discount_amount: 0, line_total: 99.99 },
+      ],
+    };
+    localStorage.setItem('pharmacore_lang', 'en');
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={sale} shop={{}} onClose={() => {}} onPrint={() => {}} />
+      </AppProvider>
+    );
+    await waitFor(() => expect(document.body.textContent || '').toContain('33.33'));
+    expect(document.body.textContent || '').not.toContain('33.3267');
+  });
+
   it('prints no discount row when the bill has no discount at all', async () => {
     render(
       <AppProvider>
