@@ -1,4 +1,4 @@
-import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { test, expect, Page, APIRequestContext } from './fixtures';
 import { addItem } from './posSearch';
 import { cashierMedicines, cashierMedicineNamesOrFail } from './helpers';
 

@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { e2eDatabaseUrl } from './e2e/e2eDatabase';
 
 export default defineConfig({
   testDir: './e2e',
@@ -34,7 +35,7 @@ export default defineConfig({
       timeout: 120_000,
       env: {
         PHARMACORE_DEMO_DATA: process.env.E2E_DEMO_DATA ?? '1',
-        DATABASE_URL: process.env.E2E_DATABASE_URL || 'sqlite:////tmp/pharmacore-e2e.db',
+        DATABASE_URL: e2eDatabaseUrl(),
       },
     },
     {

@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 import { login, navItem } from './helpers';
 
 async function signOut(page: Page) {

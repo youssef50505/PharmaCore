@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Owner opens a branch: sees sales and stock, edits the phone, stock-holding branch cannot be stopped.
 test('owner branch panel (Arabic)', async ({ page, request }) => {

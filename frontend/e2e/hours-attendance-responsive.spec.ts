@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // #1552: the daily attendance report is 12 columns wide and used to be 136px wider than its card at 1024x768,
 // pushing the page sideways. #1566 tightened the cell padding and let the card scroll, so at 1024x768 the whole

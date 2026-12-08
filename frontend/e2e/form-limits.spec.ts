@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Owner-area inputs stop at the server limits (branch address is 255 characters).
 test('branch address input stops at the server limit (Arabic)', async ({ page }) => {

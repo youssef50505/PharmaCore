@@ -247,3 +247,69 @@ class TransferAndRecallRefusalsTests(unittest.TestCase):
                    "Recall not found.", "This recall is already closed.", "No medicine found matching this barcode."):
             out = translate_detail(en)
             self.assertTrue(_has_arabic(out), f"{en} -> {out}")
+
+
+class ValidationAndStatusDefaultsTests(unittest.TestCase):
+    """#2326: the 422 was built in Arabic without reading the request, and the framework's own sentences (a path
+    that does not exist, a method that is not allowed) were never in the catalog at all. Both are the same bug in
+    two places: a path that skipped the translation the rest of the envelope goes through."""
+
+    @classmethod
+    def setUpClass(cls):
+        Base.metadata.create_all(engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.c = TestClient(app)
+
+    @classmethod
+    def tearDownClass(cls):
+        engine.dispose()
+
+    def test_422_is_english_when_nothing_asked_for_arabic(self):
+        body = self.c.post("/api/auth/login", json={"username": "admin"}).json()
+        self.assertNotIn("بيانات", body["detail"])
+        self.assertEqual(body["errors"][0]["message"], "This field is required")
+
+    def test_422_is_arabic_when_arabic_was_asked_for(self):
+        r = self.c.post("/api/auth/login", json={"username": "admin"}, headers=AR)
+        body = r.json()
+        self.assertIn("بيانات غير صالحة", body["detail"])
+        self.assertEqual(body["errors"][0]["message"], "هذا الحقل مطلوب")
+
+    def test_a_path_that_does_not_exist_is_arabic_on_an_arabic_screen(self):
+        r = self.c.get("/api/definitely-not-a-route", headers=AR)
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"], "الصفحة أو الطلب ده مش موجود.")
+
+    def test_a_path_that_does_not_exist_stays_english_otherwise(self):
+        r = self.c.get("/api/definitely-not-a-route")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.json()["detail"], "Not Found")
+
+    def test_a_method_that_is_not_allowed_is_arabic_on_an_arabic_screen(self):
+        r = self.c.request("DELETE", "/api/health", headers=AR)
+        self.assertEqual(r.status_code, 405)
+        self.assertEqual(r.json()["detail"], "الطلب ده مش مسموح بالطريقة دي.")
+
+    def test_every_status_default_the_framework_can_raise_answers_in_arabic(self):
+        """The question is not whether a particular English sentence has a line next to it - that list is the
+        library's, and it moves with the Python version (413 is "Request Entity Too Large" on one and "Content Too
+        Large" on the next). The question is whether the pharmacist sees Arabic. Keyed by status, it always will."""
+        from http import HTTPStatus
+
+        from app.core.i18n import translate_status_default
+
+        for code in (400, 401, 403, 404, 405, 406, 409, 410, 412, 413, 415, 422, 423, 428, 429, 500, 501, 502,
+                     503, 504):
+            english = HTTPStatus(code).phrase
+            out = translate_status_default(code, english)
+            self.assertTrue(_has_arabic(out), f"{code} {english} -> {out}")
+
+    def test_a_sentence_a_router_wrote_is_not_treated_as_a_status_default(self):
+        from app.core.i18n import translate_status_default
+
+        self.assertEqual(translate_status_default(409, "Only the owner can do this."),
+                         "Only the owner can do this.")

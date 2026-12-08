@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test';
-import type { Page, APIRequestContext } from '@playwright/test';
+import { test, expect } from './fixtures';
+import type { Page, APIRequestContext } from './fixtures';
 import { cashierMedicineNamesOrFail } from './helpers';
 
 // Cashier-path regressions found by hand on the running till (QC counter lane).

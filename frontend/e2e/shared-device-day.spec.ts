@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { cashierMedicines } from './helpers';
 
 // One computer, one working day: the shift manager opens, the cashier switches in with a PIN and sells,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MedicineItem } from '@/shared/types';
-import { computeTotals, lineGross, lineTabs, lineCount, saleBlocked, splitLineDiscount, tabsPerBox, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
+import { computeTotals, lineGross, lineTabs, lineCount, quoteAnswersLine, saleBlocked, splitLineDiscount, tabsPerBox, unitPrice, unitsFor, maxQty, WALLET_FEE_PCT } from '@/modules/pos/lib/posMath';
 
 // 10 strips x 10 tablets, 100 EGP a box
 const med = { id: 5, selling_price: 100, strips_per_box: 10, tablets_per_strip: 10, available_quantity: 4, available_tablets: 405 } as unknown as MedicineItem;
@@ -246,17 +246,55 @@ describe('complete-sale block rule', () => {
   });
 });
 
+describe('an answer that is not a price for the line', () => {
+  const med = { id: 7, selling_price: 25, strips_per_box: 2, tablets_per_strip: 5 } as any;
+  const boxLine = { medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0 };
+
+  it('refuses a part that does not multiply out to its own line total', () => {
+    // the server says 68.00 for one box and 680.00 for the line in the same part: no price is derivable from that
+    const lying = { signature: 'box:1', total: 680, parts: [{ unit: 'box' as const, quantity: 1, unit_price: 68, line_total: 680 }] };
+    expect(quoteAnswersLine(lying, boxLine)).toBe(false);
+    expect(lineGross({ ...boxLine, quote: lying })).toBe(25); // the till's own arithmetic, never the server's 680
+  });
+
+  it('accepts the rounding a line spanning batches really carries', () => {
+    // 10 boxes at 60.00 then 2 at 68.00 is 736.00, quoted at 61.33 a box: 61.33 x 12 is 735.96, which is the
+    // server's own rounding of the unit price, not an inconsistency
+    const mixed = { signature: 'box:12', total: 736, parts: [{ unit: 'box' as const, quantity: 12, unit_price: 61.33, line_total: 736 }] };
+    expect(quoteAnswersLine(mixed, { ...boxLine, boxes: 12 })).toBe(true);
+    expect(lineGross({ ...boxLine, boxes: 12, quote: mixed })).toBe(736);
+  });
+
+  it('refuses an answer whose parts do not add up to its total, and one for another line', () => {
+    const shortSum = { signature: 'box:1', total: 40, parts: [{ unit: 'box' as const, quantity: 1, unit_price: 30, line_total: 30 }] };
+    expect(quoteAnswersLine(shortSum, boxLine)).toBe(false);
+    const otherLine = { signature: 'box:10', total: 680, parts: [{ unit: 'box' as const, quantity: 10, unit_price: 68, line_total: 680 }] };
+    expect(quoteAnswersLine(otherLine, boxLine)).toBe(false);
+    expect(lineGross({ ...boxLine, quote: otherLine })).toBe(25);
+  });
+});
+
 describe('a price the server quoted', () => {
   const med = { id: 7, selling_price: 25, strips_per_box: 2, tablets_per_strip: 5 } as any;
   it('wins over the till own arithmetic on the line', () => {
     expect(lineGross({ medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0 })).toBe(25);
     // the shop charges the batch price of 30, and the till shows that, not the shelf label
-    expect(lineGross({ medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0, quotedGross: 30 })).toBe(30);
+    const quote = { signature: 'box:1', total: 30, parts: [{ unit: 'box' as const, quantity: 1, unit_price: 30, line_total: 30 }] };
+    expect(lineGross({ medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0, quote })).toBe(30);
   });
 
   it('drives the rows sent to the server, price included', () => {
     const rows = splitLineDiscount(
-      { medicine: med, boxes: 1, strips: 2, tabs: 0, discount: 0, quotedGross: 50 },
+      {
+        medicine: med, boxes: 1, strips: 2, tabs: 0, discount: 0,
+        quote: {
+          signature: 'box:1|strip:2', total: 50,
+          parts: [
+            { unit: 'box' as const, quantity: 1, unit_price: 30, line_total: 30 },
+            { unit: 'strip' as const, quantity: 2, unit_price: 10, line_total: 20 },
+          ],
+        },
+      },
       [
         { unit: 'box', quantity: 1, unit_price: 30, line_total: 30 },
         { unit: 'strip', quantity: 2, unit_price: 10, line_total: 20 },

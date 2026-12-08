@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Shared computer: the screen locks, someone else walks up, switches with their PIN, and works.
 test('lock screen then switch user with a PIN', async ({ page, request }) => {

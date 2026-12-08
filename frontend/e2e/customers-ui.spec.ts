@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 
 // Customers & Patients page UI contract: list, search, add-customer validation,
 // purchase history, debt account statement + payment guard, insurance policies

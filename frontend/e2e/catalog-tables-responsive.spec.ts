@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 
 // The two catalogue tables at 1024x768 and up, in Arabic and in English, measured against their card.
 //
