@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     # A push to main and the nightly run always cover the whole matrix: "main is green" has to mean it ran.
-    if args.event != "pull_request":
+    if args.event not in ("pull_request", "merge_group"):
         flags = {"backend": True, "frontend": True, "desktop": True, "docker": True, "run_all": True}
         reason = f"event {args.event or 'unknown'} runs the full matrix"
     else:

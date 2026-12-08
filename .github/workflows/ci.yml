@@ -1,6 +1,11 @@
 name: CI
 on:
   pull_request:
+  # The merge queue builds a synthetic commit of the queue's entries and reports the required contexts on
+  # it. Without this trigger the queue would wait forever: every required check comes from this workflow,
+  # and a merge_group commit would never see one. The queue entry is validated by the same jobs a pull
+  # request gets, at the pull request width, not the main width (see the shard matrices below).
+  merge_group:
   push:
     branches: [main]
   schedule:
@@ -19,6 +24,9 @@ on:
 #                 Keying by ref alone let a second merge land while the first run was still queued and GitHub
 #                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is
 #                 green" could be true only because nothing had run.
+#   merge_group   the merge queue's own commit: a pull request at the queue's width (four backend shards, four
+#                 postgres shards, no main-only job), classified from the queue entry's base, so an entry is
+#                 tested on exactly the tree the queue will push.
 #   schedule      02:00 Cairo (00:00 UTC): every job below again on main, once a night, so a break that only
 #                 appears on the merged tree is found the same night even if no pull request touches it.
 # A job that narrows itself with a job-level `if:` is a trap here, and it is worse than it looks: the
@@ -177,7 +185,9 @@ jobs:
         id: paths
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # A merge queue entry carries its base on merge_group, not on pull_request; without this the
+          # diff would be empty and every job would classify the run as a docs change.
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.sha }}
         run: python backend/scripts/ci_changed_paths.py --event "$EVENT" --base "$BASE_SHA" --head "$HEAD_SHA"
 
@@ -317,7 +327,7 @@ jobs:
     # and must also pass. The suite runs 1.35x faster on 3.13, so it needs three shards, not four.
     # Main-only: it runs on every push to main and nightly, minutes after the merge, and the pull request lane
     # keeps the required py3.12 suite. Three shards plus the fan-in are a third of a PR's jobs.
-    if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.tip-guard.outputs.is_tip == 'true'
     # The shard number stays out of the job name on purpose. This job is skipped on every pull request
     # (if: github.event_name != "pull_request"), and GitHub reports a matrix job skipped before its matrix
     # expands under its literal name - so the check list read "backend tests (py3.13 shard ${{ matrix.shard }}/3)"
@@ -679,7 +689,7 @@ jobs:
       matrix:
         # Four shards on a pull request (each ~9 minutes instead of ~4.5), all eight on main: half the jobs
         # per PR for the same coverage, and the whole suite still runs on the merge.
-        shard: ${{ github.event_name == 'pull_request' && fromJSON('[1, 2, 3, 4]') || fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('[1, 2, 3, 4]') || fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]') }}
     services:
       postgres:
         image: postgres:16
@@ -860,7 +870,7 @@ jobs:
   postgres-api-soak:
     # Main-only: the POS load test is a soak (ten terminals for two minutes against a real PostgreSQL), not a
     # per-commit check. It runs on every push to main and nightly.
-    if: github.event_name != 'pull_request' && needs.tip-guard.outputs.is_tip == 'true'
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.tip-guard.outputs.is_tip == 'true'
     # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
     # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
     needs: [tip-guard]

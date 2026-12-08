@@ -170,6 +170,12 @@ class CiWorkflow(unittest.TestCase):
         """
         head = CI.split("\njobs:", 1)[0]
         self.assertIn("pull_request:", head)
+        self.assertIn(
+            "merge_group:",
+            head,
+            "the merge queue has no trigger: every required check comes from this workflow, so a queue entry "
+            "would wait for checks that can never report",
+        )
         self.assertRegex(head, r"push:\s*\n\s*branches:\s*\[main\]")
         self.assertRegex(
             head,
@@ -195,6 +201,11 @@ class CiWorkflow(unittest.TestCase):
                     "github.event_name != 'pull_request'",
                     condition.group(1),
                     f"'{name}' is main-only but its condition is {condition.group(1)!r}",
+                )
+                self.assertIn(
+                    "github.event_name != 'merge_group'",
+                    condition.group(1),
+                    f"'{name}' is main-only, but a merge queue entry would still pay for it",
                 )
                 self.assertIn(
                     name,
@@ -305,6 +316,16 @@ class CiWorkflow(unittest.TestCase):
             self.assertIn("NR%%%d==k%%%d" % (count, count), job,
                           f"'{job_id}' does not split the file list {count} ways")
 
+    def test_a_merge_queue_entry_is_classified_from_its_own_base(self):
+        """A merge_group run carries no pull_request payload, so the base has to come from the queue entry.
+
+        With an empty base the diff cannot be read, `classify` falls open to the whole matrix, and every queue
+        entry pays for the main run: the queue would be slower than the serialised merges it replaces.
+        """
+        job = self.jobs()["changes"]
+        self.assertIn("github.event.merge_group.base_sha", job)
+        self.assertIn("github.event.pull_request.base.sha", job)
+
     def test_the_postgres_suite_is_sharded_wider_on_main_than_on_a_pull_request(self):
         """Both widths must stay a partition of the whole suite: the modulus is the job total, not a literal.
 
@@ -315,6 +336,11 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("fromJSON('[1, 2, 3, 4]')", job, "the pull request lane is not four postgres shards")
         self.assertIn("fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]')", job, "main is not eight postgres shards")
         self.assertIn("github.event_name == 'pull_request'", job)
+        self.assertIn(
+            "github.event_name == 'merge_group'",
+            job,
+            "a merge queue entry is not sharded at the pull request width, so every entry pays for the main matrix",
+        )
         self.assertIn("NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}", job,
                       "the shard modulus is not the job total, so a shard would not be a partition")
         self.assertIn("${{ strategy.job-total }}", job.split("name: postgres suite", 1)[1].split("\n", 1)[0],
@@ -799,7 +825,7 @@ class CiTipGuard(unittest.TestCase):
         self.assertIn("is_tip=true", outputs, "an unparsable run head skipped the suite")
 
     def test_a_pull_request_or_a_scheduled_run_is_never_gated(self):
-        for event in ("pull_request", "schedule"):
+        for event in ("pull_request", "merge_group", "schedule"):
             outputs, _ = self.run_guard("%s\trefs/heads/main" % self.OLD, event=event)
             self.assertIn("is_tip=true", outputs, "a %s run was gated on the tip of main" % event)
 
