@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { probeHealth, readHealth, type ProbeFn } from './discovery';
-import { compareServerVersion, versionMismatchMessage, type VersionVerdict } from './versionGate';
+import { compareServerVersion, versionMismatchMessage, versionNoteMessage, type VersionVerdict } from './versionGate';
 
 /**
  * Watches the LAN server for a POS terminal and says in one word whether the counter can sell:
@@ -19,7 +19,7 @@ import { compareServerVersion, versionMismatchMessage, type VersionVerdict } fro
  * (`reportFailure`) so the state does not wait for the next check.
  */
 
-export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline' | 'version_mismatch';
+export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline' | 'version_mismatch' | 'version_note';
 
 /** One line for the log when the versions differ but selling is still allowed. */
 function gateDetail(verdict: VersionVerdict, serverVersion: string | null, clientVersion: string): string {
@@ -37,6 +37,9 @@ export interface ServerSnapshot {
   consecutiveFailures: number;
   latencyMs: number | null;
   detail: string;
+  /** The counter's own line while selling is still allowed (a patch gap, or a server that declares no version). */
+  noteAr: string;
+  noteEn: string;
   target: string;
   /** The version the server declared in its last answer, null when it declared none. */
   serverVersion: string | null;
@@ -87,7 +90,7 @@ export class ServerMonitor extends EventEmitter {
     this.probe = options.probe ?? probeHealth;
     this.now = options.now ?? Date.now;
     this.clientVersion = (options.clientVersion ?? '').trim();
-    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', target: '', serverVersion: null, clientVersion: this.clientVersion, versionVerdict: 'unknown' };
+    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', noteAr: '', noteEn: '', target: '', serverVersion: null, clientVersion: this.clientVersion, versionVerdict: 'unknown' };
   }
 
   snapshot(): ServerSnapshot {
@@ -157,9 +160,15 @@ export class ServerMonitor extends EventEmitter {
       this.snap.consecutiveFailures = 0;
       this.transition('version_mismatch', versionMismatchMessage(verdict.version ?? null, this.clientVersion), res.latencyMs);
     } else if (verdict.isPharmaCore && verdict.healthy) {
-      // `patch` and `unknown` are allowed on purpose (versionGate.ts): the counter keeps selling, and the line
-      // stays in the log so a mismatched pair is visible without closing the shop over it.
-      this.transition('online', gate === 'ok' ? 'ok' : gateDetail(gate, verdict.version ?? null, this.clientVersion), res.latencyMs);
+      // `patch` and `unknown` are allowed on purpose (versionGate.ts): the counter keeps selling. The difference
+      // still goes on the screen, as a quiet line, because a log line nobody reads is not a guard - and the pair of
+      // numbers is what tells support which side has to move.
+      if (gate === 'ok') {
+        this.transition('online', 'ok', res.latencyMs);
+      } else {
+        this.transition('version_note', gateDetail(gate, verdict.version ?? null, this.clientVersion), res.latencyMs,
+          versionNoteMessage(verdict.version ?? null, this.clientVersion));
+      }
       this.snap.lastOkAt = at;
       this.snap.consecutiveFailures = 0;
     } else if (verdict.isPharmaCore) {
@@ -181,8 +190,10 @@ export class ServerMonitor extends EventEmitter {
     if (this.snap.consecutiveFailures >= this.offlineAfter) this.transition('offline', detail, null);
   }
 
-  private transition(state: ServerState, detail: string, latencyMs: number | null): void {
+  private transition(state: ServerState, detail: string, latencyMs: number | null, note: { ar: string; en: string } | null = null): void {
     this.snap.detail = detail;
+    this.snap.noteAr = note?.ar ?? '';
+    this.snap.noteEn = note?.en ?? '';
     this.snap.latencyMs = latencyMs;
     if (this.snap.state === state) return;
     this.snap.state = state;
@@ -195,7 +206,8 @@ export class ServerMonitor extends EventEmitter {
     if (this.timer) clearTimeout(this.timer);
     // A version mismatch is a definite answer from a live server, not a lost packet: re-check on the normal
     // interval so a fixed server is noticed within seconds, and never let it slide into the failure backoff.
-    const steady = this.snap.state === 'online' || this.snap.state === 'version_mismatch';
+    const steady = this.snap.state === 'online' || this.snap.state === 'version_mismatch'
+      || this.snap.state === 'version_note'; // a live server on another release is a definite answer, not a lost packet
     const failures = this.snap.consecutiveFailures;
     const delay = steady
       ? this.intervalMs

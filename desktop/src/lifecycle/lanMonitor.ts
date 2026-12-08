@@ -43,6 +43,8 @@ export function createLanGate(opts: LanGateOptions): ServerMonitor {
   monitor.on('change', (snap: ServerSnapshot) => {
     if (!opts.log) return;
     if (snap.state === 'version_mismatch') opts.log(`LAN version mismatch: ${snap.detail}`);
+    // allowed, but written down: the pair of numbers is what a support call needs
+    if (snap.state === 'version_note') opts.log(`LAN version note: ${snap.detail}`);
     else if (snap.versionVerdict === 'patch' || snap.versionVerdict === 'unknown') opts.log(`LAN version note: ${snap.detail}`);
   });
   return monitor;

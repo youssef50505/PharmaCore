@@ -15,7 +15,10 @@ const STATE_PATH = '/_pharmacore/server-state';
 const POLL_MS = 30_000;
 
 export function VersionMismatchBanner() {
+  const [state, setState] = useState('');
   const [detail, setDetail] = useState('');
+  const [noteAr, setNoteAr] = useState('');
+  const [noteEn, setNoteEn] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -23,10 +26,14 @@ export function VersionMismatchBanner() {
       try {
         const res = await fetch(STATE_PATH, { headers: { Accept: 'application/json' } });
         if (!res.ok) return;
-        const snap = (await res.json()) as { state?: string; detail?: string };
+        const snap = (await res.json()) as { state?: string; detail?: string; noteAr?: string; noteEn?: string };
         if (!alive) return;
-        const message = snap?.state === 'version_mismatch' && typeof snap.detail === 'string' ? snap.detail.trim() : '';
-        setDetail(message);
+        const next = typeof snap?.state === 'string' ? snap.state : '';
+        setState(next);
+        setDetail(next === 'version_mismatch' && typeof snap.detail === 'string' ? snap.detail.trim() : '');
+        // the quiet line: selling is allowed, and the pair of numbers still goes on the screen
+        setNoteAr(next === 'version_note' && typeof snap.noteAr === 'string' ? snap.noteAr.trim() : '');
+        setNoteEn(next === 'version_note' && typeof snap.noteEn === 'string' ? snap.noteEn.trim() : '');
       } catch {
         // not a desktop terminal: nothing to say
       }
@@ -39,11 +46,28 @@ export function VersionMismatchBanner() {
     };
   }, []);
 
+  // A patch gap, or a server that declares no version: nothing is blocked, so this is a line and not a block. It
+  // sits in the page's own column above the tabs, never floating over the scan field - the refusal block already
+  // taught that lesson, sitting on top of the only box it asked the cashier to use.
+  if (noteAr) {
+    return (
+      <div
+        role="status"
+        data-testid="pos-version-banner"
+        data-kind="version_note"
+        className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5"
+      >
+        <div className="text-xs font-bold text-slate-700">{noteAr}</div>
+        {noteEn && <div className="text-[10px] text-slate-500" dir="ltr">{noteEn}</div>}
+      </div>
+    );
+  }
   if (!detail) return null;
   return (
     <div
       role="alert"
       data-testid="pos-version-banner"
+      data-kind="version_mismatch"
       className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-900"
     >
       {detail}

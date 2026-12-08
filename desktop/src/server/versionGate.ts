@@ -72,6 +72,30 @@ export function versionMismatchMessage(serverVersion: string | null, clientVersi
   return `البرنامج والسيرفر على إصدارين مختلفين (${server} و${client}). كلّم مسؤول النظام.`;
 }
 
+/**
+ * The quiet line a terminal shows when it may keep selling but its build and the server's are not the same release:
+ * a patch difference, or a server that declares no version at all.
+ *
+ * It is not the refusal sentence and must not read like one: nothing is blocked. But it is on the counter and not
+ * only in the log, because a log line nobody reads is not a guard - the whole point of the pass is that somebody can
+ * see the pair of numbers and act before the next update makes them incompatible. It names both sides so one support
+ * call is enough.
+ */
+export function versionNoteMessage(serverVersion: string | null, clientVersion: string): { ar: string; en: string } {
+  const client = typeof clientVersion === 'string' && clientVersion.trim() ? clientVersion.trim() : '—';
+  const server = typeof serverVersion === 'string' ? serverVersion.trim() : '';
+  if (!server) {
+    return {
+      ar: `السيرفر مش معلن إصداره، والتيرمنال ${client} — البيع شغال.`,
+      en: `The server declares no version; this terminal is ${client}. Selling is allowed.`,
+    };
+  }
+  return {
+    ar: `السيرفر ${server}، والتيرمنال ${client} — البيع شغال، الفرق في رقم الـpatch.`,
+    en: `Server ${server}, terminal ${client}. Selling is allowed; only the patch number differs.`,
+  };
+}
+
 /** 1 when `a` is ahead of `b` on major.minor, -1 behind, 0 the same pair, null when either is unreadable. */
 function comparePairs(a: string, b: string): number | null {
   const left = majorMinor(a);

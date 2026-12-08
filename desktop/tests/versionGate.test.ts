@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { compareServerVersion, majorMinor, versionMismatchMessage } from '../src/server/versionGate';
+import { compareServerVersion, versionNoteMessage, majorMinor, versionMismatchMessage } from '../src/server/versionGate';
 
 const DESKTOP_ROOT = path.resolve(__dirname, '..');
 
@@ -113,6 +113,19 @@ describe('wiring', () => {
     // the old design loaded a version page over the whole app, which also closed settings and support
     expect(gate).not.toContain('loadVersionMismatch');
     expect(gate).not.toContain('loadApp');
+  });
+
+  it('the quiet line names both sides, and never reads like a refusal', () => {
+    const patch = versionNoteMessage('2.0.10', '2.0.11');
+    expect(patch.ar).toContain('2.0.10');
+    expect(patch.ar).toContain('2.0.11');
+    expect(patch.ar).toContain('البيع شغال');
+    expect(patch.ar).not.toContain('مش ممكن');
+    expect(patch.en).toContain('Selling is allowed');
+    const unknown = versionNoteMessage(null, '2.0.11');
+    expect(unknown.ar).toContain('مش معلن إصداره');
+    expect(unknown.ar).toContain('2.0.11');
+    expect(unknown.ar).toContain('البيع شغال');
   });
 
   it('the mismatch page is gone, so nothing can close the app over a version number', () => {
