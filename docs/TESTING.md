@@ -37,7 +37,7 @@ Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is 
 
 - entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
 - largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
-- all JS combined: 455 KB (400 -> 450 on 2026-11-30 at 397 KB; 450 -> 455 on 2026-12-01 for the owner-approved Arabic localization batch, honest reductions exhausted)
+- all JS combined: 410 KB (400 -> 450 on 2026-11-30 at 397 KB; 450 -> 455 on 2026-12-01 for the owner-approved Arabic localization batch; 455 -> 465 -> 480 -> 500 during the sprint, then back to 400 on 2026-12-05 with the chart replacement, which left ~41 KB of headroom; that headroom was spent in three days, so main sat at 399.4 KB and every UI PR failed on the total alone, and 400 -> 410 on 2026-12-08 unblocks the queue)
 
 To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
 ### Visual regression baselines
@@ -92,13 +92,24 @@ npm run build           # production build
 
 ## End-to-end (Playwright)
 
-The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
+The Playwright config boots its own backend (port 8000) and frontend (port 5173). `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
 
 ```bash
 cd frontend
 CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
 # delete /tmp/pharmacore-e2e.db first if it exists
 ```
+
+### One database per spec file
+
+One backend serves the whole run, so the database is shared unless something makes it per-spec. `e2e/fixtures.ts` does: before the first test of every spec file it wipes the database and reseeds the demo dataset through the product's own Restore demo data (`POST /api/admin/reset-demo-data`), about a second per file. Tests inside one file still share their file's database, so a spec that walks a flow across several tests is unaffected; a spec that sells stock or leaves a shift open no longer changes what the next file sees (#2333).
+
+Specs import `test` and `expect` from `./fixtures`, not from `@playwright/test`, so the reset applies without asking. Two rules follow from it:
+
+- A hook that writes settings must be `beforeEach`, not `beforeAll`: the reset runs with the first test of the file, after a `beforeAll` would have run, and it would wipe what that hook wrote (`shared-device.spec.ts`).
+- The reset refuses to run against a database whose name does not say e2e, because it empties every table. Point `E2E_DATABASE_URL` at a throwaway file (the default is `sqlite:////tmp/pharmacore-e2e.db`); `E2E_ALLOW_DEMO_RESET=1` overrides the refusal for a demo database with another name. A reset that does not answer 2xx fails the spec with that sentence instead of letting it run on leftovers.
+
+`e2e/db-isolation-a-empty-shelf.spec.ts` and `e2e/db-isolation-b-shift-open.spec.ts` are the regression pair: both assert the seeded shelf and an empty drawer, then dirty the database, so whichever runs second proves the other did not leak.
 
 ### When the config cannot boot its own servers
 

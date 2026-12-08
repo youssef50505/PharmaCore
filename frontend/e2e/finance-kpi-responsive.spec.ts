@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // #1553: the daily-close KPI row kept five cards across at 1024x768, so the currency amounts wrapped onto
 // two and three lines inside the cards. The row now reflows below the 5-across breakpoint.

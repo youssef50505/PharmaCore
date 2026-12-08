@@ -5,7 +5,11 @@ import { computeTotals, maxManualDiscount } from '@/modules/pos/lib/posMath';
 // The three lines the QC tester measured, plus a large invoice where the old percentage tolerance let a piastre
 // through. The gross is the server's own quote for the line, so the test is about the cap and nothing else.
 const med = { id: 5, selling_price: 1, strips_per_box: 1, tablets_per_strip: 1, available_quantity: 999, available_tablets: 999 } as unknown as MedicineItem;
-const cart = (gross: number) => [{ medicine: med, boxes: 0, strips: 0, tabs: 0, discount: 0, quotedGross: gross }];
+// one box, priced by the server's own quote for that box: the gross the cap is measured against
+const cart = (gross: number) => [{
+  medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0,
+  quote: { signature: 'box:1', total: gross, parts: [{ unit: 'box' as const, quantity: 1, unit_price: gross, line_total: gross }] },
+}];
 const totals = (gross: number, invoiceDiscount: number, cap = 10) =>
   computeTotals(cart(gross), { invoiceDiscount, redeemPoints: 0, paymentMethod: 'cash', amountPaid: '', cap });
 

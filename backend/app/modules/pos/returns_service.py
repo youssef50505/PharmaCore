@@ -750,7 +750,8 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             # 36.50 against a refund of 18.25. The refund per returned unit is the money actually handed back.
             per_unit = (D(amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(amount)
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
-                                  unit=unit, unit_price=float(per_unit), quantity=qty, amount=money_float(amount)))
+                                  unit=unit, unit_price=float(per_unit), quantity=qty, amount=money_float(amount),
+                                  paid_share=money_float(_paid_share_of_line(sale, it))))
             receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
             # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line was
             # sold with (the same size the money side uses)
@@ -1257,6 +1258,17 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     f"{med.name_en}: الكمية المطلوبة أكبر من اللي لسه ممكن يرجع من الفاتورة رقم {linked_sale_id}. "
                     f"({med.name_en}: invoice #{linked_sale_id} has less of this left to return than was asked.)",
                 )
+            if linked_sale_id is not None and line.unit_price is not None:
+                # The invoice names the line that was sold, so the line is the only price this return may read. A
+                # figure in the request would pay the customer something other than what they paid on a posted
+                # document, and it used to win silently (#2387).
+                raise ApiError(
+                    400,
+                    "refund_price_not_allowed",
+                    f"{med.name_en}: المرتجع مربوط بالفاتورة رقم {linked_sale_id}، وسعره بييجي من سطر البيع نفسه. "
+                    f"مينفعش يتبعت سعر في الطلب. (Invoice #{linked_sale_id} prices this return: the price comes "
+                    f"from the sale line, so a price in the request is refused.)",
+                )
             if line.unit_price is not None:
                 # A price the pharmacist typed is the money the customer leaves with, VAT inside it - never a net
                 # with the tax added on top, which would pay more than the pharmacist said (#2074 follow-up). The
@@ -1271,21 +1283,18 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # the line this came off is recorded on the item: without it the same sale line reads as still
                 # returnable on the next return, and the customer is paid twice for one box (#1979)
                 src_item_id = src_item.id
-                if line.unit_price is None:
-                    # The shelf price stands, VAT already inside it: it is what the customer is quoted today. What
-                    # it must not do is go up by the sale line's VAT a second time - 114.00 x 114/100 paid 129.96 for
-                    # a 114.00 box (#2074 follow-up).
+                if linked_sale_id is not None:
+                    # The invoice named the line, so the line is the source: what the customer paid for this many
+                    # tablets comes back, whatever the shelf says today and whatever the request said. This is the
+                    # same figure `_plan_sale_refund` refunds on the invoice's own route, so the two routes for one
+                    # return cannot answer two different numbers (#2387).
+                    amount = _paid_share_for_quantity(src_sale, src_item, tablets)
+                elif line.unit_price is None:
+                    # No invoice behind it: the shelf price stands, VAT already inside it, unless the sale lines it
+                    # consumes price it first (#2089). What it must not do is go up by the sale line's VAT a second
+                    # time - 114.00 x 114/100 paid 129.96 for a 114.00 box (#2074 follow-up).
                     amount = (fifo_amount if fifo_amount is not None
                               else money_round(price * D(line.quantity)))
-                    # The sale line is the ceiling only when this return actually names one: nobody gets back more
-                    # than the customer paid for that line, which is what a price raised since the sale would do
-                    # (#2159). A return with no invoice names no sale - `_open_sale_lines` guessed the newest one of
-                    # this medicine in this branch so the insurance split could be read, and capping a walk-in
-                    # customer against a stranger's invoice paid 6.46 for a 6.80 tablet.
-                    if linked_sale_id is not None:
-                        paid = _paid_share_for_quantity(src_sale, src_item, tablets)
-                        if amount > paid:
-                            amount = paid
                 # the money side of the line, and the share of it the insurer carried (#1979): the refund as the
                 # customer gets it, the same figure the claim is reversed against on the invoice-linked route
                 sourced.append((src_sale, D(amount) if amount is not None else money_round(price * D(line.quantity))))
@@ -1355,7 +1364,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         approval_threshold = _limit_for_owner(db, current_user, approved_by, total)
         if approval_threshold is not None:
             request = ReturnApprovalRequest(
-                branch_id=branch_id, refund_method=method, reason=(payload.reason or "")[:255],
+                branch_id=branch_id, sale_id=linked_sale_id, refund_method=method, reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
                 total=money_float(total), requested_by=current_user.id, status="pending", created_at=clock.now(),
             )
@@ -1384,6 +1393,15 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if replay is None:
                 raise
             return replay
+        # what the customer paid for each invoice line this return names, read once: the return line stores its own
+        # share so its VAT never moves when the split rule does (#1939 follow-up)
+        src_shares = {}
+        src_ids = {entry[8] for entry in plan if entry[8]}
+        if src_ids:
+            for src in db.query(SaleItem).filter(SaleItem.id.in_(src_ids)).all():
+                src_sale = getattr(src, "sale", None)
+                if src_sale is not None:
+                    src_shares[src.id] = money_float(_paid_share_of_line(src_sale, src))
         for med, batch, unit, qty, price, tpb, lot_recall, amount, src_item_id, net_unit in plan:
             if batch.id is None:
                 db.add(batch)
@@ -1432,7 +1450,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             per_unit = net_unit if net_unit is not None else (
                 (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount))
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id, batch_id=batch.id, unit=unit,
-                                  unit_price=float(per_unit), quantity=qty, amount=money_float(line_amount)))
+                                  unit_price=float(per_unit), quantity=qty, amount=money_float(line_amount),
+                                  paid_share=src_shares.get(src_item_id)))
             db.add(
                 StockMovement(
                     medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
@@ -1529,7 +1548,8 @@ def list_return_approval_requests(db: Session, current_user: User, status: Optio
     return [_return_request_out(r, db) for r in rows]
 
 
-def _quote_return_total(db: Session, items: list) -> Decimal:
+def _quote_return_total(db: Session, items: list, branch_id: Optional[int] = None,
+                        linked_sale_id: Optional[int] = None) -> Decimal:
     """What these stored lines price at right now, without touching stock, cash or a shift.
 
     A line that carries its own unit price (the till quoted one, or a pharmacist set it) keeps that price; a line
@@ -1556,6 +1576,16 @@ def _quote_return_total(db: Session, items: list) -> Decimal:
         else:
             shelf_net = D(med.selling_price)
         default_price = shelf_net * (Decimal("1") + _medicine_tax_rate(settings, med))
+        if linked_sale_id is not None and branch_id is not None:
+            # the same figure the return will pay: the sale line's share of what was paid, pro-rated to the tablets
+            # coming back. A quote that reads the shelf while the write reads the line tells the cashier one number
+            # and pays another (#2387).
+            tablets = _quantity_in_tablets(line.quantity, unit, med)
+            source = _newest_line_for(_open_sale_lines(db, branch_id, med.id, linked_sale_id), tablets)
+            if source is not None:
+                src_sale, src_item, _left = source
+                total += _paid_share_for_quantity(src_sale, src_item, tablets)
+                continue
         price = default_price if line.unit_price is None else D(line.unit_price)
         total += money_round(price * D(line.quantity))
     return money_round(total)
@@ -1576,10 +1606,14 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
         requester = db.get(User, req.requested_by)
         if requester is None:
             raise ApiError(409, "return_request_requester_missing", "The person who asked for this return no longer exists.")
-        if req.sale_id:
+        stored_lines = json.loads(req.lines or "[]")
+        # Which route asked for this return decides how it is executed: the invoice's own route stores sale items, and
+        # a return asked for through /api/returns stores medicine lines. Reading the shape here keeps both able to be
+        # approved, instead of one of them failing validation at the moment the owner says yes (#2387).
+        if req.sale_id and stored_lines and "sale_item_id" in stored_lines[0]:
             # a return against an invoice: priced by the invoice itself, so what the owner signs is the cash that leaves
             # the drawer, and create_return refuses if that figure moved
-            sale_payload = SaleReturnCreate(items=json.loads(req.lines or "[]"), reason=req.reason or "",
+            sale_payload = SaleReturnCreate(items=stored_lines, reason=req.reason or "",
                                             idempotency_key=f"returnreq-{req.id}")
             result = create_return(db, requester, req.sale_id, sale_payload, idem_key=f"returnreq-{req.id}",
                                    approved_by=current_user, approved_cash=money_round(D(req.total)))
@@ -1593,14 +1627,15 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
             db.commit()
             return {"id": req.id, "status": "approved", "sale_return": result}
         payload = ReturnInvoiceCreate(
-            branch_id=req.branch_id, refund_method=req.refund_method or "cash", reason=req.reason or "",
-            items=json.loads(req.lines or "[]"), idempotency_key=f"returnreq-{req.id}",
+            branch_id=req.branch_id, sale_id=req.sale_id, refund_method=req.refund_method or "cash",
+            reason=req.reason or "", items=stored_lines,
+            idempotency_key=f"returnreq-{req.id}",
         )
         # The return is priced again here, so it must price at what the owner actually approved. A medicine whose
         # price moved since the request would pay a different amount than the one signed off (half of it, or ten times
         # it), so nothing moves and the owner is shown both figures instead.
         approved_total = money_round(D(req.total))
-        quoted_total = _quote_return_total(db, payload.items)
+        quoted_total = _quote_return_total(db, payload.items, req.branch_id, req.sale_id)
         if quoted_total != approved_total:
             log_audit(db, "RETURN_APPROVAL_BLOCKED", "return_approval_request", str(req.id),
                       f"Owner approval of request #{req.id} refused: approved at {money_float(approved_total):.2f} EGP, "

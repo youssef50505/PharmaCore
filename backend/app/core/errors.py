@@ -26,7 +26,7 @@ from sqlalchemy.exc import DataError, IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.error_codes import code_for
-from app.core.i18n import localize_detail, wants_arabic
+from app.core.i18n import localize_detail, translate_status_default, wants_arabic
 from app.core.requestctx import current_request_id
 
 
@@ -85,28 +85,63 @@ _MESSAGES = {
 }
 _DEFAULT = "قيمة غير صالحة"
 
+# The same per-field reasons in English, for the caller that did not ask for Arabic. The validation handler used
+# to build its sentence in Arabic only: it called error_body(422, ...) without the request, so a screen set to
+# English got Arabic text on its one most common error (measured: a 422 with Accept-Language: en answered
+# "بيانات غير صالحة: ..." while every other error on the same screen was English).
+_MESSAGES_EN = {
+    "missing": "This field is required",
+    "string_too_short": "Value is too short",
+    "string_too_long": "Value is too long",
+    "string_type": "Value must be text",
+    "int_parsing": "Value must be a whole number",
+    "int_type": "Value must be a whole number",
+    "float_parsing": "Value must be a number",
+    "float_type": "Value must be a number",
+    "decimal_parsing": "Value must be a number",
+    "bool_parsing": "Value must be yes or no",
+    "greater_than": "Value is below the allowed minimum",
+    "greater_than_equal": "Value is below the allowed minimum",
+    "less_than": "Value is above the allowed maximum",
+    "less_than_equal": "Value is above the allowed maximum",
+    "string_pattern_mismatch": "Format is not valid (characters not allowed)",
+    "finite_number": "Value must be a finite number",
+    "date_parsing": "Date format is not valid",
+    "date_from_datetime_parsing": "Date format is not valid",
+    "datetime_parsing": "Date and time format is not valid",
+    "json_invalid": "The body is not valid JSON",
+    "value_error": "Invalid value",
+    "literal_error": "Value not allowed",
+    "enum": "Value not allowed",
+}
+_DEFAULT_EN = "Invalid value"
+
 
 def _field(loc) -> str:
     parts = [str(p) for p in loc if p not in ("body", "query", "path", "header", "cookie")]
     return ".".join(parts)
 
 
-def format_validation_errors(errors) -> dict:
+def format_validation_errors(errors, arabic: bool = True) -> dict:
+    """The 422 body, in the language the caller asked for. `arabic` defaults to True for callers that already know
+    they are writing Arabic; the handler passes what the request asked for."""
+    messages, default, prefix = ((_MESSAGES, _DEFAULT, "بيانات غير صالحة") if arabic
+                                 else (_MESSAGES_EN, _DEFAULT_EN, "Invalid request data"))
     items = []
     for e in errors:
-        items.append({"field": _field(e.get("loc", ())), "type": e.get("type", ""), "message": _MESSAGES.get(e.get("type", ""), _DEFAULT)})
+        items.append({"field": _field(e.get("loc", ())), "type": e.get("type", ""), "message": messages.get(e.get("type", ""), default)})
     first = items[0] if items else None
     if first is None:
-        detail = "بيانات غير صالحة"
+        detail = prefix
     elif first["field"]:
-        detail = f"بيانات غير صالحة: {first['field']}: {first['message']}"
+        detail = f"{prefix}: {first['field']}: {first['message']}"
     else:
-        detail = f"بيانات غير صالحة: {first['message']}"
+        detail = f"{prefix}: {first['message']}"
     return {"detail": detail, "errors": items}
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
-    formatted = format_validation_errors(exc.errors())
+    formatted = format_validation_errors(exc.errors(), arabic=wants_arabic(request))
     content = error_body(422, formatted["detail"], "validation_error", errors=formatted["errors"])
     return JSONResponse(status_code=422, content=content)
 
@@ -116,6 +151,10 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     Error details are translated to Arabic when the caller asked for it (see app/i18n.py);
     the English default, status codes and machine-code details are unchanged."""
     detail = exc.detail
+    if wants_arabic(request):
+        # the framework's own phrase (a wrong link, a body over the limit) has no router and no catalog line: the
+        # status carries the Arabic, so a Python upgrade cannot untranslate it
+        detail = translate_status_default(exc.status_code, detail)
     detail_ar = getattr(exc, "detail_ar", None)
     if detail_ar and wants_arabic(request):
         detail = detail_ar  # built by the raiser, because it names something the dictionary cannot translate

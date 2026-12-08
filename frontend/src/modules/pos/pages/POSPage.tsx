@@ -860,7 +860,9 @@ export const POSPage: React.FC = () => {
   // ---- Totals ----
   // every figure on the screen comes from the server's quote for the line, never from the till's own arithmetic
   const cartPriced = useMemo(
-    () => cart.map((l) => { const q = quoteFor(quotes, l); return q ? { ...l, quotedGross: q.total } : l; }),
+    // the line carries the server's answer itself, not a bare number: lineGross re-checks that the answer still
+    // describes this line (units, quantities, and its parts adding up) before the till shows its total
+    () => cart.map((l) => { const q = quoteFor(quotes, l); return q ? { ...l, quote: q } : l; }),
     [cart, quotes]
   );
   // a line whose price is still in flight has no confirmed total: the sale waits for it rather than ring up a guess
@@ -1008,6 +1010,10 @@ export const POSPage: React.FC = () => {
           setMedicines(fresh);
           setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
         }
+        // the refusal says a price moved, so no line's answer is a price any more: forget them all and let the till
+        // ask again for the lines it is holding. The screen shows no figure (and the sale stays blocked) until the
+        // server has answered for the cart that will actually be sent - never the price from before the refusal.
+        setQuotes({});
         await loadData();
       }
       // The server is the authority on whether this branch has a shift: whatever it just said, re-read it so the

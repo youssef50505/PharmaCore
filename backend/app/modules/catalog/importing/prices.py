@@ -23,9 +23,12 @@ class PriceChange:
     new_selling: Decimal
     pct: Optional[Decimal]        # change of the official price in percent, None when there was no old one
     selling_rule: str             # follows | capped | kept | set
+    selling_only: bool = False    # the file moved the shelf price and left the official one alone (#2383)
 
     @property
     def official_changed(self) -> bool:
+        if self.selling_only:
+            return False
         return self.old_official is None or self.old_official != self.new_official
 
     @property
