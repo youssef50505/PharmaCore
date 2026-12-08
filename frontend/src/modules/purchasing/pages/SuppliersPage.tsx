@@ -8,6 +8,7 @@ import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { useApp } from '@/shared/state/AppContext';
 import { MedicineItem } from '@/shared/types';
 import { SupplierPricesPanel, QuoteHint } from '@/modules/purchasing/components/SupplierPricesPanel';
@@ -70,6 +71,10 @@ export const SuppliersPage: React.FC = () => {
   const canManage = hasAnyRole(user?.role, ['admin', 'pharmacist', 'inventory_manager']);
 
   const [supForm, setSupForm] = useState({ name_en: '', name_ar: '', contact_person: '', phone: '', email: '', address: '', payment_terms: 'Net 30' });
+  // An idempotency refusal on any money write from this page: the first call is still running, its key already
+  // belongs to a recorded document, or nobody knows whether it was saved. Shown at the top of the page, above
+  // whichever dialog sent it, and every dialog's own submit waits while it is up.
+  const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
   const [payForm, setPayForm] = useState({ amount: '1000', payment_method: 'bank_transfer', reference_no: '', notes: '' });
   const blankPoForm = {
     supplier_id: '',
@@ -126,7 +131,7 @@ export const SuppliersPage: React.FC = () => {
         return [...prev, ...more.filter((o) => !seen.has(o.id))];
       });
     } catch (err: any) {
-      notify(err.message, 'error');
+      notify(err.message, 'error'); noteRefusal(err);
     } finally {
       setLoadingMore(false);
     }
@@ -157,6 +162,7 @@ export const SuppliersPage: React.FC = () => {
   const handleSaveSupplier = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         if (editSupplierId) {
           await apiRequest(`/api/suppliers/${editSupplierId}`, { method: 'PUT', body: JSON.stringify(supForm) });
@@ -170,7 +176,7 @@ export const SuppliersPage: React.FC = () => {
         setSupForm(blankSupForm);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -191,7 +197,7 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/suppliers/${sup.id}/deactivate`, { method: 'POST' });
       notify(lang === 'ar' ? 'تم إيقاف المورد' : 'Supplier deactivated');
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const handleReactivate = async (sup: any) => {
@@ -199,7 +205,7 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/suppliers/${sup.id}/reactivate`, { method: 'POST' });
       notify(lang === 'ar' ? 'تم إعادة تفعيل المورد' : 'Supplier reactivated');
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const openStatement = async (sup: any) => {
@@ -217,12 +223,13 @@ export const SuppliersPage: React.FC = () => {
       setStatement({ ...st, price_history: prices.slice(0, 12), credit_notes: notes, batches });
       setPrinting(false);
       setReturnForm({ batch_id: '', quantity: '1', unit: 'box', reason: '' });
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const handleReturn = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const q = parseCount(returnForm.quantity);
         if (!('value' in q) || q.value < 1) { notify('error' in q ? countErrorText(q.error, pick) : pick('Type the quantity.', 'اكتب الكمية.'), 'error'); return; }
@@ -233,7 +240,7 @@ export const SuppliersPage: React.FC = () => {
         notify(lang === 'ar' ? `إشعار دائن ${r.credit_number}: ${money(r.amount)}` : `${r.credit_number}: ${money(r.amount)}`);
         await openStatement({ id: statement.supplier_id });
         load();
-      } catch (err: any) { notify(err.message, 'error'); }
+      } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
     });
   };
 
@@ -245,7 +252,7 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/purchases/${po.id}/cancel`, { method: 'POST' });
       notify(lang === 'ar' ? 'تم إلغاء أمر الشراء' : 'Purchase order cancelled');
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
   };
 
   const handleApprovePO = async (po: any) => {
@@ -253,12 +260,19 @@ export const SuppliersPage: React.FC = () => {
       await apiRequest(`/api/purchases/${po.id}/approve`, { method: 'POST' });
       notify(lang === 'ar' ? `تمت الموافقة على \u2066${po.po_number}\u2069` : `${po.po_number} approved`);
       load();
-    } catch (err: any) { notify(err.message, 'error'); }
+    } catch (err: any) { notify(err.message, 'error'); noteRefusal(err); }
+  };
+
+  /** Keep the refusal on screen instead of a toast that disappears while the dialog is still open. */
+  const noteRefusal = (err: any) => {
+    const r = refusalOf(err);
+    if (r) setIdemRefusal({ kind: r.kind, message: r.message });
   };
 
   const handlePaySupplier = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const amt = parseMoney(payForm.amount);
         if (amt === null || amt <= 0) { notify(pick('Type the amount.', 'اكتب المبلغ.'), 'error'); return; }
@@ -270,7 +284,7 @@ export const SuppliersPage: React.FC = () => {
         setPaySupplier(null);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -278,6 +292,7 @@ export const SuppliersPage: React.FC = () => {
   const handleCreatePO = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const cleanItems: { medicine_id: number; quantity_ordered: number; unit_cost: number }[] = [];
         for (const i of poForm.items.filter((x) => x.medicine_id)) {
@@ -304,7 +319,7 @@ export const SuppliersPage: React.FC = () => {
         setPoModal(false);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -404,6 +419,7 @@ export const SuppliersPage: React.FC = () => {
   const handleReceiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     return guard(async () => {
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const items: { item_id: number; quantity_received: number; batch_number: string; expiry_date: string }[] = [];
         for (const l of receiveLines) {
@@ -430,7 +446,7 @@ export const SuppliersPage: React.FC = () => {
         setReceivePO(null);
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        notify(err.message, 'error'); noteRefusal(err);
       }
     });
   };
@@ -450,6 +466,9 @@ export const SuppliersPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      {idemRefusal && (
+        <IdempotencyBanner kind={idemRefusal.kind} message={idemRefusal.message} disableSubmit={idemRefusal.kind === 'in-progress'} />
+      )}
       {/* Purchasing KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
@@ -992,7 +1011,7 @@ export const SuppliersPage: React.FC = () => {
               <input aria-label={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} placeholder={lang === 'ar' ? 'ملاحظات الأمر' : 'Order Notes'} value={poForm.notes} onChange={(e) => setPoForm({ ...poForm, notes: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setPoModal(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
+                <button type="submit" disabled={!!idemRefusal} className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold disabled:opacity-50">{lang === 'ar' ? 'إنشاء الأمر' : 'Create Order'}</button>
               </div>
             </form>
           </DialogBox>
@@ -1079,7 +1098,7 @@ export const SuppliersPage: React.FC = () => {
               <p className="text-[11px] text-slate-500">{lang === 'ar' ? 'اكتب 0 في السطر اللي مجاش مع الاستلام ده، وهيتسجل الباقي بس.' : 'Type 0 on a line the supplier did not deliver this time: only the rest is received.'}</p>
               <div className="flex justify-end gap-2 pt-3">
                 <button type="button" onClick={() => setReceivePO(null)} className="px-4 py-2 rounded-xl border border-slate-200 font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
+                <button type="submit" disabled={!!idemRefusal} className="px-5 py-2 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-50">{lang === 'ar' ? 'تأكيد الاستلام وإنشاء التشغيلات' : 'Confirm Receipt & Create Batches'}</button>
               </div>
             </form>
           </DialogBox>
@@ -1111,7 +1130,7 @@ export const SuppliersPage: React.FC = () => {
               <input aria-label={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} placeholder={lang === 'ar' ? 'الرقم المرجعي' : 'Reference Number'} value={payForm.reference_no} onChange={(e) => setPayForm({ ...payForm, reference_no: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" onClick={() => setPaySupplier(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">{lang === 'ar' ? 'إلغاء' : 'Cancel'}</button>
-                <button type="submit" className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
+                <button type="submit" disabled={!!idemRefusal} className="px-5 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold disabled:opacity-50">{lang === 'ar' ? 'تأكيد الدفع' : 'Confirm Payment'}</button>
               </div>
             </form>
           </DialogBox>
@@ -1313,7 +1332,7 @@ export const SuppliersPage: React.FC = () => {
                       <option value="tablet">{pick('tablets', 'أقراص')}</option>
                     </select>
                     <input aria-label={lang === 'ar' ? 'السبب' : 'Reason'} required placeholder={lang === 'ar' ? 'السبب' : 'Reason'} value={returnForm.reason} onChange={(e) => setReturnForm({ ...returnForm, reason: e.target.value })} className="col-span-6 sm:col-span-2 px-2.5 py-2 rounded-xl border border-slate-200" />
-                    <button type="submit" className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
+                    <button type="submit" disabled={!!idemRefusal} className="col-span-12 sm:col-span-2 px-3 py-2 rounded-xl bg-rose-600 text-white font-bold cursor-pointer disabled:opacity-50">{lang === 'ar' ? 'مرتجع' : 'Return'}</button>
                   </form>
                 ) : (
                   <div className="text-xs text-slate-400">{lang === 'ar' ? 'لا توجد تشغيلات متاحة للإرجاع' : 'No returnable stock from this supplier'}</div>
