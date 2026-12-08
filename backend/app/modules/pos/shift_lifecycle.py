@@ -522,6 +522,10 @@ def reopen_shift(db: Session, current_user: User, shift_id: int, payload: ShiftR
         shift.reopened_by = current_user.id
         shift.reopened_at = clock.now()
         shift.reopen_reason = payload.reason.strip()
+        # the cash the person at the drawer says is left in it; None stays None so the page can say it was not
+        # counted instead of printing a zero nobody measured (#2028)
+        shift.reopen_counted_cash = (money_float(D(payload.counted_cash))
+                                     if payload.counted_cash is not None else None)
         log_audit(db, "SHIFT_REOPENED", "shift", str(shift.id), f"Reason: {shift.reopen_reason}. Was: {before}",
                   user=current_user, severity="warning")
         db.commit()

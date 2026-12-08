@@ -48,11 +48,23 @@ def shift_handovers(db: Session, shift: Shift) -> list:
 
 
 def drawer_segment(db: Session, shift: Shift):
-    """The drawer is counted again at every handover, so expected cash restarts from the last counted amount."""
+    """The drawer is counted again at every handover and at every reopen, so expected cash restarts from the last
+    counted amount - the one the person standing at the drawer stated.
+
+    A reopened drawer is a new segment: the money that went into it before the reopen was counted, taken out and
+    closed on, so counting it again expects cash the drawer no longer holds (a reopen after 200.00 in and 200.00
+    taken out expected 400.00 with 200.00 in the drawer, #2028). The reopen's own counted figure is the baseline; when
+    the person reopening did not state one, the segment starts at zero and the third value says so, so the page can
+    print "not counted" instead of a zero nobody measured. Three values, not two: every caller that has the segment
+    has the answer, and no caller pays a second query for it."""
     last = db.query(ShiftHandover).filter(ShiftHandover.shift_id == shift.id).order_by(ShiftHandover.id.desc()).first()
+    reopened = getattr(shift, "reopened_at", None)
+    if reopened and (last is None or reopened >= last.created_at):
+        stated = shift.reopen_counted_cash is not None
+        return reopened, (D(shift.reopen_counted_cash) if stated else Decimal("0")), stated
     if last:
-        return last.created_at, D(last.counted_cash)
-    return shift.opened_at, D(shift.opening_cash)
+        return last.created_at, D(last.counted_cash), True
+    return shift.opened_at, D(shift.opening_cash), True
 
 
 def shift_window(shift: Shift, start=None):
@@ -455,7 +467,7 @@ def returns_breakdown(db: Session, returns: list, refunded_sales=()) -> dict:
 
 
 def shift_figures(db: Session, shift: Shift) -> dict:
-    start, opening = drawer_segment(db, shift)
+    start, opening, baseline_stated = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     sales = (
         db.query(Sale).options(selectinload(Sale.payments))
@@ -557,6 +569,9 @@ def shift_figures(db: Session, shift: Shift) -> dict:
         "gross_sales": money_float(sum((D(s.total_amount) for s in sales), Decimal("0"))),
         "sales_total": money_float(sum(by_method.values(), Decimal("0"))),
         "by_method": [{"method": k, "amount": money_float(v)} for k, v in sorted(by_method.items())],
+        # false only for a reopened drawer whose count nobody stated: the page says the baseline was not counted
+        # instead of printing a zero nobody measured (#2028)
+        "drawer_baseline_stated": baseline_stated,
         "cash_sales": money_float(cash_sales),
         "cash_debt_collections": money_float(debt_cash),
         "cash_delivery_remittances": money_float(remit_cash),
@@ -578,7 +593,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
 
 def figures_by_person(db: Session, shift: Shift) -> list:
     """Owner only: cash in and out of the drawer during the shift, per person, with the sessions they worked under."""
-    start, opening = drawer_segment(db, shift)
+    start, opening, _baseline_stated = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     acc: dict[int, dict] = {}
 
@@ -755,7 +770,7 @@ def all_cash_out_requests(db: Session, shift: Shift) -> list:
 def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     """Best-selling medicines of the drawer segment, by kept revenue (completed sales only; refunded invoices
     are what the returns_total line is for). Names only: the slip is printed and forwarded."""
-    start, _opening = drawer_segment(db, shift)
+    start, _opening, _baseline_stated = drawer_segment(db, shift)
     start, end = shift_window(shift, start)
     rows = (
         db.query(SaleItem.medicine_name_en, SaleItem.medicine_name_ar, func.sum(SaleItem.line_total))
@@ -843,6 +858,9 @@ def shift_out(db: Session, shift: Shift, user: User, with_figures: bool = True, 
                           "cash_debt_collections", "cash_delivery_remittances", "cash_claim_settlements"):
                 fig.pop(k, None)  # the drawer is counted blind
         data["figures"] = fig
+        # a boolean, not money: it survives the blind-drawer strip below, so whoever counts the drawer sees that its
+        # baseline was never counted (#2028)
+        data["drawer_baseline_stated"] = fig["drawer_baseline_stated"]
     if owner and with_figures:
         data["by_person"] = figures_by_person(db, shift)
     if (can_close_shift(user) and with_figures) or owner:
