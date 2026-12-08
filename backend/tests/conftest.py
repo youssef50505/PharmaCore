@@ -231,11 +231,15 @@ def _dispose_engine():
 # connection leaked by any file - today's or one written next month - cannot block the next module's
 # drop_all at all. Three guards, any one of which would already keep this away from anything that matters:
 # PostgreSQL only, because nothing else has backends to terminate; a database name matching
-# pharmacore_suite_*, so a developer's own database or a real one can never be reached even if the
-# environment is pointed at it by mistake; and never our own backend, never a session that is doing work -
+# pharmacore_suite_* or pharmacore_alone_*, so a developer's own database or a real one can never be reached
+# even if the environment is pointed at it by mistake; and never our own backend, never a session that is doing
+# work -
 # only sessions that are idle, idle in transaction included.
 _TERMINATE_STALE = os.environ.get("PHARMACORE_TEST_TERMINATE_STALE_BACKENDS", "1") != "0"
-SUITE_DATABASE = _re.compile(r"^pharmacore_suite_[A-Za-z0-9_]+$")
+# Our own scratch databases, and only those: the single-process suite uses pharmacore_suite_*, and the
+# tests-alone sweep creates pharmacore_alone_<shard> per shard. A developer's own database or a real one can
+# still never be reached, even if the environment is pointed at it by mistake.
+SUITE_DATABASE = _re.compile(r"^pharmacore_(?:suite|alone)_[A-Za-z0-9_]+$")
 
 
 def may_terminate_stale_backends(database) -> bool:
