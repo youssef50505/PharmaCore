@@ -318,7 +318,10 @@ export async function apiRequest<T = any>(
     if (code === 'delivery_cash_not_remitted') msg = say('السائق لسه شايل كاش الطلب ده. استلم الكاش منه الأول.', 'The driver still holds this order\'s cash. Collect it from him first.');
     if (code === 'collect_at_door_needs_cash') msg = say('الدفع عند التسليم كاش بس، من غير تقسيم دفع.', 'Pay on delivery is cash only, with no split payment.');
     if (DELIVERY_ERRORS[code]) msg = say(...DELIVERY_ERRORS[code]);
-    if (INVENTORY_ERRORS[code]) msg = say(...INVENTORY_ERRORS[code]);
+    // The server's own sentence wins and the table is the fallback (#1493): the till's refusal names the medicine and
+    // how many tablets are left, and overwriting it with the inventory table's line left the cashier reading "batch"
+    // on a sale, with no name and no number. A code with no sentence still gets its line from the table.
+    if (INVENTORY_ERRORS[code] && !msg) msg = say(...INVENTORY_ERRORS[code]);
     if (code === 'register_required') {
       msg = say('الفرع فيه أكتر من درج. اختار الدرج اللي هتفتح عليه الشفت.', 'This branch has more than one drawer. Choose the drawer for this shift.');
     }
