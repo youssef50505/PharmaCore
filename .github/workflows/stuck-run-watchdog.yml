@@ -14,15 +14,20 @@ name: Stuck run watchdog
 # Neither rule touches a run younger than 20 minutes. Every cancellation is recorded on the ops issue - never
 # silently - and a run on main is cancelled like any other, with the record saying so.
 # See scripts/stuck_run_watchdog.py.
+#
+# The same sweep also dispatches a scheduled workflow GitHub never created. On 2026-12-08 nothing scheduled ran
+# for fourteen hours: the crons were still in the files, every workflow still reported active, and the scheduler
+# delivered nothing - this job included. A schedule that does not run looks exactly like a schedule with nothing
+# to do, so the sweep asks, for the nightly suite, the tests-alone sweep and the CodeQL scan, whether a run was
+# created since the last fire, and dispatches the workflow when there is none. A queued or in-progress run is an
+# answer, so a slow queue cannot become a storm of duplicates, and a dispatch that does not come back 2xx fails
+# this job. See scripts/dispatch_missing_schedule.py.
 on:
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
 
-permissions:
-  actions: write # cancel the stuck run
-  contents: read # read the sweep script
-  issues: write # record what was cancelled, and why
+permissions: {} # nothing repo-wide: the job below is granted the three scopes it uses, and no others
 
 concurrency:
   group: stuck-run-watchdog
@@ -32,6 +37,10 @@ jobs:
   sweep:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: write # cancel a stuck run, and dispatch a scheduled workflow the scheduler skipped
+      contents: read # read the sweep scripts
+      issues: write # record what was cancelled, and what was dispatched
     steps:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
@@ -42,3 +51,9 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           OPS_ISSUE: "745"
         run: python3 scripts/stuck_run_watchdog.py
+      - name: Dispatch a scheduled workflow the scheduler skipped
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          OPS_ISSUE: "745"
+        run: python3 scripts/dispatch_missing_schedule.py
