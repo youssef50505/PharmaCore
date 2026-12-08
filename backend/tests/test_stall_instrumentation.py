@@ -53,6 +53,25 @@ class StallInstrumentation(unittest.TestCase):
             "dump must only ever happen in a run that is already stuck",
         )
 
+    def test_the_clock_runs_per_test_not_per_session(self):
+        """#2529: armed once for the session, the timer measured elapsed time rather than a stall.
+
+        A shard that was merely slow - six suites at once, a loaded runner - got a dump on a run that was
+        progressing the whole time, and the dump landed wherever a thread happened to be. Three PostgreSQL
+        jobs died that way in one evening, two of them with SIGSEGV, and a re-run went green."""
+        configure = CONFTEST.split("def pytest_configure", 1)[1].split("pytest_runtest_protocol", 1)[0]
+        self.assertNotIn(
+            "dump_traceback_later(", configure,
+            "the dump is armed once for the whole session again: on a slow shard it fires on a healthy run",
+        )
+        protocol = CONFTEST.split("def pytest_runtest_protocol", 1)[1].split("def pytest_unconfigure", 1)[0]
+        self.assertIn("dump_traceback_later(", protocol, "the dump is not armed around the test at all")
+        self.assertIn("finally:", protocol, "a test that raises must still disarm the timer")
+        self.assertGreaterEqual(
+            protocol.count("cancel_dump_traceback_later()"), 2,
+            "the timer is not disarmed when the test ends, so the next test inherits the previous deadline",
+        )
+
     def test_it_is_on_when_the_variable_is_set(self):
         if int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "0")) > 0:
             self.assertTrue(faulthandler.is_enabled(), "the variable is set but faulthandler is not enabled")
