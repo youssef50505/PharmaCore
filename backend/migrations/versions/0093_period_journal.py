@@ -9,14 +9,14 @@ at, so a freeze can be audited after the fact: what was stored at closing, what 
 and the difference between them.
 
 Idempotent: an existing table or index is left alone.
-Rollback: `alembic downgrade 0090_return_customer` drops both tables.
+Rollback: `alembic downgrade 0092_merge_return_heads` drops both tables.
 """
 from alembic import op
 import sqlalchemy as sa
 
-# chains onto main's head as it stands, never onto another pull request: the workflow lane renumbers at merge time
-revision = "0091_period_journal"
-down_revision = "0090_return_customer"
+# chained onto main's head 0092_merge_return_heads at merge time: the two 0091 branches had to be joined first
+revision = "0093_period_journal"
+down_revision = "0092_merge_return_heads"
 branch_labels = None
 depends_on = None
 
