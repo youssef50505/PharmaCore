@@ -12,6 +12,7 @@ import {
   ClipboardList,
 } from 'lucide-react';
 import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { qrToDataURL } from '@/shared/lib/qrCode';
 import ReceiptEtaNotice, { etaNoticeText } from '../components/ReceiptEtaNotice';
 import { useApp } from '@/shared/state/AppContext';
@@ -173,6 +174,10 @@ export const POSPage: React.FC = () => {
   // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
   const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
+  // An unsettled answer about this sale: the first call is still running, the key already belongs to a recorded
+  // invoice, or nobody knows whether it was saved. It stays on screen beside the button, because pressing that
+  // button again is the wrong move in two of the three states.
+  const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
   // The salt the basket keys are built from, kept in the draft so a reload replays the basket it restores
   const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || newSalt()));
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
@@ -946,9 +951,10 @@ export const POSPage: React.FC = () => {
   };
 
   const handleCompleteSale = async () => {
-    if (blocked || submittingRef.current) return;
+    if (blocked || idemRefusal || submittingRef.current) return;
     submittingRef.current = true; // blocks a second tap before React re-renders
     setSubmitting(true);
+    setIdemRefusal(null); // a fresh attempt: the last refusal is answered by this one
     try {
       const saleBody = {
           branch_id: activeBranchId,
@@ -1000,6 +1006,13 @@ export const POSPage: React.FC = () => {
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
       notify(err.message, 'error');
+      // One of the three idempotency refusals: said in the cashier's own words, beside the button, and the day's
+      // list is re-read so the invoice the server already holds is on screen instead of in the cashier's memory.
+      const refusal = refusalOf(err);
+      if (refusal) {
+        setIdemRefusal({ kind: refusal.kind, message: refusal.message });
+        if (refusal.kind !== 'in-progress') await Promise.all([loadData(), refreshGlobal()]).catch(() => undefined);
+      }
       // the catalogue moved under the cart: re-read it and put the new price on the line, so the cashier
       // sees what the till now charges instead of pressing F9 into the same refusal
       if (err?.code === 'price_changed') {
@@ -1018,6 +1031,14 @@ export const POSPage: React.FC = () => {
       setSubmitting(false);
     }
   };
+
+  // A 409 says the first call is still running, so the answer arrives on its own: clear the banner after a few
+  // seconds and the next press replays the same key - the server hands back the invoice it recorded, not a second one.
+  useEffect(() => {
+    if (idemRefusal?.kind !== 'in-progress') return;
+    const t = setTimeout(() => setIdemRefusal(null), 4000);
+    return () => clearTimeout(t);
+  }, [idemRefusal]);
 
   // Return invoice: pick how much of each line goes back
   const openReturn = (sale: SaleRecord) => {
@@ -1596,7 +1617,7 @@ export const POSPage: React.FC = () => {
             taxAmount={taxAmount}
             taxRatePct={taxRatePct}
             walletFeePct={walletFeePct}
-            blocked={blocked}
+            blocked={blocked || !!idemRefusal}
             submitting={submitting}
             onComplete={handleCompleteSale}
             legs={legs}
@@ -1606,6 +1627,22 @@ export const POSPage: React.FC = () => {
           <div aria-hidden className="sticky bottom-0 -mt-3 h-6 bg-gradient-to-t from-slate-50 to-transparent pointer-events-none" />
           </div>
 
+          {idemRefusal && (
+            <div className="px-3 pb-2">
+              <IdempotencyBanner
+                kind={idemRefusal.kind}
+                message={idemRefusal.message}
+                reviewLabel={L('راجع القايمة', 'Check the list')}
+                onReview={() => { setIdemRefusal(null); setTab('history'); }}
+                disableSubmit={idemRefusal.kind === 'in-progress'}
+              />
+            </div>
+          )}
+          {/* The key of a sale lives in this window: an app closed in the middle of one starts over with a fresh
+              key, so the cashier is told to look at the list before ringing the same basket again. */}
+          <p className="px-4 pb-1 text-[11px] text-slate-500">
+            {L('قفلت التطبيق في نص بيعة؟ راجع القايمة قبل ما تعيد نفس الفاتورة.', 'Closed the app mid-sale? Check the list before ringing the same invoice again.')}
+          </p>
           <POSTenderBar
             cap={cap}
             maxDiscount={maxDiscount}
@@ -1635,7 +1672,7 @@ export const POSPage: React.FC = () => {
             taxAmount={taxAmount}
             taxRatePct={taxRatePct}
             walletFeePct={walletFeePct}
-            blocked={blocked}
+            blocked={blocked || !!idemRefusal}
             submitting={submitting}
             onComplete={handleCompleteSale}
             legs={legs}
