@@ -607,6 +607,7 @@
 | `refund_method_invalid` | Refund method is not cash, card, instapay or wallet (400). |
 | `branch_required` | The request needs a branch and none was given (400). |
 | `refund_price_forbidden` | Only the owner or a pharmacist may change the refund price (403). |
+| `refund_price_not_allowed` | An invoice-linked return is priced by the sale line it names; a price in the request is refused (400). |
 | `price_change_needs_approval` | A selling price moving past the shop's limit needs the owner's yes (422). |
 | `price_change_needs_owner` | Only the owner may approve a selling price past the shop's limit (403). |
 | `return_batch_required` | The medicine has no batch in the branch, give a batch number and expiry date (400). |
