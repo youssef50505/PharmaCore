@@ -10,7 +10,7 @@ from typing import Optional
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.models import Sale, SaleReturn, StockMovement, User
+from app.models import Sale, SaleItem, SaleReturn, StockMovement, User
 from app.modules.analytics.reports_schemas import _Scope
 from app.modules.finance.accounting import cashier_effects
 from app.shared.services import D, money_float
@@ -49,7 +49,12 @@ def _completed_sales_buckets(db: Session, lo: datetime, hi: datetime, branch_id:
     if user_id:
         q = q.filter(Sale.cashier_id == user_id)
     # columns only (whole Sale objects were the cost at 50k+ invoices a month)
-    sales = q.with_entities(Sale.id, Sale.cashier_id, Sale.status, Sale.total_amount, Sale.discount_amount).all()
+    # the discount column is every discount the invoice carries: the invoice's own plus the lines' own, which live on
+    # `SaleItem.discount_amount` and are not part of `Sale.discount_amount` (#2088)
+    line_discounts = (db.query(func.coalesce(func.sum(func.coalesce(SaleItem.discount_amount, 0)), 0))
+                      .filter(SaleItem.sale_id == Sale.id).correlate(Sale).scalar_subquery())
+    sales = q.with_entities(Sale.id, Sale.cashier_id, Sale.status, Sale.total_amount, Sale.discount_amount,
+                            line_discounts.label("line_discounts")).all()
 
     rows: dict = {}
     for s in sales:
@@ -57,7 +62,7 @@ def _completed_sales_buckets(db: Session, lo: datetime, hi: datetime, branch_id:
         if s.status == "completed":
             r["transactions"] += 1
             r["total"] += D(s.total_amount)
-            r["discounts"] += D(s.discount_amount)
+            r["discounts"] += D(s.discount_amount) + D(s.line_discounts)
     return rows
 
 

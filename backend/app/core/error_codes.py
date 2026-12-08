@@ -62,6 +62,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "branch_delete_confirm_mismatch": "The typed name does not match the branch (400).",
     "branch_delete_blocked": "Other data still points at the branch, nothing was deleted (409).",
     "branch_delete_backup_failed": "No backup could be written before the delete, nothing was deleted (500).",
+    "discount_split": "The line discount did not split across the sale's parts to the piaster, so the sale was rolled back (500).",
     "branch_last_active": "The last active branch cannot be deactivated (400).",
     "branch_has_staff": "The branch still has active staff (400).",
     "branch_has_in_transit": "The branch still has in-transit transfers (400).",
