@@ -419,6 +419,13 @@ export const FinancePage: React.FC = () => {
           </select>
           <input aria-label={tr('Search description', 'بحث في الوصف')} value={fText} onChange={(e) => setFText(e.target.value)} placeholder={tr('Search description', 'بحث في الوصف')} className="px-2 py-1.5 rounded-lg border border-slate-200 text-xs" />
           <span className="text-xs text-slate-500">{tr('Shown total', 'إجمالي المعروض')}: <b className="text-rose-600">{M(shownTotal)}</b></span>
+          {/* the same block the daily closing prints, from the same function: an expense written inside this period
+              and dated another one is stated here instead of meeting the reader on a day it does not belong to */}
+          {(data?.written_here_dated_elsewhere?.count ?? 0) > 0 && (
+            <span data-testid="written-elsewhere" className="text-xs text-amber-700">
+              {tr('Written in this period, dated another', 'مكتوب في الفترة دي ومؤرّخ في يوم تاني')}: {data.written_here_dated_elsewhere.count} · <b>{M(data.written_here_dated_elsewhere.total)}</b>
+            </span>
+          )}
           <button onClick={exportCsv} className="px-3 py-1.5 min-h-10 rounded-lg border border-slate-200 text-xs font-bold cursor-pointer">CSV</button>
         </div>
         <table className="w-full text-sm">
