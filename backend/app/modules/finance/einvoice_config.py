@@ -16,11 +16,13 @@ Environment variables (see docs/compliance/eta-ereceipt.md):
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from app.modules.finance import einvoice_codes as codes
+# The identity fields live in shared so the frozen row a printed paper reads and the submission resolve them
+# through one function (see app/shared/eta_identity.py); shared may not import modules, so the direction is this way.
+from app.shared.eta_identity import DEFAULT_ACTIVITY_CODE, branch_identity, branch_setting, digits_only  # noqa: F401
 
 ENVIRONMENTS = {
     "preprod": {
@@ -34,13 +36,6 @@ ENVIRONMENTS = {
         "portal": "https://invoicing.eta.gov.eg",
     },
 }
-
-DEFAULT_ACTIVITY_CODE = "4772"  # retail sale of pharmaceutical goods; confirm against the ETA profile
-
-
-def digits_only(value: str | None) -> str:
-    return re.sub(r"\D", "", value or "")
-
 
 @dataclass(frozen=True)
 class EtaConfig:
@@ -113,37 +108,27 @@ BRANCH_KEYS = (
 )
 
 
-def _setting(settings: Mapping[str, str], key: str, branch_id: int | None = None, default: str = "") -> str:
-    if branch_id is not None:
-        override = (settings.get(f"{key}_{branch_id}") or "").strip()
-        if override:
-            return override
-    return (settings.get(key) or default).strip()
-
-
 def load_config(settings: Mapping[str, str], branch: Any = None, env: Mapping[str, str] | None = None) -> EtaConfig:
     """Build the config for one branch. `branch` only needs `.id`, `.address`."""
     env = os.environ if env is None else env
-    branch_id = getattr(branch, "id", None)
     environment = (env.get("PHARMACORE_ETA_ENV") or "preprod").strip().lower()
     if environment not in ENVIRONMENTS:
         raise ValueError("PHARMACORE_ETA_ENV must be 'preprod' or 'prod'.")
-    rin = digits_only(settings.get("eta_rin") or settings.get("tax_number"))
-    street = _setting(settings, "eta_branch_street", branch_id) or (getattr(branch, "address", "") or "").strip()
+    identity = branch_identity(settings, branch)
     return EtaConfig(
         enabled=(settings.get("eta_enabled") or "").strip().lower() in ("1", "true", "yes"),
         environment=environment,
-        rin=rin,
-        activity_code=_setting(settings, "eta_activity_code", default=DEFAULT_ACTIVITY_CODE),
-        pos_serial=_setting(settings, "eta_pos_serial", branch_id),
-        branch_code=_setting(settings, "eta_branch_code", branch_id),
-        governorate=_setting(settings, "eta_branch_governorate", branch_id),
-        region_city=_setting(settings, "eta_branch_region_city", branch_id),
-        street=street,
-        building_number=_setting(settings, "eta_branch_building", branch_id),
-        postal_code=_setting(settings, "eta_branch_postal_code", branch_id),
-        sale_receipt_type=_setting(settings, "eta_sale_receipt_type", default=codes.RECEIPT_TYPE_SALE),
-        return_receipt_type=_setting(settings, "eta_return_receipt_type", default=codes.RECEIPT_TYPE_RETURN),
+        rin=identity["rin"],
+        activity_code=identity["activity_code"],
+        pos_serial=identity["pos_serial"],
+        branch_code=identity["branch_code"],
+        governorate=identity["governorate"],
+        region_city=identity["region_city"],
+        street=identity["street"],
+        building_number=identity["building_number"],
+        postal_code=identity["postal_code"],
+        sale_receipt_type=branch_setting(settings, "eta_sale_receipt_type", default=codes.RECEIPT_TYPE_SALE),
+        return_receipt_type=branch_setting(settings, "eta_return_receipt_type", default=codes.RECEIPT_TYPE_RETURN),
         client_id=(env.get("PHARMACORE_ETA_CLIENT_ID") or "").strip(),
         client_secret=(env.get("PHARMACORE_ETA_CLIENT_SECRET") or "").strip(),
         preshared_key=(env.get("PHARMACORE_ETA_PRESHARED_KEY") or "").strip(),

@@ -83,6 +83,7 @@ from app.models.hr_payroll import (
     _rota_constraint_ddl,
 )
 from app.models.eta_outbox import EtaOutbox, EtaPosChain
+from app.models.document_identity import DocumentIdentity
 from app.models.eptts import EpttsEvent, SaleItemSerial
 from app.models.system_audit import (
     AuditChainState,
@@ -125,6 +126,7 @@ __all__ = [
     "SupplierPayment",
     "SupplierPrice",
     "SupplierCreditNote",
+    "DocumentIdentity",
     "Driver",
     "InsuranceCompany",
     "CustomerPolicy",

@@ -35,6 +35,7 @@ from app.modules.pos.cart_tax import allocate_by_weight as _allocate_by_weight, 
 from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
+from app.shared.document_identity import SALE_RECEIPT, freeze_identity, paper_identity
 from app.shared.services import (
     D,
     allocate_money,
@@ -733,6 +734,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                 raise
             return _replay_sale(db, saved, payload, current_user, response)
 
+        # The identity this sale's paper carries, frozen in the transaction that issues it (#2245): the branch address
+        # and the ETA fields resolved as they are now, so a reprint after a rename or a tax-number change prints the
+        # company the customer was handed rather than today's settings.
+        freeze_identity(db, SALE_RECEIPT, sale.id, settings, branch)
+
         # one payment row per tender leg; a single-tender sale still writes its one row so reads are uniform
         if split_legs is not None:
             for leg_method, leg_amount in split_legs:
@@ -1188,7 +1194,12 @@ def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lan
     # without anyone having to remember a parameter, and the seed's "en" keeps today's behaviour exactly.
     lang = lang or settings.get("default_language") or "en"
     from app.modules.finance.einvoice_service import receipt_eta
-    pdf_bytes = build_sale_receipt_pdf(sale, settings, eta=receipt_eta(sale, settings, db=db), lang=lang)
+    # The paper prints the identity frozen with the sale, not today's settings (#2245). A sale that predates the
+    # frozen row prints today's settings and carries the sentence that says so, because a reprint that silently shows
+    # today's identity is the defect the row exists to remove.
+    paper_settings, identity_note = paper_identity(db, SALE_RECEIPT, sale.id, settings, sale.branch, lang)
+    pdf_bytes = build_sale_receipt_pdf(sale, paper_settings, eta=receipt_eta(sale, paper_settings, db=db), lang=lang,
+                                       identity_note=identity_note)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
