@@ -441,6 +441,13 @@ STOCK_GAIN_MOVEMENTS = ("adjustment_in", "purchase")
 STOCK_ADJUSTMENT_REFERENCE = "ADJUSTMENT"
 STOCK_PURCHASE_REFERENCE = "PO"
 
+# A lot sent back to a supplier the batch never named: the credit note is written only when the batch carries a
+# supplier, so this movement has nobody to credit and no expense row of its own. Measured on 796f8eed: ten boxes at
+# 50.00 left the shelf, no credit note, no expense, and 1200 stayed at -10,768.00. The two references below are the
+# ones something else already books - the supplier credit note, and a cancelled order leaving the receipt entries.
+STOCK_UNCREDITED_MOVEMENTS = ("return_supplier",)
+BOOKED_ELSEWHERE_REFERENCES = ("SUPPLIER_RETURN", "PO_CANCEL")
+
 # The first stock movement a medicine ever has is its opening stock: a new medicine's initial quantity, the CSV row
 # that creates it, or the catalog import. Its value is stated once in the owner's opening balance, so booking it here
 # as well would count the same goods twice (#1516). Every LATER increase on a medicine that already moved is a real
@@ -456,7 +463,8 @@ MOVEMENT_LEDGER_OUTCOME = {
     "stocktake": "stocktake variance, netted per session",
     "disposal": "expense (expired batch)",
     "damage": "expense (damage loss)",
-    "return_supplier": "supplier credit note, or the cancelled order leaving the receipt entries",
+    "return_supplier": "supplier credit note; the cancelled order leaving the receipt entries; a stock loss when the "
+                       "batch names no supplier",
     "transfer_in": "nets with transfer_out: an internal move, no value change",
     "transfer_out": "nets with transfer_in: an internal move, no value change",
 }
@@ -483,8 +491,9 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
     """
     out: list[dict] = []
-    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS),
-                                       StockMovement.created_at >= lo, StockMovement.created_at < hi)
+    q = db.query(StockMovement).filter(
+        StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS + STOCK_UNCREDITED_MOVEMENTS),
+        StockMovement.created_at >= lo, StockMovement.created_at < hi)
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     rows = q.order_by(StockMovement.id).all()
@@ -497,6 +506,8 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     for m in rows:
         if m.movement_type == "purchase" and (m.reference_type or "") == STOCK_PURCHASE_REFERENCE:
             continue  # the receipt's own entry: _purchase_entries books it with the supplier's input VAT
+        if m.movement_type in STOCK_UNCREDITED_MOVEMENTS and (m.reference_type or "") in BOOKED_ELSEWHERE_REFERENCES:
+            continue  # the supplier credit note books it, or the cancelled order took its receipt entries with it
         if m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id:
             continue  # opening stock: the medicine's own starting value, not a change to the shelf
         value = _movement_value(m)
