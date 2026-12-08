@@ -53,7 +53,7 @@ def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, use
         for b in batches:
             if Decimal(str(b.selling_price)) > ch.new_official:
                 _history(db, med.id, "batch_selling_price", b.selling_price, ch.new_official, "capped", run, eff, user_id, batch_id=b.id)
-                b.selling_price = money_float(ch.new_official)  # noqa: selling_price - batch price, not the medicine default
+                b.selling_price = money_float(ch.new_official)  # noqa: selling_price - batch price, not the medicine default - see #2347
                 stats["batches_capped"] += 1
     return stats
 
