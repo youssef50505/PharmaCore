@@ -14,8 +14,8 @@ never recorded, and inventing one is exactly what this column exists to stop.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0091_sale_return_item_paid_share"
-down_revision = "0087_sale_return_tax_amount"  # re-point to the head at merge time (0088-0090 are reserved for #2233 / #2240 / #2154)
+revision = "0089_sale_return_item_paid_share"
+down_revision = "0088_price_history_source"  # the head on main when this landed (#2353 took 0088)
 branch_labels = None
 depends_on = None
 
