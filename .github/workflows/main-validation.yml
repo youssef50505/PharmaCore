@@ -10,9 +10,15 @@ name: Main validation
 # since a0be3cd5) sat there while six pull requests were merged past it. A green pull request is a statement about
 # that pull request's merge ref, built on the base it had when it ran, never about main.
 #
-# So this workflow has no tip guard and no path filter: a push to main runs the full backend suite and the postgres
-# suite, and `cancel-in-progress: false` lets it finish even when a newer commit lands while it runs. The queue keeps
-# one pending run per group, so a batch of merges is validated on the last head of the batch, not eight times over.
+# So this workflow has no tip guard and no path filter: a push to main runs the full backend suite in a single
+# process, and `cancel-in-progress: false` lets it finish even when a newer commit lands while it runs. The queue
+# keeps one pending run per group, so a batch of merges is validated on the last head of the batch, not eight
+# times over.
+#
+# The four postgres shards that used to sit beside it were removed on 2026-12-08: ci.yml runs the identical four
+# shards on py3.13 on the same push to the same commit, so they added nothing this workflow did not already have.
+# What stays is the part nothing else does - the whole suite in one pytest process on the tree that was actually
+# merged, where a file that only passes because another file ran first goes red (#1818, #2144).
 #
 # How the queue uses it: merge a batch, stop, and wait for this workflow to conclude on the head the queue stopped at.
 # Red here stops the queue until it is fixed - the same rule as a red test on main, because this is the run that
@@ -62,58 +68,3 @@ jobs:
       - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
         working-directory: backend
         run: python -m pytest tests -q --durations=10
-
-  postgres-suite:
-    name: "main validation - postgres suite (shard ${{ matrix.shard }}/4)"
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: pharmacore
-          POSTGRES_DB: pharmacore
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    steps:
-      - name: Runner
-        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
-      - uses: actions/checkout@v4
-      - name: Read the text back out of the PDF (poppler)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-          cache: pip
-          cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-dev.txt
-      - run: pip install -r backend/requirements-dev.txt
-      - name: Create this shard's scratch database
-        # PGPASSWORD stays out of the step env on purpose: the suite asserts a passwordless connection leaves the
-        # environment untouched (tests/test_backup_pg_password.py).
-        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE pharmacore_suite_${{ matrix.shard }}"
-      - name: Make a lock wait visible in the job log
-        run: |
-          PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET log_lock_waits = on" \
-            -c "ALTER SYSTEM SET deadlock_timeout = '1s'" \
-            -c "SELECT pg_reload_conf()"
-      - name: Suite shard ${{ matrix.shard }} of 4 on PostgreSQL
-        working-directory: backend
-        # Straight into the job log: no pipe, no tee, no file, so a shard that hangs shows the test it hung in.
-        run: |
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%4==k%4')
-          echo "files in this shard: $(echo "$files" | wc -l)"
-          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
-            PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
-            python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal

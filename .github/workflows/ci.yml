@@ -3,8 +3,6 @@ on:
   pull_request:
   push:
     branches: [main]
-  schedule:
-    - cron: "0 0 * * *" # 02:00 Cairo (EET), the nightly full matrix on main
 
 # What runs where:
 #   pull_request  every job below, on the PR head. A new push to the PR cancels the run it supersedes, which is the
@@ -19,13 +17,14 @@ on:
 #                 Keying by ref alone let a second merge land while the first run was still queued and GitHub
 #                 cancelled the queued one with zero jobs, so that commit had no checks at all and "main is
 #                 green" could be true only because nothing had run.
-#   schedule      02:00 Cairo (00:00 UTC): every job below again on main, once a night, so a break that only
-#                 appears on the merged tree is found the same night even if no pull request touches it.
+#   (There was a third event here, a 00:00 UTC schedule running every job below on main. It was removed on
+#                 2026-12-08: nightly.yml already runs the full backend suite and the deep checks once a day, and
+#                 this one ran the same suite two hours earlier on a tree nothing had merged onto.)
 # A job that narrows itself with a job-level `if:` is a trap here, and it is worse than it looks: the
 # condition is evaluated before the matrix expands, so the job reports one skipped check under its
 # unexpanded name ("backend (py${{ matrix.python }})") and the required context "backend (py3.12)" never
 # appears on that commit. A green run on main would then be a statement about jobs that did not run.
-# Every job below therefore runs on all three events, except the three that are main-only on purpose (see
+# Every job below therefore runs on both events, except the three that are main-only on purpose (see
 # below). test_deploy_files.py enforces both halves of that.
 #
 # Two lanes, because the queue - not the code - was the bottleneck: a pull request used to carry 26 jobs, and
@@ -33,19 +32,20 @@ on:
 #
 # Within the pull request lane the heavy jobs ask the `changes` job which paths the run actually has to cover and skip
 # themselves when the answer is "none of mine", so a docs-only pull request costs seconds instead of seventeen jobs.
-# The flags fail open: an unclassified path, a workflow change, a push to main or the nightly run all set `run_all` and
+# The flags fail open: an unclassified path, a workflow change or a push to main all set `run_all` and
 # the whole matrix runs. A skipped job reports Success, so the required contexts still appear on the commit and a merge
 # is not blocked by a skip; backend/scripts/ci_changed_paths.py holds the classification and its tests drive it. The pull request
 # lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
 # py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
 # context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
 # postgres-migration-drill and compose-smoke - 17 jobs instead of 26. The full matrix runs on every push to
-# main and nightly.
+# main.
 #
 # Main-only, with the reason: backend-313 (the shipped interpreter's full suite, minutes after the merge and
-# nightly - the pull request lane keeps the supported floor py3.12, which is the required context) and
-# postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else is skipped on a pull
-# request, and no required check is main-only.
+# nightly - the pull request lane keeps the supported floor py3.12, which is the required context),
+# postgres-api-soak (the POS load soak is a soak, not a per-commit check) and main-failure-report (the failure
+# alert belongs to the run that actually happens - the matrix on a push to main - not to a cron that no longer
+# exists). Nothing else is skipped on a pull request, and no required check is main-only.
 #
 # A skipped required check is a PASS to GitHub, which is why a required check that a path filter skips on a pull
 # request is a delay, not a guard: `frontend`, `frontend-tests` and `desktop` are required and skip on a
@@ -1017,6 +1017,11 @@ jobs:
         run: docker compose down -v
 
   nightly-report:
+    # This workflow has no schedule trigger any more (removed 2026-12-08, the nightly in nightly.yml is the one
+    # daily run), so the condition below is never true and the job is skipped on every run. It is kept intact so
+    # the alert path comes back with a schedule if one is ever added again. It is not the only night alert:
+    # nightly.yml files its own issue under the nightly-deep label.
+    #
     # A red scheduled run in a list is easy to miss. A failing nightly opens an issue labelled ci-nightly
     # with the failing jobs, the commit and the run, and the first nightly that passes closes it again.
     if: always() && github.event_name == 'schedule'
@@ -1060,4 +1065,62 @@ jobs:
             for number in $(gh issue list --label ci-nightly --state open --json number --jq '.[].number' 2>/dev/null || true); do
               gh issue close "$number" --comment "Nightly full matrix passed on $SHA: $RUN_URL"
             done
+          fi
+
+  main-failure-report:
+    # The matrix runs on every push to main, so a red merge has to say so on that run. This job files one issue
+    # under its own label (ci-main) with the failing jobs, the commit and the run, comments on that same issue
+    # while it stays red, and closes it on the first push to main whose matrix is green. It does not reuse the
+    # ci-nightly label: an open ci-nightly issue can be a hand-written note about CI (#2399), and a green push
+    # would close it as if the note were the alert.
+    #
+    # It never speaks on a superseded run. The tip guard skips every job there, and a matrix that skipped is not
+    # a green one, so the is_tip condition below is what keeps a green verdict from being read off a skipped run.
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.tip-guard.outputs.is_tip == 'true'
+    needs:
+      - tip-guard
+      - secret-scan
+      - dependency-audit
+      - backend-312
+      - backend-313
+      - frontend
+      - frontend-tests
+      - desktop
+      - desktop-resilience
+      - e2e
+      - postgres-suite
+      - postgres-migration-drill
+      - postgres-api-soak
+      - compose-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
+      - name: File the issue when the matrix failed, close it when it passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          gh label create ci-main --color B60205 --description "Matrix failure on a push to main" 2>/dev/null || true
+          failed=$(printf '%s' "$RESULTS" | jq -r 'to_entries
+            | map(select(.key != "tip-guard" and (.value.result == "failure" or .value.result == "timed_out" or .value.result == "action_required")))
+            | map("\(.key) (\(.value.result))") | join(", ")')
+          open=$(gh issue list --label ci-main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$failed" ]; then
+            if [ -z "$open" ]; then
+              gh issue create --title "Matrix failed on main" --label ci-main \
+                --body "$(printf 'The matrix on a push to main failed.\n\nFailed jobs: %s\nCommit: %s\nRun: %s\n\nThis issue closes on the first push to main whose matrix is green.' "$failed" "$SHA" "$RUN_URL")"
+            else
+              gh issue comment "$open" --body "$(printf 'Still red on %s.\n\nFailed jobs: %s\nRun: %s' "$SHA" "$failed" "$RUN_URL")"
+            fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "Matrix green on main at $SHA: $RUN_URL"
           fi

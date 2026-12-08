@@ -136,6 +136,7 @@ class CiWorkflow(unittest.TestCase):
     MAIN_ONLY_JOBS = {
         "backend-313": "the shipped interpreter's full suite runs on main and nightly",
         "postgres-api-soak": "the POS load soak runs on main and nightly",
+        "main-failure-report": "the failure alert belongs to the matrix on a push to main, not to a cron",
     }
 
     def test_the_py313_suite_reports_itself_and_nothing_waits_on_a_summary_job(self):
@@ -171,11 +172,9 @@ class CiWorkflow(unittest.TestCase):
         head = CI.split("\njobs:", 1)[0]
         self.assertIn("pull_request:", head)
         self.assertRegex(head, r"push:\s*\n\s*branches:\s*\[main\]")
-        self.assertRegex(
-            head,
-            r'schedule:\s*\n\s*- cron: "0 0 \* \* \*"',
-            "the nightly full matrix on main is missing, or is not at 00:00 UTC (02:00 Cairo)",
-        )
+        # The 00:00 UTC schedule that used to be asserted here was removed on 2026-12-08: nightly.yml already
+        # runs the full backend suite and the deep checks once a day, and the scheduled matrix ran the same
+        # suite two hours earlier on a tree nothing had merged onto.
         jobs = self.jobs()
         for required in self.REQUIRED_CHECKS:
             self.job_for_check(required)
@@ -247,7 +246,7 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("ls-remote", GUARD_SCRIPT, "the guard does not read the live remote")
         self.assertNotIn("origin/main", GUARD_SCRIPT, "the guard compares against the checkout it is building")
 
-        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312"}
+        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312", "main-failure-report"}
         for name, job in jobs.items():
             if "runs-on:" not in job or name in ungated:
                 continue
