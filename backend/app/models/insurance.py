@@ -77,6 +77,12 @@ class ClaimSettlement(Base):
     # drawer's expected cash, exactly as they were counted then.
     branch_id = Column(Integer, nullable=True, index=True)  # the drawer's branch (plain column, like sales.shift_id)
     shift_id = Column(Integer, nullable=True, index=True)   # the drawer that took the cash (NULL: the safe, or an older row)
+    # a settlement the company never actually paid (a bounced cheque, a transfer booked twice, a hand-over that went
+    # back) is kept, never deleted: the row stays in its own month - a closed month is never edited - and the reversal
+    # is booked in the month the void was recorded, naming the month it came from. The claim owes the money again.
+    voided_at = Column(DateTime, nullable=True, index=True)
+    void_reason = Column(String(255), default="")
+    voided_by = Column(Integer, ForeignKey("users.id", name="fk_claim_settlements_voided_by"), nullable=True)
 
     company = relationship("InsuranceCompany")
     allocations = relationship("ClaimSettlementAllocation", cascade="all, delete-orphan", order_by="ClaimSettlementAllocation.id")

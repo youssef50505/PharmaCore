@@ -305,7 +305,8 @@ def _collections_side(db: Session, lo: datetime, hi: datetime, branch_id: Option
     # cash a company paid for its claims into a drawer today: the shift's expected cash counts it, so the day's
     # recorded drawer cash has to count it too. Cash that went to the safe (no drawer) is not drawer cash.
     csq = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi,
-                                           ClaimSettlement.method == "cash")
+                                           ClaimSettlement.method == "cash",
+                                           ClaimSettlement.voided_at.is_(None))
     if branch_id:
         csq = csq.filter(ClaimSettlement.branch_id == branch_id)
     settle_rows = csq.all()
