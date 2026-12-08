@@ -20,6 +20,12 @@ KNOWN_MISSING is the measured state when the guard landed: 50 codes, 0 of them A
 sentence, some an f-string; a few carry `str(exc)` - the driver's own words, which is worse than English. The list can only shrink - translating a code fails this test until its line is deleted,
 so the list cannot quietly rot, and adding a code that nothing translates fails it too. Paying a line down is the
 work; the list is the queue.
+
+This guard watches for the *presence* of a translation. A machine token the frontend matches on is a second
+contract: `tests/test_error_i18n.py::test_machine_codes_pass_through` pins that `detail` keeps the token
+(`session_closed`, `not_locked`, `attendance_managed_by_sessions`, ...), so translating one in the catalog breaks
+the screen instead of fixing it - the row belongs in `frontend/src/shared/api/errorMessages.ts`, and this guard
+counts that row as coverage. Translating a token here is the mistake to make once, not twice.
 """
 import ast
 import re
