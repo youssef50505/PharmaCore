@@ -517,7 +517,8 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
                 db.flush()
             db.add(StockMovement(
                 medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-                **movement_cost(med.purchase_price, med), reason="Opening stock from CSV import", user_id=current_user.id))
+                **movement_cost(med.purchase_price, med), reference_type="CSV_STOCK",
+                reason="Opening stock from CSV import", user_id=current_user.id))
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
                   user=current_user, severity="warning")
@@ -1020,6 +1021,9 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
             batch_id=batch.id,
             branch_id=payload.branch_id,
             movement_type="purchase",
+            # a batch typed onto the shelf has no purchase order behind it: the reference says which path it came
+            # from, and the ledger books it as a stock adjustment instead of waiting for a receipt that never comes
+            reference_type="BATCH",
             **ledger_row(med, payload.quantity),
             **movement_cost(batch.purchase_price, med),
             reason=f"New batch {batch.batch_number} added",
