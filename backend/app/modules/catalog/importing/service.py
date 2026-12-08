@@ -1,6 +1,7 @@
 """The two entry points: analyze (preview, writes nothing) and apply (same plan, written in one transaction)."""
 import csv
 import dataclasses
+import hashlib
 import datetime as dt
 import io
 import json
@@ -94,7 +95,9 @@ def _report(table: Table, plan: Plan, kind: str, options: ImportOptions, run_id:
     warnings = sum(1 for it in plan.items for i in it.issues if i.level == "warning")
     return {
         "kind": kind,
-        "file_sha256": table.sha256,
+        # the pair (file, options) the owner reviewed; the file's own hash stays visible for support (#2356)
+        "file_sha256": review_sha(table.sha256, options),
+        "file_sha256_of_file": table.sha256,
         "file_type": table.kind,
         "rows_in_file": len(table.rows),
         "columns_used": table.columns,
@@ -111,6 +114,18 @@ def _report(table: Table, plan: Plan, kind: str, options: ImportOptions, run_id:
     }
 
 
+def review_sha(file_sha256: str, options: ImportOptions) -> str:
+    """What the owner reviewed: the file AND the choices they made about it (#2356).
+
+    The preview used to hand back the file's own hash, so an owner could review a file held back by the 25% price
+    limit and then apply the same file with "allow large changes" on: measured, the apply answered 200 and moved the
+    price 100.00 -> 320.00, a decision nobody reviewed. Hashing the options with the file makes the pair the thing
+    that is committed, so changing either one means previewing again.
+    """
+    payload = file_sha256 + "|" + json.dumps(dataclasses.asdict(options), sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def analyze(db: Session, data: bytes, filename: str, kind: str, options: ImportOptions) -> dict:
     """Preview. Reads the database, writes nothing. Raises FileProblem when the file cannot be read at all."""
     table = read_table(data, filename, options.max_rows)
@@ -120,11 +135,13 @@ def analyze(db: Session, data: bytes, filename: str, kind: str, options: ImportO
 
 def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOptions, user,
           expected_sha256: str, source_label: str = "", confirm_duplicate: bool = False) -> dict:
-    """Write the plan. `expected_sha256` is the file hash from the preview: a different file is refused,
-    so what the owner reviewed is exactly what is applied. One transaction: all rows or none."""
+    """Write the plan. `expected_sha256` is the review hash from the preview - the file AND the options it was
+    previewed with (#2356): a different file, or the same file with different choices, is refused, so what the owner
+    reviewed is exactly what is applied. One transaction: all rows or none."""
     table = read_table(data, filename, options.max_rows)
-    if table.sha256 != (expected_sha256 or "").lower():
-        raise ApplyRefused("file_changed", "This is not the file that was previewed. Preview it again, then apply.")
+    if review_sha(table.sha256, options) != (expected_sha256 or "").lower():
+        raise ApplyRefused("file_changed",
+                           "This is not the file and the choices that were previewed. Preview it again, then apply.")
     with WRITE_LOCK:
         plan = build_plan(db, table, kind, options)
         if plan.already_applied and not confirm_duplicate:
