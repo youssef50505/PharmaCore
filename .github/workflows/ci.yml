@@ -924,7 +924,7 @@ jobs:
       - name: Runner
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
-      - name: Write the CI .env and validate the compose file
+      - name: Write the CI .env, validate the compose file and the https profile
         run: |
           set -e
           cat > .env <<'ENV'
@@ -938,6 +938,15 @@ jobs:
           DOMAIN=pharmacore.example.test
           ENV
           docker compose config -q
+          # The https profile is a second wiring: Caddy in front of web, with a DOMAIN it must be given. The line
+          # above reads the default profile only and drops the caddy service entirely, so a profile that stopped
+          # interpolating, or a Caddyfile that stopped parsing, passed every check and failed at the first pharmacy
+          # that put a domain in front of the stack.
+          docker compose --profile https config -q
+          # Caddy parses the file it would serve. This proves the profile and the Caddyfile syntax, not a
+          # certificate: CI has no DNS for the placeholder DOMAIN and never asks Let's Encrypt for one.
+          docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" -e DOMAIN=pharmacore.example.test \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
       - name: Build and start the stack
         run: docker compose up -d --build
       - name: Wait for the stack and run the deploy smoke

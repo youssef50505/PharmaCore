@@ -156,6 +156,21 @@ class CiWorkflow(unittest.TestCase):
                       "the postgres suite leaves deadlock_timeout at its default minute")
         self.assertIn("pg_reload_conf()", job, "the setting is written but never reloaded")
 
+    def test_the_compose_job_reads_the_https_profile_too(self):
+        """`docker compose config -q` without the profile never reads the caddy service.
+
+        The https profile is the only part of docker-compose.yml with no automated read at all: a profile that
+        stopped interpolating, or a Caddyfile that stopped parsing, passed every check and failed at the first
+        pharmacy that put a domain in front of the stack. The job that already has Docker and the CI .env now
+        interpolates the profile and has Caddy itself parse the file it would serve. A certificate is out of
+        reach in CI (no DNS for the placeholder DOMAIN), and the comment in the step says so.
+        """
+        job = self.jobs()["compose-smoke"]
+        self.assertIn("docker compose --profile https config -q", job,
+                      "the compose job validates the default profile only, so the caddy service is never read")
+        self.assertIn("caddy validate", job, "the Caddyfile is never parsed by Caddy")
+        self.assertIn("deploy/Caddyfile", job, "the Caddyfile Caddy parses is not the one in the repository")
+
     # The only job allowed to narrow itself to an event: the nightly reporter runs after the matrix on the
     # scheduled run, and has nothing to do on a pull request or a merge.
     NIGHTLY_ONLY_JOBS = {"nightly-report"}
