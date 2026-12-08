@@ -867,7 +867,10 @@ def add_medicine_batch(db: Session, current_user: User, payload: BatchCreate) ->
 
 
 def correct_batch_expiry(db: Session, current_user: User, batch_id: int, payload: BatchExpiryCorrect) -> dict:
-    """Fix a batch's expiry date, under the rules the receiving path applies.
+    """Fix a batch's expiry date - and its selling price, through the price guard.
+
+    A batch price is what the till charges under `pricing_policy=batch_price`, so it is a selling price like the
+    medicine's default one. It used to be accepted by this endpoint and silently dropped (#2385).
 
     A wrong expiry is the one field that decides whether stock may be sold, and until now it was permanent: the
     batch could not be edited at all, so a typo meant either selling expired stock or writing off good stock. The
@@ -929,6 +932,18 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
         raise ApiError(400, "batch_dates_invalid", "Expiry date must be after manufacture date.")
     previous = batch.expiry_date
     changed = previous != payload.expiry_date or (payload.manufacture_date is not None and payload.manufacture_date != batch.manufacture_date)
+    price_row = None
+    if payload.selling_price is not None:
+        # measured from the lot's own price: this is a move on a price that already exists, not a new lot entering
+        price_row = price_change_guard.apply_to_batch(
+            db, batch, money_round(D(payload.selling_price)), approved=payload.approve_price_change,
+            source="batch", user=current_user, effective_date=clock.today(), rule="manual")
+        if price_row is not None:
+            log_audit(
+                db, "BATCH_PRICE_CORRECTED", "batch", str(batch.id),
+                f"Batch {batch.batch_number}: selling price {price_row.old_value} -> {price_row.new_value}",
+                user=current_user, severity="warning",
+            )
     if changed:
         number = batch.batch_number
         _refuse_taken_lot_date(db, batch, payload.expiry_date)
@@ -945,13 +960,14 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
             f"Batch {batch.batch_number}: expiry {previous} -> {batch.expiry_date}",
             user=current_user, severity="warning",
         )
+    if changed or price_row is not None:
         try:
             db.commit()
         except IntegrityError:
             db.rollback()
             # the check above normally names the row this collides with; this is the race losing its backstop, and
             # the date to report is the one the user asked for either way
-            raise ApiError(400, "batch_duplicate", _lot_date_taken(number, payload.expiry_date))
+            raise ApiError(400, "batch_duplicate", _lot_date_taken(batch.batch_number, payload.expiry_date))
         db.refresh(batch)
     return {
         "id": batch.id,
@@ -963,6 +979,9 @@ def _correct_batch_expiry_locked(db: Session, current_user: User, batch_id: int,
         "previous_expiry_date": previous.isoformat(),
         "status": batch.status,
         "changed": changed,
+        # the price moved even when the expiry did not: a caller that sent both gets both answers
+        "price_changed": price_row is not None,
+        "selling_price": None if batch.selling_price is None else float(batch.selling_price),
     }
 
 
@@ -1009,11 +1028,18 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         quantity=payload.quantity,
         initial_quantity=payload.quantity,
         purchase_price=money_float(D(payload.purchase_price)),
-        selling_price=money_float(D(payload.selling_price)) if payload.selling_price is not None else med.selling_price,
+        # the lot enters at the medicine's price; a price in the payload moves it through the guard just below, so a
+        # lot cannot arrive carrying a price the limit never saw (#2385)
+        selling_price=med.selling_price,
         status="active",  # an expired batch cannot reach this line: refused above
     )
     db.add(batch)
     db.flush()
+    if payload.selling_price is not None:
+        price_change_guard.apply_to_batch(
+            db, batch, money_round(D(payload.selling_price)), approved=payload.approve_price_change,
+            source="batch", user=current_user, reference=med.selling_price,
+            effective_date=clock.today(), rule="manual")
     db.add(
         StockMovement(
             medicine_id=med.id,

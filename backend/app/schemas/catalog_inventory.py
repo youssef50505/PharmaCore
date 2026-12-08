@@ -120,15 +120,24 @@ class BatchCreate(_Base):
     quantity: int = Field(gt=0, le=MAX_UNITS)
     purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # the owner's answer to "may this lot's price move past the shop's limit" - the same switch the receipt takes
+    approve_price_change: bool = False
 
     _trim = field_validator("batch_number", mode="after")(_strip_required)
 
 
 class BatchExpiryCorrect(_Base):
-    """A correction to a batch's expiry - the field that decides whether the stock may be sold."""
+    """A correction to a batch: its expiry - the field that decides whether the stock may be sold - and its price.
+
+    The price used to be accepted here and silently ignored: a caller sent `selling_price` with a valid expiry and got
+    200 `{"changed": false}` with the price untouched (#2385). A field that is read and dropped is worse than one that
+    is refused, so it now moves through the price guard like every other selling price.
+    """
 
     expiry_date: date
     manufacture_date: Optional[date] = None
+    selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    approve_price_change: bool = False
 
 
 class StockAdjustmentIn(_Base):

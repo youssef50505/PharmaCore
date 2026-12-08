@@ -128,3 +128,43 @@ def apply(db, med, new_price, *, approved: bool, source: str, user=None, setting
         db.add(row)
         med.selling_price = money_float(new_value)
     return row
+
+
+def apply_to_batch(db, batch, new_price, *, approved: bool, source: str, user=None, reference=None,
+                   settings: Optional[dict] = None, run=None, effective_date=None, rule: str = "") -> Optional[object]:
+    """Move one batch's selling price - the same rule, the same refusals and the same trace as `apply`.
+
+    A batch price is what the till charges when the shop runs `pricing_policy=batch_price`, so it is a selling price
+    like the medicine's default one and it answers to the same limit (#2385: a pharmacist added a lot at 400.00 on a
+    medicine priced 68.00, the sale charged 400.00, and `medicine_price_history` stayed empty).
+
+    `reference` is what the move is measured from when the batch has no price of its own yet: a new lot enters at the
+    medicine's price, so a lot cannot slip past the limit by arriving with a price instead of changing one.
+    """
+    from app.core.permissions import has_role
+    from app.models import MedicinePriceHistory
+
+    if not source:
+        # Same rule as apply(): a move with no origin cannot be audited.
+        raise ValueError("price_change_guard.apply_to_batch needs a source (batch, receive)")
+
+    if approved and not has_role(user, "admin"):
+        raise ApiError(403, "price_change_needs_owner",
+                       "Only the owner can approve a selling-price change past the limit.")
+    if settings is None:
+        from app.modules.platform.settings_service import get_settings_dict
+        settings = get_settings_dict(db)
+    old = batch.selling_price if batch.selling_price is not None else reference
+    check(old, new_price, limit=limit_pct(settings), approved=approved)
+    old_value = None if old is None else D(old)
+    new_value = money_round(D(new_price))
+    row = None
+    if old_value != new_value:
+        row = MedicinePriceHistory(
+            medicine_id=batch.medicine_id, batch_id=batch.id, field="batch_selling_price",
+            old_value=None if old_value is None else money_float(old_value), new_value=money_float(new_value),
+            rule=rule or "", run_id=getattr(run, "id", None), effective_date=effective_date,
+            user_id=getattr(user, "id", None), source=source)
+        db.add(row)
+        batch.selling_price = money_float(new_value)
+    return row

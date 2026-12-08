@@ -28,7 +28,12 @@ class BatchRace(unittest.TestCase):
         db = SessionLocal()
         seed_database(db)
         cls.branch_id = db.query(User).filter(User.username == "admin").first().branch_id
-        cls.mid = db.query(Medicine).first().id
+        first = db.query(Medicine).first()
+        cls.mid = first.id
+        # The batch helper prices a lot at the medicine's own price: these tests measure the lot number, the
+        # duplicate and the branch, and a lot that moves the shelf price is a price change the guard answers
+        # (422 price_change_needs_approval) - a setup detail that would drown the behaviour being measured.
+        cls.shelf_price = float(first.selling_price or 0)
         db.close()
         cls.c = TestClient(app)
         res = cls.c.post("/api/auth/login", json={"username": "admin", "password": "admin123"})
@@ -40,7 +45,7 @@ class BatchRace(unittest.TestCase):
 
     def batch(self, number, branch_id=None, expiry="2027-06-01", qty=10):
         return dict(medicine_id=self.mid, branch_id=branch_id or self.branch_id, batch_number=number,
-                    expiry_date=expiry, quantity=qty, purchase_price=5, selling_price=8)
+                    expiry_date=expiry, quantity=qty, purchase_price=5, selling_price=self.shelf_price)
 
     def _row(self, number, branch_id=None, status="active"):
         return MedicineBatch(medicine_id=self.mid, branch_id=branch_id or self.branch_id, batch_number=number,
