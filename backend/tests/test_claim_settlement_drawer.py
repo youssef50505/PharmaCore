@@ -154,6 +154,50 @@ class ClaimSettlementDrawerTests(unittest.TestCase):
         later = self.open_shift(10.0)
         self.assertAlmostEqual(self.figures(later)["expected_cash"], 10.0, places=2)
 
+    def test_an_untagged_settlement_with_a_branch_never_charges_the_open_drawer(self):
+        """A settlement written before drawers were recorded carries the branch but no shift (the model says such a row
+        "stays out of every drawer's expected cash", and the daily closing counts it outside the drawers). The shift
+        reader must agree, or the till asks the cashier for money that went to the safe."""
+        shift_id = self.open_shift(50.0)
+        co, share = self.insured_sale(tag="5")
+        r = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=self.admin,
+                        json={"amount": float(share), "method": "cash"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            row = db.get(ClaimSettlement, r.json()["id"])
+            row.branch_id, row.shift_id = 1, None  # the shape a row written before drawers has
+            db.commit()
+        finally:
+            db.close()
+        closing = self.c.get("/api/finance/daily-closing", headers=self.admin, params={"branch_id": 1}).json()
+        self.assertAlmostEqual(float(closing["claim_settlements"]["cash_into_drawer"]), 0.0, places=2)
+        after = self.figures(shift_id)
+        self.assertAlmostEqual(after["expected_cash"], 50.0, places=2)  # the safe, not the till
+
+    def test_a_closed_shift_keeps_counting_an_untagged_settlement_in_its_window(self):
+        """A closed shift reports the figures it was closed on, so an untagged settlement inside its window still counts
+        there, even though an open drawer leaves it out. This is the rule `drawer_condition` documents, and the reason
+        the untagged row is excluded from the open drawer only."""
+        shift_id = self.open_shift(50.0)
+        co, share = self.insured_sale(tag="6")
+        r = self.c.post(f"/api/insurance/companies/{co}/settlements", headers=self.admin,
+                        json={"amount": float(share), "method": "cash"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            row = db.get(ClaimSettlement, r.json()["id"])
+            row.branch_id, row.shift_id = 1, None  # the shape a row written before drawers has
+            db.commit()
+        finally:
+            db.close()
+        self.assertAlmostEqual(self.figures(shift_id)["expected_cash"], 50.0, places=2)  # the open till leaves it out
+        closed = self.close_shift(shift_id, 50.0)
+        self.assertEqual(closed.status_code, 200, closed.text)
+        after = self.figures(shift_id)
+        self.assertAlmostEqual(after.get("cash_claim_settlements", 0), float(share), places=2)
+        self.assertAlmostEqual(after["expected_cash"], 50.0 + float(share), places=2)
+
     def test_a_drawer_cannot_be_named_for_a_transfer(self):
         shift_id = self.open_shift(20.0)
         co, share = self.insured_sale(tag="3")
