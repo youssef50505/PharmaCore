@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // Arabic UI: the shift closing slip prints centred on the page and keeps RTL direction.
 test('closing slip prints centred and right-to-left (Arabic)', async ({ page }) => {

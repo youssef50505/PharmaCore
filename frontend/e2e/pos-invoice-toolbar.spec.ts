@@ -1,4 +1,4 @@
-import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { test, expect, Page, APIRequestContext } from './fixtures';
 import { cashierMedicineNames } from './helpers';
 
 // #1748: the invoice card's toolbar (أصناف الفاتورة, F2 بحث, F6 تعليق, F8 تفريغ) must stay on screen while the

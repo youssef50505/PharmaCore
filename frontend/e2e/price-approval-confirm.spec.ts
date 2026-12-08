@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // The owner's confirm for a selling price past the shop's limit (#1969, #1973). The picture is the proof: the
 // dialog has to show the old price, the new one, the percentage and the limit, in Arabic, before anyone approves.

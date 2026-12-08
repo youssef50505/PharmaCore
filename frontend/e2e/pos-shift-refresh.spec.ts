@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // The drawer page can open the shift while the till is already on screen (another tab, another person). The till
 // used to keep the answer it read at mount and go on refusing to sell; it now re-reads the shift when it comes

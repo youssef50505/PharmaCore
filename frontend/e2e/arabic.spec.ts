@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 
 // Arabic is the product default locale (#289). helpers.login() pins English for the
 // legacy specs; this spec logs in inline and covers the core owner flow in Arabic RTL.

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { readFileSync } from 'fs';
 
 // Owner exports all data from the Security page and gets a zip with the manifest.

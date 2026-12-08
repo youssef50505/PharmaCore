@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 // Real end-to-end proof for the settlement retry seam: the actual page, the actual Idempotency-Key

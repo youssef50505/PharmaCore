@@ -92,13 +92,24 @@ npm run build           # production build
 
 ## End-to-end (Playwright)
 
-The Playwright config boots its own backend (port 8000) and frontend (port 5173). Always use a fresh database file, otherwise leftover data masks failures. `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
+The Playwright config boots its own backend (port 8000) and frontend (port 5173). `CI=true` is what CI sets: it allows one retry and stops Playwright from reusing an already running server, so you test what CI tests.
 
 ```bash
 cd frontend
 CI=true E2E_DATABASE_URL=sqlite:////tmp/pharmacore-e2e.db npx playwright test
 # delete /tmp/pharmacore-e2e.db first if it exists
 ```
+
+### One database per spec file
+
+One backend serves the whole run, so the database is shared unless something makes it per-spec. `e2e/fixtures.ts` does: before the first test of every spec file it wipes the database and reseeds the demo dataset through the product's own Restore demo data (`POST /api/admin/reset-demo-data`), about a second per file. Tests inside one file still share their file's database, so a spec that walks a flow across several tests is unaffected; a spec that sells stock or leaves a shift open no longer changes what the next file sees (#2333).
+
+Specs import `test` and `expect` from `./fixtures`, not from `@playwright/test`, so the reset applies without asking. Two rules follow from it:
+
+- A hook that writes settings must be `beforeEach`, not `beforeAll`: the reset runs with the first test of the file, after a `beforeAll` would have run, and it would wipe what that hook wrote (`shared-device.spec.ts`).
+- The reset refuses to run against a database whose name does not say e2e, because it empties every table. Point `E2E_DATABASE_URL` at a throwaway file (the default is `sqlite:////tmp/pharmacore-e2e.db`); `E2E_ALLOW_DEMO_RESET=1` overrides the refusal for a demo database with another name. A reset that does not answer 2xx fails the spec with that sentence instead of letting it run on leftovers.
+
+`e2e/db-isolation-a-empty-shelf.spec.ts` and `e2e/db-isolation-b-shift-open.spec.ts` are the regression pair: both assert the seeded shelf and an empty drawer, then dirty the database, so whichever runs second proves the other did not leak.
 
 ### When the config cannot boot its own servers
 
