@@ -95,3 +95,95 @@ class OneWriterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BatchPriceConstructorTests(unittest.TestCase):
+    """A lot is built with a price copied from somewhere, or with one the guard already approved - never with a
+    number invented at the call site (#2385: a lot added at 400.00 on a 68.00 medicine was charged by the till under
+    `pricing_policy=batch_price`, with no history row and no limit).
+
+    Copies are not price moves: transit, branch transfer and a return to stock all carry `batch.selling_price` from
+    the row they came from, and they must not be sent through the guard - that would block stock movement to protect
+    a price nobody changed.
+
+    One exception is counted, not read: the purchase receipt's own batch price (`purchases_service.py`,
+    `MedicineBatch(selling_price=batch_sell)`), which is a new price entering the shelf and belongs to the
+    receipt's guard (#2385, area 3). It is named here so the list of writers stays honest; this test does not
+    fix it.
+    """
+    # TEMPORARY, and it carries its own removal condition.
+    #
+    # THE CONDITION: this entry comes out when `receive_purchase_order` stops building a MedicineBatch with a
+    # price the caller handed it, and sends that price through `price_change_guard.apply_to_batch` instead -
+    # the same call the batch endpoint answers to since #2385. That is the whole remedy. Nothing else has to
+    # happen first, and nothing else is being waited for.
+    #
+    # HOW IT REMOVES ITSELF, instead of being remembered:
+    #   - `test_a_lot_is_never_built_with_a_price_from_thin_air` fails the moment that call site stops being a
+    #     bare price (fixed) or stops existing (moved), because the counted set no longer equals
+    #     KNOWN_UNGUARDED. So the fix cannot land and leave this entry behind saying all clear.
+    #   - `test_the_remedy_this_exception_waits_for_exists` fails if `apply_to_batch` is renamed or removed,
+    #     so the entry cannot outlive the function it waits for and quietly become permanent.
+    #
+    # A permanent exception for an unguarded write is the guard eating its own tail: it keeps saying "all
+    # clear" with the door still open.
+    # Keyed by file and enclosing function, not by line: a line number moves the moment anyone edits the file.
+    KNOWN_UNGUARDED = {
+        ("app/modules/purchasing/purchases_service.py", "receive_purchase_order"):
+            "receive: the receipt's batch price, a new price entering the shelf - removed by #2385 area 3, "
+            "when this call site goes through apply_to_batch",
+    }
+
+    def test_the_remedy_this_exception_waits_for_exists(self):
+        """The exception names the call that removes it, so that call has to exist.
+
+        Without this, renaming `apply_to_batch` turns a temporary exception into a permanent one: the entry
+        would still match its call site, still be counted, and nobody would notice the remedy had gone.
+        """
+        source = (APP / "modules/catalog/price_change_guard.py").read_text(encoding="utf-8")
+        functions = {node.name for node in ast.walk(ast.parse(source))
+                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        self.assertIn("apply_to_batch", functions,
+                      "the exception in KNOWN_UNGUARDED waits for price_change_guard.apply_to_batch; it is gone")
+        for (rel, function), reason in self.KNOWN_UNGUARDED.items():
+            self.assertTrue((_BACKEND / rel).exists(), f"{rel} is allowlisted but no such file exists")
+            self.assertIn(function, (_BACKEND / rel).read_text(encoding="utf-8"),
+                          f"{rel} no longer defines {function}; the exception points at nothing")
+            self.assertRegex(reason, r"#\d+",
+                             f"{function}: the exception has to name the issue that removes it")
+
+    def test_a_lot_is_never_built_with_a_price_from_thin_air(self):
+        offenders = []
+        seen_known = set()
+        for path in sorted(APP.rglob("*.py")):
+            rel = path.relative_to(_BACKEND).as_posix()
+            try:
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+            except SyntaxError:
+                continue
+            funcs = [(f.lineno, f.end_lineno or f.lineno, f.name) for f in ast.walk(tree)
+                     if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                if getattr(node.func, "id", None) != "MedicineBatch":
+                    continue
+                for kw in node.keywords:
+                    if kw.arg != "selling_price":
+                        continue
+                    value = kw.value
+                    copied = (isinstance(value, ast.Attribute) and value.attr == "selling_price") or \
+                             isinstance(value, ast.Subscript)
+                    if copied:
+                        continue
+                    owner = next((name for start, end, name in funcs if start <= node.lineno <= end), "")
+                    key = (rel, owner)
+                    if key in self.KNOWN_UNGUARDED:
+                        seen_known.add(key)
+                        continue
+                    offenders.append(f"{rel}:{node.lineno} ({ast.unparse(value)})")
+        self.assertEqual([], offenders,
+                         "a batch price entered outside the guard: " + ", ".join(offenders))
+        self.assertEqual(set(self.KNOWN_UNGUARDED), seen_known,
+                         "the counted exception moved or disappeared; re-check it: "
+                         + ", ".join(f"{f}:{fn}" for f, fn in sorted(seen_known)))

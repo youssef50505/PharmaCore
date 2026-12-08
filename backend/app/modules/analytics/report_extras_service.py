@@ -338,7 +338,15 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                         without_rate_net -= net
             first_refund = first_refund_subquery(db)
             refund_at = refund_day(first_refund)
+            # the subquery has to be joined to the sale it speaks for: without the join condition the FROM clause
+            # carries both tables, so every refunded invoice pairs with every first-refund row and
+            # `lines_without_rate_net` below takes off a refund that belongs to another month's invoice (a November
+            # sale refunded in December came off November's rate-less net as well). The eight other readers of this
+            # subquery all join it - reports_refunds.py:53, reports_customer_books.py:50, reports_employee.py:77,
+            # vat_book.py:117 and :147, accounting.py:77 and :295, ledger.py:183 - this was the only one missing
+            # (#2397).
             back_q = (db.query(Sale).options(joinedload(Sale.items))
+                      .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
                       .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
                               not_settled_by_returns(db)))
             if branch_id:
