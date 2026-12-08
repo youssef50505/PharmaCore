@@ -26,6 +26,8 @@ from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep u
     _return_receipt_rows,
     build_return_receipt_pdf,
     payment_label,
+    receipt_copy_line,
+    receipt_refund_line,
     build_sale_receipt_pdf,
     receipt_identity_rows,
     receipt_qr_drawing,

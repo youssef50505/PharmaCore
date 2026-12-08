@@ -8,6 +8,8 @@ from fastapi import Response
 from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
+import json
+
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
@@ -42,6 +44,8 @@ from app.shared.services import (
     allocate_fefo_batches,
     allocate_fefo_tablets,
     atomic_deduct_batch,
+    receipt_copy_line,
+    receipt_refund_line,
     build_sale_receipt_pdf,
     count_ar,
     count_en,
@@ -1185,7 +1189,50 @@ def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[
         return serialize_sale(sale, current_user)
 
 
-def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lang: Optional[str] = None):
+RECEIPT_PRINTED = "receipt_printed"
+
+
+def _receipt_prints(db: Session, sale_id: int) -> int:
+    """How many times this invoice's receipt has been printed or downloaded. The audit log is the record: who printed
+    it, when and how many copies, on the sale itself, so the pharmacy can say which paper is the original (#1700)."""
+    from app.models import AuditLog
+
+    return int(db.query(func.count(AuditLog.id)).filter(
+        AuditLog.action == RECEIPT_PRINTED, AuditLog.entity_type == "sale", AuditLog.entity_id == str(sale_id)
+    ).scalar() or 0)
+
+
+def _record_print(db: Session, current_user: User, sale_id: int, copies: int, reprint: bool) -> int:
+    log_audit(db, RECEIPT_PRINTED, "sale", str(sale_id),
+              json.dumps({"copies": int(copies), "reprint": bool(reprint)}), user=current_user)
+    db.commit()
+    return _receipt_prints(db, sale_id)
+
+
+def _refund_line(db: Session, sale: Sale, lang: str = "en") -> Optional[str]:
+    """What came back to the customer on a refunded invoice: the amount, the rail it went back on and the day.
+    A reprint that only says "Status: REFUNDED" above the original total leaves the customer unable to tell what he
+    got back (#1700). The wording lives in the paper module so the Arabic paper says it in Arabic."""
+    rows = db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).order_by(SaleReturn.id).all()
+    if not rows:
+        return None
+    return receipt_refund_line(rows, lang)
+
+
+def record_receipt_print(sale_id: int, copies: int, reprint: bool, db: Session, current_user: User) -> dict:
+    """Record one print of an invoice's receipt. The drawer is not touched here: printing paper moves no money, and a
+    reprint must not look like a transaction (#1700)."""
+    sale = db.query(Sale).filter(Sale.id == sale_id).first()
+    if not sale:
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    if not in_own_branch(current_user, sale.branch_id):
+        raise ApiError(404, "sale_not_found", "Sale not found.")
+    count = _record_print(db, current_user, sale_id, copies, reprint)
+    return {"sale_id": sale_id, "print_count": count, "is_copy": bool(reprint) or count > 1}
+
+
+def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lang: Optional[str] = None,
+                              copy: bool = False):
     # The branch is loaded because the printed seller block needs its address and its ETA identity.
     sale = (db.query(Sale).options(joinedload(Sale.items), joinedload(Sale.branch))
             .filter(Sale.id == sale_id).first())
@@ -1202,8 +1249,14 @@ def download_sale_receipt_pdf(sale_id: int, db: Session, current_user: User, lan
     # frozen row prints today's settings and carries the sentence that says so, because a reprint that silently shows
     # today's identity is the defect the row exists to remove.
     paper_settings, identity_note = paper_identity(db, SALE_RECEIPT, sale.id, settings, sale.branch, lang)
+    # A second print of one invoice is a copy and says so; the first download of a sale is its original (#1700).
+    prior = _receipt_prints(db, sale_id)
+    is_copy = copy or prior > 0
+    copy_line = receipt_copy_line(clock.now(), lang) if is_copy else None
     pdf_bytes = build_sale_receipt_pdf(sale, paper_settings, eta=receipt_eta(sale, paper_settings, db=db), lang=lang,
-                                       identity_note=identity_note)
+                                       identity_note=identity_note, copy_line=copy_line,
+                                       refund_line=_refund_line(db, sale, lang))
+    _record_print(db, current_user, sale_id, 1, is_copy)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

@@ -7,6 +7,14 @@ import { formatDateLong, formatEGP, formatNum, formatPct, formatTime } from '@/s
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { apiRequest } from '@/shared/api/api';
+
+/** Sales whose receipt has already kicked the cash drawer in this session. The drawer opens for the sale, not for the
+ *  paper: a second print of the same invoice must not look like another transaction (#1700). */
+const drawerOpenedForSale = new Set<number>();
+
+/** Test seam: the guard lives for the session, and a test file prints the same sample sale more than once. */
+export const resetReceiptDrawerGuard = () => drawerOpenedForSale.clear();
 
 const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   cash: { ar: 'نقدي', en: 'Cash' },
@@ -21,6 +29,8 @@ export interface POSReceiptModalProps {
   sale: SaleRecord | null;
   shop: Record<string, string>;
   onClose: () => void;
+  /** Opened from the sales history: the paper is a copy - it says so, and it never opens the cash drawer (#1700). */
+  reprint?: boolean;
   onPrint?: (copies: number) => void;
   qrSlot?: React.ReactNode;
   /** the e-invoice notice for a slip that is not a submitted e-receipt (#1780); replaces the QR, never joins it */
@@ -34,6 +44,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   sale,
   shop,
   onClose,
+  reprint = false,
   onPrint,
   qrSlot,
   etaNotice,
@@ -43,6 +54,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   const { lang, t, pick, money, notify } = useApp();
   const [copies, setCopies] = useState(1);
   const [openingDrawer, setOpeningDrawer] = useState(false);
+  // the moment this paper is produced: a copy carries it beside the sale's own date, so two papers with one invoice
+  // number can be told apart (#1700)
+  const [printedAt, setPrintedAt] = useState<Date>(() => new Date());
+  useEffect(() => { setPrintedAt(new Date()); }, [sale?.id, reprint]);
   const receiptRef = useRef<HTMLDivElement>(null);
   const printRef = useRef<HTMLButtonElement>(null);
 
@@ -86,7 +101,17 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     : payInfo ? L(payInfo.ar, payInfo.en) : sale.payment_method;
   const desktop = isDesktopApp();
 
+  const recordPrint = () => {
+    // who printed it, when and how many: the audit row is what makes the paper trail real, and it is fire-and-forget
+    // so a print never fails because the record did
+    apiRequest(`/api/sales/${sale.id}/receipt-print`, {
+      method: 'POST',
+      body: JSON.stringify({ copies, reprint }),
+    }).catch(() => {});
+  };
+
   const triggerPrint = async () => {
+    recordPrint();
     if (onPrint) {
       onPrint(copies);
       return;
@@ -101,7 +126,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           // look like a card sale. Open the drawer whenever cash actually changed hands.
           const cashTendered =
             sale.payment_method === 'cash' || (sale.payments ?? []).some((p) => p.method === 'cash');
-          const openDrawer = Boolean(cfg.autoOpenCashDrawer && cashTendered);
+          // A reprint is paper, not a sale: it must not open the drawer, and the same sale must not kick it twice.
+          const openDrawer = Boolean(
+            cfg.autoOpenCashDrawer && cashTendered && !reprint && !drawerOpenedForSale.has(sale.id),
+          );
+          if (openDrawer) drawerOpenedForSale.add(sale.id);
           const firstCopy = receiptRef.current?.firstElementChild;
           const innerHtml = firstCopy ? firstCopy.outerHTML : receiptRef.current?.innerHTML || '';
           if (innerHtml && typeof bridge.printReceiptHtml === 'function') {
@@ -225,6 +254,17 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                 )}
                 <div className="font-mono font-bold text-teal-700 mt-1">{sale.invoice_number}</div>
                 <div className="text-[11px] text-slate-400">{formatDateLong(sale.created_at, lang)} {formatTime(sale.created_at, lang)}</div>
+                {(reprint || ci > 0) && (
+                  <div
+                    className="mt-1.5 inline-block border-2 border-rose-400 text-rose-700 rounded px-2 py-0.5 font-extrabold text-[11px] tracking-widest"
+                    data-testid="receipt-copy"
+                  >
+                    {L('نسخة', 'COPY')}
+                    <span className="font-normal tracking-normal">
+                      {' '}• {L('طُبعت', 'printed')} {formatDateLong(printedAt, lang)} {formatTime(printedAt, lang)}
+                    </span>
+                  </div>
+                )}
               </div>
               {/* the e-invoice state is the pharmacist's, not the customer's: it is on the screen above the slip and
                   outside the printed area, so the customer's copy carries no warning about the shop's tax setup

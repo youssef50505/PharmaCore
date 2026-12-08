@@ -2,6 +2,12 @@
 from pydantic import BaseModel, Field
 
 
+class ReceiptPrintIn(BaseModel):
+    """One print of a sale's receipt, recorded so the pharmacy can say which paper is the original (#1700)."""
+    copies: int = Field(default=1, ge=1, le=10)
+    reprint: bool = False
+
+
 class ShiftCashOut(BaseModel):
     """Money taken out of the drawer during the shift (e.g. an electricity bill)."""
     category: str = "utilities"

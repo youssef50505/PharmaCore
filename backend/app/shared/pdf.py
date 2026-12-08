@@ -650,6 +650,32 @@ def payment_label(sale) -> str:
     return (sale.payment_method or "cash").upper()
 
 
+def receipt_copy_line(when, lang: str = "en") -> str:
+    """The stamp on a second or later print of one invoice (#1700).
+
+    The date it prints is the print's own, not the sale's: two papers that differ only by a marker buried in the
+    header's metadata cannot be told apart at a glance, which is the whole point of the marker."""
+    stamp = when.strftime("%Y-%m-%d %H:%M")
+    return f"نسخة — طُبعت {stamp}" if str(lang).lower() == "ar" else f"COPY - printed {stamp}"
+
+
+def receipt_refund_line(returns, lang: str = "en") -> str:
+    """What came back to the customer on a refunded invoice - amount, rail and day - one clause per return (#1700).
+
+    A reprint that only says "Status: REFUNDED" above the original total leaves the customer unable to tell what he
+    got back and on which rail."""
+    ar = str(lang).lower() == "ar"
+    parts = []
+    for ret in returns:
+        rail = str(getattr(ret, "refund_method", "") or "cash")
+        when = ret.created_at.strftime("%Y-%m-%d %H:%M")
+        if ar:
+            parts.append(f"{D(ret.refund_amount):.2f} ج.م {_word_ar(rail, _SALE_PAYMENT_AR)} بتاريخ {when}")
+        else:
+            parts.append(f"{D(ret.refund_amount):.2f} EGP by {rail} on {when}")
+    return ("المرتجع: " if ar else "Refunded: ") + ("؛ " if ar else "; ").join(parts)
+
+
 def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
     """(English, Arabic) line for a paper that is not a submitted e-receipt; ("", "") when it is one.
 
@@ -853,11 +879,48 @@ def _identity_note_line(text: str, base_font: str, align, use_font: bool = False
     return [_identity_paragraph(text, style, use_font)]
 
 
+def _copy_marker_box(text: str, bold_font: str, align, use_font: bool = False) -> List:
+    """The copy stamp as its own boxed line (#1700).
+
+    It is a box rather than a clause appended to the header line for two reasons a reader sees immediately: a clause
+    among the invoice's metadata reads as more metadata, and on the Arabic paper a Latin clause inside the Arabic
+    header breaks the line's direction, so the refund and copy clauses jumped to the left edge and the header's own
+    fields lost their order."""
+    style = ParagraphStyle("copy", fontName=bold_font, fontSize=9.6, leading=12.6, alignment=align,
+                           textColor=colors.HexColor("#9F1239"))
+    # The box hugs its own words and sits on the paper's reading edge, so it reads as a stamp and not as a table row
+    # that lost its columns: a full-width band with the words pushed to one end is the shape #2098 removed from the
+    # totals rows.
+    shaped = shape_ar(str(text)) if (use_font and re.search(r"[\u0600-\u06FF]", str(text))) else str(text)
+    width = min(pdfmetrics.stringWidth(shaped, bold_font, 9.6) + 20, 532)
+    box = Table([[_identity_paragraph(text, style, use_font)]], colWidths=[width],
+                hAlign="RIGHT" if align == TA_RIGHT else "LEFT")
+    box.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 1.1, colors.HexColor("#FB7185")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFF1F2")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    return [box, Spacer(1, 5)]
+
+
+def _refund_note_line(text: str, bold_font: str, align, use_font: bool = False) -> List:
+    """The refund clause on its own line, above the items, where a reprint of a refunded invoice says what came back."""
+    style = ParagraphStyle("rfnd", fontName=bold_font, fontSize=8.8, leading=11.4, alignment=align,
+                           textColor=colors.HexColor("#9A3412"))
+    return [_identity_paragraph(text, style, use_font), Spacer(1, 3)]
+
+
 def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[dict[str, str]] = None,
-                           lang: str = "en", identity_note: str = "") -> bytes:
+                           lang: str = "en", identity_note: str = "",
+                           copy_line: Optional[str] = None, refund_line: Optional[str] = None) -> bytes:
     """The customer's slip. `lang="ar"` prints it in Arabic - title, headers, item names, customer and totals - in a
     font that has Arabic glyphs and with a ToUnicode map that gives the letters back to anything reading the text out
-    of the PDF (#1497). The English paper is unchanged word for word."""
+    of the PDF (#1497). The English paper is unchanged word for word.
+
+    `copy_line` marks a second or later print: two papers with one invoice number and no marker leave the pharmacy
+    unable to say which is the original (#1700). `refund_line` says what came back to the customer - amount, rail and
+    date - because a reprint of a refunded sale otherwise shows the original total with nothing about the refund."""
     ar = lang == "ar"
     pharmacy_name = ((settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en")) if ar
                      else settings.get("pharmacy_name_en", "PharmaCore Pharmacy"))
@@ -879,7 +942,12 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     ar_fonts = ar and _register_arabic_fonts()
     base = ("PCAr" if ar_fonts else "PCSans") if fonts else "Helvetica"
     bold = ("PCAr-Bold" if ar_fonts else "PCSans-Bold") if fonts else "Helvetica-Bold"
-    extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra: List = []
+    if copy_line:
+        extra += _copy_marker_box(copy_line, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    if refund_line:
+        extra += _refund_note_line(refund_line, bold, TA_RIGHT if ar else TA_LEFT, fonts)
+    extra += _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _identity_note_line(identity_note, base, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"

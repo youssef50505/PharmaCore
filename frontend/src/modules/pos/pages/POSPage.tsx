@@ -201,6 +201,8 @@ export const POSPage: React.FC = () => {
   // The salt the basket keys are built from, kept in the draft so a reload replays the basket it restores
   const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || newSalt()));
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
+  // true when the receipt was opened from the history: a copy, which never opens the cash drawer (#1700)
+  const [receiptReprint, setReceiptReprint] = useState(false);
   const [returnSale, setReturnSale] = useState<SaleRecord | null>(null);
   const [savedReturn, setSavedReturn] = useState<ReturnVoucherData | null>(null);
   const [currentShift, setCurrentShift] = useState<{ shift?: any } | null | undefined>(undefined);
@@ -1060,6 +1062,7 @@ export const POSPage: React.FC = () => {
       setRx({});
       setPolicyId('');
       setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
+      setReceiptReprint(false);
       setReceiptSale(sale);
       closeTab(activeTab);
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
@@ -1756,7 +1759,14 @@ export const POSPage: React.FC = () => {
         </div>
       ) : (
         /* Sales History & Refunds */
-        <POSSalesHistoryTable sales={salesHistory} onViewReceipt={setReceiptSale} onReturn={openReturn} />
+        <POSSalesHistoryTable
+          sales={salesHistory}
+          onViewReceipt={(s) => {
+            setReceiptReprint(true);
+            setReceiptSale(s);
+          }}
+          onReturn={openReturn}
+        />
       )}
 
       {/* Return invoice dialog */}
@@ -1767,6 +1777,7 @@ export const POSPage: React.FC = () => {
       <POSReceiptModal
         sale={receiptSale}
         shop={shop}
+        reprint={receiptReprint}
         onClose={() => setReceiptSale(null)}
         etaNotice={etaNoticeText(receiptEta) ? <ReceiptEtaNotice eta={receiptEta} /> : undefined}
         etaUuid={receiptEtaUuid}

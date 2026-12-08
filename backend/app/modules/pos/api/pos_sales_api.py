@@ -8,6 +8,7 @@ from app.core.database import get_db
 from app.models import (
     User,
 )
+from app.modules.pos.schemas import ReceiptPrintIn
 from app.schemas import RefundIn, SaleCreate
 from app.core.security import get_current_user, require_roles
 from app.modules.pos import sales_service
@@ -81,7 +82,20 @@ def line_price(
 def download_sale_receipt_pdf(
     sale_id: int,
     lang: Optional[str] = Query(default=None, pattern="^(en|ar)$"),
+    copy: bool = Query(default=False, description="Mark the paper as a copy (the second and later prints are always copies)"),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return sales_service.download_sale_receipt_pdf(sale_id=sale_id, db=db, current_user=current_user, lang=lang)
+    return sales_service.download_sale_receipt_pdf(sale_id=sale_id, db=db, current_user=current_user, lang=lang,
+                                                   copy=copy)
+
+
+@router.post("/api/sales/{sale_id}/receipt-print")
+def record_receipt_print(
+    sale_id: int,
+    payload: ReceiptPrintIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(["admin", "pharmacist", "cashier", "shift_manager"])),
+):
+    """Record that this invoice's receipt was printed. A reprint carries the copy marker and never opens the drawer."""
+    return sales_service.record_receipt_print(sale_id, payload.copies, payload.reprint, db, current_user)
