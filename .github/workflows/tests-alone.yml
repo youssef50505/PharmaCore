@@ -67,6 +67,13 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - run: pip install -r backend/requirements-dev.txt
+      - name: Read the text back out of the PDF (poppler)
+        # The receipt tests read the text back out of the generated PDF with pdftotext, and one decodes the QR
+        # off a rendered page with pdftoppm. Without poppler-utils those files skip themselves, and their guards
+        # fail on purpose so the skip cannot hide a missing tool - which is exactly what the first real run of
+        # this workflow showed: test_sale_receipt_language.py and test_receipt_qr_decodes_to_its_uuid.py red
+        # alone on a missing binary rather than on their subject (#2485).
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - name: Each file alone (shard ${{ matrix.shard }} of 8)
         working-directory: backend
         # Every file gets its own empty database, dropped and created before it runs. Without that,
