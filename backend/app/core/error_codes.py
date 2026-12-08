@@ -157,7 +157,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "batch_not_found": "No such batch (404).",
     "batch_not_editable": "The batch is disposed, returned or under recall, so its expiry cannot be changed (400).",
     "stocktake_not_found": "No such stocktake (404).",
-    "batch_mismatch": "The batch does not belong to that medicine and branch (400).",
+    "batch_mismatch": "The batch does not exist in that branch, or does not belong to that medicine (400).",
     "batch_not_active": "The batch is expired, disposed or returned (400).",
     "batch_empty": "The batch has no stock (400).",
     "batch_changed": "The batch changed while being handled; retry (409).",
