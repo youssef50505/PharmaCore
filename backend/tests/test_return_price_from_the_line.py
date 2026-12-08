@@ -157,6 +157,34 @@ class ReturnPriceFromTheLineTests(unittest.TestCase):
         self.assertAlmostEqual(float(paid[0]["refund_amount"]), 400.0, places=2,
                                msg="the approved 400 is what the drawer paid, not the shelf 68")
 
+    def test_the_sale_routes_approval_still_pays_the_line(self):
+        """The other half of the branch: a request whose lines carry sale_item_id is executed by the sale route.
+
+        The approval decides which route runs the return from the shape of the lines it stored, so both shapes are
+        pinned here: this one asks on the invoice's own route and must keep paying the line's 400.
+        """
+        med_id, sale = self._medicine_sold_at_400("Refund Sale Route Med", "909090909015")
+        self.c.put("/api/settings", json={"settings": {"return_owner_limit": "1"}}, headers=self.h)
+        try:
+            ph = self.c.post("/api/auth/login", json={"username": "pharmacist", "password": "pharma123"})
+            ph_h = {"Authorization": f"Bearer {ph.json()['access_token']}"}
+            asked = self.c.post(f"/api/sales/{sale['id']}/returns", headers=ph_h, json={
+                "items": [{"sale_item_id": sale["items"][0]["id"], "quantity": 1}], "reason": "above the limit"})
+            self.assertEqual(asked.status_code, 200, asked.text)
+            self.assertTrue(asked.json().get("pending"), asked.text)
+            self.assertAlmostEqual(asked.json()["total"], 400.0, places=2, msg="the figure the owner is shown")
+
+            ok = self.c.post(f"/api/return-approval-requests/{asked.json()['request_id']}/approve",
+                             headers=self.h, json={"note": ""})
+            self.assertEqual(ok.status_code, 200, ok.text)
+        finally:
+            self.c.put("/api/settings", json={"settings": {"return_owner_limit": ""}}, headers=self.h)
+
+        paid = rows("SELECT refund_amount FROM sale_returns WHERE sale_id=:s ORDER BY id DESC LIMIT 1", s=sale["id"])
+        self.assertEqual(len(paid), 1, "the approval executed one return against the invoice")
+        self.assertAlmostEqual(float(paid[0]["refund_amount"]), 400.0, places=2,
+                               msg="the sale route's approval pays the line, not the shelf")
+
     def test_a_return_with_no_invoice_keeps_the_price_the_pharmacist_sets(self):
         """No sale behind it means no line to read: the typed price is the only price there is."""
         med_id, _sale = self._medicine_sold_at_400("Refund Price Med 3", "909090909003")
