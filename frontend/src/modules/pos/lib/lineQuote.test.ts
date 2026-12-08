@@ -44,6 +44,12 @@ describe('lineQuote', () => {
     expect(lineSignature({ boxes: 1, strips: 0, tabs: 0 })).not.toBe(lineSignature({ boxes: 1, strips: 1, tabs: 0 }));
   });
 
+  it('quoteFor refuses an answer whose own parts do not add up to the total it carries', () => {
+    // 68.00 for one box, 680.00 for the line, in the same part: the till must not read a price out of it
+    const lying = { signature: 'box:1', total: 680, parts: [{ unit: 'box' as const, quantity: 1, unit_price: 68, line_total: 680 }] };
+    expect(quoteFor({ 'l-1': lying }, { lid: 'l-1', medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0 })).toBeUndefined();
+  });
+
   it('quoteFor only answers for the exact line it was asked about', async () => {
     const q = await quoteLine(med, 1, line());
     const quotes = { 'l-1': q };

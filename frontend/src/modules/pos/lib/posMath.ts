@@ -5,6 +5,21 @@ import { parseMoney } from '@/shared/lib/countInput';
 
 export type Unit = 'box' | 'strip' | 'tablet';
 
+export interface QuotedPart {
+  unit: Unit;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+}
+
+/** The server's answer for one line: which units, in what quantities, at what price, and their sum. */
+export interface LineQuoteLike {
+  /** the exact line this answer belongs to; a line that changed since is not this answer's line */
+  signature: string;
+  total: number;
+  parts: QuotedPart[];
+}
+
 /** One cart line: how many boxes, strips and tablets of one medicine, and an EGP discount on the whole line. */
 export interface PosLine {
   medicine: MedicineItem;
@@ -12,8 +27,8 @@ export interface PosLine {
   strips: number;
   tabs: number;
   discount: number;
-  /** the line gross the server quoted for exactly these quantities; the till shows it instead of its own maths */
-  quotedGross?: number;
+  /** the server's answer for exactly this line; the till shows it instead of its own maths */
+  quote?: LineQuoteLike;
 }
 
 export const WALLET_FEE_PCT = 1; // default 1%, same default as the server (setting wallet_fee_pct)
@@ -58,11 +73,49 @@ export const unitsFor = (m: MedicineItem): Unit[] => {
 
 type Parts = { medicine: MedicineItem; boxes: number; strips: number; tabs: number };
 export const lineTabs = (l: Parts) => l.boxes * tabsPerBox(l.medicine) + l.strips * unitSize(l.medicine, 'strip') + l.tabs;
+
+export const quotePartsOf = (l: { boxes: number; strips: number; tabs: number }): { unit: Unit; quantity: number }[] =>
+  ([['box', l.boxes], ['strip', l.strips], ['tablet', l.tabs]] as [Unit, number][])
+    .filter(([, quantity]) => quantity > 0)
+    .map(([unit, quantity]) => ({ unit, quantity }));
+
+/** Identifies the line a quote answers: the same units in the same quantities, nothing else. */
+export const lineSignature = (l: { boxes: number; strips: number; tabs: number }): string =>
+  quotePartsOf(l).map((p) => `${p.unit}:${p.quantity}`).join('|');
+
+/** Whether this quote is a price for this line, checked four ways: the signature it was asked with, the units and
+ * quantities it describes, its parts adding up to the total it carries, and every part multiplying out to its own
+ * line total. A quote that fails any of them is not this line's price, whatever the server sent: the till shows no
+ * figure rather than a figure it cannot derive from the answer's own parts.
+ *
+ * The part check allows half a piastre per unit of rounding. The server rounds the unit price to the piastre and
+ * keeps the line total exact, so a 12-box line quoted at 61.33 carries a total of 736.00, not 735.96 - and a part
+ * that says 68.00 x 1 = 680.00 is nine piastres a unit outside anything rounding can explain. */
+export const quoteAnswersLine = (q: LineQuoteLike | undefined, l: { boxes: number; strips: number; tabs: number }): boolean => {
+  if (!q || q.signature !== lineSignature(l)) return false;
+  const own = quotePartsOf(l);
+  if (own.length !== q.parts.length) return false;
+  let sum = 0;
+  for (let i = 0; i < own.length; i += 1) {
+    const part = q.parts[i];
+    if (part.unit !== own[i].unit || part.quantity !== own[i].quantity) return false;
+    if (Math.abs(round2(part.unit_price * part.quantity) - part.line_total) > Math.max(0.01, 0.005 * part.quantity)) return false;
+    sum = round2(sum + part.line_total);
+  }
+  return Math.abs(sum - q.total) <= 0.005;
+};
+
+/** The quote's total when the quote is a price for this line, and nothing when it is not. */
+const quotedGrossOf = (l: Parts): number | undefined => {
+  const q = (l as Parts & { quote?: LineQuoteLike }).quote;
+  return quoteAnswersLine(q, l) && q ? q.total : undefined;
+};
+
 export const lineGross = (l: Parts) => {
   // a price the server quoted for this exact line wins over the till's own arithmetic: under batch_price the shop
   // charges the batch's price, and the till must show what will be posted, not what the shelf label says
-  const quoted = (l as Parts & { quotedGross?: number }).quotedGross;
-  if (typeof quoted === 'number') return quoted;
+  const quoted = quotedGrossOf(l);
+  if (quoted !== undefined) return quoted;
   return round2(unitPrice(l.medicine, 'box') * l.boxes + unitPrice(l.medicine, 'strip') * l.strips + unitPrice(l.medicine, 'tablet') * l.tabs);
 };
 export const lineCount = (l: { boxes: number; strips: number; tabs: number }) => l.boxes + l.strips + l.tabs;
