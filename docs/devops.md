@@ -27,13 +27,13 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 
 - **Desktop (production for most pharmacies):** SQLite on the pharmacy PC, engine on port 18420, data in the user's app-data folder.
 - **LAN server:** one PC runs the server, other tills connect (`deploy/lan/`, `docs/operations/lan-multi-pos.md`).
-- **Docker compose:** PostgreSQL 16 + API + nginx web, optional HTTPS with Caddy (`docker-compose.yml`, `deploy/Caddyfile`).
+- **Docker compose:** PostgreSQL 16 + API + nginx web, optional HTTPS with Caddy (`docker-compose.yml`, `deploy/Caddyfile`). Container logs are capped at 10 MB × 3 files per service, so a server left running for months cannot fill the disk the database writes to; `docker compose logs` still shows the recent past.
 - **CI:** throwaway databases and the compose stack on GitHub runners. There is no shared staging server.
 - **GitHub Environments:** `staging` (used by `staging.yml`) and `production` (reserved for the day a deploy step exists). Free on a public repository; protection rules live in the repository settings, not in the workflow files.
 
 ## Images
 
-| Image | Source | Base (floating tag, watched by Dependabot) |
+| Image | Source | Base (floating tag, bumped by hand: no update bot since 5 Dec 2026) |
 | --- | --- | --- |
 | api | `backend/Dockerfile` | `python:3.13-slim` plus the PostgreSQL 16 client (must match the database image major, checked by `tests/test_deploy_files.py`) |
 | web | `frontend/Dockerfile` | `node:22-alpine` to build, `nginx:1.30-alpine` to serve |

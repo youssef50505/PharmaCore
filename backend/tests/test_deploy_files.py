@@ -22,6 +22,29 @@ GUARD_SCRIPT = (ROOT / "backend" / "scripts" / "ci_tip_guard.py").read_text()
 CADDY = (ROOT / "deploy" / "Caddyfile").read_text()
 
 
+# A container keeps its log for as long as it lives unless the compose file caps it. The compose stack is the
+# setup a pharmacy leaves running for months, the API logs every request, and the disk the log grows on is the same
+# disk PostgreSQL writes to: when it fills, the database stops accepting writes and the stack is down at a pharmacy.
+LOG_CAP = re.compile(
+    r"logging:\n"
+    r"\s+driver: json-file\n"
+    r"\s+options:\n"
+    r'\s+max-size: "?(?P<size>\d+[mMgG])"?\n'
+    r'\s+max-file: "?(?P<files>\d+)"?'
+)
+
+
+def services(compose_text: str) -> dict[str, str]:
+    """The service blocks of a compose file, keyed by name, as text."""
+    body = compose_text.split("\nservices:\n", 1)[1].split("\nvolumes:\n", 1)[0]
+    return dict(re.findall(r"(?m)^  ([a-z][\w-]*):\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", body, re.S))
+
+
+def services_without_a_log_cap(compose_text: str) -> list[str]:
+    """The services whose container log nothing caps, so the daemon keeps every line of it forever."""
+    return [name for name, block in services(compose_text).items() if not LOG_CAP.search(block)]
+
+
 class DeployFiles(unittest.TestCase):
     def test_pg_client_major_matches_db_image(self):
         db_major = re.search(r"image:\s*postgres:(\d+)", COMPOSE)
@@ -48,6 +71,28 @@ class DeployFiles(unittest.TestCase):
         self.assertEqual(COMPOSE.count("healthcheck:"), 2)
         self.assertIn("condition: service_healthy", COMPOSE)
         self.assertIn("service_healthy", COMPOSE.split("web:")[1].split("caddy:")[0])
+
+    def test_every_service_caps_its_container_log(self):
+        """A log nothing caps grows until the disk PostgreSQL writes to is full.
+
+        Docker's default json-file driver keeps every line for the life of the container, and the API logs every
+        request. On a server left running for months the disk fills slowly and then the database stops accepting
+        writes - at a pharmacy, with nobody watching a server log. 10 MB x 3 files per service bounds a year of
+        ordinary use at tens of megabytes, and `docker compose logs` still shows the recent past, which is what
+        anyone debugs with.
+        """
+        self.assertEqual(services_without_a_log_cap(COMPOSE), [], "these services keep their container log forever")
+        for name, block in services(COMPOSE).items():
+            found = LOG_CAP.search(block)
+            self.assertEqual(found.group("size").lower(), "10m", f"service '{name}' has an unexpected log cap")
+            self.assertEqual(found.group("files"), "3", f"service '{name}' keeps an unexpected number of log files")
+
+    def test_a_service_that_lost_its_cap_is_named(self):
+        """The smallest case the guard must catch: one service drops the block, the other three keep it."""
+        cap = ("    logging:\n      driver: json-file\n      options:\n"
+               '        max-size: "10m"\n        max-file: "3"\n')
+        self.assertEqual(COMPOSE.count(cap), 4, "the log cap is not written the same way in all four services")
+        self.assertEqual(services_without_a_log_cap(COMPOSE.replace(cap, "", 1)), ["db"])
 
 
 class CiWorkflow(unittest.TestCase):
