@@ -140,6 +140,35 @@ def _unit_tablets(med, unit: str, line=None) -> int:
         return max(1, tpb or tablets_per_box(med))
 
 
+_UNIT_AR = {"box": "العلبة", "strip": "الشريط", "tablet": "القرص"}
+
+
+def _sold_units_ar(med) -> str:
+    """The units this medicine is sold in, in the words the cashier reads on the refusal (#2368)."""
+    units = ["box"]
+    if (med.strips_per_box or 1) > 1:
+        units.append("strip")
+    if tablets_per_box(med) > 1:
+        units.append("tablet")
+    return " أو ".join(_UNIT_AR[unit] for unit in units)
+
+
+def require_unit_size(med, unit: str) -> int:
+    """Tablets in one selling unit, refused as a named error when the medicine is not sold in that unit (#2368).
+
+    `unit_size` keeps raising a bare ValueError on purpose: seven callers catch it to answer with a partial row
+    instead of failing (a held line, a recall count, a line's own cost share, a unit size off an old row). Turning
+    it into an ApiError inside the shared function would move the refusal into all of them; the refusal belongs at
+    the API boundary, where a request can be told no and the reader can be told what to ask for instead.
+    """
+    try:
+        return unit_size(med, unit)
+    except ValueError:
+        raise ApiError(400, "unit_not_sold",
+                       f"{med.name_en}: الصنف ده مبيتباعش بال{_UNIT_AR.get(unit, unit)}، "
+                       f"اتباعه بال{_sold_units_ar(med)}.")
+
+
 def _sold_units(med) -> str:
     """The units this medicine is actually sold in, for a refusal the cashier can act on."""
     units = ["box"]
@@ -1114,6 +1143,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 # and put part of a box back on the shelf, so it is refused like any unit the medicine is not sold in
                 raise ApiError(400, "return_unit_invalid",
                                f"{med.name_en}: This medicine is not sold by strip.")
+            # a unit the medicine is not sold in is a refusal before any money or stock moves, not a ValueError out
+            # of unit_size in the middle of writing the return (#2368)
+            require_unit_size(med, unit)
             # The catalogue's selling price is a net; the price the customer pays - and the only figure the
             # pharmacist sees, types and hands back - is that net with the VAT inside it. One price, one meaning,
             # whatever route the return came in on (#2074).
@@ -1155,15 +1187,23 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if line.expiry_date <= clock.today():
                     raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
                 lot_recall = _quarantining_recall(db, med.id, line.batch_number)
-                if lot_recall is not None:
-                    # a recalled lot comes back quarantined, never as sellable stock (join the lot's quarantine row)
-                    batch = (
-                        db.query(MedicineBatch)
-                        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
-                                MedicineBatch.batch_number == line.batch_number.strip(),
-                                MedicineBatch.expiry_date == line.expiry_date, MedicineBatch.status == "recalled")
-                        .with_for_update().populate_existing().first()
-                    )
+                # the lot is looked up whatever its status: the unique index on (medicine, branch, number, expiry)
+                # does not care about status, so building a second row for a lot that is already on the shelf is
+                # an IntegrityError, and the savepoint recovery then crashed on a detached instance (#2368)
+                batch = (
+                    db.query(MedicineBatch)
+                    .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                            MedicineBatch.batch_number == line.batch_number.strip(),
+                            MedicineBatch.expiry_date == line.expiry_date)
+                    .with_for_update().populate_existing().first()
+                )
+                if batch is not None and batch.status in ("disposed", "returned"):
+                    # the same refusal the batch_id branch gives: a written-off lot stays closed
+                    raise ApiError(400, "batch_unavailable",
+                                   f"Batch {batch.batch_number} of {med.name_en} was disposed or returned to the "
+                                   f"supplier. Choose another batch.")
+                if batch is not None and lot_recall is not None:
+                    # a recalled lot comes back quarantined, never as sellable stock
                     quarantine[id(line)] = lot_recall
                 if batch is None:
                     batch = MedicineBatch(
@@ -1354,7 +1394,10 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     # a concurrent return opened the same lot first (the unique active-lot index fired) and
                     # committed: restore into that row, locked and fresh, instead of failing the return
                     number, expiry = batch.batch_number, batch.expiry_date
-                    db.expunge(batch)  # the pending insert stays queued otherwise and re-fails at commit
+                    try:
+                        db.expunge(batch)  # the pending insert stays queued otherwise and re-fails at commit
+                    except Exception:  # already detached by the savepoint rollback: nothing to expunge
+                        pass
                     batch = (
                         db.query(MedicineBatch)
                         .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
@@ -1393,7 +1436,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             db.add(
                 StockMovement(
                     medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
-                    quantity_change=qty * unit_size(med, unit), units_per_box=tablets_per_box(med),
+                    quantity_change=qty * require_unit_size(med, unit), units_per_box=tablets_per_box(med),
                     **movement_cost(med.purchase_price or 0.0, med), reference_type="RETURN",
                     reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
                 )
