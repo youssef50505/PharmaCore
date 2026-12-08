@@ -1237,11 +1237,22 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if batch is not None and lot_recall is not None:
                     # a recalled lot comes back quarantined, never as sellable stock
                     quarantine[id(line)] = lot_recall
+                if batch is None and not getattr(line, "create_missing_batch", False):
+                    # the same refusal the batch_id branch gives: a lot that is not on the shelf is not opened by
+                    # naming it, or a typo becomes inventory that sells at full price with a normal-looking entry
+                    raise ApiError(400, "batch_mismatch",
+                                   f"Batch {line.batch_number.strip()} of {med.name_en} is not in this branch. "
+                                   f"Confirm that you mean to open a new batch.")
                 if batch is None:
                     batch = MedicineBatch(
                         medicine_id=med.id, branch_id=branch_id, batch_number=line.batch_number.strip(),
                         expiry_date=line.expiry_date, quantity=0, loose_units=0, initial_quantity=0,
-                        purchase_price=med.purchase_price or 0.0, status="recalled" if lot_recall is not None else "active",
+                        purchase_price=med.purchase_price or 0.0,
+                        # a lot opened here has no receipt behind it and nobody set a batch price for it, so it opens
+                        # at the medicine's own shelf price: under pricing_policy = batch_price a NULL price would
+                        # sell it at the medicine price anyway, but silently and with nothing on the batch to read
+                        selling_price=med.selling_price,
+                        status="recalled" if lot_recall is not None else "active",
                     )
             else:
                 batch = (

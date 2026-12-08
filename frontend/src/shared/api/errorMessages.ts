@@ -22,7 +22,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   einvoice_invalid: { ar: 'الفاتورة فيها مشاكل لازم تتصلح قبل ما تتصدر. راجع المشاكل وجرّب تاني.', en: 'This receipt has problems that must be fixed before it can be issued.' },
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
   batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
-  batch_mismatch: { ar: 'الدفعة اللي اخترتها مش من نفس الصنف.', en: 'The batch you picked is not for this medicine.' },
+  batch_mismatch: { ar: 'الدفعة اللي اخترتها مش موجودة في الفرع، أو مش من نفس الصنف.', en: 'The batch you picked is not in this branch, or not for this medicine.' },
   batch_unavailable: { ar: 'الدفعة دي مش متاحة في الفرع.', en: 'That batch is not available in this branch.' },
   branch_forbidden: { ar: 'الفاتورة دي مش في فرعك، مينفعش ترجّعها من هنا.', en: 'That sale is not in your branch, so you cannot return it here.' },
   branch_invalid: { ar: 'الفرع مش صالح أو مقفول.', en: 'That branch is invalid or closed.' },
