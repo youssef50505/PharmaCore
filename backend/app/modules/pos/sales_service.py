@@ -1090,7 +1090,8 @@ def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[
         res = db.execute(
             update(Sale)
             .where(Sale.id == sale_id, Sale.status == "completed")
-            .values(status="refunded", refund_shift_id=refund_shift.id if refund_shift else None)
+            .values(status="refunded", refund_shift_id=refund_shift.id if refund_shift else None,
+                    refunded_at=clock.now())
         )
         if res.rowcount != 1:
             exists = db.query(Sale.id).filter(Sale.id == sale_id).first()
