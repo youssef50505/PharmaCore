@@ -58,17 +58,31 @@ def check(old, new, *, limit: Decimal, approved: bool) -> Optional[Decimal]:
     pct = change_pct(old_value, new_value)
     if old_value == new_value or approved:
         return pct
+    # The screen draws the refusal itself: the two prices, the percentage the move is and the limit it broke are
+    # fields, not a sentence to parse, and the Arabic sentence rides along so the dialog is not English inside an
+    # Arabic screen (#2315 follow-up).
+    fields = {
+        "old_price": money_float(old_value),
+        "new_price": money_float(new_value),
+        "limit_pct": money_float(limit),
+    }
     if pct is None:
         raise ApiError(
             422, "price_change_needs_approval",
             f"The selling price is {money_float(old_value):.2f}, so this move to {money_float(new_value):.2f} has no "
             f"percentage to measure; the limit is {_pct_text(limit)}. Confirm the new price to save it.",
+            detail_ar=(f"سعر البيع الحالي {money_float(old_value):.2f}، فمفيش نسبة تتقاس عليها. الحد المسموح "
+                       f"{_pct_text(limit)}. أكّد السعر الجديد عشان يتحفظ."),
+            extra={**fields, "pct": None},
         )
     if abs(pct) > limit:
         raise ApiError(
             422, "price_change_needs_approval",
             f"Changing the selling price from {money_float(old_value):.2f} to {money_float(new_value):.2f} is "
             f"{pct:+.1f}%, above the {_pct_text(limit)} limit. Confirm the new price to save it.",
+            detail_ar=(f"سعر البيع بيتغيّر من {money_float(old_value):.2f} لـ {money_float(new_value):.2f}، "
+                       f"وده {pct:+.1f}% والحد المسموح {_pct_text(limit)}. أكّد السعر الجديد عشان يتحفظ."),
+            extra={**fields, "pct": round(float(pct), 1)},
         )
     return pct
 

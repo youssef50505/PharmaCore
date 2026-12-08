@@ -173,8 +173,12 @@ export async function apiRequest<T = any>(
   if (!res.ok) {
     let msg = '';
     let code = '';
+    // the refusal's own fields (two prices, the percentage, the limit it broke) ride at the top level of the
+    // envelope; a screen that draws the sentence itself needs them as numbers, not as a sentence to parse
+    let envelope: any = null;
     try {
       const data = await res.json();
+      envelope = data;
       if (data?.detail) {
         msg = typeof data.detail === 'string'
           ? data.detail
@@ -252,7 +256,7 @@ export async function apiRequest<T = any>(
     // `code` lets a screen react to a known refusal (for example file_changed) without matching message text, and
     // `status` rides along because "422 with this code" and "500 with this code" are different answers: the screen
     // should not have to guess the kind of refusal from the sentence
-    throw Object.assign(new Error(msg), { status: res.status }, code ? { code } : {});
+    throw Object.assign(new Error(msg), { status: res.status }, code ? { code } : {}, envelope ? { detail: envelope } : {});
   }
 
   // someone started or stopped working (shift open/close/handover, switch, lock, logout): refresh the "who is on" chip now

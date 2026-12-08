@@ -29,3 +29,11 @@ describe('the Arabic line for a refusal', () => {
     expect(notArabic).toEqual([]);
   });
 });
+
+describe('the price refusals', () => {
+  it('say the owner is the one who approves, in Arabic and in English', () => {
+    expect(ERROR_MESSAGES.price_change_needs_approval.ar).toContain('الموافقة');
+    expect(ERROR_MESSAGES.price_change_needs_owner.ar).toContain('كلّم المالك');
+    expect(ERROR_MESSAGES.price_change_needs_owner.en).toContain('owner');
+  });
+});

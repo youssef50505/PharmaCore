@@ -60,6 +60,9 @@ export const MedicinesPage: React.FC = () => {
   const [priceApproval, setPriceApproval] = useState<{ message: string; fields: Record<string, any> } | null>(null);
 
   const canManage = user && hasAnyRole(user.role, ['admin', 'pharmacist', 'inventory_manager']);
+  // The owner is the only role the server lets approve a price past the limit, so the button is the owner's too:
+  // a pharmacist pressing it could only collect a 403 (#1969 follow-up).
+  const canApprovePriceChange = user?.role === 'admin';
 
   const [form, setForm] = useState({
     name_en: '',
@@ -259,7 +262,7 @@ export const MedicinesPage: React.FC = () => {
           upd = await apiRequest<any>(`/api/medicines/${editing.id}`, { method: 'PUT', body: JSON.stringify(priceFields) });
         } catch (err: any) {
           if (err?.code === 'price_change_needs_approval') {
-            setPriceApproval({ message: String(err.message || ''), fields: priceFields });
+            setPriceApproval({ message: await priceApprovalSentence(err, priceFields), fields: priceFields });
             return;
           }
           throw err;
@@ -303,6 +306,32 @@ export const MedicinesPage: React.FC = () => {
       notify(err.message, 'error');
     }
     });
+  };
+
+  // Latin digits on purpose: the cashier reads the figures off the server's own sentence, and every price in this
+  // dialog has to be the same shape as the one the till prints (and as the e2e reads back).
+  const figure = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Every figure in this sentence is the server's own: the two prices, the percentage the move is and the limit it
+  // broke ride in the refusal as fields. A screen that computes the percentage itself would show one number while the
+  // server decides on another, and the server is the one that answers 422. When a field is missing - an older server,
+  // a rollback - the sentence keeps its shape and drops the figure rather than inventing one here.
+  const priceApprovalSentence = async (err: any, fields: Record<string, any>) => {
+    const detail = err?.detail || {};
+    if (lang !== 'ar') return String(err?.message || '');
+    const oldPrice = detail.old_price != null ? Number(detail.old_price) : null;
+    const newPrice = detail.new_price != null ? Number(detail.new_price) : null;
+    const pct = detail.pct != null ? Number(detail.pct) : null;
+    // the refusal names the limit it broke as `limit_pct`; nothing here reads the setting a second time
+    const limit = detail.limit_pct != null ? Number(detail.limit_pct) : null;
+    const limitText = limit == null ? 'فوق الحد المسموح للمحل' : `فوق الحد المسموح ${limit}%`;
+    if (oldPrice == null || newPrice == null) {
+      return `السعر الجديد ${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
+    }
+    if (pct == null) {
+      return `السعر بيتغيّر من ${figure(oldPrice)} ج.م إلى ${figure(newPrice)}، ومفيش نسبة تتقاس بيه، و${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
+    }
+    return `السعر بيتغيّر من ${figure(oldPrice)} ج.م إلى ${figure(newPrice)}، بنسبة ${Math.abs(pct).toFixed(1)}% ${limitText}. أكّد السعر الجديد عشان يتحفظ.`;
   };
 
   // the owner's yes to a price past the limit: the same edit, sent with the approval the server named
@@ -956,20 +985,33 @@ export const MedicinesPage: React.FC = () => {
           <DialogBox onClose={() => setPriceApproval(null)} labelledBy="price-approval-title"
             className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
             <h3 id="price-approval-title" className="text-lg font-bold text-slate-800 mb-2">{pick('Confirm a selling price above the limit', 'تأكيد سعر بيع فوق الحد')}</h3>
-            <p className="text-sm text-slate-700 mb-3">{priceApproval.message}</p>
-            <p className="text-xs text-slate-500 mb-4">
-              {pick('This is an exception: an ordinary price edit saves without approval. Only the owner can approve this one, and it is recorded in the price history under your name.',
-                'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة. الموافقة دي للمالك بس، وبتتسجل في سجل الأسعار باسمك.')}
+            <p className="w-full text-start text-sm leading-relaxed text-slate-700 mb-3">{priceApproval.message}</p>
+            {/* what happens, not who decides: the amber line below says whose call it is, once, and the paragraph
+                used to repeat it, and told a cashier an approval they cannot give would be recorded under their name */}
+            <p className="w-full text-start text-xs leading-relaxed text-slate-500 mb-4">
+              {canApprovePriceChange
+                ? pick('This is an exception: an ordinary price edit saves without approval. Approving it is recorded in the price history under your name.',
+                  'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة. لو وافقت، ده بيتسجل في سجل الأسعار باسمك.')
+                : pick('This is an exception: an ordinary price edit saves without approval.',
+                  'ده استثناء: تعديل السعر العادي بيتحفظ من غير موافقة.')}
             </p>
+            {!canApprovePriceChange && (
+              <p className="w-full text-start rounded-lg bg-amber-50 px-3 py-2 mb-4 text-sm font-semibold leading-relaxed text-amber-800">
+                {pick("Approving a price above the limit is the owner's call. Ask the owner.",
+                  'السعر الجديد محتاج موافقة المالك. كلّمه.')}
+              </p>
+            )}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setPriceApproval(null)}
                 className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-50">
                 {pick('Cancel', 'إلغاء')}
               </button>
-              <button type="button" onClick={approvePriceChange}
-                className="px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700">
-                {pick('Approve the new price', 'أوافق على السعر الجديد')}
-              </button>
+              {canApprovePriceChange && (
+                <button type="button" onClick={approvePriceChange}
+                  className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700">
+                  {pick('Approve the new price', 'أوافق على السعر الجديد')}
+                </button>
+              )}
             </div>
           </DialogBox>
         </div>

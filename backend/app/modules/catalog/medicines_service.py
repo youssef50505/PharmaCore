@@ -774,7 +774,8 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
         if approved_price_move and not has_role(current_user, "admin"):
             # A switch any caller can flip is not an approval: past the limit, the owner is the one who says yes.
             raise ApiError(403, "price_change_needs_owner",
-                           "Only the owner can approve a selling-price change past the limit.")
+                           "Only the owner can approve a selling-price change past the limit.",
+                           detail_ar="تعديل سعر البيع فوق الحد المسموح محتاج موافقة صاحب الصيدلية، مش من الكاشير.")
         if "barcode" in update_data:
             update_data["barcode"] = normalize_digits(update_data["barcode"]).strip()
             if _barcode_taken(db, update_data["barcode"], exclude_id=medicine_id):

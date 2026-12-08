@@ -26,7 +26,7 @@ describe('apiRequest refusals', () => {
     vi.stubGlobal('fetch', vi.fn());
   });
 
-  it('carries the status and the code on the error, and leaves the message as it was', async () => {
+  it('carries the status and the code on the error, and says the refusal in Arabic', async () => {
     (fetch as any).mockResolvedValueOnce(jsonResponse(422, {
       detail: 'Changing the selling price from 100.00 to 320.00 is +220.0%, above the 25% limit. Confirm the new price to save it.',
       code: 'price_change_needs_approval',
@@ -36,7 +36,17 @@ describe('apiRequest refusals', () => {
 
     expect(err.status).toBe(422);
     expect(err.code).toBe('price_change_needs_approval');
-    expect(err.message).toBe('Changing the selling price from 100.00 to 320.00 is +220.0%, above the 25% limit. Confirm the new price to save it.');
+    // before: the server's English sentence reached an Arabic screen word for word. Now the code has its own Arabic
+    // line (#1969 follow-up), and the numbers are the dialog's job, not this layer's.
+    expect(err.message).toContain('الموافقة');
+  });
+
+  it('keeps the server message when the code has no Arabic line', async () => {
+    (fetch as any).mockResolvedValueOnce(jsonResponse(400, { detail: 'Some refusal nobody has translated yet.', code: 'not_a_mapped_code' }));
+
+    const err: any = await apiRequest('/api/things').catch((e) => e);
+
+    expect(err.message).toBe('Some refusal nobody has translated yet.');
   });
 
   it('leaves the code undefined when the answer carries none', async () => {
