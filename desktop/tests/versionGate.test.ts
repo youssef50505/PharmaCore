@@ -56,6 +56,33 @@ describe('compareServerVersion', () => {
 // "مسؤول النظام" (system administrator) is the intended addressee, not a typo for the product's usual "المدير":
 // a shared LAN server is updated by whoever runs it, which is not always the owner.
 describe('versionMismatchMessage', () => {
+  // The sentence has to say which side moves. A terminal updates itself and a LAN server is updated by whoever runs
+  // it, so "update the program" on a terminal that is already the newer build sends the cashier to do nothing.
+  it('a newer server: update the program, and the administrator is still an option', () => {
+    const m = versionMismatchMessage('2.1.0', '2.0.10');
+    expect(m).toContain('2.1.0');
+    expect(m).toContain('2.0.10');
+    expect(m).toContain('حدّث البرنامج');
+    expect(m).toContain('مسؤول النظام');
+    expect(m).not.toContain('لتحديث السيرفر');
+  });
+
+  it('a newer program: the server is what needs updating', () => {
+    const m = versionMismatchMessage('2.0.10', '2.1.0');
+    expect(m).toContain('2.1.0');
+    expect(m).toContain('2.0.10');
+    expect(m).toContain('لتحديث السيرفر');
+    expect(m).not.toContain('حدّث البرنامج');
+  });
+
+  it('a difference with no clear direction says only what is true', () => {
+    // only reachable when a version string carries no readable pair: then no side can be named as the one to move
+    const m = versionMismatchMessage('2.1.0', 'dev');
+    expect(m).toContain('مسؤول النظام');
+    expect(m).not.toContain('حدّث البرنامج');
+    expect(m).not.toContain('لتحديث السيرفر');
+  });
+
   it('names both versions and says who can fix it', () => {
     const m = versionMismatchMessage('2.0.11', '2.0.10');
     expect(m).toContain('2.0.11');
