@@ -32,6 +32,24 @@ import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
 import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POSTotalsPanel';
+
+/** #2535: the register goes compact when the window cannot hold the full stack. Measured, not a round number:
+ * at 1440x900 the full layout fits (520px of room for 483px of content) and stays exactly as approved; at 1366 the
+ * chrome above the scroll area costs 42px more because the shortcut row wraps, so 1366x900 misses by about 5px too. */
+const COMPACT_QUERY = '(max-height: 899px), (max-width: 1399px) and (max-height: 949px)';
+function useCompactRegister(): boolean {
+  const [compact, setCompact] = React.useState(false);
+  React.useEffect(() => {
+    // jsdom and older engines have no matchMedia: the register then stays in its full layout, never broken
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(COMPACT_QUERY);
+    const sync = () => setCompact(q.matches);
+    sync();
+    q.addEventListener('change', sync);
+    return () => q.removeEventListener('change', sync);
+  }, []);
+  return compact;
+}
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
@@ -106,6 +124,7 @@ export const discountCapFor = (role?: string | null): number => {
 type HeldNotice = { code: string; message_ar: string; message_en: string; blocking?: boolean; old_coverage_pct?: number; new_coverage_pct?: number; old_customer_share?: number; customer_share?: number };
 
 export const POSPage: React.FC = () => {
+  const compactRegister = useCompactRegister();
   const {
     user,
     lang,
@@ -1403,9 +1422,9 @@ export const POSPage: React.FC = () => {
         </div>
       ) : tab === 'register' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pe-1">
+          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1 ${compactRegister ? 'space-y-1' : 'space-y-3'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+          <div className={`bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
               <input
                 ref={custRef}
@@ -1511,10 +1530,15 @@ export const POSPage: React.FC = () => {
                 {L('الدفع عند التسليم', 'Pay on delivery')}
               </label>
             )}
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
-            <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
+            {/* Short register (#2535): these four are read-only echoes - points sit on the loyalty row, the invoice
+                number is assigned at completion, and the date and cashier are printed on the receipt - so the row
+                keeps the fields a cashier types into and drops the echoes to stay on one line. */}
+            {!compactRegister && (<>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('نقاط', 'Points')}</b> {selectedCustomer ? selectedCustomer.loyalty_points : '-'}</span>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('فاتورة', 'Inv.')}</b> {L('تلقائي', 'Auto')}</span>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
+              <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
+            </>)}
             <input
               value={notes}
               maxLength={200}
@@ -1596,10 +1620,11 @@ export const POSPage: React.FC = () => {
 
           <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
 
-          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} />
+          <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} compact={compactRegister} />
 
           {/* Totals and payment */}
           <POSTotalsCards
+            compact={compactRegister}
             cap={cap}
             maxDiscount={maxDiscount}
             invoiceDiscount={invoiceDiscount}

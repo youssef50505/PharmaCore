@@ -57,21 +57,24 @@ interface Props {
   legs?: PayLeg[];
   setLegs?: (l: PayLeg[]) => void;
   collectAtDoor?: boolean;
+  /** short register: one compact band per card at small window heights (#2535) */
+  compact?: boolean;
 }
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsCards: React.FC<Props> = ({
-  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, insurance = null, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
+  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, insurance = null, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false, compact = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
 
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  const coverText = insurance ? `${L('تغطية', 'Covered by')} ${insurance.label} (${formatPct(insurance.pct, lang)})` : '';
   return (
-  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+  <div className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 ${compact ? 'gap-2' : 'gap-3'}`}>
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-      <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الخصم', 'Discount')}</div>
-      <div className="p-3 space-y-2.5 text-xs">
+      <div className={`bg-slate-100 text-xs font-bold text-slate-700 ${compact ? 'px-3 py-0' : 'px-4 py-2'}`}>{L('الخصم', 'Discount')}</div>
+      <div className={`text-xs ${compact ? 'p-1.5 space-y-1' : 'p-3 space-y-2.5'}`}>
         <div>
           <label htmlFor="pos-discount" className="text-[11px] font-semibold text-slate-500">{t('discount')} ({L('ج.م', 'EGP')}) — {L('الحد الأقصى', 'max')} {money(maxDiscount)} ({formatPct(cap, lang)})</label>
           <input
@@ -81,7 +84,7 @@ export const POSTotalsCards: React.FC<Props> = ({
             value={invoiceDiscount}
             onFocus={(e) => e.target.select()}
             onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setInvoiceDiscount(Math.max(0, v)); }}
-            className={`w-full mt-1 px-2.5 py-2 rounded-xl border bg-white text-xs ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
+            className={`w-full ${compact ? 'mt-1 px-2 py-1' : 'mt-1 px-2.5 py-2'} rounded-xl border bg-white text-xs ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
           />
           {(overCap || overSubtotal) && (
             <div className="mt-1 text-[11px] font-semibold text-rose-600">
@@ -107,8 +110,8 @@ export const POSTotalsCards: React.FC<Props> = ({
     </div>
   
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-      <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('تفاصيل الدفع', 'Payment')}</div>
-      <div className="p-3 space-y-2.5">
+      <div className={`bg-slate-100 text-xs font-bold text-slate-700 ${compact ? 'px-3 py-1' : 'px-4 py-2'}`}>{L('تفاصيل الدفع', 'Payment')}</div>
+      <div className={compact ? 'p-1.5 space-y-1' : 'p-3 space-y-2.5'}>
         {collectAtDoor && (
           <p data-testid="door-note" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-900">
             {L('الدفع عند التسليم: السائق هيحصّل ', 'Pay on delivery: the driver collects ')}<bdi dir="ltr" className="tabular-nums">{money(amountDue)}</bdi>{L(' كاش من العميل. مفيش دفع على الكاشير دلوقتي.', ' in cash at the door. Nothing is paid at the till now.')}
@@ -136,7 +139,7 @@ export const POSTotalsCards: React.FC<Props> = ({
           <button type="button" onClick={() => setLegs([{ method: paymentMethod, amount: '' }, { method: paymentMethod === 'cash' ? 'card' : 'cash', amount: '' }])}
             className="text-[11px] font-bold text-teal-700 cursor-pointer">{L('تقسيم الدفع على أكتر من وسيلة', 'Split payment')}</button>
         )}
-        {legs.length < 2 && <div>
+        {legs.length < 2 && !compact && <div>
           {paymentMethod === 'cash' && hasCart && (
             <div className="flex flex-wrap gap-1 mt-1.5">
               <button
@@ -165,8 +168,19 @@ export const POSTotalsCards: React.FC<Props> = ({
     </div>
   
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col md:col-span-2 xl:col-span-1">
-      <div className="px-4 py-2 bg-slate-100 text-xs font-bold text-slate-700">{L('الإجماليات', 'Totals')}</div>
-      <div className="p-3 space-y-1.5 text-xs flex-1">
+      <div className={`bg-slate-100 text-xs font-bold text-slate-700 ${compact ? 'px-3 py-1' : 'px-4 py-2'}`}>{L('الإجماليات', 'Totals')}</div>
+      <div className={`text-xs flex-1 ${compact ? 'p-1.5 space-y-1' : 'p-3 space-y-1.5'}`}>
+        {compact ? (
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-slate-600">
+            <span>{L('الإجمالي', 'Gross total')} <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{money(grossSubtotal)}</bdi></span>
+            <span data-testid="pos-tax-row">{L('الضريبة', 'Tax')} ({formatPct(taxAmount > 0 ? taxRatePct : 0, lang)}) <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{taxAmount > 0 ? '+' : ''}{money(taxAmount)}</bdi></span>
+            {walletFee > 0 && (
+              <span className="text-amber-700">{L('رسوم المحفظة', 'Wallet fee')} <bdi dir="ltr" className="tabular-nums font-semibold">+{money(walletFee)}</bdi></span>
+            )}
+            <span className="text-emerald-700">{t('discount')} <bdi dir="ltr" className="tabular-nums font-semibold">-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</bdi></span>
+          </div>
+        ) : (
+          <>
         <div className="flex justify-between text-slate-600"><span>{L('الإجمالي', 'Gross total')}</span><span>{money(grossSubtotal)}</span></div>
         {!(taxAmount > 0) && <div className="flex justify-between text-slate-600"><span>{L('الضريبة', 'Tax')} ({formatPct(0, lang)})</span><span>{money(0)}</span></div>}
         <div className="flex justify-between text-emerald-700 font-semibold"><span>{t('discount')}</span><span>-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</span></div>
@@ -176,13 +190,23 @@ export const POSTotalsCards: React.FC<Props> = ({
         {walletFee > 0 && (
           <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(walletFeePct, lang)})`, `Wallet fee (${formatPct(walletFeePct, lang)})`)}</span><span>+{money(walletFee)}</span></div>
         )}
+          </>
+        )}
         {/* One figure, one label: the cover rides on the net row's own label instead of taking a row of its own, so
             the card still ends on the number the cashier quotes and nothing is pushed below the fold (#1503). */}
-        <div data-testid="pos-net-row" className="flex items-baseline justify-between gap-2 text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+        <div data-testid="pos-net-row" className={`flex items-baseline justify-between gap-2 text-base font-extrabold text-slate-900 border-t border-slate-200 ${compact ? 'pt-1' : 'pt-1.5'}`}>
           <span className="min-w-0 flex flex-wrap items-baseline gap-x-1">
             <span>{insurance ? L('الإجمالي المستحق', 'Customer pays') : walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span>
             {insurance && (
-              <span data-testid="pos-insurance-note" className="text-[10px] font-semibold text-sky-800">
+              // the note is an echo: the picker line above carries the full insurer name, so on the short register
+              // it clamps to two lines and the whole text stays reachable in title and aria-label (#2535)
+              <span
+                data-testid="pos-insurance-note"
+                title={compact ? coverText : undefined}
+                aria-label={compact ? coverText : undefined}
+                style={compact ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : undefined}
+                className="min-w-0 text-[10px] font-semibold text-sky-800"
+              >
                 · {L('تغطية', 'Covered by')} {insurance.label} (<bdi dir="ltr">{formatPct(insurance.pct, lang)}</bdi>)
               </span>
             )}
