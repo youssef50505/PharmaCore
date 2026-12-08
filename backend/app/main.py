@@ -112,6 +112,11 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
         assert_schema_current()  # never alters the schema: `python -m app.safe_upgrade` does, see docs/migrations.md
         try:
+            from app.modules.auth.setup_token import announce_setup_token
+            announce_setup_token()  # the one-time code the owner needs to finish the first-run wizard (#1975)
+        except Exception:  # noqa: BLE001 - a missing console line must never keep the server down
+            logger.warning("could not announce the first-run setup code", exc_info=True)
+        try:
             from app.modules.platform.backups import cleanup_stale_temp_files
             cleanup_stale_temp_files()
         except Exception:

@@ -9,7 +9,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_setup_blank_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'setupblank.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
+from app.modules.auth.setup_token import TOKEN_HEADER, ensure_setup_token  # the one-time setup code (#1975)  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -36,7 +37,7 @@ class SetupBlankNameTests(unittest.TestCase):
 
     def test_1_blank_names_are_refused_and_nothing_is_created(self):
         for field in ("branch_name_ar", "branch_name_en", "owner_full_name_ar", "owner_full_name_en"):
-            r = self.client.post("/api/setup/bootstrap", json={**PAYLOAD, field: "   "})
+            r = self.client.post("/api/setup/bootstrap", json={**PAYLOAD, field: "   "}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
             self.assertEqual(r.status_code, 422, f"{field}: {r.text}")
         db = SessionLocal()
         try:
@@ -46,7 +47,7 @@ class SetupBlankNameTests(unittest.TestCase):
             db.close()
 
     def test_2_names_are_stored_trimmed(self):
-        r = self.client.post("/api/setup/bootstrap", json={**PAYLOAD, "branch_name_en": "  Main Branch  ", "owner_full_name_en": " Ahmed Owner "})
+        r = self.client.post("/api/setup/bootstrap", json={**PAYLOAD, "branch_name_en": "  Main Branch  ", "owner_full_name_en": " Ahmed Owner "}, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 200, r.text)
         db = SessionLocal()
         try:

@@ -8,10 +8,10 @@ import { json } from '@/test/helpers';
 
 function setup() {
   localStorage.setItem('pharmacore_lang', 'ar');
-  const calls: { url: string; body?: any }[] = [];
+  const calls: { url: string; body?: any; headers?: any }[] = [];
   const user = { id: 1, username: 'owner', role: 'admin', full_name_ar: 'أحمد المالك', full_name_en: 'Ahmed Owner', branch_id: 1, permissions: { pages: [] } };
   const fn = vi.fn((url: string, opts?: any) => {
-    if (url.includes('/api/setup/bootstrap')) { calls.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve(json(200, { status: 'ok' })); }
+    if (url.includes('/api/setup/bootstrap')) { calls.push({ url, body: JSON.parse(opts.body), headers: opts.headers }); return Promise.resolve(json(200, { status: 'ok' })); }
     if (url.includes('/api/auth/login')) { calls.push({ url, body: JSON.parse(opts.body) }); return Promise.resolve(json(200, { access_token: 'tok', user })); }
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
     if (url.includes('/api/sessions')) return Promise.resolve(json(200, { session: null }));
@@ -24,6 +24,7 @@ function setup() {
 
 describe('SetupWizard (Arabic first-run)', () => {
   it('walks 3 steps and bootstraps then signs in', async () => {
+    sessionStorage.setItem('pharmacore_setup_code', 'console-code-123');
     const calls = setup();
     // step 1: pharmacy + branch
     fireEvent.change(screen.getByPlaceholderText('اسم الصيدلية بالعربي'), { target: { value: 'صيدلية النور' } });
@@ -40,6 +41,8 @@ describe('SetupWizard (Arabic first-run)', () => {
     fireEvent.click(screen.getByText('ابدأ الشغل'));
     await waitFor(() => expect(calls.some((c) => c.url.includes('/api/setup/bootstrap'))).toBe(true));
     const boot = calls.find((c) => c.url.includes('/api/setup/bootstrap'))!.body;
+    // the first write carries the one-time code from the server console (#1975)
+    expect(calls.find((c) => c.url.includes('/api/setup/bootstrap'))!.headers['X-Setup-Token']).toBe('console-code-123');
     expect(boot.pharmacy_name_ar).toBe('صيدلية النور');
     expect(boot.owner_username).toBe('owner');
     expect(boot.working_hours).toBe('9ص - 11م');
