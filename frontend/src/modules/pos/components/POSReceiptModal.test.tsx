@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AppProvider } from '@/shared/state/AppContext';
-import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
+import { POSReceiptModal, resetReceiptDrawerGuard } from '@/modules/pos/components/POSReceiptModal';
 import { DesktopBridge } from '@/shared/lib/desktop';
 import { SaleRecord } from '@/shared/types';
 
@@ -106,6 +106,7 @@ function makeBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
 
 describe('POSReceiptModal desktop thermal print & cash drawer', () => {
   beforeEach(() => {
+    resetReceiptDrawerGuard();
     localStorage.clear();
     localStorage.setItem('pharmacore_lang', 'en');
     delete window.pharmacoreDesktop;
