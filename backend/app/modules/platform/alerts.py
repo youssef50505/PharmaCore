@@ -292,8 +292,12 @@ def _opening_stock(db: Session) -> int:
         return 0
     return 1 if _upsert(
         db, category="opening_stock", branch_id=None, once=False, severity="warning",
-        title_en=f"Opening stock figure differs from the stock records by {warning['difference']:,.2f} EGP",
-        title_ar=f"رقم المخزون الافتتاحي مختلف عن سجلات المخزون بـ{money_ar(abs(warning['difference']))} ج.م",
+        # the title names the anomaly, not the difference: the difference is a signed number and a title that reads
+        # "differs by -600.00" makes the reader work out which side is which
+        title_en=(f"Opening stock: the records already carried {warning['records_before_opening']:,.2f} EGP before "
+                  "the opening date"),
+        title_ar=(f"المخزون الافتتاحي: السجلات كان فيها {money_ar(warning['records_before_opening'])} ج.م قبل تاريخ "
+                  "الافتتاح"),
         message_en=warning["message_en"],
         message_ar=warning["message_ar"],
     ) else 0

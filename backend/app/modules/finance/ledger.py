@@ -512,7 +512,11 @@ def inventory_opening_warning(db: Session) -> Optional[dict]:
     The figure is the opening balance of the stock records, so on a shop that starts from nothing there is nothing to
     warn about: the records begin at the figure and every later movement adds to it (#1516). The warning is for the
     real case - stock the records already knew about before the opening date, so the figure and the shelf are two
-    different statements of the same goods and only the owner can say which is right."""
+    different statements of the same goods and only the owner can say which is right.
+
+    `difference` here means the same thing it means on the opening screen: the figure minus what the records say as of
+    the opening day, so the two endpoints cannot report two different numbers under one name. The stock the records
+    carried before that day is a different fact and has its own field, `records_before_opening`."""
     op = current_opening(db)
     if not op:
         return None
@@ -524,24 +528,32 @@ def inventory_opening_warning(db: Session) -> Optional[dict]:
     before = stock_value_at(db, op["as_of"] - timedelta(days=1))
     if before == ZERO:
         return None  # a fresh shop: the figure IS the opening balance of the records
-    diff = money_round(entered - before)
-    if diff == ZERO:
-        return None
-    higher = diff > 0
+    stock_value = stock_value_at(db, op["as_of"])  # the records on the opening day: the figure plus that day's movements
+    diff = money_round(entered - stock_value)
+    if before < ZERO:
+        en_before = (f"{money_float(before):,.2f} EGP, which is less than nothing: more had left the shelf than was "
+                     f"ever entered, so the records stood {money_float(abs(before)):,.2f} EGP in the negative when the "
+                     "figure was entered.")
+        ar_before = (f"{money_ar(before)} ج.م، وده أقل من صفر: اللي خرج من الرف أكتر من اللي اتسجل، فالسجلات كانت "
+                     f"{money_ar(abs(before))} ج.م بالسالب وقت ما الرقم اتسجل.")
+    else:
+        en_before = f"{money_float(before):,.2f} EGP of stock that the figure does not account for."
+        ar_before = f"{money_ar(before)} ج.م مخزون الرقم مش حاسبهم."
     return {
         "as_of": op["as_of"].isoformat(),
         "entered": money_float(entered),
-        "stock_value": money_float(before),
+        "records_before_opening": money_float(before),
+        "stock_value": money_float(stock_value),
         "difference": money_float(diff),
-        "message_en": (f"The opening stock figure for {op['as_of'].isoformat()} is {money_float(entered):,.2f} EGP and the "
-                       f"stock records already carried {money_float(before):,.2f} EGP before that day: a difference of "
-                       f"{money_float(abs(diff)):,.2f} EGP, {'the figure above' if higher else 'the records above'}. "
-                       "This difference does not settle itself: count the shelf by item and correct the quantities, or "
-                       "correct the figure."),
-        "message_ar": (f"رقم المخزون الافتتاحي المسجل في {op['as_of'].isoformat()} هو {money_ar(entered)} ج.م، "
-                       f"وسجلات المخزون كان فيها {money_ar(before)} ج.م قبل التاريخ ده: "
-                       f"الفرق {money_ar(abs(diff))} ج.م، والفرق ده مش هيتصلح لوحده. اعمل جرد بالأصناف وصحح "
-                       "الكميات، أو صحح الرقم."),
+        "message_en": (f"The opening stock figure for {op['as_of'].isoformat()} is {money_float(entered):,.2f} EGP. "
+                       f"Before that day the stock records already carried " + en_before +
+                       f" As of the opening day the figure and the records differ by {money_float(diff):,.2f} EGP, "
+                       f"{'the records being higher' if diff < 0 else 'the figure being higher'}. This difference does "
+                       "not settle itself: count the shelf by item and correct the quantities, or correct the figure."),
+        "message_ar": (f"رقم المخزون الافتتاحي المسجل في {op['as_of'].isoformat()} هو {money_ar(entered)} ج.م. "
+                       f"وقبل التاريخ ده سجلات المخزون كان فيها " + ar_before +
+                       f" ويوم الافتتاح الرقم والسجلات بينهم فرق {money_ar(diff)} ج.م. والفرق ده مش هيتصلح لوحده. "
+                       "اعمل جرد بالأصناف وصحح الكميات، أو صحح الرقم."),
         "next_step_ar": "اعمل جرد بالأصناف لتوزيع رقم الافتتاح على الرف، وبعدها الفرق بيقفل لوحده.",
         "next_step_en": "Count the shelf by item so the opening figure is spread over the stock; the difference closes "
                         "once the quantities are right.",

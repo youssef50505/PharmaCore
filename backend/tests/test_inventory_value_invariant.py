@@ -163,10 +163,14 @@ class InventoryValueInvariantTests(unittest.TestCase):
         warning = bs["inventory_warning"]
         self.assertIsNotNone(warning)
         self.assertEqual(warning["entered"], 2000.0)
-        self.assertEqual(warning["stock_value"], -300.0)  # what the records already carried before the opening
-        self.assertEqual(warning["difference"], 2300.0)
+        self.assertEqual(warning["records_before_opening"], -300.0)  # what the records carried before the opening
+        self.assertEqual(warning["stock_value"], 2600.0)  # the records on the opening day: the figure plus the import
+        # one meaning for difference everywhere: the figure minus what the records say on the opening day
+        self.assertEqual(warning["difference"], -600.0)
         self.assertIn("2,000.00", warning["message_en"])
+        self.assertIn("less than nothing", warning["message_en"])  # the sign is said in words, not left to convention
         self.assertIn("٣٠٠٫٠٠", warning["message_ar"])
+        self.assertIn("أقل من صفر", warning["message_ar"])
         self.assertIn("مش هيتصلح لوحده", warning["message_ar"])
         self.assertIn("اعمل جرد بالأصناف", warning["next_step_ar"])
         self.assertTrue(bs["balanced"])
@@ -189,6 +193,19 @@ class InventoryValueInvariantTests(unittest.TestCase):
         self.assertEqual(sum((self.records(i) for i in ids), Decimal("0")), shop)  # and add back up to the shop
         self.assertEqual(self.records(second_id), shares[ids.index(second_id)] + Decimal("300.00"))
         self.assertEqual(self.records(self.branch), shares[ids.index(self.branch)] + Decimal("600.00"))
+
+    def test_e_the_opening_screen_and_the_balance_sheet_report_one_difference(self):
+        """`difference` is the figure minus the records on the opening day on both endpoints, so they cannot drift."""
+        review = self.put_opening(2000)["inventory_review"]
+        bs, _ = self.balance_sheet()
+        warning = bs["inventory_warning"]
+        # one definition on both endpoints: the figure minus what the records say on the opening day
+        self.assertEqual(Decimal(str(warning["difference"])), Decimal(str(review["difference"])))
+        self.assertEqual(Decimal(str(review["difference"])), Decimal("2000.00") - Decimal(str(review["stock_value"])))
+        self.assertEqual(Decimal(str(warning["stock_value"])), Decimal(str(review["stock_value"])))
+        # the stock the records carried before the opening is its own fact on both, never called the difference
+        self.assertEqual(Decimal(str(review["records_before_opening"])), Decimal("-300.00"))
+        self.assertEqual(Decimal(str(warning["records_before_opening"])), Decimal("-300.00"))
 
 if __name__ == "__main__":
     unittest.main()
