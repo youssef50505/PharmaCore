@@ -1,5 +1,6 @@
 import { test, expect, APIRequestContext, Page } from '@playwright/test';
 import { addItem } from './posSearch';
+import { cashierMedicines, cashierMedicineNamesOrFail } from './helpers';
 
 // At 1024 the invoice table used to be wider than its card: the stock column was cut at the screen edge
 // with nothing to show the table scrolled. The cashier needs box/strip/tablet on the narrow screen, so the
@@ -9,9 +10,10 @@ async function ensureShift(request: APIRequestContext) {
   const owner = { Authorization: `Bearer ${adm.access_token}` };
   const cur = await (await request.get('/api/shifts/current', { headers: owner })).json();
   if (!cur.shift) await request.post('/api/shifts/open', { headers: owner, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
+  return { branchId: adm.user.branch_id as number, headers: owner as Record<string, string> };
 }
 
-async function openPosWithLine(page: Page, w: number, h: number, term = 'Panadol') {
+async function openPosWithLine(page: Page, w: number, h: number, term: string) {
   await page.setViewportSize({ width: w, height: h });
   await page.addInitScript(() => { localStorage.setItem('pharmacore_lang', 'ar'); });
   await page.goto('/');
@@ -33,8 +35,9 @@ const visibleHeads = (page: Page) =>
     ths.filter((t) => (t as HTMLElement).offsetParent !== null).map((t) => (t as HTMLElement).innerText.trim()).filter(Boolean));
 
 test('1024: invoice table fits its card and keeps box/strip/tablet', async ({ page, request }) => {
-  await ensureShift(request);
-  await openPosWithLine(page, 1024, 768);
+  const till = await ensureShift(request);
+  const [name] = await cashierMedicineNamesOrFail(request, till.branchId, till.headers);
+  await openPosWithLine(page, 1024, 768, name);
 
   // the table no longer overflows the card, so nothing is cut at the screen edge
   const box = await page.getByTestId('pos-cart-scroller').evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
@@ -63,8 +66,9 @@ test('1024: invoice table fits its card and keeps box/strip/tablet', async ({ pa
 });
 
 test('1366: the invoice columns are back', async ({ page, request }) => {
-  await ensureShift(request);
-  await openPosWithLine(page, 1366, 768);
+  const till = await ensureShift(request);
+  const [name] = await cashierMedicineNamesOrFail(request, till.branchId, till.headers);
+  await openPosWithLine(page, 1366, 768, name);
   expect(await visibleHeads(page)).toEqual([
     '#', 'الكود', 'الصنف', 'علبة', 'شريط', 'قرص', 'السعر', 'خصم (قيمة / %)', 'الإجمالي', 'تشغيلة / صلاحية', 'الرصيد',
   ]);
@@ -76,17 +80,18 @@ test('1024: a medicine sold by box, strip and tablet takes all three quantities'
   // closed on all of them. Give this one real counts through the product's own endpoint, then sell it.
   const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
   const auth = { Authorization: `Bearer ${adm.access_token}` };
-  const list = await (await request.get('/api/medicines?limit=500', { headers: auth })).json();
-  const meds: any[] = Array.isArray(list) ? list : list.items || list.medicines || [];
-  const panadol = meds.find((m) => /Panadol Extra|بنادول إكسترا/.test(`${m.name_en} ${m.name_ar}`));
-  expect(panadol, 'Panadol Extra is in the demo catalogue').toBeTruthy();
-  const put = await request.put(`/api/medicines/${panadol.id}`, {
+  // the till's own list for this branch, so the medicine this spec edits is one the cashier can actually see (#2333)
+  const meds = await cashierMedicines<any>(request, adm.user.branch_id, auth);
+  // the same medicine this test then sells: it is the one whose strip and tablet cells are opened here
+  const target = meds.find((m) => !m.controlled_class) ?? meds[0];
+  expect(target, 'الصيدلية ملهاش أدوية في الـseed').toBeTruthy();
+  const put = await request.put(`/api/medicines/${target.id}`, {
     headers: auth,
-    data: { ...panadol, strips_per_box: 2, tablets_per_strip: 12 },
+    data: { ...target, strips_per_box: 2, tablets_per_strip: 12 },
   });
   expect(put.ok()).toBeTruthy();
 
-  await openPosWithLine(page, 1024, 768, 'Panadol');
+  await openPosWithLine(page, 1024, 768, target.name_en);
   const row = page.locator('tbody tr').first();
   const strip = row.locator('input').nth(1);
   const tablet = row.locator('input').nth(2);

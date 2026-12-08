@@ -33,7 +33,7 @@ export async function openMedicineSearch(
   return dialog;
 }
 
-export async function addItem(page: Page, q = 'Panadol') {
+export async function addItem(page: Page, q: string) {
   const dialog = await openMedicineSearch(page, q);
   const first = searchResults(dialog).first();
   await expect(first, `no medicine search result for "${q}"`).toBeVisible({ timeout: 10_000 });

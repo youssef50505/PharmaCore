@@ -1,5 +1,6 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
 import { addItem } from './posSearch';
+import { cashierMedicineNamesOrFail } from './helpers';
 
 // POS UI click-through (area 6, UI angle). Every control on the register, History and Returns tabs,
 // in English and Arabic, light and dark, at 1366x768 and a phone width. Requires the demo database.
@@ -7,6 +8,7 @@ import { addItem } from './posSearch';
 
 let openedShiftId: number | null = null;
 let ownerHeaders: Record<string, string> = {};
+let tillName = '';
 
 const api = async (request: APIRequestContext) => {
   const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
@@ -19,6 +21,8 @@ const api = async (request: APIRequestContext) => {
     openedShiftId = (await r.json()).id;
   }
   ownerHeaders = owner;
+  // every line this spec adds comes from the till's own branch list, never a name typed by hand (#2333)
+  tillName = (await cashierMedicineNamesOrFail(request, adm.user.branch_id, owner))[0];
   return owner;
 };
 
@@ -67,7 +71,7 @@ test.describe('POS UI clicks', () => {
 
   test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page }) => {
     await openPos(page, 'en', 'light');
-    await addItem(page);
+    await addItem(page, tillName);
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
     const boxes = page.getByLabel(/ - boxes$/).first();
     await boxes.fill('2');
@@ -76,14 +80,14 @@ test.describe('POS UI clicks', () => {
     await page.getByRole('button', { name: /Hold F6/ }).isVisible();
     await page.locator('button:has(svg.lucide-trash-2)').first().click();
     await expect(page.getByText('Invoice items (0)')).toBeVisible();
-    await addItem(page);
+    await addItem(page, tillName);
     await page.keyboard.press('F8');
     await expect(page.getByText('Invoice items (0)')).toBeVisible();
   });
 
   test('POS-UI-03 invoice discount over cap and negative blocks the sale', async ({ page }) => {
     await openPos(page, 'en', 'light');
-    await addItem(page);
+    await addItem(page, tillName);
     // wait until the added item is priced into the invoice before touching the discount,
     // otherwise the last enabled/disabled assertion races the cart settling
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
@@ -100,7 +104,7 @@ test.describe('POS UI clicks', () => {
 
   test('POS-UI-04 hold (F6), held list (F7), resume restores the cart', async ({ page }) => {
     await openPos(page, 'en', 'light');
-    await addItem(page);
+    await addItem(page, tillName);
     await page.keyboard.press('F6');
     await expect(page.getByText('Invoice items (0)')).toBeVisible();
     await expect(page.getByRole('button', { name: /Held \(1\)/ })).toBeVisible();
@@ -112,7 +116,7 @@ test.describe('POS UI clicks', () => {
 
   test('POS-UI-05 payment methods, split payment, complete sale, receipt, history', async ({ page }) => {
     await openPos(page, 'en', 'light');
-    await addItem(page);
+    await addItem(page, tillName);
     for (const m of ['Visa', 'InstaPay', 'Vodafone / Orange Cash', 'Cash']) {
       await page.getByRole('button', { name: m, exact: true }).first().click();
       if (m.startsWith('Vodafone')) await expect(page.getByText(/Wallet fee/)).toBeVisible();
@@ -132,7 +136,7 @@ test.describe('POS UI clicks', () => {
 
   test('POS-UI-06 delivery needs a driver, customer fields accept input', async ({ page }) => {
     await openPos(page, 'en', 'light');
-    await addItem(page);
+    await addItem(page, tillName);
     await page.getByPlaceholder('Customer name').fill('Test Customer');
     await page.getByPlaceholder('Phone', { exact: true }).fill('01012345678');
     await page.getByRole('button', { name: 'Delivery (Alt+D)' }).click();
@@ -147,7 +151,7 @@ test.describe('POS UI clicks', () => {
       const e = errors(page);
       await page.setViewportSize(vp);
       await openPos(page, lang, theme);
-      await addItem(page);
+      await addItem(page, tillName);
       const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(ov).toBeLessThanOrEqual(0);
       await page.screenshot({ ...shot(`pos-ui-cart-${lang}-${theme}-${vp.width}`), fullPage: true });

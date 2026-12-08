@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { cashierMedicineNamesOrFail } from './helpers';
 
 async function nav(page: Page, label: string) {
   const menu = page.getByRole('button', { name: 'فتح القائمة' });
@@ -23,8 +24,10 @@ test('a credit sale posts the balance to the customer card', async ({ page, requ
   await nav(page, 'نقطة البيع (الكاشير)');
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
 
+  // the till's own branch list: a name typed by hand only lands on the demo seed (#2333)
+  const [tillName] = await cashierMedicineNamesOrFail(request, adm.user.branch_id, auth);
   await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill('Panadol');
+  await page.locator('div.fixed input[type=text]').fill(tillName);
   await page.locator('div.divide-y > div > button.flex-1').first().click();
   await page.keyboard.press('Escape');
 

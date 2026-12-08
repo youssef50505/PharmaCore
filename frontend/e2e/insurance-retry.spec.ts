@@ -20,15 +20,19 @@ test('a committed settlement whose answer is lost is replayed, not booked twice'
       return { status: r.status, body: await r.json().catch(() => null) };
     };
     const stamp = Date.now();
-    await call('/api/shifts/open', { method: 'POST', body: JSON.stringify({ branch_id: 1, opening_cash: 100 }) });
-    const meds = await call('/api/medicines?limit=5');
+    // the signed-in user's own branch: `/api/medicines` without one answers from the default branch, and a medicine
+    // this cashier's register never lists is not the path the screen takes (#2333).
+    const me = await call('/api/auth/me');
+    const branchId = me.body.branch_id;
+    await call('/api/shifts/open', { method: 'POST', body: JSON.stringify({ branch_id: branchId, opening_cash: 100 }) });
+    const meds = await call(`/api/medicines?branch_id=${branchId}&limit=500`);
     const med = (meds.body?.items || meds.body || [])[0];
     const co = await call('/api/insurance/companies', { method: 'POST', body: JSON.stringify({ name_en: `E2E Ins ${stamp}`, default_coverage_pct: 80 }) });
     const cu = await call('/api/customers', { method: 'POST', body: JSON.stringify({ name_en: `E2E Cust ${stamp}`, phone: `011${String(stamp).slice(-8)}`, address: '12 Nile Street' }) });
     const pol = await call(`/api/customers/${cu.body.id}/policies`, { method: 'POST', body: JSON.stringify({ company_id: co.body.id, member_no: 'M-E2E', coverage_pct: 80 }) });
     const sale = await call('/api/sales', {
       method: 'POST',
-      body: JSON.stringify({ branch_id: 1, customer_id: cu.body.id, payment_method: 'cash', amount_paid: 100000, insurance_policy_id: pol.body.id, items: [{ medicine_id: med.id, quantity: 2 }] }),
+      body: JSON.stringify({ branch_id: branchId, customer_id: cu.body.id, payment_method: 'cash', amount_paid: 100000, insurance_policy_id: pol.body.id, items: [{ medicine_id: med.id, quantity: 2 }] }),
     });
     return { companyName: co.body?.name_en, companyId: co.body?.id, share: sale.body?.insurance?.company_share, saleStatus: sale.status, saleError: sale.body };
   });

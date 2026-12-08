@@ -45,3 +45,17 @@ export async function cashierMedicineNames(
   const meds = await cashierMedicines<any>(request, branchId, headers);
   return Array.from(new Set(meds.map((m) => m.name_en).filter(Boolean)));
 }
+
+/**
+ * The till's names, refusing an empty list. An empty branch is a seed problem, and a spec that then hunts for a name
+ * it remembers reports it as "medicine not found" - the wrong cause, in the wrong place (#2333, #2370).
+ */
+export async function cashierMedicineNamesOrFail(
+  request: APIRequestContext,
+  branchId: number,
+  headers?: Record<string, string>,
+): Promise<string[]> {
+  const names = await cashierMedicineNames(request, branchId, headers);
+  expect(names.length, 'الصيدلية ملهاش أدوية في الـseed').toBeGreaterThan(0);
+  return names;
+}
