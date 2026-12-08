@@ -57,5 +57,27 @@ export function versionMismatchMessage(serverVersion: string | null, clientVersi
   if (!server) {
     return `السيرفر مش معلن إصداره، فمش ممكن نتأكد إنه متوافق مع البرنامج (${client}). حدّث السيرفر أو كلّم مسؤول النظام.`;
   }
-  return `السيرفر على إصدار ${server} والبرنامج على إصدار ${client}. حدّث البرنامج أو كلّم مسؤول النظام.`;
+  const order = comparePairs(server, client);
+  if (order === null) return `البرنامج والسيرفر على إصدارين مختلفين (${server} و${client}). كلّم مسؤول النظام.`;
+  if (order > 0) {
+    // the server is ahead: this terminal is what moves, and the administrator stays an option because the cashier
+    // may not be the one who can update it
+    return `السيرفر على إصدار ${server} والبرنامج على إصدار ${client}. حدّث البرنامج عشان تقدر تبيع، أو كلّم مسؤول النظام.`;
+  }
+  if (order < 0) {
+    // the program is ahead of its server: the terminal is fine, and telling the cashier to update it would send
+    // them to do nothing while the shop stays shut
+    return `البرنامج على إصدار ${client} والسيرفر على إصدار ${server}. كلّم مسؤول النظام لتحديث السيرفر عشان تقدر تبيع.`;
+  }
+  return `البرنامج والسيرفر على إصدارين مختلفين (${server} و${client}). كلّم مسؤول النظام.`;
+}
+
+/** 1 when `a` is ahead of `b` on major.minor, -1 behind, 0 the same pair, null when either is unreadable. */
+function comparePairs(a: string, b: string): number | null {
+  const left = majorMinor(a);
+  const right = majorMinor(b);
+  if (!left || !right) return null;
+  const [la, lb] = left.split('.').map(Number);
+  const [ra, rb] = right.split('.').map(Number);
+  return la - ra || lb - rb;
 }
