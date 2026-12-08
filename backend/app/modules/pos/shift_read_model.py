@@ -537,7 +537,8 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # cash a company handed over for its claims at this counter: it is in the drawer, so the count must expect it.
     # A settlement with no drawer (a transfer, the safe, or anything recorded before drawers were recorded) is not here.
     settle_cash = sum((D(s.amount) for s in db.query(ClaimSettlement).filter(
-        drawer_condition(ClaimSettlement, shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
+        drawer_condition(ClaimSettlement, shift, start, end), ClaimSettlement.method == "cash",
+        ClaimSettlement.voided_at.is_(None)).all()), Decimal("0"))
     # cash paid to the insurance and tax authority out of this till: it left the drawer like a cash expense, so the
     # count must expect less. A bank remittance carries no drawer and is not here.
     statutory_cash = sum(
@@ -641,7 +642,8 @@ def figures_by_person(db: Session, shift: Shift) -> list:
                                                CustomerPayment.method == "cash").all():
         row(cp.user_id, None)["cash_debt_collections"] += D(cp.amount)
     for st in db.query(ClaimSettlement).filter(drawer_condition(ClaimSettlement, shift, start, end),
-                                               ClaimSettlement.method == "cash").all():
+                                               ClaimSettlement.method == "cash",
+                                               ClaimSettlement.voided_at.is_(None)).all():
         row(st.user_id, None)["cash_claim_settlements"] += D(st.amount)
     # the same predicate shift_figures uses: a payment tagged with another drawer of the same branch must not be
     # charged to this one, or the persons no longer add up to the drawer they belong to

@@ -391,6 +391,9 @@ EXACT: dict[str, str] = {
     "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
     "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
     "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
+    "A void needs a reason: the books keep who undid it and why.": "إلغاء التسوية لازم يكون ليه سبب: الدفاتر بتسجل مين ألغاها وليه.",
+    "Settlement not found for this company.": "مفيش تسوية بالرقم ده لشركة التأمين دي.",
+    "This settlement is already voided.": "التسوية دي ملغية بالفعل.",
     # suppliers, purchase orders, supplier prices (purchasing module)
     "Permission denied. You do not have purchasing access.": "مش مسموح. مفيش عندك صلاحية المشتريات.",
     "Purchase order not found.": "أمر الشراء غير موجود.",

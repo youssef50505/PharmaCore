@@ -377,6 +377,25 @@ def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id
     return out
 
 
+def _claim_settlement_void_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """The reversal of a voided settlement, in the month the void was recorded.
+
+    The original entry stays in the month the money was booked, because a closed month is never edited. The reversal
+    names that month in its memo, so the two lines are read together and the year nets to what the company paid.
+    """
+    out: list[dict] = []
+    q = db.query(ClaimSettlement).filter(ClaimSettlement.voided_at.isnot(None),
+                                         ClaimSettlement.voided_at >= lo, ClaimSettlement.voided_at < hi)
+    if branch_id:
+        q = q.filter(ClaimSettlement.branch_id == branch_id)
+    for st in q.all():
+        a = _dec(st.amount)
+        out.append(_entry(st.voided_at.date(), "claim_settlements",
+                          f"Reversal of company settlement #{st.id} (recorded {st.created_at:%Y-%m})",
+                          [(money_account(st.method), ZERO, a), ("1110", a, ZERO)]))
+    return out
+
+
 def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
     """Expenses, each to its category account and out of the account it was paid from."""
     out: list[dict] = []
@@ -673,6 +692,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_supplier_credit_entries(db, lo, hi, branch_id))
     out.extend(_customer_payment_entries(db, lo, hi, branch_id))
     out.extend(_claim_settlement_entries(db, lo, hi, branch_id))
+    out.extend(_claim_settlement_void_entries(db, lo, hi, branch_id))
     out.extend(_expense_entries(db, first, last, branch_id))
     out.extend(_stock_loss_entries(db, lo, hi, branch_id))
     out.extend(_advance_entries(db, first, last, branch_id))

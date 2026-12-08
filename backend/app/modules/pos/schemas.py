@@ -64,6 +64,10 @@ class CustomerPolicyIn(BaseModel):
     is_active: bool = True
 
 
+class ClaimSettlementVoidIn(BaseModel):
+    reason: str = Field(default="", max_length=255)
+
+
 class ClaimSettlementIn(BaseModel):
     amount: float = Field(gt=0, le=100_000_000, allow_inf_nan=False)
     method: str = Field(default="bank", max_length=40)

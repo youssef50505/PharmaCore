@@ -270,6 +270,41 @@ def reverse_for_return(sale: Sale, refund_total: Decimal, refunded_before: Decim
     return part
 
 
+def void_settlement(db: Session, company_id: int, settlement_id: int, payload, user: User) -> dict:
+    """Undo a settlement the company never actually paid.
+
+    The row is kept and its month is not edited: `voided_at` records who undid it and why, the claim owes the money
+    again, and the ledger books the reversal in the month the void was recorded. A settlement recorded in a closed
+    month is voidable by the owner - the reversal lands in the open month - because the correction must not reopen a
+    closed month to change a figure that was already reported.
+    """
+    _require_owner(user)
+    reason = (payload.reason or "").strip()
+    if not reason:
+        raise ApiError(400, "void_reason_required", "A void needs a reason: the books keep who undid it and why.")
+    with WRITE_LOCK:
+        s = db.query(ClaimSettlement).filter(ClaimSettlement.id == settlement_id,
+                                             ClaimSettlement.company_id == company_id).first()
+        if s is None:
+            raise ApiError(404, "claim_settlement_not_found", "Settlement not found for this company.")
+        if s.voided_at is not None:
+            raise ApiError(409, "claim_settlement_already_voided", "This settlement is already voided.")
+        s.voided_at = clock.now()
+        s.void_reason = reason
+        s.voided_by = user.id
+        # the allocations stay as they were applied: they are what the settlement did. The claims take the money back,
+        # so `settled_amount` is again only what the company actually paid.
+        for a in s.allocations:
+            claim = db.get(SaleClaim, a.claim_id)
+            if claim is not None:
+                claim.settled_amount = money_float(max(Decimal("0"), D(claim.settled_amount) - D(a.amount)))
+        log_audit(db, "CLAIM_SETTLEMENT_VOIDED", "insurance_company", str(company_id),
+                  f"{money_float(D(s.amount)):.2f} EGP undone: {reason}", user=user)
+        db.commit()
+        db.refresh(s)
+        return settlement_out(s)
+
+
 def statement(db: Session, company_id: int, date_from: Optional[str], date_to: Optional[str], user: User) -> dict:
     _require_owner(user)
     company = db.get(InsuranceCompany, company_id)
@@ -315,7 +350,8 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     sq = sq.order_by(ClaimSettlement.id).all()
     if df or dt:
         # what the settlements inside this window allocated: the card and the list under it are the same money
-        tot["settled"] = sum((D(a.amount) for s in sq for a in s.allocations), Decimal("0"))
+        # a voided settlement stays on the statement so the void is visible, but its money counts nowhere
+        tot["settled"] = sum((D(a.amount) for s in sq if s.voided_at is None for a in s.allocations), Decimal("0"))
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}
@@ -325,6 +361,8 @@ def settlement_out(s: ClaimSettlement) -> dict:
     return {"id": s.id, "company_id": s.company_id, "amount": money_float(D(s.amount)), "method": s.method, "reference": s.reference or "",
             "note": s.note or "", "created_at": s.created_at.isoformat() if s.created_at else None,
             "branch_id": s.branch_id, "shift_id": s.shift_id,
+            "voided_at": s.voided_at.isoformat() if s.voided_at else None,
+            "void_reason": s.void_reason or "", "voided_by": s.voided_by,
             "allocations": [{"claim_id": a.claim_id, "amount": money_float(D(a.amount))} for a in s.allocations]}
 
 
