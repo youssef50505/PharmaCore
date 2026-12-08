@@ -29,7 +29,12 @@ const CHUNK_MAX_KB = 130;
 // Total cut 500 -> 400 KB on 2026-12-05 with that replacement (owner decision): recharts and its d3 +
 // redux/immer state were 123 KB for four chart shapes, now ~2 KB of our own SVG. The build measured 358.7 KB
 // when this landed, so 400 keeps ~41 KB of headroom and the loosening expires here instead of becoming normal.
-const TOTAL_MAX_KB = 400;
+// Total raised 400 -> 410 KB on 2026-12-08 (owner decision, queue unblock): main measured 399.4 KB, so
+// 0.6 KB of headroom failed every frontend PR on the total alone - entry 22.4/110, heaviest 71.2/130 and
+// first load 143.9/160 were all inside their caps, and the first UI PR measured 401.4 KB. The 400 cap came
+// from the 2026-12-05 chart replacement with ~41 KB of headroom and the headroom was spent in three days;
+// the size trend needs its own decision, this line only unblocks the queue.
+const TOTAL_MAX_KB = 410;
 // What each cap protects (gzipped JS, each chunk compressed on its own):
 //   ENTRY_MAX_KB      the index chunk: parsed on every login.
 //   CHUNK_MAX_KB      the heaviest single chunk: one slow request on a lazy page.
