@@ -102,8 +102,10 @@ class LockWaitIsBounded(unittest.TestCase):
         lines = [str(warning.message) for warning in caught]
         self.assertTrue(any(f"pid {leak_pid}" in line for line in lines),
                         f"nothing named the pid {leak_pid} that was terminated: {lines}")
-        self.assertTrue(any("pharmacore_suite" in line for line in lines),
-                        f"nothing named the database the leak was on: {lines}")
+        with engine.connect() as conn:
+            database = conn.execute(text("SELECT current_database()")).scalar()
+        self.assertTrue(any(str(database) in line for line in lines),
+                        f"nothing named the database {database} the leak was on: {lines}")
         self.assertTrue(any("medicines" in line for line in lines),
                         f"nothing named the statement the leaked session was sitting on: {lines}")
 
@@ -137,6 +139,12 @@ class StaleBackendGuard(unittest.TestCase):
 
         self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_suite_5"))
         self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_suite_ci_12"))
-        for name in ("pharmacore", "postgres", "template1", "", None, "pharmacore_suite",
-                     "pharmacore_suite_5; DROP TABLE medicines", "pharmacore_suite_5 "):
+        # The tests-alone sweep creates pharmacore_alone_<shard>, one scratch database per shard. They are ours
+        # too, and the #1374 protection has to reach them: without it a leak there hangs the shard, which is what
+        # happened to shard 5 on 2026-12-08.
+        self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_alone_5"))
+        self.assertTrue(conftest.may_terminate_stale_backends("pharmacore_alone_ci_8"))
+        for name in ("pharmacore", "postgres", "template1", "", None, "pharmacore_suite", "pharmacore_alone",
+                     "pharmacore_suite_5; DROP TABLE medicines", "pharmacore_suite_5 ",
+                     "pharmacore_alone_5 "):
             self.assertFalse(conftest.may_terminate_stale_backends(name), f"{name!r} must never be cleaned up")
