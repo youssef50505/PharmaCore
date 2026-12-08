@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import (Branch, Medicine, PurchaseOrder, PurchaseOrderItem, Supplier, SupplierCreditNote,  # noqa: E402
-                        SupplierPayment, User)  # noqa: E402
+from app.models import (Branch, Medicine, PurchaseOrder, PurchaseOrderItem, StockMovement, Supplier,  # noqa: E402
+                        SupplierCreditNote, SupplierPayment, User)  # noqa: E402
 from app.modules.finance.ledger import journal, trial_balance  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
@@ -32,6 +32,11 @@ class LedgerPurchasesCreditTests(unittest.TestCase):
             # isolate the scenario from seeded purchasing rows
             db.query(SupplierCreditNote).delete(); db.query(SupplierPayment).delete()
             db.query(PurchaseOrderItem).delete(); db.query(PurchaseOrder).delete()
+            # The seeded receipts are stock movements with no order behind them, and they now book their own ledger
+            # entries (#2078). This test is named for the purchase credit entries, so a fixture that kept the seeded
+            # world would measure the seed instead of the behaviour it names; the seed itself is watched by
+            # tests/test_inventory_reconciles_2078.py, which reconciles account 1200 to the batches.
+            db.query(StockMovement).delete()
             admin = db.query(User).filter(User.username == "admin").first()
             br = db.query(Branch).order_by(Branch.id).first()
             med = db.query(Medicine).order_by(Medicine.id).first()

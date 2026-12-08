@@ -250,6 +250,13 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
     one carrying the difference so they together carry exactly the order's tax (the proportion the receipt loads on
     the supplier balance, #1878). An order with no receipt movement to read (older rows, seeded demo data) keeps the
     single entry on its own date, exactly as before.
+
+    A receipt with no order behind it is still goods on the shelf (#2078). The demo seed and a quick import both
+    write a receiving movement with no reference_id, and every one of them used to be dropped from the sum while the
+    sales kept crediting 1200: the account read -10,768.00 against a shelf worth 141,294.00, and the balance sheet
+    showed it as negative stock even though not one batch was negative. Those rows are booked on their own now. Where
+    such rows exist, the order's derived value is not booked on top of them: the order figure is a guess about goods
+    and a receipt row is the goods, and booking both counts the same delivery twice.
     """
     out: list[dict] = []
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
@@ -264,9 +271,18 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
                           StockMovement.reference_id.in_([p.id for p in pos]))
                   .order_by(StockMovement.created_at, StockMovement.id).all()):
             receipts.setdefault(m.reference_id, []).append(m)
+    # Receipts that carry no order link at all, which is the shape a quick import writes and the shape the demo seed
+    # has. Read before the orders so the derived order value below can stand aside where real rows exist.
+    loose = [(m, _movement_value(m)) for m in
+             db.query(StockMovement)
+             .filter(StockMovement.movement_type == "purchase", StockMovement.reference_id.is_(None))
+             .order_by(StockMovement.created_at, StockMovement.id).all()]
+    loose = [(m, v) for m, v in loose if v != ZERO]
     for po in pos:
         moves = [(m, _movement_value(m)) for m in receipts.get(po.id, [])]
         moves = [(m, v) for m, v in moves if v != ZERO]  # a row with no cost stamp cannot be dated by value
+        if not moves and loose:
+            continue  # the goods are already booked from their own rows: the order figure would count them twice
         if not moves:
             day = po.received_date or po.order_date
             if day and first <= day <= last:
@@ -291,6 +307,13 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
                 out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
                                   [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
                                   [("1200", v, ZERO), ("2000", ZERO, v)]))
+
+    for m, v in loose:
+        day = m.created_at.date()
+        if first <= day <= last:
+            # No order to read a tax share from, so the row carries the value alone: goods in, the supplier owed it.
+            out.append(_entry(day, "purchases", f"Goods received without an order ({m.id})",
+                              [("1200", v, ZERO), ("2000", ZERO, v)]))
 
     return out
 
