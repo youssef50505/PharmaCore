@@ -8,8 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core import clock
 from app.core.errors import ApiError
+from app.core.permissions import has_role
 from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
 from app.modules.catalog.importing.planner import Plan
+from app.modules.catalog.price_change_guard import apply as guard_apply
 from app.modules.inventory.recall_service import is_recalled
 from app.shared.services import ledger_row, money_float, movement_cost
 
@@ -27,17 +29,23 @@ def _history(db: Session, med_id: int, field: str, old, new, rule: str, run: Cat
         rule=rule, run_id=run.id, effective_date=eff, user_id=user_id))
 
 
-def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, user_id) -> dict:
+def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, user, approved: bool) -> dict:
     stats = {"official": 0, "selling": 0, "batches_capped": 0}
+    user_id = getattr(user, "id", None)
     if ch.official_changed:
         _history(db, med.id, "official_price", ch.old_official, ch.new_official, ch.selling_rule if ch.old_official is None else "file", run, eff, user_id)
         med.official_price = money_float(ch.new_official)
         stats["official"] = 1
     med.official_price_updated_at = clock.now()
     if ch.selling_changed:
-        _history(db, med.id, "selling_price", ch.old_selling, ch.new_selling, ch.selling_rule, run, eff, user_id)
-        med.selling_price = money_float(ch.new_selling)
-        stats["selling"] = 1
+        # The shelf price moves through the one guarded entry point, never from here: it measures the move, raises the
+        # same refusal the form raises and writes the history row itself. A writer of its own here is how the import
+        # walked around the limit (#2383, #1973).
+        row = guard_apply(db, med, ch.new_selling, approved=approved, source="import", user=user, run=run,
+                          effective_date=eff, rule=ch.selling_rule)
+        # apply() returns the history row it wrote, or None when the price did not actually move
+        if row is not None:
+            stats["selling"] = 1
     # Stock already on the shelf keeps its price on an increase; on a decrease it may not stay above the new official price.
     if ch.old_official is not None and ch.new_official < ch.old_official:
         batches = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.status == "active",
@@ -45,7 +53,7 @@ def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, use
         for b in batches:
             if Decimal(str(b.selling_price)) > ch.new_official:
                 _history(db, med.id, "batch_selling_price", b.selling_price, ch.new_official, "capped", run, eff, user_id, batch_id=b.id)
-                b.selling_price = money_float(ch.new_official)
+                b.selling_price = money_float(ch.new_official)  # noqa: selling_price - batch price, not the medicine default
                 stats["batches_capped"] += 1
     return stats
 
@@ -100,6 +108,12 @@ def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: Cat
 
 def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
     """Apply create/update items. Returns counters. `run` must already be flushed (it has an id)."""
+    if plan.approved and not has_role(user, "admin"):
+        # The import form's "allow large price changes" is a plain field and a pharmacist can send it. The approval is
+        # the owner's: the guarded writer raises this same refusal, but only when it reaches the first price row, after
+        # rows were created and updated. Refuse before the first write.
+        raise ApiError(403, "price_change_needs_owner",
+                       "Only the owner can approve a selling-price change past the limit.")
     user_id = getattr(user, "id", None)
     stats = {"created": 0, "updated": 0, "official_prices": 0, "selling_prices": 0, "batches_capped": 0, "opening_batches": 0, "opening_units": 0}
     branch_id = _branch_id(db, user)
@@ -140,12 +154,18 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
             continue
         med = meds[it.medicine_id]
         for f, (_old, new) in it.changes.items():
+            if f in ("selling_price", "official_price"):
+                # A price is never a plain change: it moves through price_change_guard.apply, so the limit and the
+                # history row cannot be skipped by a planner bug. This fired for real (#2383): a row with a selling
+                # price and no official one reached this loop and wrote 68.00 -> 320.00 with no refusal and no trace.
+                raise ApiError(500, "price_change_escaped_the_guard",
+                               f"internal: {f} reached the plain change list instead of the price guard")
             col = "egs_tax_code" if f == "egs_code" else f
             setattr(med, col, _db_value(f, new))
         if it.changes:
             stats["updated"] += 1
         if it.price:
-            s = _apply_price(db, med, it.price, run, it.effective_date, user_id)
+            s = _apply_price(db, med, it.price, run, it.effective_date, user, plan.approved)
             stats["official_prices"] += s["official"]
             stats["selling_prices"] += s["selling"]
             stats["batches_capped"] += s["batches_capped"]
