@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, Trash2 } from 'lucide-react';
 import { apiRequest, newIdempotencyKey } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { tabsPerBox } from '@/modules/pos/lib/posMath';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate } from '@/shared/i18n/i18n';
@@ -53,6 +54,12 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   // connection replays it so the backend dedupes the double submit.
   const idemKeyRef = useRef(newIdempotencyKey());
   const [busy, setBusy] = useState(false);
+  // An idempotency refusal on this return: the first call is still running, its key already belongs to a recorded
+  // return, or nobody knows whether it was saved. Said beside the button, and the button waits.
+  const [refusal, setRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
+
+  // a changed form is a different return, so the refusal that answered the old one is answered by this attempt
+  useEffect(() => { setRefusal(null); }, [lines, method, reason]);
 
   useEffect(() => {
     if (query.trim().length < 2) { setFound([]); return; }
@@ -131,6 +138,8 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
       onDone && onDone(res);
     } catch (err: any) {
       notify(err.message, 'error');
+      const r = refusalOf(err);
+      if (r) setRefusal({ kind: r.kind, message: r.message });
     } finally {
       setBusy(false);
     }
@@ -252,7 +261,12 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
         <div className="text-end">
           <div className="text-xs text-slate-500">{L('المرتجع قبل الضريبة', 'Refund before VAT')}</div>
           <div className="text-2xl font-extrabold text-slate-900">{money(total)}</div>
-          <button onClick={submit} disabled={busy || !lines.length} className="mt-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer">
+          {refusal && (
+            <div className="mt-2">
+              <IdempotencyBanner kind={refusal.kind} message={refusal.message} disableSubmit={refusal.kind === 'in-progress'} />
+            </div>
+          )}
+          <button onClick={submit} disabled={busy || !lines.length || !!refusal} className="mt-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer">
             {L('تأكيد المرتجع', 'Confirm return')}
           </button>
         </div>

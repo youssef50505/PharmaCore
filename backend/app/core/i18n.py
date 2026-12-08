@@ -44,6 +44,68 @@ _AR_STATUS_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    # A refusal the server used to send as the text of its own exception (`str(exc)`): the driver, pg_dump or a
+    # library message reached the pharmacist. The sentence is fixed here, and the exception goes to the server log.
+    "Another sale took this stock at the same moment. Check the quantity and try again.":
+        "فيه عملية بيع تانية خدت الكمية دي في نفس اللحظة. راجع الكمية وجرّب تاني.",
+    "The backup could not be created. Nothing changed; try again, and check the server log if it keeps failing.":
+        "معرفناش نعمل النسخة الاحتياطية. مفيش حاجة اتغيرت. جرّب تاني، ولو المشكلة كملت شوف لوج السيرفر.",
+    "This backup file cannot be read: it is damaged or was written with a different key.":
+        "ملف النسخة الاحتياطية ده مش مقروء: يا إما تالف، يا إما متعمول بمفتاح تاني.",
+    "This backup file cannot be used: it is damaged, or it is not a backup of this database.":
+        "ملف النسخة الاحتياطية ده مش صالح: يا إما تالف، يا إما مش نسخة من قاعدة البيانات دي.",
+    "This backup file cannot be restored: it is damaged, or it is not a backup of this database.":
+        "مش هنقدر نسترجع من الملف ده: يا إما تالف، يا إما مش نسخة من قاعدة البيانات دي.",
+    "The restore failed.": "الاسترجاع فشل.",
+    "The backup just written could not be read back, so it was deleted.":
+        "النسخة الاحتياطية اللي اتكتبت لسه مش مقروءة، فاتمسحت.",
+    "This license file cannot be used here: bad signature, another computer, expired or damaged.":
+        "ملف الترخيص ده مش مقبول هنا: التوقيع غلط، أو الملف متعمول لجهاز تاني، أو منتهي، أو تالف.",
+    "This receipt cannot be re-issued in its current state. Check it and try again.":
+        "الفاتورة دي مش هتتصدر تاني في حالتها الحالية. راجعها وجرّب تاني.",
+    # The backup inspection messages (app/modules/platform/backups.py). They are ours and written for the owner,
+    # so they travel in `detail` as they are; this is the Arabic the screen shows.
+    "This backup is encrypted. Set PHARMACORE_BACKUP_KEY to the backup key first.":
+        "النسخة الاحتياطية دي مشفّرة. حط مفتاح النسخ في PHARMACORE_BACKUP_KEY الأول.",
+    "This backup cannot be decrypted: the backup key is wrong.":
+        "مش هنقدر نفك تشفير النسخة دي: مفتاح النسخ غلط.",
+    "pg_restore is not installed on this server; cannot inspect PostgreSQL backups.":
+        "أداة pg_restore مش متسطّبة على السيرفر، فمش هنقدر نفحص نسخ PostgreSQL.",
+    "Backup file is corrupted or not a valid pg_dump archive.":
+        "ملف النسخة تالف، أو مش أرشيف pg_dump صالح.",
+    "Backup file is corrupted or not a valid SQLite database.":
+        "ملف النسخة تالف، أو مش قاعدة بيانات SQLite صالحة.",
+    "Backup file is incomplete (missing core pharmacy tables).":
+        "النسخة ناقصة: جداول الصيدلية الأساسية مش موجودة فيها.",
+    "invalid backup name": "اسم ملف النسخة غير صالح.",
+    "backup path escapes the backup folder": "مسار الملف بيخرج بره مجلد النسخ.",
+    # The framework's own sentences. FastAPI and Starlette raise these themselves - a path that does not exist, a
+    # method that is not allowed, a bare 500 - and no router wrote them, so the catalog missed them and an Arabic
+    # screen answered "Not Found" in English on every wrong link. Every status default the handlers can produce
+    # has a line here.
+    "Not Found": "الصفحة أو الطلب ده مش موجود.",
+    "Method Not Allowed": "الطلب ده مش مسموح بالطريقة دي.",
+    "Unauthorized": "لازم تسجّل الدخول الأول.",
+    "Forbidden": "مالكش صلاحية تعمل العملية دي.",
+    "Bad Request": "الطلب غير صالح.",
+    "Internal Server Error": "حصل خطأ في السيرفر. جرّب تاني.",
+    "Conflict": "حصل تعارض مع طلب تاني. حدّث الصفحة وجرّب تاني.",
+    "Unprocessable Entity": "البيانات المرسلة غير صالحة.",
+    "Too Many Requests": "حاولت كتير في وقت قصير. استنى شوية وجرّب تاني.",
+    "Service Unavailable": "السيرفر مش متاح دلوقتي. جرّب تاني بعد شوية.",
+    "Request Timeout": "الطلب خد وقت أطول من المسموح. جرّب تاني.",
+    "Gateway Timeout": "السيرفر مش رد في الوقت. جرّب تاني.",
+    "Bad Gateway": "حصلت مشكلة في الاتصال بالسيرفر. جرّب تاني.",
+    "Gone": "الحاجة دي مبقاش ليها وجود.",
+    "Precondition Failed": "البيانات اتغيرت من ساعتها. حدّث الصفحة وجرّب تاني.",
+    "Precondition Required": "الطلب ناقص شرط لازم.",
+    "Payload Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Request Entity Too Large": "البيانات المرسلة أكبر من المسموح.",
+    "Unsupported Media Type": "نوع الملف المرسل غير مدعوم.",
+    "Not Acceptable": "صيغة الطلب غير مقبولة.",
+    "Not Implemented": "الخاصية دي مش متاحة دلوقتي.",
+    "Payment Required": "العملية دي محتاجة دفع.",
+    "Locked": "السجل مقفول.",
     "No image.": "مفيش صورة للصنف ده.",
     "Invalid image data.": "بيانات الصورة غير صالحة.",
     "Medicine not found.": "الدواء غير موجود.",
@@ -375,6 +437,7 @@ EXACT: dict[str, str] = {
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
 # filled from the match groups in order). Day names are re-mapped to Arabic.
 PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"^Backup file failed its integrity check: (.+)$"), "النسخة فشلت في فحص السلامة: {0}"),
     (re.compile(r"^VAT treatment must be one of (.+); got (.+)\.$"), "نوع ضريبة القيمة المضافة لازم يكون واحد من {0}؛ جالك {1}."),
     (re.compile(r"^(.+) is not a reason for (\w+); use one of (.+)\.$"), "{0} مش سبب صالح لـ {1}؛ استخدم واحد من {2}."),
     (re.compile(r"^No medicine with id (\d+)\.$"), "مفيش دواء بالرقم {0}."),
