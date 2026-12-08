@@ -30,6 +30,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "0.00",
         "total_amount": "68.00",
@@ -67,6 +68,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "9.52",
         "total_amount": "77.52",
@@ -104,6 +106,7 @@
       },
       "server": {
         "subtotal": "10.05",
+        "gross_subtotal": "10.05",
         "discount_amount": "0.00",
         "tax_amount": "1.01",
         "total_amount": "11.06",
@@ -141,6 +144,7 @@
       },
       "server": {
         "subtotal": "9.99",
+        "gross_subtotal": "9.99",
         "discount_amount": "0.00",
         "tax_amount": "1.40",
         "total_amount": "11.39",
@@ -178,6 +182,7 @@
       },
       "server": {
         "subtotal": "123.00",
+        "gross_subtotal": "123.00",
         "discount_amount": "0.00",
         "tax_amount": "17.22",
         "total_amount": "140.22",
@@ -215,6 +220,7 @@
       },
       "server": {
         "subtotal": "6.67",
+        "gross_subtotal": "10.00",
         "discount_amount": "0.00",
         "tax_amount": "0.93",
         "total_amount": "7.60",
@@ -264,6 +270,7 @@
       },
       "server": {
         "subtotal": "154.67",
+        "gross_subtotal": "168.00",
         "discount_amount": "5.00",
         "tax_amount": "20.95",
         "total_amount": "170.62",
@@ -301,6 +308,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "3.00",
         "tax_amount": "9.10",
         "total_amount": "74.10",
@@ -338,6 +346,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "9.52",
         "total_amount": "77.52",
@@ -377,6 +386,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "9.52",
         "total_amount": "77.52",
@@ -415,6 +425,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "9.52",
         "total_amount": "77.52",
@@ -453,6 +464,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "9.52",
         "total_amount": "77.52",
@@ -538,6 +550,7 @@
       },
       "server": {
         "subtotal": "350.50",
+        "gross_subtotal": "352.25",
         "discount_amount": "0.00",
         "tax_amount": "49.07",
         "total_amount": "399.57",
@@ -575,6 +588,7 @@
       },
       "server": {
         "subtotal": "0.05",
+        "gross_subtotal": "0.05",
         "discount_amount": "0.00",
         "tax_amount": "0.01",
         "total_amount": "0.06",
@@ -612,6 +626,7 @@
       },
       "server": {
         "subtotal": "68.00",
+        "gross_subtotal": "68.00",
         "discount_amount": "0.00",
         "tax_amount": "0.00",
         "total_amount": "68.00",

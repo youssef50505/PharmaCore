@@ -40,6 +40,14 @@ def _piasters(v) -> float:
     return float(Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
+def _net_of_lines(sale: dict) -> Decimal:
+    """The gross subtotal less every line's own discount: what the till's `netLines` has to equal."""
+    gross = Decimal(str(sale["subtotal"]))
+    lines = sale.get("items") or []
+    line_discounts = sum((Decimal(str(it.get("discount_amount") or 0)) for it in lines), Decimal("0"))
+    return gross - line_discounts
+
+
 def _money(v) -> str:
     """Money in the fixture is a fixed two-decimal string, never a JSON number.
 
@@ -399,7 +407,13 @@ def build_fixture() -> dict:
             "inputs": {k: (_money(v) if k in ("invoiceDiscount", "splitWallet", "splitOther", "insuranceShare") else v)
                        for k, v in inputs.items()},
             "server": {
-                "subtotal": _money(sale["subtotal"]),
+                # #2088: the server's own `subtotal` is the gross of the lines, and the till's computeTotals answers
+                # `netLines`. The fixture keeps the two apart instead of letting one meaning hide inside the other:
+                # `subtotal` is the net the till has to reproduce, `gross_subtotal` is the server's number as it
+                # came back. The line discounts are the difference, and they are read from the sale itself so a
+                # discount the server capped cannot be papered over by the one the cashier typed.
+                "subtotal": _money(_net_of_lines(sale)),
+                "gross_subtotal": _money(sale["subtotal"]),
                 "discount_amount": _money(sale["discount_amount"]),
                 "tax_amount": _money(sale["tax_amount"]),
                 "total_amount": _money(sale["total_amount"]),

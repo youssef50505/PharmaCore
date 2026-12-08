@@ -676,7 +676,14 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
             if merging is not None:
                 batch = _merge_into_batch(merging, rec.quantity_received, new_purchase_price)
             else:
-                batch = MedicineBatch(
+                # A lot that carries the medicine's own price is a copy, not a price move - the scanner that keeps
+                # `MedicineBatch(selling_price=...)` honest allows a copied price for exactly that reason. Anything
+                # else (a price off the supplier's invoice, or a default price this receipt sets) is a price of its
+                # own, and a price of its own enters through the guard below.
+                carries_own_price = rec.batch_selling_price is not None or (
+                    rec.update_default_selling_price and rec.new_default_selling_price is not None
+                    and may_set_default_price)
+                lot_fields = dict(
                     medicine_id=it.medicine_id,
                     branch_id=po.branch_id,
                     supplier_id=po.supplier_id,
@@ -687,9 +694,10 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     quantity=rec.quantity_received,
                     initial_quantity=rec.quantity_received,
                     purchase_price=money_float(new_purchase_price),
-                    selling_price=money_float(batch_sell),
                     status="active",
                 )
+                batch = (MedicineBatch(**lot_fields) if carries_own_price or med is None
+                         else MedicineBatch(selling_price=med.selling_price, **lot_fields))
                 db.add(batch)
                 try:
                     with db.begin_nested():  # savepoint: the rest of this receive is unaffected by the answer below
@@ -698,6 +706,16 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     # another worker received the same lot for a different PO at the same moment (the unique
                     # active-lot index fired): give the operator the same duplicate answer as the check above
                     raise ApiError(400, "batch_duplicate", f"Batch '{bn}' already exists for this medicine at this branch. Use the supplier's exact batch number or correct the existing batch.")
+                if carries_own_price and med is not None:
+                    # The lot's own price is a selling price - under `pricing_policy=batch_price` it is what the till
+                    # charges - so it enters through the same guard as the medicine's, with the same limit, the same
+                    # refusal and the same history row (#2385: a lot received at 400.00 on a medicine priced 68.00 was
+                    # accepted with no limit and no trace, and the sale charged 400.00).
+                    # `reference` is the medicine's price: a lot that has no price of its own yet is measured from it,
+                    # so "no price yet" cannot mean "no limit" for a lot arriving at a number of its own.
+                    price_change_guard.apply_to_batch(
+                        db, batch, batch_sell, approved=bool(rec.approve_price_change), source="receive",
+                        user=current_user, reference=old_selling_price)
             db.add(
                 StockMovement(
                     medicine_id=it.medicine_id,

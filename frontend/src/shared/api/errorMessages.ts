@@ -39,6 +39,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   price_change_needs_approval: { ar: 'تغيير سعر البيع ده أكبر من الحد المسموح للمحل، والموافقة عليه للمالك بس.', en: 'This selling-price change is past the shop\'s limit, and only the owner can approve it.' },
   price_change_needs_owner: { ar: 'الموافقة على تعديل سعر فوق الحد للمالك بس. كلّم المالك.', en: 'Approving a price above the limit is the owner\'s call. Ask the owner.' },
   discount_exceeds_line: { ar: 'الخصم على السطر أكبر من قيمته.', en: 'The line discount is larger than the line itself.' },
+  discount_split: { ar: 'خصم السطر ما اتوزّعش على أجزاء الفاتورة للقرش، فالفاتورة ما اتحفظتش. جرّب تاني.', en: 'The line discount could not be split across the sale\'s parts to the piaster, so the sale was not saved.' },
   export_in_progress: { ar: 'فيه تصدير شغّال دلوقتي، استنى يخلص.', en: 'An export is already running, wait for it to finish.' },
   export_rate_limited: { ar: 'طلبات التصدير كتير في وقت قصير. استنى شوية.', en: 'Too many exports in a short time. Wait a moment.' },
   insurance_credit_unsupported: { ar: 'فاتورة التأمين مينفعش تكون آجل.', en: 'An insured sale cannot be on credit.' },
