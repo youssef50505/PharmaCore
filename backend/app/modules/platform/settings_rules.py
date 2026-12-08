@@ -159,6 +159,7 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "alert_expiry": _flag,
     "alert_payables": _flag,
     "alert_shift_difference": _flag,
+    "alert_opening_stock": _flag,
     "clinical_alerts_enabled": _flag,
     # Payroll and scheduled backups read these; a negative divisor or a text value used to slip through.
     "payroll_hours_divisor": _decimal(Decimal("1"), Decimal("744")),

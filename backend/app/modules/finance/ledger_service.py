@@ -2,7 +2,7 @@
 
 Moved verbatim from finance/api/ledger_api.py; the router keeps the routes and their docstrings.
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Literal, Optional
 
@@ -16,7 +16,7 @@ from app.core.permissions import can_see_profit, is_owner
 from app.core.security import log_audit
 from app.models import Branch, OpeningBalance, PartyOpeningBalance, User
 from app.modules.finance import ledger, opening_parties, period_close, statutory_dues
-from app.shared.services import money_float
+from app.shared.services import D, money_ar, money_float, money_round
 
 
 def _check(db: Session, current_user: User, date_from: date, date_to: date, branch_id: Optional[int]) -> None:
@@ -55,14 +55,43 @@ def _owner_write(user: User) -> None:
         raise ApiError(403, "owner_only", "Only the owner can change the books.")
 
 
-def _opening_out(op: Optional[dict]) -> dict:
+def _opening_out(op: Optional[dict], db: Session) -> dict:
     if not op:
         return {"recorded": False}
     a = op["amounts"]
+    entered = money_round(D(a.get("1200", 0)))
+    stock_value = ledger.stock_value_at(db, op["as_of"])  # the records at the opening date: the figure plus that day's movements
+    before = ledger.stock_value_at(db, op["as_of"] - timedelta(days=1))  # what the records already carried before it
     return {"recorded": True, "version": op["version"], "as_of": op["as_of"].isoformat(), "note": op["note"],
             "cash": money_float(a.get("1000", 0)), "bank": money_float(a.get("1010", 0)),
-            "inventory": money_float(a.get("1200", 0)), "receivables": money_float(a.get("1100", 0)),
-            "insurance_receivables": money_float(a.get("1110", 0)), "payables": money_float(a.get("2000", 0))}
+            "inventory": money_float(entered), "receivables": money_float(a.get("1100", 0)),
+            "insurance_receivables": money_float(a.get("1110", 0)), "payables": money_float(a.get("2000", 0)),
+            # the stock figure is the opening balance of the stock records, not a separate entry beside them: 1200
+            # carries the records, so a purchase or an import after the opening date adds to the figure instead of
+            # being counted on top of it (#1516)
+            "inventory_review": {
+                "counts_as_entry": True,
+                "entered": money_float(entered),
+                "stock_value": money_float(stock_value),
+                "difference": money_float(money_round(entered - stock_value)),
+                "records_before_opening": money_float(before),
+                # the owner has to know the next step, not only that the figure was accepted: the value is in the
+                # records and the item quantities are still zero until someone counts the shelf (#1516)
+                "next_step_ar": (f"رصيد الافتتاح {money_ar(entered)} ج.م مسجل كقيمة. الكميات في الأصناف لسه "
+                                 "صفر لحد ما تعمل جرد. اعمل جرد بالأصناف لتوزيع الرقم على الرف."),
+                "next_step_en": (f"The opening figure of {money_float(entered):,.2f} EGP is recorded as a value. The item "
+                                 "quantities are still zero until a count is made. Count the shelf by item to spread the "
+                                 "figure over the stock."),
+                "what_to_do_ar": f"الرقم ده بقى رصيد الافتتاح بتاع سجلات المخزون، و{ledger.ACCOUNTS['1200'][0]} بيتقرا "
+                                 "من السجلات: أي حركة بعد تاريخ الافتتاح بتتضاف عليه. لو سجلات المخزون كان فيها حركة "
+                                 "قبل تاريخ الافتتاح، التحذير بيظهر على الميزانية والتقارير — اعمل جرد وصحح الكميات، "
+                                 "أو صحح الرقم.",
+                "what_to_do_en": "This figure is the opening balance of the stock records, and inventory is read from "
+                                 "those records: every movement after the opening date adds to it. When the records "
+                                 "already carried stock before the opening date, the balance sheet and the reports say "
+                                 "so - count the shelf and correct the quantities, or correct the figure.",
+                "fix_in": "stocktake",
+            }}
 
 
 
@@ -146,7 +175,7 @@ def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int],
 
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
     _owner(current_user)
-    return _opening_out(ledger.current_opening(db))
+    return _opening_out(ledger.current_opening(db), db)
 
 
 def set_opening_balances_flow(body: OpeningBalancesIn, db: Session, current_user: User) -> dict:
@@ -175,7 +204,7 @@ def set_opening_balances_flow(body: OpeningBalancesIn, db: Session, current_user
     log_audit(db, "OPENING_BALANCES_SET", "opening_balances", str(version),
               f"as of {body.as_of}: cash {body.cash}, bank {body.bank}, stock {body.inventory}, receivables {body.receivables}, insurers {body.insurance_receivables}, payables {body.payables}", user=current_user)
     db.commit()
-    return _opening_out(ledger.current_opening(db))
+    return _opening_out(ledger.current_opening(db), db)
 
 
 def get_party_openings_view(db: Session, current_user: User) -> dict:

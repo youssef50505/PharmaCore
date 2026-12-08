@@ -15,13 +15,13 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import (ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
+from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
                         OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, allocate_money, money_ar, money_float, money_round
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
@@ -506,6 +506,99 @@ MOVEMENT_LEDGER_OUTCOME = {
     "transfer_out": "nets with transfer_in: an internal move, no value change",
 }
 
+def inventory_opening_warning(db: Session) -> Optional[dict]:
+    """The owner's opening stock figure against the stock the records already carried on the day before it.
+
+    The figure is the opening balance of the stock records, so on a shop that starts from nothing there is nothing to
+    warn about: the records begin at the figure and every later movement adds to it (#1516). The warning is for the
+    real case - stock the records already knew about before the opening date, so the figure and the shelf are two
+    different statements of the same goods and only the owner can say which is right.
+
+    `difference` here means the same thing it means on the opening screen: the figure minus what the records say as of
+    the opening day, so the two endpoints cannot report two different numbers under one name. The stock the records
+    carried before that day is a different fact and has its own field, `records_before_opening`."""
+    op = current_opening(db)
+    if not op:
+        return None
+    entered = money_round(D(op["amounts"].get("1200", 0)))
+    if entered == ZERO:
+        return None
+    # what the records carried before the opening day: stock that moved on the opening day itself is part of the
+    # figure, stock that moved before it is what the figure has to agree with
+    before = stock_value_at(db, op["as_of"] - timedelta(days=1))
+    if before == ZERO:
+        return None  # a fresh shop: the figure IS the opening balance of the records
+    stock_value = stock_value_at(db, op["as_of"])  # the records on the opening day: the figure plus that day's movements
+    diff = money_round(entered - stock_value)
+    if before < ZERO:
+        en_before = (f"{money_float(before):,.2f} EGP, which is less than nothing: more had left the shelf than was "
+                     f"ever entered, so the records stood {money_float(abs(before)):,.2f} EGP in the negative when the "
+                     "figure was entered.")
+        ar_before = (f"{money_ar(before)} ج.م، وده أقل من صفر: اللي خرج من الرف أكتر من اللي اتسجل، فالسجلات كانت "
+                     f"{money_ar(abs(before))} ج.م بالسالب وقت ما الرقم اتسجل.")
+    else:
+        en_before = f"{money_float(before):,.2f} EGP of stock that the figure does not account for."
+        ar_before = f"{money_ar(before)} ج.م مخزون الرقم مش حاسبهم."
+    return {
+        "as_of": op["as_of"].isoformat(),
+        "entered": money_float(entered),
+        "records_before_opening": money_float(before),
+        "stock_value": money_float(stock_value),
+        "difference": money_float(diff),
+        "message_en": (f"The opening stock figure for {op['as_of'].isoformat()} is {money_float(entered):,.2f} EGP. "
+                       f"Before that day the stock records already carried " + en_before +
+                       f" As of the opening day the figure and the records differ by {money_float(diff):,.2f} EGP, "
+                       f"{'the records being higher' if diff < 0 else 'the figure being higher'}. This difference does "
+                       "not settle itself: count the shelf by item and correct the quantities, or correct the figure."),
+        "message_ar": (f"رقم المخزون الافتتاحي المسجل في {op['as_of'].isoformat()} هو {money_ar(entered)} ج.م. "
+                       f"وقبل التاريخ ده سجلات المخزون كان فيها " + ar_before +
+                       f" ويوم الافتتاح الرقم والسجلات بينهم فرق {money_ar(diff)} ج.م. والفرق ده مش هيتصلح لوحده. "
+                       "اعمل جرد بالأصناف وصحح الكميات، أو صحح الرقم."),
+        "next_step_ar": "اعمل جرد بالأصناف لتوزيع رقم الافتتاح على الرف، وبعدها الفرق بيقفل لوحده.",
+        "next_step_en": "Count the shelf by item so the opening figure is spread over the stock; the difference closes "
+                        "once the quantities are right.",
+    }
+
+
+def opening_stock_share(db: Session, branch_id: Optional[int]) -> Decimal:
+    """The owner's opening stock figure as one branch's records carry it.
+
+    The owner states one figure for the shop, and it is the opening balance of the records, so it has to reach the
+    branches: a single-branch shop carries all of it, and a shop with several branches splits it evenly, the remainder
+    on the first branch, until the owner counts each branch on its own. Every branch's share adds back up to the
+    figure the owner entered (#1516)."""
+    op = current_opening(db)
+    if not op:
+        return ZERO
+    entered = money_round(D(op["amounts"].get("1200", 0)))
+    if entered == ZERO or branch_id is None:
+        return entered
+    ids = [r[0] for r in db.query(Branch.id).order_by(Branch.id).all()]
+    if branch_id not in ids:
+        return ZERO
+    return allocate_money(entered, [1] * len(ids))[ids.index(branch_id)]
+
+
+def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) -> Decimal:
+    """What the stock records say the shelf was worth at the end of `as_of`.
+
+    The records start from the owner's opening stock figure - a shop that opened with 2,000.00 of stock begins its
+    records at 2,000.00 - and every movement from the opening date on adds to it or takes from it. Stock that moved
+    before the opening date is already inside the figure and is not added again, which is what keeps a purchase or a
+    catalog import after the opening from being counted twice (#1516). This is the number 1200 carries."""
+    op = current_opening(db)
+    hi = datetime.combine(as_of + timedelta(days=1), datetime.min.time())
+    q = db.query(StockMovement).filter(StockMovement.created_at < hi)
+    total = ZERO
+    if op and op["as_of"] <= as_of:
+        total += opening_stock_share(db, branch_id)
+        q = q.filter(StockMovement.created_at >= datetime.combine(op["as_of"], datetime.min.time()))
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    for m in q.all():
+        total += _movement_value(m)
+    return money_round(total)
+
 
 def _movement_value(m) -> Decimal:
     """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
@@ -526,11 +619,22 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     A stocktake is netted per session: a count that is short in one batch and over in another posts one line for the
     net, not two that cancel, because the session is the event the owner approved. A gain debits 1200 and credits
     6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
+
+    The opening date is the boundary, not the medicine's first movement (#1516). The owner's figure is the value of the
+    stock on the day it is entered, so a movement dated before that day is already inside it and is not booked again,
+    while a movement dated on or after it changed the shelf and has to reach 1200 - a catalog import or a hand-typed
+    batch on a medicine that never moved before is still stock the shelf gained. 1200 has to equal the stock actually
+    on hand whatever put it there, and the other side of that entry is the gain in 6900.
     """
     out: list[dict] = []
     q = db.query(StockMovement).filter(
         StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS + STOCK_UNCREDITED_MOVEMENTS),
         StockMovement.created_at >= lo, StockMovement.created_at < hi)
+    # the snapshot replaces every day before its own, so stock that moved before the opening date is already inside
+    # the owner's figure and must not be booked a second time (#1516)
+    opened_on = (current_opening(db) or {}).get("as_of")
+    if opened_on:
+        q = q.filter(StockMovement.created_at >= datetime.combine(opened_on, datetime.min.time()))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     rows = q.order_by(StockMovement.id).all()
@@ -545,8 +649,11 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
             continue  # the receipt's own entry: _purchase_entries books it with the supplier's input VAT
         if m.movement_type in STOCK_UNCREDITED_MOVEMENTS and (m.reference_type or "") in BOOKED_ELSEWHERE_REFERENCES:
             continue  # the supplier credit note books it, or the cancelled order took its receipt entries with it
-        if m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id:
-            continue  # opening stock: the medicine's own starting value, not a change to the shelf
+        if (m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id
+                and opened_on is None):
+            # with no opening figure nothing states this medicine's starting value, so its first movement is that
+            # value and booking it would invent a gain; with a figure the date decides, above
+            continue
         value = _movement_value(m)
         if m.movement_type == "stocktake":
             per_session[m.reference_id] = per_session.get(m.reference_id, ZERO) + value
@@ -815,6 +922,7 @@ def balance_sheet(db: Session, as_of: date) -> dict:
 
     return {"as_of": as_of.isoformat(), "opening_balances_recorded": applies, "before_opening": before_opening,
             "opening_as_of": op["as_of"].isoformat() if op else None,
+            "inventory_warning": inventory_opening_warning(db),
             "assets": rows(assets), "total_assets": money_float(total_assets),
             "liabilities": rows(liabilities), "total_liabilities": money_float(total_liab),
             "equity": {"opening_equity": money_float(equity_opening), "profit_since_opening": money_float(profit),
