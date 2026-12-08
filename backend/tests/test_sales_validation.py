@@ -128,7 +128,10 @@ class SalesValidationTests(unittest.TestCase):
         self.assertEqual(len(s["items"]), 3)
         self.assertAlmostEqual(sum(i["discount_amount"] for i in s["items"]), 0.10, places=2)
         self.assertAlmostEqual(sum(i["line_total"] for i in s["items"]), 29.90, places=2)
-        self.assertAlmostEqual(s["subtotal"], 29.90, places=2)
+        # `Sale.subtotal` is the gross of the lines since #2088: the 0.10 discount is the Discount row's job, and the
+        # lines carry it net, so the two agree at 29.90 = 30.00 - 0.10
+        self.assertAlmostEqual(s["subtotal"], 30.00, places=2)
+        self.assertAlmostEqual(s["total_amount"], 29.90, places=2)
 
     def test_sale_requires_open_shift(self):
         db = SessionLocal()

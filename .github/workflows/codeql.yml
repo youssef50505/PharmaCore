@@ -26,6 +26,10 @@ on:
   schedule:
     - cron: "0 0 * * *" # 02:00 Cairo (EET), nightly whole-tree scan
     - cron: "0 6 * * 1" # Monday 06:00 UTC, the weekly scan
+  # A schedule the scheduler never delivers is a tree that was never scanned, and nothing else notices. The
+  # stuck-run watchdog dispatches this workflow when no run was created since its last fire, which needs a
+  # manual trigger to exist. See scripts/dispatch_missing_schedule.py.
+  workflow_dispatch:
 
 # One run per ref. A merge never cancels another merge's scan: a cancelled run leaves the alert set incomplete
 # for that commit. The queue stays bounded because a push run analyses only the language the merge touched.

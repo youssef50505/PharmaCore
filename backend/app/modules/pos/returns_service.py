@@ -546,11 +546,39 @@ def _requested_lines(payload) -> set:
     return {(line.medicine_id, line.unit or "box", line.quantity) for line in payload.items}
 
 
-def _replay(db: Session, key: Optional[str], sale_id: Optional[int], wanted: Optional[set] = None) -> Optional[dict]:
+def _requested_sale_lines(payload) -> list:
+    """The invoice lines the counter is asking to come back, in the shape the written return stores them.
+
+    A line that names no unit comes back in the invoice line's own unit, so an empty unit here means "whatever the
+    invoice line is", not a unit of its own.
+    """
+    return [((line.unit or "").strip().lower(), int(line.quantity), line.sale_item_id) for line in payload.items]
+
+
+def _same_sale_lines(written, requested) -> bool:
+    """Whether the return already written is the return this body asks for, line for line."""
+    stored = [((item.unit or "box").strip().lower(), int(item.quantity), item.sale_item_id) for item in written]
+    if len(stored) != len(requested):
+        return False
+    unmatched = list(stored)
+    for unit, quantity, sale_item_id in requested:
+        for index, (stored_unit, stored_quantity, stored_item_id) in enumerate(unmatched):
+            if stored_item_id == sale_item_id and stored_quantity == quantity and (unit == "" or unit == stored_unit):
+                del unmatched[index]
+                break
+        else:
+            return False
+    return True
+
+
+def _replay(db: Session, key: Optional[str], sale_id: Optional[int], wanted: Optional[set] = None,
+            requested_sale_lines: Optional[list] = None) -> Optional[dict]:
     """The return already written under this idempotency key, so a retried submit answers the same instead of refunding twice.
 
     The key is a promise about one request. When the body under it names another invoice or asks for other lines, the
-    answer is 422: a replay would hand the counter a document for a return it did not ask for.
+    answer is 422: a replay would hand the counter a document for a return it did not ask for. Two shapes, one per
+    route: `wanted` is the invoice-less route's lines by medicine, `requested_sale_lines` the invoice route's lines by
+    sale item.
     """
     if not key:
         return None
@@ -560,6 +588,8 @@ def _replay(db: Session, key: Optional[str], sale_id: Optional[int], wanted: Opt
     if prior.sale_id != sale_id:
         raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
     if wanted is not None and {(item.medicine_id, item.unit, item.quantity) for item in prior.items} != wanted:
+        raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
+    if requested_sale_lines is not None and not _same_sale_lines(prior.items, requested_sale_lines):
         raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
     return _serialize_return(prior)
 
@@ -667,7 +697,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
     debt never do. `approved_by` and `approved_cash` come only from the approval path."""
     key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
-        replay = _replay(db, key, sale_id)
+        replay = _replay(db, key, sale_id, requested_sale_lines=_requested_sale_lines(payload))
         if replay is not None:
             return replay
         sale = (
@@ -756,7 +786,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             db.flush()
         except IntegrityError:  # two workers with the same key: the unique index let one through, the other replays it
             db.rollback()
-            replay = _replay(db, key, sale_id)
+            replay = _replay(db, key, sale_id, requested_sale_lines=_requested_sale_lines(payload))
             if replay is None:
                 raise
             return replay

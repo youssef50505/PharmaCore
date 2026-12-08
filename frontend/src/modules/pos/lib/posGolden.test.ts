@@ -90,6 +90,8 @@ describe('computeTotals agrees with the server on the golden fixture', () => {
       const t = computeTotals(cart, inputs);
 
       expect(piasters(t.netLines)).toBe(money(c.server.subtotal));
+      // #2088: the server's own subtotal is the gross of the lines; netLines is the net the till answers
+      expect(piasters(t.grossSubtotal)).toBe(money(c.server.gross_subtotal));
       expect(piasters(t.taxAmount)).toBe(money(c.server.tax_amount));
       expect(piasters(t.totalDue)).toBe(money(c.server.total_amount));
       expect(piasters(t.walletFee)).toBe(money(c.server.wallet_fee));

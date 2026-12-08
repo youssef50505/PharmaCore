@@ -266,7 +266,39 @@ def list_expenses(db: Session, branch_id: Optional[int], days: int, date_from: O
         row["counted_by_drawer"] = (drawer_counted(db, e.branch_id, e.created_at, e.shift_id)
                                     if e.payment_method == "cash" else None)
         out.append(row)
-    return {"expenses": out, "count": len(out)}
+    elsewhere = expenses_written_elsewhere(db, start, end, branch_id)
+    return {"expenses": out, "count": len(out),
+            # written inside this period and dated another one: the register states it the way the daily closing does,
+            # so a reader who only sees the register learns it rather than meeting the money on a day it does not
+            # belong to (#2146)
+            "written_here_dated_elsewhere": {"count": elsewhere["count"],
+                                             "total": money_float(elsewhere["total"]),
+                                             "cash": money_float(elsewhere["cash"])}}
+
+
+def written_elsewhere_block(rows: list, start: date, end: date) -> dict:
+    """Of the expenses written inside this window, the ones whose own date falls outside it (#2146).
+
+    One implementation for the two pages that have to say the same thing: the daily closing states the block for its
+    day, the expense register states it for its period, and neither may work it out a second way. The figures a page
+    prints as the period's expenses stay on `expense_date` - the column the register, the profit and loss and the
+    ledger all read - and this block is the cash that left a drawer on the written day and belongs to another one,
+    stated beside them instead of dropped."""
+    out = [e for e in rows if e.expense_date < start or e.expense_date > end]
+    return {"rows": out, "count": len(out),
+            "total": sum((D(e.amount) for e in out), Decimal("0")),
+            "cash": sum((D(e.amount) for e in out if e.payment_method == "cash"), Decimal("0"))}
+
+
+def expenses_written_elsewhere(db: Session, start: date, end: date, branch_id: Optional[int]) -> dict:
+    """The same block, read from the table: the expenses written in `start..end` and dated outside it."""
+    lo = datetime.combine(start, datetime.min.time())
+    hi = datetime.combine(end + timedelta(days=1), datetime.min.time())
+    q = (db.query(Expense)
+         .filter(Expense.created_at >= lo, Expense.created_at < hi, Expense.category != "supplier_payment"))
+    if branch_id:
+        q = q.filter(Expense.branch_id == branch_id)
+    return written_elsewhere_block(q.order_by(Expense.id).all(), start, end)
 
 
 def _check_expense(db: Session, payload: ExpenseCreate, keep_branch_id: Optional[int] = None) -> None:

@@ -300,6 +300,8 @@ def build_sale_receipt(
     if problems:
         raise ReceiptBuildError(problems)
 
+    # `Sale.discount_amount` is the invoice-level discount only: each line's own discount is already off its
+    # `line_total`, so this is exactly the figure left to spread (#2088)
     invoice_discount = money_round(D(sale.discount_amount))
     tax_amount = money_round(D(sale.tax_amount))
     discount_parts = allocate_money(invoice_discount, pre_nets)
@@ -374,7 +376,9 @@ def build_return_receipt(
     if not rows:
         problems.append("return has no items")
 
-    taxable = money_round(D(sale.subtotal) - D(sale.discount_amount))
+    # the subtotal is the gross of the lines: take the invoice discount and the lines' own discounts off it
+    line_discounts = sum((D(getattr(it, "discount_amount", 0) or 0) for it in (sale.items or [])), ZERO)
+    taxable = money_round(D(sale.subtotal) - D(sale.discount_amount) - line_discounts)
     tax_amount = money_round(D(sale.tax_amount))
     rate = (tax_amount * Decimal(100) / taxable).quantize(Decimal("0.01")) if tax_amount > ZERO and taxable > ZERO else ZERO
 
