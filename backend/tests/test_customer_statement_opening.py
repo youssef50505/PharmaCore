@@ -50,8 +50,12 @@ class CustomerStatementOpeningTests(unittest.TestCase):
         cu = self.c.post("/api/customers", headers=self.admin,
                          json={"name_en": "Opening Debtor", "phone": "01200140001", "address": "12 Nile Street"}).json()
         opening = Decimal("250.00")
+        # the demo seed already records the shop's own opening snapshot, and a party opening has to be dated on the
+        # same day as it (the API refuses a second date), so this takes the recorded date when there is one
+        rec = self.c.get("/api/ledger/opening-balances", headers=self.admin).json()
+        as_of = (rec or {}).get("as_of") or clock.today().isoformat()
         r = self.c.post("/api/ledger/opening-balances/parties", headers=self.admin,
-                        json={"as_of": clock.today().isoformat(), "suppliers": [],
+                        json={"as_of": as_of, "suppliers": [],
                               "customers": [{"id": cu["id"], "amount": float(opening)}], "note": "first day"})
         self.assertEqual(r.status_code, 200, r.text)
 

@@ -140,7 +140,10 @@ def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int],
     tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id))
     op = ledger.current_opening(db)
     return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
-            "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
+            # the snapshot counts for this view only when it is dated on or before the period end, the same rule
+            # the balance sheet uses: an opening dated after the period says nothing about the period
+            "opening_balances_recorded": bool(op) and op["as_of"] <= date_to,
+            "opening_as_of": op["as_of"].isoformat() if op else None,
             "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
 
 

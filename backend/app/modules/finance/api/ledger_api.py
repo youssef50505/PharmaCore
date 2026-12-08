@@ -52,7 +52,8 @@ def journal(date_from: date = Query(...), date_to: date = Query(...), branch_id:
 def trial_balance(date_from: date = Query(...), date_to: date = Query(...), branch_id: Optional[int] = Query(default=None),
                   db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Debit and credit totals per account for the period. `balanced` is always true; `net_income` equals the profit
-    and loss before payroll estimates. `opening_balances_recorded` says whether the owner entered opening balances;
+    and loss before payroll estimates. `opening_balances_recorded` says whether opening balances exist on or before this
+    period's end;
     `opening_included` says whether they fall inside this period and shop-wide view (otherwise asset accounts show movement only)."""
     return trial_balance_view(date_from, date_to, branch_id, db, current_user)
 

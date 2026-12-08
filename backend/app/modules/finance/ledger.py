@@ -21,7 +21,7 @@ from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, Em
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, inventory_cost_on_hand, money_float, money_round
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
@@ -773,7 +773,8 @@ def reconciliation(db: Session, as_of: date) -> dict:
     Payables: the ledger's 2000 balance against the sum of every supplier's balance due. A difference is shown, never
     hidden: it points at a record the ledger does not see (a receipt with no date, an unapplied credit note).
     Receivables: the ledger's 1100 balance against the sum of every customer's debt balance.
-    Insurance: the ledger's 1110 balance against what the companies still owe on their claims."""
+    Insurance: the ledger's 1110 balance against what the companies still owe on their claims.
+    Inventory: the ledger's 1200 balance against what the shelves are worth (#1939 follow-up)."""
     from app.models import Customer, SaleClaim, Supplier
     bs = balance_sheet(db, as_of)
     ledger_ap = next((D(str(a["amount"])) for a in bs["liabilities"] if a["code"] == "2000"), ZERO)
@@ -785,6 +786,12 @@ def reconciliation(db: Session, as_of: date) -> dict:
     ledger_ar = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1100"), ZERO)
     owed = sum((D(str(c.debt_balance or 0)) for c in db.query(Customer).all()), ZERO)
     ar_diff = ledger_ar - owed
+    # Inventory is the one asset with a subsidiary record that was never checked: the shelves. The shelf figure is
+    # `inventory_cost_on_hand`, the same rule the expiry screen and the write-off use (#1939 follow-up), so a
+    # difference here is a record the ledger does not see, not a second opinion on what the stock is worth.
+    ledger_inv = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1200"), ZERO)
+    shelves = inventory_cost_on_hand(db)
+    inv_diff = ledger_inv - shelves
     ledger_ins = next((D(str(a["amount"])) for a in bs["assets"] if a["code"] == "1110"), ZERO)
     claims = sum((D(str(c.company_share)) - D(str(c.reversed_amount)) - D(str(c.settled_amount)) for c in db.query(SaleClaim).all()), ZERO)
     ins_diff = ledger_ins - claims
@@ -797,4 +804,10 @@ def reconciliation(db: Session, as_of: date) -> dict:
                             "matches": ar_diff == ZERO},
             "insurance": {"ledger": money_float(ledger_ins), "claims": money_float(claims), "difference": money_float(ins_diff),
                           "matches": ins_diff == ZERO},
+            "inventory": {"ledger": money_float(ledger_inv), "shelves": money_float(shelves), "difference": money_float(inv_diff),
+                          "matches": inv_diff == ZERO},
+            # One field for "the books and the records agree". `balance_sheet_balanced` only says the sheet adds up -
+            # it is true while payables, receivables or the shelves disagree, which is how a reader came away thinking
+            # everything matched. No exception: every section and the sheet itself (#1939 follow-up).
+            "reconciled": all((diff == ZERO, ar_diff == ZERO, ins_diff == ZERO, inv_diff == ZERO, bs["balanced"])),
             "balance_sheet_balanced": bs["balanced"]}

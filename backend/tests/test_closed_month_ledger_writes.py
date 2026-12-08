@@ -76,6 +76,11 @@ class ClosedMonthLedgerWrites(unittest.TestCase):
             cls.ok(cls.receive(cls.partial, cls.partial_item, 5, "CL-A"))
             cls.full, full_item = order(4)
             cls.ok(cls.receive(cls.full, full_item, 4, "CL-B"))
+            # the demo seed already records the shop's opening snapshot on its own date, and the API keeps the
+            # party openings on the same date as it, so this sets that date (a zero snapshot moves no balance)
+            # before recording the supplier opening it wants on the first of the month it closes
+            cls.ok(cls.c.put("/api/ledger/opening-balances", headers=cls.h, json={
+                "as_of": f"{cls.month}-01", "cash": 0, "bank": 0, "inventory": 0, "payables": 0}))
             cls.ok(cls.c.post("/api/ledger/opening-balances/parties", headers=cls.h, json={
                 "as_of": f"{cls.month}-01", "suppliers": [{"id": cls.sup, "amount": 50}], "customers": []}))
             cls.ok(cls.c.post(f"/api/shifts/{sid}/close", headers=cls.h,
