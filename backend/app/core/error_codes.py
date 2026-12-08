@@ -318,6 +318,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "refund_price_not_allowed": "An invoice-linked return is priced by the sale line it names; a price in the request is refused (400).",
     "price_change_needs_approval": "A selling price moving past the shop's limit needs the owner's yes (422).",
     "price_change_needs_owner": "Only the owner may approve a selling price past the shop's limit (403).",
+    "price_change_escaped_the_guard": "A price change reached the plain field list instead of the price guard, so the row wrote nothing (500).",
     "return_batch_required": "The medicine has no batch in the branch, give a batch number and expiry date (400).",
     "held_invoice_not_found": "No such held invoice (404).",
     "held_invoice_decided": "The held invoice was already resumed, discarded or expired (409).",
