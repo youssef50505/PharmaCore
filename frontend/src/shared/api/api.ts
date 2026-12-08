@@ -72,6 +72,75 @@ export function retryKeyFor(store: Record<string, string>, sig: string): string 
   return (store[sig] ||= newIdempotencyKey());
 }
 
+/**
+ * The salt a POST's retry key is derived from, one slot per (method, path, body) in this tab.
+ *
+ * Why a salt and not the body alone: the key must change after a success, otherwise two identical sales in a row -
+ * two boxes of the same medicine, the same amount, the same minute, which is an everyday counter, not an edge case -
+ * would share a key and the server would replay the first sale instead of recording the second. A sale that silently
+ * disappears is worse than the double submit this key exists to stop.
+ *
+ * Why the tab and not a module variable: a reload in the middle of an attempt must keep the same key, so the retry is
+ * recognised as the same document. The salt changes on a confirmed answer only, never on a failure - a key that moved
+ * after a dropped connection would record the retry as a second document.
+ */
+const SALT_PREFIX = 'pharmacore_idem_salt:';
+
+/** The tab's own storage, or null where the browser/desktop context refuses it (then a fresh key per request). */
+function tabStorage(): Storage | null {
+  try {
+    const s = globalThis.sessionStorage;
+    if (!s) return null;
+    const probe = `${SALT_PREFIX}probe`;
+    s.setItem(probe, '1');
+    s.removeItem(probe);
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/** FNV-1a over the attempt's shape: short, stable, and no dependency on a crypto API for a non-secret value. */
+function fingerprint(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/** The shape of one attempt: a FormData body cannot be fingerprinted, so it keeps the old per-request key. */
+function attemptShape(method: string, path: string, body: unknown): string | null {
+  return typeof body === 'string' ? `${method} ${path} ${body}` : null;
+}
+
+/** The key for this attempt: the same one for as long as its salt lives, a new one after the server confirmed it. */
+export function attemptKeyFor(method: string, path: string, body: unknown): string | null {
+  const shape = attemptShape(method, path, body);
+  const store = tabStorage();
+  if (!shape || !store) return null;
+  const slot = SALT_PREFIX + fingerprint(shape);
+  let salt = store.getItem(slot);
+  if (!salt) {
+    salt = newIdempotencyKey();
+    store.setItem(slot, salt);
+  }
+  return `k-${fingerprint(`${salt}|${shape}`)}`;
+}
+
+/** The server confirmed this attempt (or told us its key already belongs to another document): retire the salt. */
+export function forgetAttemptKey(method: string, path: string, body: unknown): void {
+  const shape = attemptShape(method, path, body);
+  const store = tabStorage();
+  if (!shape || !store) return;
+  try {
+    store.removeItem(SALT_PREFIX + fingerprint(shape));
+  } catch {
+    // a storage that refuses the removal costs a retry, not the sale: the server still dedupes by the key it holds
+  }
+}
+
 /** Client-side error text in the screen language (Arabic unless the person chose English). */
 const say = (ar: string, en: string) => (localStorage.getItem('pharmacore_lang') === 'en' ? en : ar);
 
@@ -106,7 +175,7 @@ export async function apiRequest<T = any>(
   // payment form) passes its own header or body key and is left exactly as it is - that key is what makes the
   // second tap a replay rather than a second record.
   if (method === 'POST' && !hasHeader(headers, 'Idempotency-Key')) {
-    headers['Idempotency-Key'] = newIdempotencyKey();
+    headers['Idempotency-Key'] = attemptKeyFor(method, cleanPath, options.body) || newIdempotencyKey();
   }
 
   // A request that never answers must not hang the screen forever: give up after a while.
@@ -170,6 +239,9 @@ export async function apiRequest<T = any>(
     }
   }
 
+  // The server confirmed this attempt: the next one is a new document even if it looks exactly the same.
+  if (res.ok) forgetAttemptKey(method, cleanPath, options.body);
+
   if (res.status === 409) {
     const peek = await res.clone().json().catch(() => null);
     // the envelope's own code, with the bare-code detail as the fallback for an older server
@@ -210,6 +282,9 @@ export async function apiRequest<T = any>(
     } catch {
       // ignore json parse error
     }
+    // this key already belongs to a document the server recorded with a different body: retire it, so the retry
+    // leaves with a fresh key instead of being refused again forever
+    if (code === 'idempotency_key_reused') forgetAttemptKey(method, cleanPath, options.body);
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
