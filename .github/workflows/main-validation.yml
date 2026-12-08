@@ -14,6 +14,10 @@ name: Main validation
 # suite, and `cancel-in-progress: false` lets it finish even when a newer commit lands while it runs. The queue keeps
 # one pending run per group, so a batch of merges is validated on the last head of the batch, not eight times over.
 #
+# `commit-authors` is the one job here that is not about the tests: it reads the author emails of the commits a
+# push adds and fails when one of them belongs to no GitHub account. The rule is in AGENTS.md, and 557 commits on
+# main predate it - the guard judges the push, not the history.
+#
 # How the queue uses it: merge a batch, stop, and wait for this workflow to conclude on the head the queue stopped at.
 # Red here stops the queue until it is fixed - the same rule as a red test on main, because this is the run that
 # reports one. No release is cut on a main head this workflow has not passed.
@@ -117,3 +121,28 @@ jobs:
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
+
+  commit-authors:
+    name: "main validation - the commits in this push carry an allowed author email"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every author email in this push belongs to one of the three developers
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            RANGE="$AFTER"
+          else
+            RANGE="$BEFORE..$AFTER"
+          fi
+          echo "range: $RANGE"
+          python3 backend/scripts/check_commit_authors.py --range "$RANGE"

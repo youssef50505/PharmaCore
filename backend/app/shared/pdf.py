@@ -245,7 +245,8 @@ def _is_figure(cell) -> bool:
 
 
 def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[List[str]], lang: str = "en",
-                     extra: Optional[List] = None, arabic_face: bool = False) -> bytes:
+                     extra: Optional[List] = None, arabic_face: bool = False,
+                     span_summary_rows: bool = False) -> bytes:
     latin_font = _register_fonts()
     # Only a paper that asks for it is set in the Arabic face. The reports keep the face they always used, so this
     # change cannot move a byte of a report PDF (test_report_exports pins DejaVuSans there).
@@ -298,21 +299,31 @@ def build_pdf_report(title: str, subtitle: str, headers: List[str], rows: List[L
         head.reverse()
         for r in body:
             r.reverse()
+    style_cmds = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]
+    if span_summary_rows:
+        # A summary row (Subtotal, Discount, Tax, TOTAL, Paid/Change) carries a label and a figure and nothing in the
+        # columns before them. Drawn as ordinary cells those three or four empty bordered boxes read on paper as a table
+        # with missing data, not as the block of totals under it. Spanning them keeps the columns above at the widths
+        # they already have, because the item rows still set those widths (#2098).
+        for r_idx, row in enumerate(rows, start=1):
+            lead = 0
+            while lead < len(row) - 2 and not str(row[lead]).strip():
+                lead += 1
+            if lead >= 2:
+                # an Arabic paper is laid out right to left, so its empty cells are the last ones after the reversal
+                left = len(row) - lead if rtl else 0
+                style_cmds.append(("SPAN", (left, r_idx), (left + lead - 1, r_idx)))
     table = Table([head] + body, repeatRows=1)
-    table.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 3 if wide else 6),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-            ]
-        )
-    )
+    table.setStyle(TableStyle(style_cmds))
     elements.append(table)
     doc.build(elements)
     return buf.getvalue()
@@ -351,19 +362,31 @@ def sold_unit_qty(it) -> str:
     return f"{_qty_text(q)} {word}"
 
 
-def sold_unit_price_text(it) -> str:
+def _receipt_line_gross(it) -> Decimal:
+    """The line's amount before its own discount: the figure its receipt row prints.
+
+    The row is the gross and the Subtotal row is the gross, so the item rows add up to the Subtotal and the one
+    Discount row below them takes every discount off once. Printing the net on the row instead left the table a
+    piastre short of its own Subtotal on every bill that discounted a line (#2088, #2098)."""
+    return (D(str(it.line_total or 0)) + D(str(getattr(it, "discount_amount", 0) or 0))).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def sold_unit_price_text(it, amount=None) -> str:
     """The price of one unit as rung, at the precision that makes the printed row multiply out.
 
     A tablet line of a 36.50 box is 1.5208 a tablet. Printed as 1.52, twelve tablets read 18.24 against an amount of
     18.25, and the customer is left holding a slip that does not add up. The stored figures are right, so the paper
-    prints the price at the precision that makes its own row true; a line whose amount carries a discount cannot be
-    made true by precision, and that one keeps its two decimals."""
+    prints the price at the precision that makes its own row true. `amount` is the figure the row prints (the line's
+    gross, see `_receipt_line_gross`); a line whose amount carries a discount cannot be made true by precision alone,
+    and that one keeps its two decimals."""
     price = getattr(it, "sold_unit_price", None)
     if price is None:
         return f"{it.unit_price:.2f}"  # a line sold before the unit was recorded prints exactly as it did
     per = D(str(price))
     q = D(str(getattr(it, "sold_quantity", None) or getattr(it, "quantity", None) or 0))
-    amount = D(str(it.line_total or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amount = (D(str(amount)) if amount is not None else D(str(it.line_total or 0))).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP)
     two = per.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     if q <= 0 or (two * q).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) == amount:
         return f"{two:.2f}"
@@ -438,14 +461,21 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
             if getattr(it, "tax_treatment", None) == "exempt" else name(it),
             it.batch_number or "-",
             sold_unit_qty(it) if not ar else _qty_ar(sold_unit_qty(it)),
-            sold_unit_price_text(it),
-            f"{it.line_total:.2f}",
+            sold_unit_price_text(it, _receipt_line_gross(it)),
+            # the line prints its gross, and the Subtotal row is the gross of the lines, so the customer adding the
+            # item rows lands on the Subtotal row exactly; the Discount row below takes every discount off once
+            # (#2088, #2098)
+            f"{_receipt_line_gross(it):.2f}",
         ]
         for it in sale.items
     ]
     rows.append(["", "", "", label("Subtotal"), f"{sale.subtotal:.2f}"])
-    if sale.discount_amount > 0:
-        rows.append(["", "", "", label("Discount"), f"-{sale.discount_amount:.2f}"])
+    # every discount on the invoice, in one row: the one put on the invoice and the ones put on its lines, which the
+    # line amounts above carry (they print as rung) so that the table adds up to the subtotal (#2088)
+    total_discount = D(sale.discount_amount) + sum((D(getattr(it, "discount_amount", 0) or 0) for it in sale.items),
+                                                   Decimal("0"))
+    if total_discount > 0:
+        rows.append(["", "", "", label("Discount"), f"-{total_discount:.2f}"])
     if sale.tax_amount > 0:
         rows.append(["", "", "", label("Tax"), f"{sale.tax_amount:.2f}"])
     rows.append(["", "", "", label("TOTAL"),
@@ -588,7 +618,8 @@ def build_return_receipt_pdf(ret, settings: dict[str, str], eta: Optional[dict[s
     extra = _shop_line(settings, False, base, bold, TA_LEFT, fonts)
     extra += _eta_block(eta, "PCSans" if fonts else "Helvetica", "PCSans-Bold" if fonts else "Helvetica-Bold",
                         TA_LEFT, fonts) if eta else []
-    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra)
+    return build_pdf_report(f"{pharmacy_name} — Return Receipt", subtitle, headers, rows, extra=extra,
+                            span_summary_rows=True)
 
 
 def return_receipt_subtitle(ret, invoice: str) -> str:
@@ -835,4 +866,5 @@ def build_sale_receipt_pdf(sale: Sale, settings: dict[str, str], eta: Optional[d
     extra = _shop_line(settings, ar, base, bold, TA_RIGHT if ar else TA_LEFT, fonts)
     extra += _eta_block(eta, base, bold, TA_RIGHT if ar else TA_LEFT, fonts, lang=lang) if eta else []
     title = f"{pharmacy_name} — إيصال بيع" if ar else f"{pharmacy_name} — Sales Receipt"
-    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar)
+    return build_pdf_report(title, subtitle, headers, rows, lang=lang, extra=extra, arabic_face=ar,
+                            span_summary_rows=True)
