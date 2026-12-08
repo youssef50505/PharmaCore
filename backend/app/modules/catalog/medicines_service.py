@@ -178,21 +178,34 @@ def delete_medicine_image(db: Session, current_user: User, medicine_id: int) -> 
 
 
 def lookup_medicine_by_barcode(db: Session, current_user: User, barcode: str, branch_id: Optional[int] = None) -> dict:
-    med = (
+    code = normalize_digits(barcode).strip()
+    # A carton scan (GTIN-14) or a UPC-A/EAN-13 pair is the same GTIN as the stored code: the duplicate guard already
+    # treats them as one barcode, so the scan must find it too. Scanners send ASCII digits; a typed or pasted barcode
+    # may carry Arabic-Indic digits.
+    matches = (
         db.query(Medicine)
         .options(joinedload(Medicine.batches).joinedload(MedicineBatch.branch))
-        # Scanners send ASCII digits; a typed or pasted barcode may carry Arabic-Indic digits.
-        # Inactive rows stay hidden, same as the medicines list and the parse-gs1 matcher: a scan
-        # must not surface a medicine the catalogue has retired.
-        # A carton scan (GTIN-14) or a UPC-A/EAN-13 pair is the same GTIN as the stored code: the duplicate guard
-        # already treats them as one barcode, so the scan must find it too. Rows are unique per GTIN, so .first() is safe.
-        .filter(Medicine.barcode.in_(_barcode_forms(normalize_digits(barcode).strip())), Medicine.is_active == True)  # noqa: E712
-        .order_by(Medicine.barcode != normalize_digits(barcode).strip(), Medicine.id)  # an exact code wins over a padded form
-        .first()
+        .filter(Medicine.barcode.in_(_barcode_forms(code)))
+        .order_by(Medicine.barcode != code, Medicine.id)  # an exact code wins over a padded form
+        .all()
     )
-    if not med:
+    if not matches:
         raise ApiError(404, "medicine_barcode_not_found", "No medicine found matching this barcode.")
-    return _for_viewer(current_user, [serialize_medicine(med, branch_id)])[0]
+    # A retired medicine is found and says so (#1493). "Barcode not found" is the wrong sentence for it: the cashier
+    # types the code again or goes looking for the box, on a medicine the shop deliberately stopped stocking, and the
+    # next thing that happens is a duplicate card for something the catalogue already has. So the row is looked up
+    # without the active filter and named, and only a code the catalogue has never had is "not found".
+    active = [m for m in matches if m.is_active is True]
+    if not active:
+        med = matches[0]
+        label = med.name_en or med.name_ar or med.barcode
+        if med.name_en and med.name_ar:
+            label = f"{med.name_en} ({med.name_ar})"
+        raise ApiError(400, "medicine_inactive",
+                       f"This medicine is inactive, so it cannot be sold: {label}. The shop has stopped stocking it - "
+                       "ask the pharmacist before looking for it on another card. / الطبّ ده متوقف من الكتالوج ومش بيتصرف: "
+                       f"{label}. الصيدلية وقّفت بيعه، فاسأل الصيدلي قبل ما تدوّر عليه على كارت تاني.")
+    return _for_viewer(current_user, [serialize_medicine(active[0], branch_id)])[0]
 
 
 def _csv_cost_columns(show_cost: bool, row: list) -> list:
