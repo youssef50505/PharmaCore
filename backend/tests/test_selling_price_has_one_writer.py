@@ -8,11 +8,11 @@ customer pays has NOT been measured. The batch price reaches the customer when t
 This exception comes back when that setting is switched on for a shop, or when `pricing_policy` leaves the settings
 screen. Widening this guard without that answer would change how the import prices stock at night, unmeasured.
 
-The exception is COUNTED, not just read: at most one marked line may exist in the tree, and the marker has to name the
-issue that removes it. `# noqa` is the easiest thing in the world to copy, and a test that allows an uncounted
-exception is an exception that is three by next month. The count is a CEILING, not an equality: a test that insists on
-exactly one marker turns red when the debt is paid, and the next person weakens the test instead of closing the issue.
-Measured on `ba59d3f5`: removing the marked write gave `0 != 1` - the test fought the repair.
+No marked line may exist in the tree, and there is no allowlist to add one to. `# noqa` is the easiest thing in the
+world to copy, so the rule is zero and not a count: a ceiling of one is a licence to keep one. The last marker was the
+catalogue import's batch price cap, and when that write went through `price_change_guard.apply_to_batch` the marker and
+the counting mechanism around it went too (#2385). A temporary exception that outlives its cause stops being temporary
+and starts being the way the next write gets in.
 
 A guard that lives inside one service is walked around by the next writer of the same column - the import executor
 and the purchase receipt both wrote `Medicine.selling_price` without ever calling it, and nothing failed. This test
@@ -39,7 +39,6 @@ can actually carry the key - not every `setattr` in the codebase.
 """
 import ast
 import os
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -151,22 +150,16 @@ def writes_in(tree: ast.AST, source: str) -> list[tuple[int, str]]:
 
 
 class OneWriterTests(unittest.TestCase):
-    def test_the_marked_exception_can_be_paid_off_but_not_added_to(self):
-        """Zero markers is the goal. The marker may shrink, never grow, never sit there unnamed."""
+    def test_no_marked_exception_survives(self):
+        """Zero. A marked write is an unguarded write with a note on it, and the note is how it stays."""
         marked = []
         for path in sorted(APP.rglob("*.py")):
             for i, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
                 if MARKER in text:
-                    marked.append((f"{path.relative_to(_BACKEND).as_posix()}:{i}", text))
-        self.assertLessEqual(len(marked), 1,
-                             "one marked exception is allowed at a time, no more: "
-                             + ", ".join(where for where, _ in marked))
-        for where, text in marked:
-            self.assertTrue(where.startswith("app/modules/catalog/importing/executor.py:"),
-                            f"{where}: the marked exception is the import's batch price, not something else")
-            self.assertRegex(text, r"#\d+",
-                             f"{where}: a marker with no issue number is a permanent exception; name the issue that "
-                             f"removes it")
+                    marked.append(f"{path.relative_to(_BACKEND).as_posix()}:{i}")
+        self.assertEqual(marked, [],
+                         "a marked exception is an unguarded selling-price write; send it through the guard instead: "
+                         + ", ".join(marked))
 
     def test_nothing_writes_the_selling_price_outside_the_entry_point(self):
         offenders = []
@@ -194,43 +187,14 @@ class BatchPriceConstructorTests(unittest.TestCase):
     the row they came from, and they must not be sent through the guard - that would block stock movement to protect
     a price nobody changed.
 
-    Nothing is exempt today: the purchase receipt's own batch price (`purchases_service.py`,
-    `MedicineBatch(selling_price=batch_sell)`) was the one counted exception, and it now enters through
-    `price_change_guard.apply_to_batch` (#2385). The set stays here, empty, so the next exception has to be
-    named, counted and given the condition that removes it - a permanent exception for an unguarded write is
-    the guard eating its own tail.
+    Nothing is exempt, and there is no list to add an exemption to. The last one was the purchase receipt's own batch
+    price, and then the catalogue import's cap - the write that pulled a lot down to a falling official price. Both now
+    enter through `price_change_guard.apply_to_batch` (#2385), so the allowlist that used to sit here is gone rather
+    than empty: an empty list is an invitation, and this one had nothing left to excuse.
     """
-    # Empty since #2385 area 3: `receive_purchase_order` sends the lot's price through `apply_to_batch` instead of
-    # building the lot with a number handed to it. Keyed by file and enclosing function, not by line: a line number
-    # moves the moment anyone edits the file.
-    KNOWN_UNGUARDED = {}
-
-    def test_the_remedy_this_exception_waits_for_exists(self):
-        """The exception names the call that removes it, so that call has to exist.
-
-        Without this, renaming `apply_to_batch` turns a temporary exception into a permanent one: the entry
-        would still match its call site, still be counted, and nobody would notice the remedy had gone.
-        """
-        source = (APP / "modules/catalog/price_change_guard.py").read_text(encoding="utf-8")
-        functions = {node.name for node in ast.walk(ast.parse(source))
-                     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        self.assertIn("apply_to_batch", functions,
-                      "the exception in KNOWN_UNGUARDED waits for price_change_guard.apply_to_batch; it is gone")
-        for (rel, function), reason in self.KNOWN_UNGUARDED.items():
-            self.assertTrue((_BACKEND / rel).exists(), f"{rel} is allowlisted but no such file exists")
-            self.assertIn(function, (_BACKEND / rel).read_text(encoding="utf-8"),
-                          f"{rel} no longer defines {function}; the exception points at nothing")
-            self.assertRegex(reason, r"#\d+",
-                             f"{function}: the exception has to name the issue that removes it")
-            # Exactly one, so an entry cannot hedge across two issues and leave a reader to guess which
-            # one closes it: two issue numbers on one entry means following the closed one reads as
-            # "fixed" while the exception is still needed.
-            self.assertEqual(len(re.findall(r"#\d+", reason)), 1,
-                             f"{function}: name the one issue that closes this, not a neighbour too")
 
     def test_a_lot_is_never_built_with_a_price_from_thin_air(self):
         offenders = []
-        seen_known = set()
         for path in sorted(APP.rglob("*.py")):
             rel = path.relative_to(_BACKEND).as_posix()
             try:
@@ -253,13 +217,4 @@ class BatchPriceConstructorTests(unittest.TestCase):
                     if copied:
                         continue
                     owner = next((name for start, end, name in funcs if start <= node.lineno <= end), "")
-                    key = (rel, owner)
-                    if key in self.KNOWN_UNGUARDED:
-                        seen_known.add(key)
-                        continue
-                    offenders.append(f"{rel}:{node.lineno} ({ast.unparse(value)})")
-        self.assertEqual([], offenders,
-                         "a batch price entered outside the guard: " + ", ".join(offenders))
-        self.assertEqual(set(self.KNOWN_UNGUARDED), seen_known,
-                         "the counted exception moved or disappeared; re-check it: "
-                         + ", ".join(f"{f}:{fn}" for f, fn in sorted(seen_known)))
+                    offenders.append(f"{rel}:{node.lineno} ({ast.unparse(value)}) in {owner or '<module>'}")

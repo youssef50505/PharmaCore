@@ -11,7 +11,7 @@ from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
 from app.modules.catalog.importing.planner import Plan
-from app.modules.catalog.price_change_guard import apply as guard_apply
+from app.modules.catalog.price_change_guard import apply as guard_apply, apply_to_batch as guard_apply_to_batch
 from app.modules.inventory.recall_service import is_recalled
 from app.shared.services import ledger_row, money_float, movement_cost
 
@@ -52,9 +52,15 @@ def _apply_price(db: Session, med: Medicine, ch, run: CatalogImportRun, eff, use
                                                    MedicineBatch.selling_price.isnot(None)).all())
         for b in batches:
             if Decimal(str(b.selling_price)) > ch.new_official:
-                _history(db, med.id, "batch_selling_price", b.selling_price, ch.new_official, "capped", run, eff, user_id, batch_id=b.id)
-                b.selling_price = money_float(ch.new_official)  # noqa: selling_price - batch price, not the medicine default - see #2347
-                stats["batches_capped"] += 1
+                # The lot is pulled down to the medicine's official price: a copy of a number that already entered
+                # through the guard above, not a price of the lot's own (#2385, the last unguarded batch write). It goes
+                # through the one batch-price entry point so the trace is written in one place, and `copy=True` says
+                # the move is not measured - nobody chose this number for this lot, and measuring it would refuse an
+                # official price cut the owner already made.
+                row = guard_apply_to_batch(db, b, ch.new_official, approved=False, source="import", user=user, run=run,
+                                           effective_date=eff, rule="capped", copy=True)
+                if row is not None:
+                    stats["batches_capped"] += 1
     return stats
 
 

@@ -131,7 +131,8 @@ def apply(db, med, new_price, *, approved: bool, source: str, user=None, setting
 
 
 def apply_to_batch(db, batch, new_price, *, approved: bool, source: str, user=None, reference=None,
-                   settings: Optional[dict] = None, run=None, effective_date=None, rule: str = "") -> Optional[object]:
+                   settings: Optional[dict] = None, run=None, effective_date=None, rule: str = "",
+                   copy: bool = False) -> Optional[object]:
     """Move one batch's selling price - the same rule, the same refusals and the same trace as `apply`.
 
     A batch price is what the till charges when the shop runs `pricing_policy=batch_price`, so it is a selling price
@@ -140,6 +141,12 @@ def apply_to_batch(db, batch, new_price, *, approved: bool, source: str, user=No
 
     `reference` is what the move is measured from when the batch has no price of its own yet: a new lot enters at the
     medicine's price, so a lot cannot slip past the limit by arriving with a price instead of changing one.
+
+    `copy` marks a write that is not the lot's own price decision: the number is the medicine's official price being
+    copied onto a lot that was priced above it (the catalogue import pulls lots down when an official price falls).
+    A copy is recorded, never measured. The guard is a guard on a NEW price entering the shelf, and the value being
+    copied has already been through its own check on the medicine in the same run; measuring it again would refuse an
+    import over a number nobody chose for that lot, which is the shape that gets a guard deleted.
     """
     from app.core.permissions import has_role
     from app.models import MedicinePriceHistory
@@ -151,11 +158,12 @@ def apply_to_batch(db, batch, new_price, *, approved: bool, source: str, user=No
     if approved and not has_role(user, "admin"):
         raise ApiError(403, "price_change_needs_owner",
                        "Only the owner can approve a selling-price change past the limit.")
-    if settings is None:
-        from app.modules.platform.settings_service import get_settings_dict
-        settings = get_settings_dict(db)
     old = batch.selling_price if batch.selling_price is not None else reference
-    check(old, new_price, limit=limit_pct(settings), approved=approved)
+    if not copy:
+        if settings is None:
+            from app.modules.platform.settings_service import get_settings_dict
+            settings = get_settings_dict(db)
+        check(old, new_price, limit=limit_pct(settings), approved=approved)
     old_value = None if old is None else D(old)
     new_value = money_round(D(new_price))
     row = None
