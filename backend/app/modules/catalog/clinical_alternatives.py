@@ -56,22 +56,23 @@ def _resolve_branch_id(db: Session, current_user: User, requested_branch_id: Opt
     return main_branch.id if main_branch else None
 
 
-def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: bool, today) -> dict:
-    batches = med.batches or []
+def _sellable_in_branch(batches, branch_id: Optional[int], today) -> list:
+    """The batches this branch can sell today: active, not empty, not expired, soonest expiry first."""
     # an opened box holds no whole boxes but still holds tablets, and those tablets are stock the counter can sell:
     # a batch with only loose tablets left is available, not out of stock
-    sellable_in_branch = [
+    sellable = [
         b for b in batches
         if (branch_id is None or b.branch_id == branch_id)
         and b.status == "active"
         and (b.quantity > 0 or (b.loose_units or 0) > 0)
         and b.expiry_date > today
     ]
-    sellable_in_branch.sort(key=lambda b: b.expiry_date)
-    available_boxes = sum(b.quantity for b in sellable_in_branch)
-    available_loose_units = sum(b.loose_units or 0 for b in sellable_in_branch)
-    nearest_expiry = sellable_in_branch[0].expiry_date.isoformat() if sellable_in_branch else None
+    sellable.sort(key=lambda b: b.expiry_date)
+    return sellable
 
+
+def _other_branch_stock(batches, branch_id: Optional[int], today) -> list:
+    """What the other active branches hold of this medicine, fullest first."""
     by_other: dict[int, dict] = {}
     for b in batches:
         if branch_id is not None and b.branch_id == branch_id:
@@ -94,10 +95,19 @@ def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: b
         entry["available_boxes"] += b.quantity
         entry["available_loose_units"] += b.loose_units or 0
 
-    other_branches = sorted(
+    return sorted(
         by_other.values(),
         key=lambda x: (-x["available_boxes"], x["branch_id"]),
     )
+
+
+def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: bool, today) -> dict:
+    batches = med.batches or []
+    sellable_in_branch = _sellable_in_branch(batches, branch_id, today)
+    available_boxes = sum(b.quantity for b in sellable_in_branch)
+    available_loose_units = sum(b.loose_units or 0 for b in sellable_in_branch)
+    nearest_expiry = sellable_in_branch[0].expiry_date.isoformat() if sellable_in_branch else None
+    other_branches = _other_branch_stock(batches, branch_id, today)
 
     data = {
         "id": med.id,
@@ -121,6 +131,30 @@ def _serialize_alternative(med: Medicine, branch_id: Optional[int], show_cost: b
     if show_cost:
         data["purchase_price"] = float(med.purchase_price or 0.0)
     return data
+
+
+def _classify_alternatives(candidates, src_norm_ing: str, src_ing_set: set, src_strength, src_cat: str,
+                           branch_id: Optional[int], show_cost: bool, today) -> tuple[list, list]:
+    """Split the candidates into exact generics and therapeutic peers, each serialized for the API, best first."""
+    exact_generics: list[dict] = []
+    therapeutic_peers: list[dict] = []
+
+    for cand in candidates:
+        cand_norm_ing = normalize_ingredient(cand.active_ingredient)
+        cand_ing_set = set(split_ingredients(cand.active_ingredient))
+        cand_strength = normalize_strength(cand.strength)
+
+        if src_norm_ing and cand_norm_ing == src_norm_ing and cand_strength == src_strength:
+            exact_generics.append(_serialize_alternative(cand, branch_id, show_cost, today))
+        elif src_ing_set and (cand_ing_set & src_ing_set):
+            therapeutic_peers.append(_serialize_alternative(cand, branch_id, show_cost, today))
+        elif not src_ing_set and src_cat and (cand.category or "").strip().lower() == src_cat:
+            therapeutic_peers.append(_serialize_alternative(cand, branch_id, show_cost, today))
+
+    sort_key = lambda item: (0 if item["available_boxes"] > 0 else 1, item["selling_price"], item["id"])
+    exact_generics.sort(key=sort_key)
+    therapeutic_peers.sort(key=sort_key)
+    return exact_generics, therapeutic_peers
 
 
 def medicine_alternatives(db: Session, medicine_id: int, branch_id: Optional[int], current_user: User) -> dict:
@@ -169,24 +203,8 @@ def medicine_alternatives(db: Session, medicine_id: int, branch_id: Optional[int
             .all()
         )
 
-    exact_generics: list[dict] = []
-    therapeutic_peers: list[dict] = []
-
-    for cand in candidates:
-        cand_norm_ing = normalize_ingredient(cand.active_ingredient)
-        cand_ing_set = set(split_ingredients(cand.active_ingredient))
-        cand_strength = normalize_strength(cand.strength)
-
-        if src_norm_ing and cand_norm_ing == src_norm_ing and cand_strength == src_strength:
-            exact_generics.append(_serialize_alternative(cand, effective_branch_id, show_cost, today))
-        elif src_ing_set and (cand_ing_set & src_ing_set):
-            therapeutic_peers.append(_serialize_alternative(cand, effective_branch_id, show_cost, today))
-        elif not src_ing_set and src_cat and (cand.category or "").strip().lower() == src_cat:
-            therapeutic_peers.append(_serialize_alternative(cand, effective_branch_id, show_cost, today))
-
-    sort_key = lambda item: (0 if item["available_boxes"] > 0 else 1, item["selling_price"], item["id"])
-    exact_generics.sort(key=sort_key)
-    therapeutic_peers.sort(key=sort_key)
+    exact_generics, therapeutic_peers = _classify_alternatives(
+        candidates, src_norm_ing, src_ing_set, src_strength, src_cat, effective_branch_id, show_cost, today)
 
     return {
         "source": _serialize_alternative(source, effective_branch_id, show_cost, today),
