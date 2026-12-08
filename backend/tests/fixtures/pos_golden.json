@@ -659,6 +659,7 @@
       },
       "server": {
         "subtotal": "200.00",
+        "gross_subtotal": "200.00",
         "discount_amount": "0.00",
         "tax_amount": "14.00",
         "total_amount": "214.00",
@@ -710,6 +711,7 @@
       },
       "server": {
         "subtotal": "400.00",
+        "gross_subtotal": "400.00",
         "discount_amount": "100.00",
         "tax_amount": "31.50",
         "total_amount": "331.50",
