@@ -68,6 +68,28 @@ class MainTest(unittest.TestCase):
                 written = Path(handle.name).read_text()
             self.assertIn("run_all=true", written, f"a {event} run must cover the whole matrix")
 
+    def test_a_merge_queue_entry_is_classified_like_a_pull_request(self):
+        """A queue entry has a real diff, so it must not be forced into the main matrix.
+
+        Treated as "not a pull request" it answers run_all, and every entry would pay for the eight-shard postgres
+        matrix and the main-only jobs: the queue would cost more than the serialised merges it replaces.
+        """
+        original = paths.changed_paths
+        paths.changed_paths = lambda base, head: ["docs/notes.md"]
+        try:
+            with tempfile.NamedTemporaryFile("w+", suffix=".out") as handle:
+                os.environ["GITHUB_OUTPUT"] = handle.name
+                try:
+                    self.assertEqual(
+                        paths.main(["--event", "merge_group", "--base", "a" * 40, "--head", "b" * 40]), 0
+                    )
+                finally:
+                    del os.environ["GITHUB_OUTPUT"]
+                written = Path(handle.name).read_text()
+        finally:
+            paths.changed_paths = original
+        self.assertIn("run_all=false", written, "a merge queue entry with a docs-only diff ran the whole matrix")
+
     def test_a_pull_request_with_no_readable_diff_runs_everything(self):
         with tempfile.NamedTemporaryFile("w+", suffix=".out") as handle:
             os.environ["GITHUB_OUTPUT"] = handle.name
