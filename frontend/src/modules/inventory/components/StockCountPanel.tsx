@@ -51,7 +51,8 @@ export const StockCountPanel: React.FC = () => {
     setWaiting(r.rows.filter((h) => h.status === 'awaiting_approval'));
   }).catch((e: any) => notify(e.message, 'error'));
   const open = (id: number) => apiRequest<Detail>(`/api/inventory/counts/${id}`).then(setDetail).catch((e: any) => notify(e.message, 'error'));
-  useEffect(() => { loadList(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the panel loads the list once on mount, on purpose
+  useEffect(() => { loadList(); }, []);
 
   const start = () => guard(async () => {
     try {

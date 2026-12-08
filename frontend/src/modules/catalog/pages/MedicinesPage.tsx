@@ -316,7 +316,7 @@ export const MedicinesPage: React.FC = () => {
   // broke ride in the refusal as fields. A screen that computes the percentage itself would show one number while the
   // server decides on another, and the server is the one that answers 422. When a field is missing - an older server,
   // a rollback - the sentence keeps its shape and drops the figure rather than inventing one here.
-  const priceApprovalSentence = async (err: any, fields: Record<string, any>) => {
+  const priceApprovalSentence = async (err: any, _fields: Record<string, any>) => {
     const detail = err?.detail || {};
     if (lang !== 'ar') return String(err?.message || '');
     const oldPrice = detail.old_price != null ? Number(detail.old_price) : null;

@@ -29,7 +29,7 @@ import { VersionMismatchBanner } from '@/modules/pos/components/VersionMismatchB
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
-import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
+import { quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
 import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POSTotalsPanel';
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';

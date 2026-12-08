@@ -35,7 +35,7 @@ const ALLOWED = new Set([
 
 const USER_FACING_ATTR = /(placeholder|title|aria-label|alt|label)\s*=\s*"([A-Za-z][^"]{2,})"/g;
 // `>` that opens a text node, never the `>` of an arrow function (`=> Promise<void>` reads as text).
-const JSX_TEXT = /(?:^|[^=])\>\s*([A-Za-z][A-Za-z0-9 ,.'’:()/&+\-!?]{2,})\s*</g;
+const JSX_TEXT = /(?:^|[^=])>\s*([A-Za-z][A-Za-z0-9 ,.'’:()/&+\-!?]{2,})\s*</g;
 const ARABIC = /[\u0600-\u06FF]/;
 
 function walk(dir: string): string[] {

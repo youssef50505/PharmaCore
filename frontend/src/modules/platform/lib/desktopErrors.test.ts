@@ -7,7 +7,7 @@ const VALIDATORS = readFileSync('../desktop/src/ipc/validators.ts', 'utf8');
 
 describe('desktop panel refusals', () => {
   it('has an Arabic and an English sentence for every code the main process can return', () => {
-    const codes = [...CODES.matchAll(/^  '([a-z0-9_]+)',$/gm)].map((m) => m[1]);
+    const codes = [...CODES.matchAll(/^ {2}'([a-z0-9_]+)',$/gm)].map((m) => m[1]);
     expect(codes.length).toBeGreaterThan(5);
     expect(codes.filter((c) => !DESKTOP_ERRORS[c])).toEqual([]);
     for (const [code, [ar, en]] of Object.entries(DESKTOP_ERRORS)) {
@@ -18,12 +18,12 @@ describe('desktop panel refusals', () => {
   });
 
   it('keeps the two sides in step: every listed code is raised somewhere in the validators', () => {
-    const codes = [...CODES.matchAll(/^  '([a-z0-9_]+)',$/gm)].map((m) => m[1]);
+    const codes = [...CODES.matchAll(/^ {2}'([a-z0-9_]+)',$/gm)].map((m) => m[1]);
     expect(codes.filter((c) => !VALIDATORS.includes(`'${c}'`))).toEqual([]);
   });
 
   it('has no copy for a code that does not exist', () => {
-    const codes = new Set([...CODES.matchAll(/^  '([a-z0-9_]+)',$/gm)].map((m) => m[1]));
+    const codes = new Set([...CODES.matchAll(/^ {2}'([a-z0-9_]+)',$/gm)].map((m) => m[1]));
     expect(Object.keys(DESKTOP_ERRORS).filter((c) => !codes.has(c))).toEqual([]);
   });
 

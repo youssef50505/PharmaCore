@@ -28,7 +28,7 @@ export type CountParse = { empty: true } | { value: number } | { error: CountErr
 const normDigits = (raw: string) => digitsToAscii(String(raw ?? '')).replace(/[\s\u200e\u200f\u202a-\u202e]/g, '').replace(/[,٬]/g, '').replace(/[٫]/g, '.').replace(/[−–]/g, '-');
 
 export function parseCount(raw: string, max = MAX_COUNT_UNITS): CountParse {
-  let s = normDigits(raw);
+  const s = normDigits(raw);
   if (s === '') return { empty: true };
   if (!/^[-+]?\d+(\.\d+)?$/.test(s)) return { error: 'invalid' };
   const n = Number(s);

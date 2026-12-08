@@ -406,6 +406,12 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
+      # Behaviour rules only: hook order, a name that is unused or used before it exists, a prop a screen takes and
+      # never reads. Style rules are off on purpose (eslint.config.js says why), so this step fails on a defect, not
+      # on a quote mark. `frontend` is already a required context, so the gate needs no new branch-protection entry.
+      - name: Lint (behaviour rules)
+        run: npm run lint
+        working-directory: frontend
       - run: npx tsc --noEmit
         working-directory: frontend
       - run: npm run build

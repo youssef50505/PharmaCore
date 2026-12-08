@@ -58,7 +58,7 @@ interface Props {
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsCards: React.FC<Props> = ({
-  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
+  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setAmountPaid, hasCart, amountDue, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
 

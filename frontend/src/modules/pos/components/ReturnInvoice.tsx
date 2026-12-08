@@ -160,7 +160,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
         setLines([]);
         setReason('');
         clearCustomer();
-        onDone && onDone(res);
+        onDone?.(res);
         return;
       }
       const settledBack = Number(res.debt_part || 0);
@@ -172,7 +172,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
       setLines([]);
       setReason('');
       clearCustomer();
-      onDone && onDone(res);
+      onDone?.(res);
     } catch (err: any) {
       notify(err.message, 'error');
       const r = refusalOf(err);

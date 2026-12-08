@@ -12,6 +12,7 @@ export interface Gs1ParseResult {
 
 const FNC1 = '\x1d';
 const AIM_PREFIX_RE = /^(?:\]d[0-9]|\]C1|\]c1)/;
+// eslint-disable-next-line no-control-regex -- GS1 FNC1 (0x1d) is the separator this parser splits on
 const PAREN_AI_RE = /\((\d{2,4})\)([^\x1d()]*)/g;
 
 const FIXED_LENGTH_AIS: Record<string, number> = {
@@ -72,6 +73,7 @@ function parseParenthesized(body: string): Record<string, string> {
   let match: RegExpExecArray | null;
   while ((match = PAREN_AI_RE.exec(body)) !== null) {
     const ai = match[1];
+    // eslint-disable-next-line no-control-regex -- GS1 FNC1 (0x1d) is the separator this parser splits on
     const val = match[2].trim().replace(/\x1d+$/, '');
     if (!(ai in fields)) fields[ai] = val;
   }
@@ -93,6 +95,7 @@ function parseRawStream(body: string): Record<string, string> {
       i += 2;
       const val = body.slice(i, i + len);
       i += val.length;
+      // eslint-disable-next-line no-control-regex -- GS1 FNC1 (0x1d) is the separator this parser splits on
       if (!(ai2 in fields)) fields[ai2] = val.replace(/\x1d+$/, '');
     } else if (ai2 in VARIABLE_AIS) {
       const maxLen = VARIABLE_AIS[ai2];

@@ -4,7 +4,7 @@ import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput'
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { DialogBox } from '@/shared/ui/DialogBox';
 import { parseGs1Barcode } from '@/shared/lib/gs1Parser';
-import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, Clock, ScanBarcode, Printer } from 'lucide-react';
+import { Truck, Plus, PackageCheck, CreditCard, Upload, X, Pencil, FileText, Ban, RotateCcw, XCircle, ScanBarcode, Printer } from 'lucide-react';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { apiRequest, fetchAllMedicines, retryKeyFor } from '@/shared/api/api';

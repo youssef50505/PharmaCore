@@ -14,7 +14,7 @@ interface UploadReport { filename: string; integrity?: string; tables?: string[]
  * machine or system. Upload (validated on the server before it is kept) or pick a snapshot already
  * on this machine, confirm by typing the exact filename, restore, then sign in. */
 export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const { lang, notify } = useApp();
+  const { lang } = useApp();
   const ar = lang === 'ar';
   const [backups, setBackups] = useState<BackupFile[] | null>(null);
   const [uploaded, setUploaded] = useState<UploadReport | null>(null);

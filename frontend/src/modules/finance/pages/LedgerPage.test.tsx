@@ -23,7 +23,7 @@ const BS = { as_of: '2026-11-30', opening_balances_recorded: false, opening_as_o
   assets: [{ code: '1000', name_en: 'Cash', name_ar: 'الخزنة', amount: 500 }], total_assets: 500,
   liabilities: [{ code: '2100', name_en: 'VAT payable', name_ar: 'ضريبة', amount: 100 }], total_liabilities: 100,
   equity: { opening_equity: 0, profit_since_opening: 400, total: 400 }, balanced: true };
-let PERIODS: any[] = [{ month: '2026-10', closed_at: '2026-11-02T10:00:00', note: 'ok', summary: { revenue: 9000, net_income: 1200 } }];
+const PERIODS: any[] = [{ month: '2026-10', closed_at: '2026-11-02T10:00:00', note: 'ok', summary: { revenue: 9000, net_income: 1200 } }];
 
 function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = null) {
   const calls: string[] = [];

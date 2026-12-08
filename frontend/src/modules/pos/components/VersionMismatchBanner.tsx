@@ -15,7 +15,6 @@ const STATE_PATH = '/_pharmacore/server-state';
 const POLL_MS = 30_000;
 
 export function VersionMismatchBanner() {
-  const [state, setState] = useState('');
   const [detail, setDetail] = useState('');
   const [noteAr, setNoteAr] = useState('');
   const [noteEn, setNoteEn] = useState('');
@@ -29,7 +28,6 @@ export function VersionMismatchBanner() {
         const snap = (await res.json()) as { state?: string; detail?: string; noteAr?: string; noteEn?: string };
         if (!alive) return;
         const next = typeof snap?.state === 'string' ? snap.state : '';
-        setState(next);
         setDetail(next === 'version_mismatch' && typeof snap.detail === 'string' ? snap.detail.trim() : '');
         // the quiet line: selling is allowed, and the pair of numbers still goes on the screen
         setNoteAr(next === 'version_note' && typeof snap.noteAr === 'string' ? snap.noteAr.trim() : '');
