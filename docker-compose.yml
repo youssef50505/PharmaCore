@@ -7,11 +7,18 @@
 # CI builds this stack and runs deploy/smoke.sh against it (job compose-smoke in ci.yml, a required check: health,
 # login, then a write day - stock in, a sale, a return, the closing and its export, a closed drawer - with
 # PHARMACORE_STRICT_CONFIG=1). The https profile is not part of that run.
-# See docs/deployment-docker.md.
+# Every service caps its own log (max-size 10m, max-file 3, the json-file driver): the Docker deployment is the
+# setup a pharmacy leaves running for months, and an uncapped log grows until the disk PostgreSQL writes to is full.
+# `backend/tests/test_deploy_files.py` names any service that loses the cap. See docs/deployment-docker.md.
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_DB: pharmacore
       POSTGRES_USER: pharmacore
@@ -29,6 +36,11 @@ services:
     restart: unless-stopped
     # Default grace (10s) can SIGKILL a pg_dump backup tick mid-write; give the API time to finish it.
     stop_grace_period: 70s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       db:
         condition: service_healthy
@@ -50,6 +62,11 @@ services:
   web:
     build: ./frontend
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       api:
         condition: service_healthy
@@ -65,6 +82,11 @@ services:
     image: caddy:2-alpine
     profiles: ["https"]
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     depends_on:
       - web
     environment:
