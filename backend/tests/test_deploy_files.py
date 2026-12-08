@@ -171,11 +171,9 @@ class CiWorkflow(unittest.TestCase):
         head = CI.split("\njobs:", 1)[0]
         self.assertIn("pull_request:", head)
         self.assertRegex(head, r"push:\s*\n\s*branches:\s*\[main\]")
-        self.assertRegex(
-            head,
-            r'schedule:\s*\n\s*- cron: "0 0 \* \* \*"',
-            "the nightly full matrix on main is missing, or is not at 00:00 UTC (02:00 Cairo)",
-        )
+        # The 00:00 UTC schedule that used to be asserted here was removed on 2026-12-08: nightly.yml already
+        # runs the full backend suite and the deep checks once a day, and the scheduled matrix ran the same
+        # suite two hours earlier on a tree nothing had merged onto.
         jobs = self.jobs()
         for required in self.REQUIRED_CHECKS:
             self.job_for_check(required)
