@@ -173,6 +173,16 @@ def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int],
             "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
 
 
+def recognised_opening_stock_view(as_of: Optional[date], db: Session, current_user: User) -> dict:
+    """What the opening-stock rule booked: a medicine's first stock movement with no figure to state it, Dr 1200 / Cr
+    3000. The owner can read the total and each line, and challenge any of it (#1689)."""
+    _owner(current_user)
+    items = ledger.recognised_opening_stock(db, as_of)
+    total = sum((D(i["amount"]) for i in items), Decimal("0"))
+    return {"as_of": (as_of or clock.today()).isoformat(), "count": len(items), "total": money_float(total),
+            "items": items}
+
+
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
     _owner(current_user)
     return _opening_out(ledger.current_opening(db), db)
