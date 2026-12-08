@@ -43,7 +43,6 @@ DEBT = {
     ("modules/pos/pages/POSPage.tsx", "formatEGP", "n.customer_share ?? 0, 'en'"): 2,
     ("modules/pos/pages/POSPage.tsx", "formatEGP", "n.old_customer_share ?? 0, 'ar'"): 1,
     ("modules/pos/pages/POSPage.tsx", "formatEGP", "n.old_customer_share ?? 0, 'en'"): 1,
-    ("modules/shifts/pages/ShiftsPage.tsx", "money", "slip.returns?.cash ?? slip.cash_refunds ?? 0"): 1,
     ("modules/finance/pages/LedgerPage.tsx", "money", "p.summary.revenue ?? 0"): 1,
 }
 
