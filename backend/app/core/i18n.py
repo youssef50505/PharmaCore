@@ -22,6 +22,10 @@ from starlette.requests import Request
 
 from app.shared.values import digits_ar
 
+# One message for both screens: a purchase is a receipt, not an expense and not a drawer payment.
+PURCHASE_NEEDS_RECEIPT = ("purchase_needs_receipt: buying stock is recorded by receiving its purchase order, not from "
+                          "here. Receiving creates the batch and moves the stock.")
+
 _AR_DAY_NAMES = {
     "Monday": "الاثنين",
     "Tuesday": "الثلاثاء",
@@ -391,6 +395,9 @@ EXACT: dict[str, str] = {
     "Your role cannot see insurance companies.": "دورك مش مسموح له يشوف شركات التأمين.",
     "The amount must be at least 0.01.": "المبلغ لازم يكون 0.01 على الأقل.",
     "Method must be bank, cash or cheque.": "طريقة الدفع لازم تكون تحويل بنكي أو كاش أو شيك.",
+    # a purchase is a receipt, not an expense or a drawer payment
+    PURCHASE_NEEDS_RECEIPT: "purchase_needs_receipt: شراء بضاعة بيتسجل من استلام أمر الشراء، مش من هنا. "
+                            "الاستلام هو اللي بيعمل الدفعة ويحدّث المخزون.",
     # suppliers, purchase orders, supplier prices (purchasing module)
     "Permission denied. You do not have purchasing access.": "مش مسموح. مفيش عندك صلاحية المشتريات.",
     "Purchase order not found.": "أمر الشراء غير موجود.",

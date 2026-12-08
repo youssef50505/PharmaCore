@@ -359,6 +359,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "report_forbidden": "The role may not view this report (403).",
     "report_owner_only": "Owner, or a shift manager holding the expected-cash grant (403).",
     "expense_category_invalid": "Unknown expense category (400).",
+    "purchase_needs_receipt": "Buying stock is recorded by receiving its purchase order, not as an expense or a drawer payment (400).",
     "expense_date_future": "Expense date is in the future (400).",
     "expense_not_found": "No such expense (404).",
     "expense_changed_elsewhere": "The expense was edited by someone else (412, ETag mismatch).",
