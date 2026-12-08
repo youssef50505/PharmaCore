@@ -421,6 +421,7 @@
 | `stocktake_empty` | The stocktake has no counted batch (400). |
 | `stocktake_duplicate_batch` | The same batch is in the stocktake twice with different quantities (400). |
 | `stocktake_needs_approval` | The count differs by more than the owner's limit and needs the owner's approval (400). |
+| `adjustment_needs_approval` | The adjustment moves more than the owner's limit in stock value and needs the owner to record it (400). |
 | `count_not_awaiting_approval` | The stock count is not waiting for approval (400). |
 | `batch_recalled` | The lot is under an open recall and cannot be received (400). |
 | `po_already_cancelled` | The order is already cancelled (400). |

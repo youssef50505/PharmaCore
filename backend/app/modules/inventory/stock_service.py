@@ -401,6 +401,21 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
         if batch.medicine_id != payload.medicine_id or batch.branch_id != payload.branch_id:
             raise ApiError(400, "batch_mismatch", "This batch does not belong to that medicine and branch.")
 
+        # An adjustment moves the shelf and the books in one step, and it answered to no limit at all: a pharmacist
+        # could add 200 units and create 26,400.08 of stock and income out of nothing (#1972), or write off 1,320.00
+        # (#1803), with no document and no approval. The stock count screen already answers "how big is too big" with
+        # two owner-settable limits, so this screen asks the same question the same way instead of inventing a third
+        # rule. The owner is never held back; every other role waits for them. Checked before anything is written.
+        if payload.movement_type in ("adjustment_in", "adjustment_out", "damage"):
+            planned = payload.quantity if payload.movement_type == "adjustment_in" else -payload.quantity
+            verdict = stocktake_approval.requires_owner(db, current_user, [
+                (D(batch.quantity), D(batch.quantity + planned), batch.purchase_price),
+            ])
+            if verdict["needs_approval"]:
+                raise ApiError(400, "adjustment_needs_approval",
+                               f"This adjustment moves {verdict['gross_value']:.2f} of stock value, over the owner's "
+                               f"limit. The owner has to record it.")
+
         if payload.movement_type == "adjustment_in":
             if batch.status in ("expired", "disposed", "returned") or batch.expiry_date <= today:
                 raise ApiError(400, "batch_not_active", "Cannot add stock onto an expired, disposed, or returned batch.")
