@@ -427,6 +427,7 @@ EXACT: dict[str, str] = {
     "You can only count stock in your own branch.": "تقدر تجرد مخزون فرعك بس.",
     "A disposed or returned batch cannot get stock back through a stocktake.": "التشغيلة المتلفة أو المرتجعة مينفعش ترجّعلها مخزون بالجرد.",
     "Batch already has zero stock.": "التشغيلة دي رصيدها صفر بالفعل.",
+    "This lot has no supplier, so it cannot be returned to one. Record it as a disposal from the disposal screen instead.": "اللوط ده ملوش مورد، فمش ينفع يترجع لمورد. سجّله إتلاف من صفحة الإتلاف.",
     "Batch stock changed while handling it; refresh and retry.": "رصيد التشغيلة اتغيّر وانت بتتعامل معاها. حدّث الصفحة وجرّب تاني.",
     "Stocktake not found.": "الجرد ده مش موجود.",
     "Choose the branch to count.": "اختار الفرع اللي هتجرده.",

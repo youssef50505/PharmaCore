@@ -306,6 +306,9 @@ export async function apiRequest<T = any>(
     if (code === 'stocktake_needs_approval') {
       msg = say('الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', 'This count differs by more than the owner\'s limit. Send it as a stock count so the owner can approve it.');
     }
+    if (code === 'batch_has_no_supplier') {
+      msg = say('اللوط ده ملوش مورد، فمش ينفع يترجع لمورد. سجّله إتلاف من صفحة الإتلاف.', 'This lot has no supplier, so it cannot be returned to one. Record it as a disposal from the disposal screen instead.');
+    }
     if (code === 'count_not_awaiting_approval') {
       msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
     }
