@@ -314,9 +314,34 @@ export const POSPage: React.FC = () => {
     }
   };
   // tablets of each medicine already taken by the OTHER open invoices (no overselling across tabs)
-  const reservedElsewhere = (medId: number) =>
-    tabs.filter((x) => x.id !== activeTab).reduce((sum, x) => sum + ((x.snap?.cart || []) as CartLine[]).filter((l) => l.medicine.id === medId).reduce((a, l) => a + lineTabs(l), 0), 0);
+  const holdElsewhere = (medId: number) =>
+    tabs.filter((x) => x.id !== activeTab).reduce(
+      (acc, x) => {
+        const held = ((x.snap?.cart || []) as CartLine[]).filter((l) => l.medicine.id === medId).reduce((a, l) => a + lineTabs(l), 0);
+        return held > 0 ? { tabs: acc.tabs + 1, tablets: acc.tablets + held } : acc;
+      },
+      { tabs: 0, tablets: 0 },
+    );
+  const reservedElsewhere = (medId: number) => holdElsewhere(medId).tablets;
   const poolFor = (m: MedicineItem) => Math.max(0, poolTablets(m) - reservedElsewhere(m.id));
+  // #2538: a quantity this tab cannot take is cut down to what it can sell, and the cashier is told in words which
+  // ceiling did the cutting: the shelf, or another open tab holding the rest of it.
+  const shortStockWords = (m: MedicineItem, allowedTablets: number) => {
+    const hold = holdElsewhere(m.id);
+    const perBox = unitSize(m, 'box');
+    const canTake = Math.max(0, Math.floor(allowedTablets / perBox));
+    if (hold.tablets <= 0) return L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock');
+    const heldBoxes = Math.floor(hold.tablets / perBox);
+    return canTake > 0
+      ? L(
+          `محجوز في تبويب تاني: ${N(heldBoxes)} علبة في ${N(hold.tabs)} تبويب. التبويب ده يقدر ياخد ${N(canTake)} علبة بس.`,
+          `Held in another tab: ${N(heldBoxes)} box(es) in ${N(hold.tabs)} tab(s). This tab can take ${N(canTake)} box(es) only.`,
+        )
+      : L(
+          `محجوز في تبويب تاني: ${N(heldBoxes)} علبة في ${N(hold.tabs)} تبويب، ومفيش حاجة فاضية للتبويب ده.`,
+          `Held in another tab: ${N(heldBoxes)} box(es) in ${N(hold.tabs)} tab(s). Nothing is left for this tab.`,
+        );
+  };
   // refresh stock numbers of restored lines once the medicine list is loaded
   useEffect(() => {
     if (!medicines.length) return;
@@ -550,7 +575,9 @@ export const POSPage: React.FC = () => {
   // toasts raised inside a setCart updater must not set the provider's state while React renders POSPage
   // a stock refusal is something the cashier has to read and act on: 3.8s is gone while they are still typing, and a
   // warning nobody saw is not a warning. The default stays 3.8s for every other toast.
-  const STOCK_REFUSAL_MS = 5000;
+  // 6.5s: the e2e assertions wait 5s for a value, and a toast that dies exactly when the assertion times out turns a
+  // slow render into a hard red (see #2538 and the #1708 attempt record).
+  const STOCK_REFUSAL_MS = 6500;
   const later = (msg: string, ttl = 3800) => queueMicrotask(() => notify(msg, 'error', ttl));
 
   // The price of a line is the server's to say: under batch_price the shop charges the batch's own price and a line
@@ -576,6 +603,11 @@ export const POSPage: React.FC = () => {
       notify(L('هذا الصنف غير متاح (أو منتهي الصلاحية)', 'Out of non-expired stock in this branch!'), 'error');
       return;
     }
+    // the shelf has it, but another open tab holds all of it: refuse the line and say who is holding it (#2538)
+    if (poolFor(med) <= 0) {
+      notify(shortStockWords(med, 0), 'error', STOCK_REFUSAL_MS);
+      return;
+    }
     setCart((prev) => {
       const existing = prev.find((l) => l.medicine.id === med.id);
       if (existing) {
@@ -585,7 +617,7 @@ export const POSPage: React.FC = () => {
         }
         const next = stripsOk(med) ? { ...existing, strips: existing.strips + 1 } : { ...existing, boxes: existing.boxes + 1 };
         if (overStock(next)) {
-          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), STOCK_REFUSAL_MS);
+          later(shortStockWords(med, poolFor(med)), STOCK_REFUSAL_MS);
           return prev;
         }
         return prev.map((l) => (l.lid === existing.lid ? next : l));
@@ -600,8 +632,9 @@ export const POSPage: React.FC = () => {
 
   const setPart = (lid: string, part: 'boxes' | 'strips' | 'tabs', raw: number) => {
     if (Number.isNaN(raw)) return;
-    setCart((prev) =>
-      prev.map((l) => {
+    let emptied = false;
+    setCart((prev) => {
+      const next = prev.map((l) => {
         if (l.lid !== lid) return l;
         let v = Math.max(0, Math.floor(raw || 0));
         // Per-line limits: strips up to one box, tablets up to one strip
@@ -616,17 +649,22 @@ export const POSPage: React.FC = () => {
         }
         let next = { ...l, [part]: v } as CartLine;
         if (overStock(next)) {
-          later(L('تجاوزت الكمية المتاحة بالمخزون', 'Exceeds available non-expired stock'), STOCK_REFUSAL_MS);
           const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
           const others = lineTabs(l) - l[part] * unit;
-          v = Math.max(0, Math.floor((poolFor(l.medicine) - others) / unit));
+          const room = Math.max(0, poolFor(l.medicine) - others);
+          // the clamp is never silent: the cashier sees the number it landed on and the reason for it (#2538)
+          later(shortStockWords(l.medicine, room), STOCK_REFUSAL_MS);
+          v = Math.max(0, Math.floor(room / unit));
           next = { ...l, [part]: v } as CartLine;
+          // a line this tab cannot sell at all is not left on screen as a row of zeros
+          if (lineTabs(next) <= 0) emptied = true;
         }
         const maxDisc = lineGross(next);
         // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
         return { ...next, discount: Math.min(next.discount, maxDisc), short: undefined };
-      })
-    );
+      });
+      return emptied ? next.filter((l) => l.lid !== lid || lineTabs(l) > 0) : next;
+    });
   };
 
   const setLineDiscount = (lid: string, raw: number) => {
