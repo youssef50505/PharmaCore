@@ -1,5 +1,6 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
 import { addItem } from './posSearch';
+import { cashierMedicines } from './helpers';
 
 // #1558: the register has to fit a pharmacy counter screen.
 // - at 1366x768 and 1280x720 the Complete Sale (F9) button must be on screen without scrolling, because that is
@@ -15,10 +16,12 @@ const VIEWPORTS = [
 
 let openedShiftId: number | null = null;
 let ownerHeaders: Record<string, string> = {};
+let ownerBranchId: number | null = null;
 
 async function ensureShift(request: APIRequestContext) {
   const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
   const owner = { Authorization: `Bearer ${adm.access_token}` };
+  ownerBranchId = adm.user.branch_id;
   const cur = await (await request.get('/api/shifts/current', { headers: owner })).json();
   if (!cur.shift) {
     const r = await request.post('/api/shifts/open', { headers: owner, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
@@ -65,10 +68,21 @@ test.describe('the register fits a counter screen', () => {
   });
 
   for (const vp of VIEWPORTS) {
-    test(`the pay action is on screen at ${vp.width}x${vp.height}`, async ({ page }) => {
+    test(`the pay action is on screen at ${vp.width}x${vp.height}`, async ({ page, request }) => {
       await openPos(page, vp.width, vp.height);
-      await addItem(page);
-      await addItem(page, 'Augmentin');
+      // two items the cashier can actually search: names typed by hand only land on the demo catalogue, and the
+      // register searches the till's own branch list (#2333). Plain names, so the query is not a regex accident.
+      expect(ownerBranchId, 'the owner branch is known before the till is opened').not.toBeNull();
+      const till = await cashierMedicines<any>(request, ownerBranchId!, ownerHeaders);
+      const names = Array.from(new Set(till
+        // a plain, uncontrolled, over-the-counter name: the pay button is what this spec measures, and a controlled
+        // medicine opens its own dialog on the way there
+        .filter((m: any) => !m.controlled_class && !m.requires_prescription && Number(m.selling_price) > 0)
+        .map((m: any) => m.name_en as string)
+        .filter((n: string) => Boolean(n) && /^[A-Za-z][A-Za-z0-9 .-]*$/.test(n))));
+      expect(names.length, 'the till list has at least two plain medicine names').toBeGreaterThanOrEqual(2);
+      await addItem(page, names[0]);
+      await addItem(page, names[1]);
 
       const pay = payButton(page);
       await expect(pay).toBeVisible();

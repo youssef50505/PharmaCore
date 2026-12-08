@@ -34,11 +34,11 @@ async function login(page: Page, lang: 'ar' | 'en') {
 // finds the medicine already there - the create is refused as a duplicate, which is fine.
 async function seedControlledMovement(page: Page) {
   const loginResp = await page.request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } });
-  const token = (await loginResp.json()).access_token;
-  const headers = { Authorization: `Bearer ${token}` };
-  const meds = await (await page.request.get('/api/medicines?limit=1', { headers })).json();
-  const list = Array.isArray(meds) ? meds : meds.items || [];
-  const branchId = list[0]?.branch_id ?? 1;
+  const admin = await loginResp.json();
+  const headers = { Authorization: `Bearer ${admin.access_token}` };
+  // the signed-in user's own branch. `/api/medicines` without a branch answers from the default branch, and a probe
+  // medicine created there never reaches the register this spec measures (#2333).
+  const branchId = admin.user.branch_id;
   await page.request.post('/api/medicines', {
     headers,
     data: {

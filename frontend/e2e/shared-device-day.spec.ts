@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { cashierMedicines } from './helpers';
 
 // One computer, one working day: the shift manager opens, the cashier switches in with a PIN and sells,
 // the owner books a drawer expense, the shift closes (blind count), and the payroll export still works.
@@ -57,7 +58,8 @@ test('a full day on the shared device (Arabic)', async ({ page, request }) => {
     expect(cashToken).not.toBe(smToken);
 
     // 3. a cash sale stamped with the cashier's session
-    const meta = await (await request.get('/api/medicines?limit=50', { headers: bearer(cashToken) })).json();
+    // the cashier's own branch list: a catalogue medicine the register never shows cannot be sold from it (#2333)
+    const meta = await cashierMedicines<any>(request, cash.user.branch_id, bearer(cashToken));
     const med = meta.find((m: any) => !m.requires_prescription && m.available_quantity > 5);
     const sale = await request.post('/api/sales', { headers: bearer(cashToken), data: { branch_id: cash.user.branch_id, items: [{ medicine_id: med.id, quantity: 1, unit: 'box' }], payment_method: 'cash', amount_paid: 100000 } });
     expect(sale.ok(), await sale.text()).toBeTruthy();
