@@ -1081,7 +1081,9 @@ export const POSPage: React.FC = () => {
   });
 
   const holdCart = () => {
-    if (!hasCart || heldSubmitting.current) return;
+    // F6 while a sale is on the wire would park a copy of the cart that is being sold: the sale clears the screen and
+    // the held row stays behind, ready to be resumed and sold again with the stock already taken. Same gate as F9.
+    if (!hasCart || heldSubmitting.current || submittingRef.current) return;
     // the slip and the sale answer to the same money rules: a cart the sale would refuse cannot be parked and handed
     // to the customer as the price. F6 reads this too, not only the button.
     if (overCap || overSubtotal) { notify(L('الخصم عدّى الحد المسموح', 'The discount is over the allowed limit'), 'error'); return; }
