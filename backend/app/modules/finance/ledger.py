@@ -127,7 +127,7 @@ OPENING_ACCOUNTS = OPENING_ASSETS + ("2000",)
 def current_opening(db: Session) -> Optional[dict]:
     """The opening balances in use (highest version): {"version", "as_of", "note", "amounts": {account: Decimal}} or None."""
     v = db.query(func.max(OpeningBalance.version)).scalar()
-    if not v:
+    if v is None:
         return None
     rows = db.query(OpeningBalance).filter(OpeningBalance.version == v).all()
     return {"version": v, "as_of": rows[0].as_of, "note": rows[0].note or "",

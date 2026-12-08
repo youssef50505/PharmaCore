@@ -16,10 +16,16 @@ Covered means one of:
   * the frontend owns the code: a row in errorMessages.ts / deliveryErrors.ts / inventoryErrors.ts, or one of the
     `code === '...'` branches in api.ts that writes its own Arabic sentence.
 
-KNOWN_MISSING is the measured state when the guard landed: 76 codes, 0 of them Arabic. Most carry an English
+KNOWN_MISSING is the measured state when the guard landed: 50 codes, 0 of them Arabic. Most carry an English
 sentence, some an f-string; a few carry `str(exc)` - the driver's own words, which is worse than English. The list can only shrink - translating a code fails this test until its line is deleted,
 so the list cannot quietly rot, and adding a code that nothing translates fails it too. Paying a line down is the
 work; the list is the queue.
+
+This guard watches for the *presence* of a translation. A machine token the frontend matches on is a second
+contract: `tests/test_error_i18n.py::test_machine_codes_pass_through` pins that `detail` keeps the token
+(`session_closed`, `not_locked`, `attendance_managed_by_sessions`, ...), so translating one in the catalog breaks
+the screen instead of fixing it - the row belongs in `frontend/src/shared/api/errorMessages.ts`, and this guard
+counts that row as coverage. Translating a token here is the mistake to make once, not twice.
 """
 import ast
 import re
@@ -40,9 +46,6 @@ MAX_VARIANTS = 24
 
 KNOWN_MISSING = frozenset({
     "advance_unsettled_locked_month",
-    "attendance_managed_by_sessions",
-    "attendance_report_forbidden",
-    "backup_failed",
     "backup_invalid",
     "batch_duplicate",
     "batch_not_returnable",
@@ -54,45 +57,27 @@ KNOWN_MISSING = frozenset({
     "csv_negative_values",
     "csv_numeric_invalid",
     "csv_price_too_large",
-    "customer_merge_forbidden",
     "customer_merge_inactive_card",
-    "customer_merge_preview_required",
-    "customer_merge_same_card",
-    "customer_merge_stale",
     "customer_phone_shared",
     "date_invalid",
     "date_range_invalid",
-    "demo_reset_unavailable",
-    "diagnostics_invalid",
-    "diagnostics_too_large",
-    "einvoice_conflict",
-    "einvoice_invalid",
     "eptts_invalid",
     "expense_cash_over_limit",
-    "held_invoice_empty",
-    "held_invoice_not_found",
     "leave_range_too_long",
-    "license_rejected",
     "limit_out_of_range",
     "login_throttled",
     "medicine_inactive",
     "muted_invalid",
-    "no_session",
-    "no_statutory_dues",
-    "not_locked",
     "opening_already_recorded",
     "opening_as_of_mismatch",
     "opening_balance_negative",
     "opening_duplicate_party",
     "opening_exceeds_balance",
     "opening_itemised",
-    "opening_not_recorded",
-    "owner_only",
     "page_forbidden",
     "payment_exceeds_balance",
     "payment_exceeds_debt",
     "payment_exceeds_po_balance",
-    "payroll_month_locked",
     "po_awaiting_approval",
     "po_has_payments",
     "po_item_not_found",
@@ -104,13 +89,8 @@ KNOWN_MISSING = frozenset({
     "role_forbidden",
     "rota_copy_overlap",
     "rota_slot_overlap",
-    "session_closed",
     "settlement_exceeds_balance",
     "settlement_exceeds_outstanding",
-    "settlement_split_mismatch",
-    "settlement_split_required",
-    "setup_already_done",
-    "stock_conflict",
     "supplier_has_balance",
     "tax_reason_code_invalid",
     "transfer_not_in_transit",
@@ -189,7 +169,9 @@ def _raises():
             detail = next((kw.value for kw in node.keywords if kw.arg == "detail"), None)
             if detail is None and len(node.args) >= 3:
                 detail = node.args[2]
-            found.append((code, str(path.relative_to(BACKEND)), node.lineno, _message_parts(detail)))
+            # a raiser that builds its own Arabic sentence (a name or a number the dictionary cannot translate)
+            has_ar = any(kw.arg == "detail_ar" for kw in node.keywords)
+            found.append((code, str(path.relative_to(BACKEND)), node.lineno, _message_parts(detail), has_ar))
     return found
 
 
@@ -204,8 +186,11 @@ def _frontend_covered():
     return covered
 
 
-def _in_arabic(parts):
-    """True when every reading of this message is Arabic, either written that way or translated by the catalog."""
+def _in_arabic(parts, has_ar=False):
+    """True when every reading of this message is Arabic, either written that way, translated by the catalog, or
+    built as Arabic at the raiser (`detail_ar`)."""
+    if has_ar:
+        return True
     if parts is None:
         return False  # a code or a variable we cannot read: not proven Arabic
     return all(ARABIC.search(text) or translate_detail(text) != text for text in _filled(parts))
@@ -215,13 +200,13 @@ def _uncovered(sites, covered=None):
     """The codes that reach the screen in neither Arabic nor a frontend sentence. sites: code -> [(path, line, parts)]"""
     covered = _frontend_covered() if covered is None else covered
     return {code for code, raised in sites.items()
-            if code not in covered and not all(_in_arabic(parts) for _, _, parts in raised)}
+            if code not in covered and not all(_in_arabic(parts, has_ar) for _, _, parts, has_ar in raised)}
 
 
 def _sites(rows):
     sites = {}
-    for code, path, line, parts in rows:
-        sites.setdefault(code, []).append((path, line, parts))
+    for code, path, line, parts, has_ar in rows:
+        sites.setdefault(code, []).append((path, line, parts, has_ar))
     return sites
 
 
@@ -251,14 +236,65 @@ def test_the_known_missing_list_only_shrinks():
 
 
 def test_the_guard_catches_a_new_untranslated_code():
-    sites = {"brand_new_refusal": [("app/modules/x.py", 1, ["Something new went wrong."])]}
+    sites = {"brand_new_refusal": [("app/modules/x.py", 1, ["Something new went wrong."], False)]}
     assert _uncovered(sites, covered=set()) == {"brand_new_refusal"}
 
 
 def test_the_guard_stays_silent_on_a_translated_code():
     sites = {
-        "already_arabic": [("app/modules/x.py", 1, ["الصنف مش موجود."])],
-        "catalog_sentence": [("app/modules/x.py", 2, ["Medicine not found."])],
-        "frontend_owned": [("app/modules/x.py", 3, ["Some sentence the screen replaces."])],
+        "already_arabic": [("app/modules/x.py", 1, ["الصنف مش موجود."], False)],
+        "catalog_sentence": [("app/modules/x.py", 2, ["Medicine not found."], False)],
+        "frontend_owned": [("app/modules/x.py", 3, ["Some sentence the screen replaces."], False)],
+        "built_at_the_raiser": [("app/modules/x.py", 4, ["The restore failed."], True)],
     }
     assert _uncovered(sites, covered={"frontend_owned"}) == set()
+
+
+# The message the pharmacist reads used to be the text of the server's own exception: a driver error, pg_dump's
+# stderr, a library's complaint. That is not a translation gap - it says things the user should not see, and it
+# cannot be translated because nobody wrote it. Two codes are exempt because their `str(exc)` is a sentence we wrote
+# for the person reading it: `stock_insufficient` (the allocator's "requested 5, available 2") and `backup_invalid`
+# (the inspection messages in app/modules/platform/backups.py, translated in the catalog).
+LEGACY_EXCEPTION_DETAIL = {"stock_insufficient", "backup_invalid"}
+
+
+def _exception_text_details():
+    """(code, path, line) for every raise whose detail is built from an exception's own text."""
+    found = []
+    for path in sorted((BACKEND / "app").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            if (getattr(node.func, "id", None) or getattr(node.func, "attr", None)) != "ApiError":
+                continue
+            code = next((kw.value.value for kw in node.keywords
+                         if kw.arg == "code" and isinstance(kw.value, ast.Constant)
+                         and isinstance(kw.value.value, str)), None)
+            if code is None and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) \
+                    and isinstance(node.args[1].value, str):
+                code = node.args[1].value
+            detail = next((kw.value for kw in node.keywords if kw.arg == "detail"), None)
+            if detail is None and len(node.args) >= 3:
+                detail = node.args[2]
+            if detail is None:
+                continue
+            for inner in ast.walk(detail):
+                if isinstance(inner, ast.Call) and getattr(inner.func, "id", None) == "str" and inner.args \
+                        and isinstance(inner.args[0], ast.Name):
+                    found.append((code, str(path.relative_to(BACKEND)), node.lineno))
+                    break
+    return found
+
+
+def test_no_error_detail_is_built_from_an_exception():
+    offenders = sorted({code for code, _, _ in _exception_text_details()} - LEGACY_EXCEPTION_DETAIL)
+    assert not offenders, (
+        "these refusals send the server's own exception text to the user: " + ", ".join(offenders)
+        + " - write the sentence, and log the exception with exc_info"
+    )
+
+
+def test_the_exception_text_list_only_shrinks():
+    seen = {code for code, _, _ in _exception_text_details()}
+    paid = sorted(LEGACY_EXCEPTION_DETAIL - seen)
+    assert not paid, "these no longer send exception text and must leave LEGACY_EXCEPTION_DETAIL: " + ", ".join(paid)

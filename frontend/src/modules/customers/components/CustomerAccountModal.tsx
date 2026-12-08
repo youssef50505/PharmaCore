@@ -3,6 +3,7 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { FileDown, Printer, X } from 'lucide-react';
 import { printHtmlDocument, statementDocumentOrRefusal } from '@/shared/lib/print';
 import { apiDownload, apiRequest } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { useApp } from '@/shared/state/AppContext';
 import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
@@ -26,6 +27,8 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
   const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const key = useRef(newKey());
+  // An idempotency refusal on this payment: said beside the button, and the button waits instead of resending
+  const [refusal, setRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
   /** the sheet as it is drawn on screen: the document printed from it is built out of exactly these numbers */
   const statementRef = useRef<HTMLDivElement>(null);
 
@@ -69,11 +72,16 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
       if (!(v > 0)) { notify(pick('Type the amount received.', 'اكتب المبلغ المستلم.'), 'error'); return; }
       if (v > owed + 0.005) { notify(pick('That is more than the customer owes.', 'المبلغ أكبر من مديونية العميل.'), 'error'); return; }
       const branch = selectedBranchId ?? user?.branch_id;
+      setRefusal(null); // a fresh attempt answers the last refusal
       try {
         await apiRequest(`/api/customers/${customer.id}/payments`, { method: 'POST', body: JSON.stringify({ amount: v, method, branch_id: branch, note: note.trim(), idempotency_key: key.current }) });
         notify(pick('Payment recorded', 'تم تسجيل الدفعة'));
         key.current = newKey(); setAmount(''); setNote(''); setTick((t) => t + 1); onChanged?.();
-      } catch (e2: any) { notify(e2.message, 'error'); }
+      } catch (e2: any) {
+        notify(e2.message, 'error');
+        const r = refusalOf(e2);
+        if (r) setRefusal({ kind: r.kind, message: r.message });
+      }
     });
   };
 
@@ -216,13 +224,18 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
             )}
             {canPay && owed > 0 && (
               <form onSubmit={pay} className="grid gap-2 grid-cols-2 md:grid-cols-4 items-end border-t border-slate-100 pt-3">
+                {refusal && (
+                  <div className="col-span-full">
+                    <IdempotencyBanner kind={refusal.kind} message={refusal.message} disableSubmit={refusal.kind === 'in-progress'} />
+                  </div>
+                )}
                 <label className="text-xs text-slate-600">{pick('Amount received', 'المبلغ المستلم')}<input type="text" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={inp} /></label>
                 <label className="text-xs text-slate-600">{pick('Method', 'الطريقة')}
                   <select value={method} onChange={(e) => setMethod(e.target.value)} className={inp}>
                     <option value="cash">{pick('Cash', 'كاش')}</option><option value="card">{pick('Card', 'كارت')}</option><option value="instapay">{pick('InstaPay', 'إنستا باي')}</option><option value="wallet">{pick('Wallet', 'محفظة')}</option>
                   </select></label>
                 <label className="text-xs text-slate-600">{pick('Note', 'ملاحظة')}<input value={note} onChange={(e) => setNote(e.target.value)} className={inp} /></label>
-                <button type="submit" className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold cursor-pointer">{pick('Take payment', 'استلام دفعة')}</button>
+                <button type="submit" disabled={!!refusal} className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{pick('Take payment', 'استلام دفعة')}</button>
               </form>
             )}
           </>

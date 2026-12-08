@@ -1,5 +1,6 @@
 """Point of sale: creating a sale (FEFO allocation, discounts, loyalty, delivery), refunds, receipt and the sale JSON view."""
 
+import logging
 from datetime import datetime, time
 from decimal import Decimal
 from typing import Optional
@@ -792,7 +793,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         deduct_tablets(batch, take_tabs, tpb, db=db)
                     except ValueError as exc:
                         db.rollback()
-                        raise ApiError(409, "stock_conflict", str(exc))
+                        logging.getLogger("pharmacore").warning("sale stock conflict: %s", exc, exc_info=True)
+                        raise ApiError(409, "stock_conflict",
+                                       "Another sale took this stock at the same moment. Check the quantity and try again.")
                     box_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
                     unit_cost = box_cost / D(tpb)
                     total_cost += money_round(unit_cost * D(take_tabs))
@@ -851,7 +854,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     atomic_deduct_batch(db, batch.id, take_qty)
                 except ValueError as exc:
                     db.rollback()
-                    raise ApiError(409, "stock_conflict", str(exc))
+                    logging.getLogger("pharmacore").warning("sale stock conflict: %s", exc, exc_info=True)
+                    raise ApiError(409, "stock_conflict",
+                                   "Another sale took this stock at the same moment. Check the quantity and try again.")
 
                 unit_cost = D(batch.purchase_price if batch.purchase_price is not None else med.purchase_price)
                 unit_sell = D(batch.selling_price) if (pricing_policy == "batch_price" and batch.selling_price is not None) else D(med.selling_price)

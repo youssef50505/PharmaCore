@@ -1,10 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { probeHealth, readHealth, type ProbeFn } from './discovery';
+import { compareServerVersion, versionMismatchMessage, versionNoteMessage, type VersionVerdict } from './versionGate';
 
 /**
  * Watches the LAN server for a POS terminal and says in one word whether the counter can sell:
  *
- *   online    /api/health answered 200 {status: ok}
+ *   online    /api/health answered 200 {status: ok} and the server runs a compatible version (`major.minor`); a
+ *             patch or a missing version is allowed and only logged
+ *   version_mismatch  the server is up and healthy on another `major.minor`: the counter must not sell, so the
+ *             loopback proxy refuses the till's writes instead of letting the first sale fail with 422
  *   degraded  the API answers but its database does not (503, PostgreSQL stopped or restarting)
  *   offline   nothing PharmaCore answers (server PC off, cable out, wrong address), after `offlineAfter` misses in a row
  *   unknown   not checked yet
@@ -15,7 +19,14 @@ import { probeHealth, readHealth, type ProbeFn } from './discovery';
  * (`reportFailure`) so the state does not wait for the next check.
  */
 
-export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline';
+export type ServerState = 'unknown' | 'online' | 'degraded' | 'offline' | 'version_mismatch' | 'version_note';
+
+/** One line for the log when the versions differ but selling is still allowed. */
+function gateDetail(verdict: VersionVerdict, serverVersion: string | null, clientVersion: string): string {
+  if (verdict === 'unknown') return `server declares no version (client ${clientVersion}); selling allowed`;
+  if (verdict === 'patch') return `patch differs: server ${serverVersion ?? '?'}, client ${clientVersion}; selling allowed`;
+  return `different major.minor: server ${serverVersion ?? '?'}, client ${clientVersion}; selling refused`;
+}
 
 export interface ServerSnapshot {
   state: ServerState;
@@ -26,7 +37,16 @@ export interface ServerSnapshot {
   consecutiveFailures: number;
   latencyMs: number | null;
   detail: string;
+  /** The counter's own line while selling is still allowed (a patch gap, or a server that declares no version). */
+  noteAr: string;
+  noteEn: string;
   target: string;
+  /** The version the server declared in its last answer, null when it declared none. */
+  serverVersion: string | null;
+  /** The version of this build, as the shell was started with. */
+  clientVersion: string;
+  /** What the version rule said about the last answer: ok / patch / unknown allow selling, mismatch refuses it. */
+  versionVerdict: 'ok' | 'patch' | 'mismatch' | 'unknown';
 }
 
 export interface ServerMonitorOptions {
@@ -38,6 +58,12 @@ export interface ServerMonitorOptions {
   timeoutMs?: number;
   probe?: ProbeFn;
   now?: () => number;
+  /**
+   * Version of this build. A LAN terminal passes the app version, and a server on anything else is refused.
+   * Empty means "not configured": local-engine mode and unit tests build the monitor without it, and main.ts
+   * always passes it (tests/versionGate.test.ts holds that wiring).
+   */
+  clientVersion?: string;
 }
 
 export class ServerMonitor extends EventEmitter {
@@ -48,6 +74,7 @@ export class ServerMonitor extends EventEmitter {
   private readonly timeoutMs: number;
   private readonly probe: ProbeFn;
   private readonly now: () => number;
+  private readonly clientVersion: string;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private checking: Promise<ServerSnapshot> | null = null;
@@ -62,7 +89,8 @@ export class ServerMonitor extends EventEmitter {
     this.timeoutMs = Math.max(100, options.timeoutMs ?? 2500);
     this.probe = options.probe ?? probeHealth;
     this.now = options.now ?? Date.now;
-    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', target: '' };
+    this.clientVersion = (options.clientVersion ?? '').trim();
+    this.snap = { state: 'unknown', since: this.now(), lastOkAt: null, lastCheckAt: null, consecutiveFailures: 0, latencyMs: null, detail: '', noteAr: '', noteEn: '', target: '', serverVersion: null, clientVersion: this.clientVersion, versionVerdict: 'unknown' };
   }
 
   snapshot(): ServerSnapshot {
@@ -123,8 +151,24 @@ export class ServerMonitor extends EventEmitter {
     this.snap.lastCheckAt = at;
     this.snap.target = target;
     const verdict = readHealth(res.status, res.body);
-    if (verdict.isPharmaCore && verdict.healthy) {
-      this.transition('online', 'ok', res.latencyMs);
+    this.snap.serverVersion = verdict.version ?? null;
+    // A build that was not told its own version cannot gate (local engine, unit tests); a LAN terminal always is.
+    const gate = this.clientVersion ? compareServerVersion(verdict.version, this.clientVersion) : 'ok';
+    this.snap.versionVerdict = gate;
+    if (verdict.isPharmaCore && verdict.healthy && gate === 'mismatch') {
+      this.snap.lastOkAt = at;
+      this.snap.consecutiveFailures = 0;
+      this.transition('version_mismatch', versionMismatchMessage(verdict.version ?? null, this.clientVersion), res.latencyMs);
+    } else if (verdict.isPharmaCore && verdict.healthy) {
+      // `patch` and `unknown` are allowed on purpose (versionGate.ts): the counter keeps selling. The difference
+      // still goes on the screen, as a quiet line, because a log line nobody reads is not a guard - and the pair of
+      // numbers is what tells support which side has to move.
+      if (gate === 'ok') {
+        this.transition('online', 'ok', res.latencyMs);
+      } else {
+        this.transition('version_note', gateDetail(gate, verdict.version ?? null, this.clientVersion), res.latencyMs,
+          versionNoteMessage(verdict.version ?? null, this.clientVersion));
+      }
       this.snap.lastOkAt = at;
       this.snap.consecutiveFailures = 0;
     } else if (verdict.isPharmaCore) {
@@ -146,8 +190,10 @@ export class ServerMonitor extends EventEmitter {
     if (this.snap.consecutiveFailures >= this.offlineAfter) this.transition('offline', detail, null);
   }
 
-  private transition(state: ServerState, detail: string, latencyMs: number | null): void {
+  private transition(state: ServerState, detail: string, latencyMs: number | null, note: { ar: string; en: string } | null = null): void {
     this.snap.detail = detail;
+    this.snap.noteAr = note?.ar ?? '';
+    this.snap.noteEn = note?.en ?? '';
     this.snap.latencyMs = latencyMs;
     if (this.snap.state === state) return;
     this.snap.state = state;
@@ -158,9 +204,12 @@ export class ServerMonitor extends EventEmitter {
   private schedule(): void {
     if (!this.running) return;
     if (this.timer) clearTimeout(this.timer);
-    const healthy = this.snap.state === 'online';
+    // A version mismatch is a definite answer from a live server, not a lost packet: re-check on the normal
+    // interval so a fixed server is noticed within seconds, and never let it slide into the failure backoff.
+    const steady = this.snap.state === 'online' || this.snap.state === 'version_mismatch'
+      || this.snap.state === 'version_note'; // a live server on another release is a definite answer, not a lost packet
     const failures = this.snap.consecutiveFailures;
-    const delay = healthy
+    const delay = steady
       ? this.intervalMs
       : Math.min(this.maxBackoffMs, 1000 * 2 ** Math.min(Math.max(failures - 1, 0), 10));
     this.timer = setTimeout(() => {

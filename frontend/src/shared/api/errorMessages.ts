@@ -9,6 +9,17 @@
  * and fails when one of their codes has no Arabic sentence on either side, so this table cannot quietly fall behind.
  */
 export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
+  // The server sends these as a bare token in `detail` (a machine code the frontend matches on), so the token stays
+  // and the screen writes the sentence.
+  session_closed: { ar: 'الجلسة دي اتقفلت. سجّل دخول تاني.', en: 'This session was closed. Sign in again.' },
+  no_session: { ar: 'مفيش جلسة مفتوحة.', en: 'No open session.' },
+  not_locked: { ar: 'السجل مش مقفول.', en: 'That record is not locked.' },
+  setup_already_done: { ar: 'الصيدلية متظبطة خلاص.', en: 'This pharmacy is already set up.' },
+  demo_reset_unavailable: { ar: 'إعادة ضبط بيانات العرض مش متاحة على النسخة دي.', en: 'Demo reset is not available on this installation.' },
+  payroll_month_locked: { ar: 'شهر المرتبات ده مقفول. افتحه (مع السبب) قبل ما تغيّر فيه.', en: 'This payroll month is locked. Unlock it with a reason first.' },
+  attendance_managed_by_sessions: { ar: 'السطر ده جاي من شيفت مسجّل. صحّح الشيفت بدل ما تعدّل السطر.', en: 'This row is mirrored from a work session. Correct the session instead.' },
+  // the server sends a list of problems in `detail`, which the screen cannot read: it needs a sentence
+  einvoice_invalid: { ar: 'الفاتورة فيها مشاكل لازم تتصلح قبل ما تتصدر. راجع المشاكل وجرّب تاني.', en: 'This receipt has problems that must be fixed before it can be issued.' },
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
   batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
   batch_mismatch: { ar: 'الدفعة اللي اخترتها مش من نفس الصنف.', en: 'The batch you picked is not for this medicine.' },
@@ -60,6 +71,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   sale_has_returns: { ar: 'الفاتورة دي عليها مرتجعات، مينفعش تتلغي.', en: 'This sale has returns against it and cannot be voided.' },
   sale_not_completed: { ar: 'الفاتورة مش مكتملة.', en: 'That sale is not completed.' },
   sale_not_found: { ar: 'الفاتورة مش موجودة.', en: 'That sale does not exist.' },
+  stock_conflict: { ar: 'حد تاني خد الكمية دي في نفس اللحظة. راجع الكمية وجرّب تاني.', en: 'Another sale took this stock at the same moment. Check the quantity and try again.' },
   stock_insufficient: { ar: 'المخزون مش كفاية للكمية دي.', en: 'There is not enough stock for that quantity.' },
   tax_rate_forbidden: { ar: 'المحل مالوش نسبة ضريبة، والنسبة إعداد المالك: مينفعش الكاشير يحددها.', en: 'This shop has no tax rate, and the rate is the owner setting: the till cannot set one.' },
   amount_too_small: { ar: 'المبلغ أصغر من الحد المسموح.', en: "That amount is below the minimum." },

@@ -2,6 +2,7 @@
 
 Moved verbatim from auth/api/setup.py; the router keeps the routes and their docstrings.
 """
+import logging
 from pathlib import Path
 import uuid
 

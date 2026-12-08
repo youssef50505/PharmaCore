@@ -39,6 +39,32 @@ describe('SuppliersPage retry after a dropped connection', () => {
     localStorage.setItem('pharmacore_token', 'tok');
   });
 
+  it('a 422 on a supplier payment says it is recorded already, and the confirm button waits', async () => {
+    const user = userEvent.setup();
+    const writes: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (init?.method === 'POST' && url.includes('/api/suppliers/payments')) {
+        writes.push(url);
+        return Promise.resolve(json(422, { code: 'idempotency_key_reused', detail: 'idempotency_key_reused', detail_ar: 'الفاتورة دي اتسجلت خلاص.' }));
+      }
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/purchases')) return Promise.resolve(json(200, [PO]));
+      if (url.includes('/api/suppliers')) return Promise.resolve(json(200, [SUPPLIER]));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><SuppliersPage /></AppProvider>);
+    await user.click(await screen.findByRole('button', { name: /suppliers & payables/i }));
+    await user.click(await screen.findByRole('button', { name: /record payment/i }));
+    const amount = await screen.findByLabelText('Amount');
+    await user.clear(amount);
+    await user.type(amount, '250');
+    await user.click(screen.getByRole('button', { name: /confirm payment/i }));
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    const banner = await screen.findByTestId('idempotency-banner');
+    expect(banner).toHaveAttribute('data-kind', 'recorded');
+    expect(screen.getByRole('button', { name: /confirm payment/i })).toBeDisabled();
+  });
+
   it('a supplier payment tapped again after a network failure reuses the same Idempotency-Key', async () => {
     const user = userEvent.setup();
     const writes = setup('/api/suppliers/payments');
