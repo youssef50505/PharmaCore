@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import (ClaimSettlement, CustomerPayment, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
+from app.models import (ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
                         OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.modules.finance.accounting import ZERO, sale_effects
@@ -29,6 +29,10 @@ ACCOUNTS = {
     "1050": ("Cash with delivery drivers", "عهدة المناديب (كاش عند الباب)", "asset"),
     "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
     "1110": ("Insurance and company receivables", "مستحقات شركات التأمين والشركات", "asset"),
+    # Money one branch collected for an invoice another branch owns. The collecting branch carries the cash and
+    # owes this account; the invoice's branch is owed it and credits its own receivable. It nets to zero across the
+    # shop once the branches settle, and each branch's books balance on their own (#2006).
+    "1150": ("Inter-branch current account", "حساب جاري بين الفروع", "asset"),
     "1200": ("Inventory", "المخزون", "asset"),
     "1300": ("Employee advances", "سلف الموظفين", "asset"),
     "2000": ("Accounts payable (suppliers)", "الموردين (دائنون)", "liability"),
@@ -347,16 +351,49 @@ def _supplier_credit_entries(db: Session, lo: datetime, hi: datetime, branch_id:
 
 
 def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Money received from customers against their debt."""
-    out: list[dict] = []
-    cq = db.query(CustomerPayment).filter(CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
-    if branch_id:
-        cq = cq.filter(CustomerPayment.branch_id == branch_id)
-    for p in cq.all():
-        a = _dec(p.amount)
-        out.append(_entry(p.created_at.date(), "customer_payments", f"Customer payment #{p.id}",
-                          [(money_account(p.method), a, ZERO), ("1100", ZERO, a)]))
+    """Money received from customers against their debt, booked to the branch that owns the invoice it paid (#2006).
 
+    The shop's books stay one entry per payment: cash in, receivable down. A branch's books need two, because the
+    drawer that took the money and the invoice that carried the debt can be different branches - cash in the collecting
+    branch, the receivable down in the invoice's branch, and 1150 carrying the difference between them so each branch's
+    page still balances on its own. A payment from before this revision carries no allocation and books as it did.
+    """
+    out: list[dict] = []
+    window = (CustomerPayment.created_at >= lo, CustomerPayment.created_at < hi)
+    if branch_id is None:
+        for p in db.query(CustomerPayment).filter(*window).all():
+            a = _dec(p.amount)
+            out.append(_entry(p.created_at.date(), "customer_payments", f"Customer payment #{p.id}",
+                              [(money_account(p.method), a, ZERO), ("1100", ZERO, a)]))
+        return out
+    for p in db.query(CustomerPayment).filter(*window, CustomerPayment.branch_id == branch_id).all():
+        own = foreign = ZERO
+        for a in db.query(CustomerPaymentAllocation).filter(CustomerPaymentAllocation.payment_id == p.id).all():
+            sale_branch = db.query(Sale.branch_id).filter(Sale.id == a.sale_id).scalar()
+            if sale_branch == branch_id:
+                own += _dec(a.amount)
+            else:
+                foreign += _dec(a.amount)
+        total = _dec(p.amount)
+        unnamed = total - own - foreign  # a payment with no allocation: the rows written before this revision
+        lines = [(money_account(p.method), total, ZERO)]
+        if own + unnamed:
+            lines.append(("1100", ZERO, own + unnamed))
+        if foreign:
+            lines.append(("1150", ZERO, foreign))
+        out.append(_entry(p.created_at.date(), "customer_payments", f"Customer payment #{p.id}", lines))
+    rows = (db.query(CustomerPaymentAllocation, CustomerPayment, Sale)
+            .join(CustomerPayment, CustomerPayment.id == CustomerPaymentAllocation.payment_id)
+            .join(Sale, Sale.id == CustomerPaymentAllocation.sale_id)
+            .filter(*window, Sale.branch_id == branch_id, CustomerPayment.branch_id != branch_id).all())
+    per_payment: dict = {}
+    for a, p, _sale in rows:
+        prev = per_payment.get(p.id)
+        per_payment[p.id] = (p, (prev[1] if prev else ZERO) + _dec(a.amount))
+    for pid, (p, amount) in per_payment.items():
+        out.append(_entry(p.created_at.date(), "customer_payments",
+                          f"Customer payment #{p.id} collected in branch {p.branch_id}",
+                          [("1150", amount, ZERO), ("1100", ZERO, amount)]))
     return out
 
 

@@ -3,6 +3,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Optional
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.core import clock
@@ -10,7 +11,8 @@ from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
-from app.models import AuditLog, Branch, Customer, CustomerPayment, CustomerWriteOff, Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User
+from app.models import (AuditLog, Branch, Customer, CustomerPayment, CustomerPaymentAllocation, CustomerWriteOff,
+                        Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User)
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
 from app.shared.services import D, build_pdf_report, money_float, money_round
@@ -35,6 +37,177 @@ def _customer(db: Session, customer_id: int) -> Customer:
 def payment_out(p: CustomerPayment) -> dict:
     return {"id": p.id, "customer_id": p.customer_id, "branch_id": p.branch_id, "amount": money_float(D(p.amount)), "method": p.method,
             "note": p.note or "", "created_at": p.created_at.isoformat() if p.created_at else None}
+
+
+def _customer_rows(db: Session, customer_id: int) -> dict:
+    """Every row the statement reads, loaded once and shared by the movement replay and the per-invoice replay.
+
+    Six queries, whatever the customer's size. The statement opens on every visit to the card, and before this the
+    per-invoice replay ran one statement per chunk of invoice ids, so a customer with 1100 invoices cost 23 statements
+    against 15 for a customer with three (#2042). The returns and the allocations are joined through `sales` instead
+    of being asked for with an `IN (...)` list of every invoice id, so there is no chunk to loop over.
+    """
+    opening = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=customer_id).first()
+    sales = db.query(Sale).filter(Sale.customer_id == customer_id).order_by(Sale.id).all()
+    # An outer join, because a return that came back without an invoice names its customer directly and has no
+    # sale to join through (#1711). They belong in the same list: the movement replay needs them and the per-invoice
+    # replay skips them by their null sale_id, so this stays one query.
+    returns = (db.query(SaleReturn).outerjoin(Sale, Sale.id == SaleReturn.sale_id)
+               .filter(or_(Sale.customer_id == customer_id, SaleReturn.customer_id == customer_id))
+               .order_by(SaleReturn.id).all())
+    allocations = (db.query(CustomerPaymentAllocation).join(Sale, Sale.id == CustomerPaymentAllocation.sale_id)
+                   .filter(Sale.customer_id == customer_id).all())
+    payments = (db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id)
+                .order_by(CustomerPayment.id).all())
+    write_offs = (db.query(CustomerWriteOff).filter(CustomerWriteOff.customer_id == customer_id)
+                  .order_by(CustomerWriteOff.id).all())
+    refund_audit: dict = {}
+    refunded_ids = [str(s.id) for s in sales if s.status == "refunded"]
+    if refunded_ids:
+        # only the refunded sales, never every sale: this is the one list that stays small
+        for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED",
+                                           AuditLog.entity_id.in_(refunded_ids)).all():
+            refund_audit[a.entity_id] = a.created_at
+    return {"opening": opening, "sales": sales, "returns": returns, "allocations": allocations,
+            "payments": payments, "write_offs": write_offs, "refund_audit": refund_audit}
+
+
+def _open_invoices(db: Session, customer_id: int, rows: Optional[dict] = None) -> list:
+    """The customer's unpaid invoices, oldest first, each with what is still open on it (#2006).
+
+    Replayed from the same rows the statement replays and in the same order, so a payment is applied to the invoices
+    the customer reads on their statement - one rule, one place. A return takes its debt part off its own invoice; a
+    payment that already carries allocations takes its rows off those invoices; a payment or write-off recorded before
+    allocations existed (and a write-off, which names no invoice) comes off the oldest open invoice first, which is
+    what the statement's running balance has always shown.
+
+    `rows` is `_customer_rows(...)` when the caller already loaded it: the statement does, so the whole page costs one
+    load rather than one per replay (#2042).
+    """
+    rows = rows if rows is not None else _customer_rows(db, customer_id)
+    sales = [s for s in rows["sales"] if s.payment_method == "credit"]
+    if not sales:
+        return []
+    open_by_sale = {}
+    for s in sales:
+        unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
+        if unpaid > 0:
+            open_by_sale[s.id] = unpaid
+    if not open_by_sale:
+        return []
+    ids = set(open_by_sale)
+    for r in rows["returns"]:
+        if r.sale_id in ids:
+            part = D(r.debt_part) if r.debt_part is not None else Decimal("0")
+            open_by_sale[r.sale_id] = max(Decimal("0"), open_by_sale[r.sale_id] - part)
+    allocated_payment_ids = set()
+    for a in rows["allocations"]:
+        if a.sale_id in ids:
+            allocated_payment_ids.add(a.payment_id)
+            open_by_sale[a.sale_id] = max(Decimal("0"), open_by_sale[a.sale_id] - D(a.amount))
+    ordered = [(s, open_by_sale[s.id]) for s in sales if open_by_sale.get(s.id, Decimal("0")) > 0]
+    unnamed = sum((D(p.amount) for p in rows["payments"] if p.id not in allocated_payment_ids), Decimal("0"))
+    unnamed += sum((D(w.amount) for w in rows["write_offs"]), Decimal("0"))
+    out = []
+    for s, remaining in ordered:
+        if unnamed >= remaining:
+            unnamed -= remaining
+            continue
+        out.append((s, remaining - unnamed))
+        unnamed = Decimal("0")
+    return out
+
+
+_BUCKET_KEYS = ("current", "1-30", "31-60", "61-90", "90+")
+
+
+def _age_bucket(days: int) -> str:
+    """The receivable bucket for an invoice `days` old. Same edges as the supplier side in purchases_service, which
+    buckets by due date because a supplier carries payment terms; a customer has none, so the age of the invoice is
+    what the owner chases."""
+    if days <= 0:
+        return "current"
+    if days <= 30:
+        return "1-30"
+    if days <= 60:
+        return "31-60"
+    if days <= 90:
+        return "61-90"
+    return "90+"
+
+
+def _open_invoice_rows(db: Session, c: Customer, today: date, rows: Optional[dict] = None):
+    """(rows, buckets) for one customer, built from `_open_invoices` - one replay, three readers.
+
+    `paid` is what the invoice no longer asks for, less the part a return took off it: total - returned - open. It is
+    arithmetic, not a stored column, because the stored `amount_paid` never followed a cross-invoice allocation.
+    """
+    loaded = rows if rows is not None else _customer_rows(db, c.id)
+    invoices = _open_invoices(db, c.id, loaded)
+    # the returns that took debt off each invoice, from the same load the replay used: no second query per chunk
+    ids = {sale.id for sale, _ in invoices}
+    returned_by_sale: dict = {}
+    for r in loaded["returns"]:
+        if r.sale_id in ids:
+            part = D(r.debt_part) if r.debt_part is not None else Decimal("0")
+            returned_by_sale[r.sale_id] = returned_by_sale.get(r.sale_id, Decimal("0")) + part
+    rows, buckets = [], {k: Decimal("0") for k in _BUCKET_KEYS}
+    for sale, open_amount in invoices:
+        returned = returned_by_sale.get(sale.id, Decimal("0"))
+        total = D(sale.total_amount)
+        days = (today - sale.created_at.date()).days if sale.created_at else 0
+        buckets[_age_bucket(days)] += open_amount
+        rows.append({"sale_id": sale.id, "invoice_number": sale.invoice_number,
+                     "date": sale.created_at.date().isoformat() if sale.created_at else None,
+                     "total": money_float(total), "returned": money_float(returned),
+                     "paid": money_float(total - returned - open_amount),
+                     "open": money_float(open_amount), "days_overdue": max(0, days)})
+    return rows, buckets
+
+
+def open_invoices(db: Session, customer_id: int, user: User) -> dict:
+    """What is still open on each of the customer's invoices, and how late it is (#1723).
+
+    Before this the only per-invoice number anywhere was `total - amount_paid`, which ignores the returns and the
+    allocations that came off the same invoice: the owner could see a debt of 550.00 and no way to say which invoice
+    it belonged to. `_open_invoices` is the same replay a payment is applied from, so this is the figure the money
+    actually follows - not a second opinion.
+    """
+    _require_staff(user)
+    c = _customer(db, customer_id)
+    rows, buckets = _open_invoice_rows(db, c, clock.today())
+    return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
+            "invoices": rows,
+            "total_open": money_float(sum((D(r["open"]) for r in rows), Decimal("0"))),
+            "aging": {k: money_float(v) for k, v in buckets.items()}}
+
+
+def customer_aging(db: Session, user: User) -> list:
+    """Receivables by age, in the same buckets as the supplier payables aging (#1723).
+
+    The supplier side buckets by due date; a customer carries no payment terms, so the bucket is the age of the
+    invoice. Same keys, same edges, so the two reports read side by side.
+    """
+    _require_staff(user)
+    today = clock.today()
+    out = []
+    for c in db.query(Customer).all():
+        if D(c.debt_balance) <= Decimal("0"):
+            continue
+        rows, buckets = _open_invoice_rows(db, c, today)
+        if not rows:
+            continue
+        open_total = sum((D(r["open"]) for r in rows), Decimal("0"))
+        dates = [r["date"] for r in rows if r["date"]]
+        out.append({"customer_id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "",
+                    "debt_balance": money_float(D(c.debt_balance)),
+                    "open_total": money_float(open_total),
+                    "buckets": {k: money_float(v) for k, v in buckets.items()},
+                    "overdue_total": money_float(open_total - buckets["current"]),
+                    "max_days_overdue": max([r["days_overdue"] for r in rows] or [0]),
+                    "oldest_invoice": min(dates) if dates else None})
+    out.sort(key=lambda e: e["open_total"], reverse=True)
+    return out
 
 
 def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
@@ -87,11 +260,24 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         points_earned = int(amount // Decimal("20"))
         if points_earned > 0:
             c.loyalty_points = int(c.loyalty_points or 0) + points_earned
+        # read the invoices this money settles BEFORE the payment row exists. `_open_invoices` treats a payment with no
+        # allocations as unattributed money and takes it off the oldest invoice first, so a payment added first was
+        # counted twice - once as unattributed and once by the allocation loop below - and the allocation landed on the
+        # newest invoice instead of the oldest (#1723).
+        open_before = _open_invoices(db, c.id)
         p = CustomerPayment(customer_id=c.id, branch_id=payload.branch_id, shift_id=drawer.id if drawer else None,
                             user_id=user.id, amount=money_float(amount), method=payload.method,
                             note=payload.note.strip(), idempotency_key=key)
         db.add(p)
         db.flush()
+        # which invoices this money settled, oldest first, so the ledger can book each branch its own share (#2006)
+        left = amount
+        for sale, open_amount in open_before:
+            if left <= 0:
+                break
+            take = min(left, open_amount)
+            db.add(CustomerPaymentAllocation(payment_id=p.id, sale_id=sale.id, amount=money_float(take)))
+            left -= take
         log_audit(db, "CUSTOMER_DEBT_PAYMENT", "customer", str(c.id),
                   f"{money_float(amount):.2f} EGP by {payload.method}" + (f" (+{points_earned} loyalty points)" if points_earned else ""),
                   user=user)
@@ -174,22 +360,22 @@ def _date(value: Optional[str], field: str) -> Optional[date]:
 _PAYMENT_METHOD_AR = {"cash": "نقدي", "card": "فيزا", "instapay": "إنستاباي", "wallet": "محفظة", "credit": "آجل"}
 
 
-def _opening_move(db: Session, customer_id: int) -> list:
+def _opening_move(rows: dict) -> list:
     """The debt the shop recorded on its first day.
 
     It is real debt it entered on purpose: the statement shows it as a line, the way the supplier statement shows the
     supplier's opening, instead of leaving it in `unreconciled`."""
-    opening = db.query(PartyOpeningBalance).filter_by(kind="customer", party_id=customer_id).first()
+    opening = rows["opening"]
     if opening is None or D(opening.amount) <= 0:
         return []
     return [(datetime.combine(opening.as_of, time.min), -1, "opening", "OPENING",
              "Opening balance", "رصيد افتتاحي", D(opening.amount), Decimal("0"))]
 
 
-def _credit_sale_moves(db: Session, customer_id: int) -> list:
+def _credit_sale_moves(rows: dict) -> list:
     """Credit sales that left debt, the returns against them, and the refunds that cancelled it."""
     moves = []
-    sales = db.query(Sale).filter(Sale.customer_id == customer_id, Sale.payment_method == "credit").order_by(Sale.id).all()
+    sales = [s for s in rows["sales"] if s.payment_method == "credit"]
     by_id = {s.id: s for s in sales}
     for s in sales:
         unpaid = max(Decimal("0"), D(s.total_amount) - D(s.amount_paid))
@@ -197,11 +383,7 @@ def _credit_sale_moves(db: Session, customer_id: int) -> list:
             moves.append((s.created_at, 0, "sale", s.invoice_number, "Credit sale", "بيع آجل", unpaid, Decimal("0")))
     if not by_id:
         return moves
-    returns = []
-    ids = list(by_id)
-    for i in range(0, len(ids), _CHUNK):  # chunked: a long-standing credit customer must not exceed the database's bind-variable limit
-        returns += db.query(SaleReturn).filter(SaleReturn.sale_id.in_(ids[i:i + _CHUNK])).all()
-    returns.sort(key=lambda r: r.id)
+    returns = [r for r in rows["returns"] if r.sale_id in by_id]
     returned_sale_ids = {r.sale_id for r in returns}
     done: dict = {}
     for r in returns:
@@ -211,21 +393,16 @@ def _credit_sale_moves(db: Session, customer_id: int) -> list:
         if part > 0:
             moves.append((r.created_at, 1, "return", s.invoice_number, "Return on credit sale", "مرتجع على بيع آجل", Decimal("0"), part))
     refunded = [s for s in sales if s.status == "refunded" and s.id not in returned_sale_ids]
-    if refunded:
-        when = {}
-        rids = [str(s.id) for s in refunded]
-        for i in range(0, len(rids), _CHUNK):
-            for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
-                when[a.entity_id] = a.created_at
-        for s in refunded:
-            unpaid = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
-                max(Decimal("0"), D(s.total_amount) - D(s.amount_paid)))
-            if unpaid > 0 and str(s.id) in when:
-                moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", "رد قيمة بيع آجل", Decimal("0"), unpaid))
+    when = rows["refund_audit"]
+    for s in refunded:
+        unpaid = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
+            max(Decimal("0"), D(s.total_amount) - D(s.amount_paid)))
+        if unpaid > 0 and str(s.id) in when:
+            moves.append((when[str(s.id)], 1, "refund", s.invoice_number, "Refund of credit sale", "رد قيمة بيع آجل", Decimal("0"), unpaid))
     return moves
 
 
-def _door_collection_moves(db: Session, customer_id: int) -> list:
+def _door_collection_moves(rows: dict) -> list:
     """Pay-at-the-door sales the driver collected short, and the returns or refunds that cancelled that debt.
 
     A driver who collected less than the bill at the door puts the difference on the customer's debt: the statement
@@ -233,7 +410,7 @@ def _door_collection_moves(db: Session, customer_id: int) -> list:
     cancels the still-unpaid part of it (the paid part went back as cash): show that credit too."""
     from app.modules.pos.delivery_service import expected_cash  # local import: pos imports customers' models through sales
     moves = []
-    door = db.query(Sale).filter(Sale.customer_id == customer_id, Sale.cash_at_door == True).order_by(Sale.id).all()  # noqa: E712
+    door = [s for s in rows["sales"] if s.cash_at_door]
     door_by_id = {s.id: s for s in door}
     for s in door:
         short = max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0))
@@ -242,11 +419,7 @@ def _door_collection_moves(db: Session, customer_id: int) -> list:
                           "Short collection at the door", "تحصيل ناقص عند الباب", short, Decimal("0")))
     if not door_by_id:
         return moves
-    ids = list(door_by_id)
-    door_returns = []
-    for i in range(0, len(ids), _CHUNK):
-        door_returns += db.query(SaleReturn).filter(
-            SaleReturn.sale_id.in_(ids[i:i + _CHUNK]), SaleReturn.debt_part.isnot(None)).all()
+    door_returns = [r for r in rows["returns"] if r.sale_id in door_by_id and r.debt_part is not None]
     for r in door_returns:
         if D(r.debt_part) > 0:
             moves.append((r.created_at, 1, "return", door_by_id[r.sale_id].invoice_number,
@@ -254,59 +427,58 @@ def _door_collection_moves(db: Session, customer_id: int) -> list:
     door_returned = {r.sale_id for r in door_returns}
     door_refunded = [s for s in door
                      if s.status == "refunded" and s.id not in door_returned and s.delivery_status == "delivered"]
-    if door_refunded:
-        when = {}
-        rids = [str(s.id) for s in door_refunded]
-        for i in range(0, len(rids), _CHUNK):
-            for a in db.query(AuditLog).filter(AuditLog.action == "SALE_REFUNDED", AuditLog.entity_id.in_(rids[i:i + _CHUNK])).all():
-                when[a.entity_id] = a.created_at
-        for s in door_refunded:
-            cancelled = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
-                max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0)))
-            if cancelled > 0 and str(s.id) in when:
-                moves.append((when[str(s.id)], 1, "refund", s.invoice_number,
-                              "Refund cancels door-collection debt", "رد قيمة يلغي مديونية التحصيل عند الباب", Decimal("0"), cancelled))
+    when = rows["refund_audit"]
+    for s in door_refunded:
+        cancelled = D(s.refund_debt_cancelled) if s.refund_debt_cancelled is not None else (
+            max(Decimal("0"), expected_cash(s) - D(s.delivery_collected or 0)))
+        if cancelled > 0 and str(s.id) in when:
+            moves.append((when[str(s.id)], 1, "refund", s.invoice_number,
+                          "Refund cancels door-collection debt", "رد قيمة يلغي مديونية التحصيل عند الباب", Decimal("0"), cancelled))
     return moves
 
 
-def _invoice_less_return_moves(db: Session, customer_id: int) -> list:
+def _invoice_less_return_moves(rows: dict) -> list:
     """Returns that came back without an invoice and settled part of the balance (#1711).
 
     The card drops by that amount and nothing else on the statement explains it, which is the unexplained balance
-    #1484 was about. The return document is the explanation: one credit line per return, under its own number."""
-    rows = (db.query(SaleReturn)
-            .filter(SaleReturn.customer_id == customer_id, SaleReturn.sale_id.is_(None),
-                    SaleReturn.debt_part.isnot(None))
-            .order_by(SaleReturn.id).all())
+    #1484 was about. The return document is the explanation: one credit line per return, under its own number.
+
+    Read from the statement's own load (#2042): an invoice-less return sits in `rows["returns"]` beside the
+    invoice-linked ones, so replaying it costs no query of its own."""
     return [(r.created_at, 1, "return", f"RET-{r.id:05d}", "Return invoice settles balance",
              "مرتجع بدون فاتورة يسدد المديونية", Decimal("0"), D(r.debt_part))
-            for r in rows if D(r.debt_part) > 0]
+            for r in rows["returns"]
+            if r.sale_id is None and r.debt_part is not None and D(r.debt_part) > 0]
 
 
-def _write_off_moves(db: Session, customer_id: int) -> list:
+def _write_off_moves(rows: dict) -> list:
     """Debt the owner gave up collecting. A credit, so the statement explains the balance it lowered instead of
     reporting the write-off as an unexplained gap (issue #1484)."""
     return [(w.created_at, 3, "write_off", f"WO-{w.id}", "Debt written off", "ديون معدومة", Decimal("0"), D(w.amount))
-            for w in db.query(CustomerWriteOff).filter(CustomerWriteOff.customer_id == customer_id).order_by(CustomerWriteOff.id).all()]
+            for w in rows["write_offs"]]
 
 
-def _payment_moves(db: Session, customer_id: int) -> list:
+def _payment_moves(rows: dict) -> list:
     """What the customer paid against the debt."""
     return [(p.created_at, 2, "payment", f"PAY-{p.id}", f"Payment ({p.method})",
              f"دفعة ({_PAYMENT_METHOD_AR.get(p.method, p.method)})", Decimal("0"), D(p.amount))
-            for p in db.query(CustomerPayment).filter(CustomerPayment.customer_id == customer_id).order_by(CustomerPayment.id).all()]
+            for p in rows["payments"]]
 
 
-def _movements(db: Session, customer_id: int) -> list:
+def _movements(db: Session, customer_id: int, rows: Optional[dict] = None) -> list:
     """Every change to the customer's debt, rebuilt from what happened: the first-day opening, credit sales, returns,
-    refunds and payments."""
+    refunds and payments.
+
+    `rows` is `_customer_rows(...)` when the caller already loaded it, so the statement pays for one load instead of
+    one per replay (#2042)."""
+    rows = rows if rows is not None else _customer_rows(db, customer_id)
     moves = []
-    moves += _opening_move(db, customer_id)
-    moves += _credit_sale_moves(db, customer_id)
-    moves += _invoice_less_return_moves(db, customer_id)
-    moves += _door_collection_moves(db, customer_id)
-    moves += _payment_moves(db, customer_id)
-    moves += _write_off_moves(db, customer_id)
+    moves += _opening_move(rows)
+    moves += _credit_sale_moves(rows)
+    moves += _invoice_less_return_moves(rows)
+    moves += _door_collection_moves(rows)
+    moves += _payment_moves(rows)
+    moves += _write_off_moves(rows)
     moves.sort(key=lambda m: (m[0], m[1]))
     return moves
 
@@ -336,7 +508,8 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
     lo = datetime.combine(df, time.min) if df else None
     hi = datetime.combine(dt, time.max) if dt else None
     balance, opening, lines = Decimal("0"), Decimal("0"), []
-    moves = _movements(db, customer_id)  # built once: the reconciliation below reuses it
+    loaded = _customer_rows(db, customer_id)  # one load, shared by the movement replay and the per-invoice one
+    moves = _movements(db, customer_id, loaded)  # built once: the reconciliation below reuses it
     for when, _o, kind, ref, desc, desc_ar, debit, credit in moves:
         if hi and when > hi:
             continue
@@ -346,11 +519,16 @@ def statement(db: Session, customer_id: int, date_from: Optional[str], date_to: 
             continue
         lines.append({"date": when.isoformat(), "type": kind, "reference": ref, "description": desc, "description_ar": desc_ar,
                       "debit": money_float(debit), "credit": money_float(credit), "balance": money_float(balance)})
+    # the running balance above is the replay the customer reads; this is the per-invoice answer to "which invoice
+    # is still open", from the same rows a payment is applied from
+    open_rows, open_buckets = _open_invoice_rows(db, c, clock.today(), loaded)
     return {"customer": {"id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "", "phone": c.phone},
             "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "opening_balance": money_float(opening), "lines": lines,
             "closing_balance": money_float(balance), "current_debt_balance": money_float(D(c.debt_balance)),
-            "unreconciled": money_float(unexplained_part(db, c, moves))}
+            "unreconciled": money_float(unexplained_part(db, c, moves)),
+            "open_invoices": open_rows,
+            "aging": {k: money_float(v) for k, v in open_buckets.items()}}
 
 
 _ARABIC_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
