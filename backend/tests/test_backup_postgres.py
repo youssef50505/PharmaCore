@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.modules.platform import backups  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
+import app.models  # noqa: E402,F401  registers every table before create_all
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 TOC = """;
@@ -26,6 +27,12 @@ TOC = """;
 
 
 class PgBackupUnitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # create_backup_file() reads the backup settings row, so the schema has to exist even though
+        # pg_dump itself is mocked here. Without it the first read dies on "no such table: system_settings".
+        Base.metadata.create_all(bind=engine)
+
     def setUp(self):
         # these tests assert plain .dump snapshots: never inherit a backup key from another module in the same process
         patcher = mock.patch.dict(os.environ)
