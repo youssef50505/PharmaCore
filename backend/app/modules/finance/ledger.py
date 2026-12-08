@@ -432,12 +432,42 @@ def _expense_entries(db: Session, first: date, last: date, branch_id: Optional[i
 # books as a stock loss, and booking them twice would double the loss.
 STOCK_LOSS_MOVEMENTS = ("adjustment_out", "stocktake")
 
-# Stock found on the shelf is the mirror of that loss: an adjustment in from the stock adjustment screen, which is
-# the one place a person corrects the shelf. Opening stock is NOT here - a new medicine's initial quantity and a CSV
-# import both arrive with the medicine itself, and their value is stated once in the owner's opening balance; booking
-# them here as well would count the same goods twice (#1516).
-STOCK_GAIN_MOVEMENTS = ("adjustment_in",)
+# Stock that arrived with no document behind it. A batch typed onto the shelf by hand posts a `purchase` movement
+# with no purchase order (medicines_service.add_medicine_batch): the goods are real and the shelf is up, but no
+# supplier invoiced them, so the receipt entry below never sees it and 1200 stayed at its old value while the shelf
+# grew by 250,000.00 in one measured case (#2299). The `purchase` rows that DO carry a PO are the receipt's own entry
+# and are skipped here by the reference filter, so nothing is counted twice.
+STOCK_GAIN_MOVEMENTS = ("adjustment_in", "purchase")
 STOCK_ADJUSTMENT_REFERENCE = "ADJUSTMENT"
+STOCK_PURCHASE_REFERENCE = "PO"
+
+# A lot sent back to a supplier the batch never named: the credit note is written only when the batch carries a
+# supplier, so this movement has nobody to credit and no expense row of its own. Measured on 796f8eed: ten boxes at
+# 50.00 left the shelf, no credit note, no expense, and 1200 stayed at -10,768.00. The two references below are the
+# ones something else already books - the supplier credit note, and a cancelled order leaving the receipt entries.
+STOCK_UNCREDITED_MOVEMENTS = ("return_supplier",)
+BOOKED_ELSEWHERE_REFERENCES = ("SUPPLIER_RETURN", "PO_CANCEL")
+
+# The first stock movement a medicine ever has is its opening stock: a new medicine's initial quantity, the CSV row
+# that creates it, or the catalog import. Its value is stated once in the owner's opening balance, so booking it here
+# as well would count the same goods twice (#1516). Every LATER increase on a medicine that already moved is a real
+# change to the shelf and is booked. The test is the stored movement, not the path that wrote it, so a new screen
+# that raises stock is read by the ledger the day it ships instead of needing its own line here (#2299).
+#   movement_type -> what the books do with it, read by tests/test_stock_movement_outcomes.py
+MOVEMENT_LEDGER_OUTCOME = {
+    "sale": "sale entry (revenue, VAT, cost of goods sold)",
+    "refund": "refund entry (the VAT and the cost come back)",
+    "purchase": "receipt entry with a PO; stock adjustment when there is no PO",
+    "adjustment_in": "stock adjustment, unless it is the medicine's opening stock",
+    "adjustment_out": "stock adjustment",
+    "stocktake": "stocktake variance, netted per session",
+    "disposal": "expense (expired batch)",
+    "damage": "expense (damage loss)",
+    "return_supplier": "supplier credit note; the cancelled order leaving the receipt entries; a stock loss when the "
+                       "batch names no supplier",
+    "transfer_in": "nets with transfer_out: an internal move, no value change",
+    "transfer_out": "nets with transfer_in: an internal move, no value change",
+}
 
 
 def _movement_value(m) -> Decimal:
@@ -461,15 +491,25 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
     """
     out: list[dict] = []
-    q = db.query(StockMovement).filter(StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS),
-                                       StockMovement.created_at >= lo, StockMovement.created_at < hi)
+    q = db.query(StockMovement).filter(
+        StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS + STOCK_UNCREDITED_MOVEMENTS),
+        StockMovement.created_at >= lo, StockMovement.created_at < hi)
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
+    rows = q.order_by(StockMovement.id).all()
+    # opening stock is the medicine's FIRST movement, read off the stored rows rather than off the path's name
+    first_move = dict(db.query(StockMovement.medicine_id, func.min(StockMovement.id))
+                      .group_by(StockMovement.medicine_id).all())
+    names = {u.id: (u.full_name_en or u.username or f"user {u.id}") for u in db.query(User).all()}
     per_session: dict = {}
     session_day: dict = {}
-    for m in q.order_by(StockMovement.id).all():
-        if m.movement_type in STOCK_GAIN_MOVEMENTS and m.reference_type != STOCK_ADJUSTMENT_REFERENCE:
-            continue  # opening stock: the medicine's own starting value, not a correction of the shelf
+    for m in rows:
+        if m.movement_type == "purchase" and (m.reference_type or "") == STOCK_PURCHASE_REFERENCE:
+            continue  # the receipt's own entry: _purchase_entries books it with the supplier's input VAT
+        if m.movement_type in STOCK_UNCREDITED_MOVEMENTS and (m.reference_type or "") in BOOKED_ELSEWHERE_REFERENCES:
+            continue  # the supplier credit note books it, or the cancelled order took its receipt entries with it
+        if m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id:
+            continue  # opening stock: the medicine's own starting value, not a change to the shelf
         value = _movement_value(m)
         if m.movement_type == "stocktake":
             per_session[m.reference_id] = per_session.get(m.reference_id, ZERO) + value
@@ -478,7 +518,11 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
         if value == ZERO:
             continue
         direction = "in" if m.movement_type in STOCK_GAIN_MOVEMENTS else "out"
-        out.append(_entry(m.created_at.date(), "stock_loss", f"Stock adjustment {direction} #{m.id} ({m.reason or 'no reason'})",
+        # the person and the day the movement happened: "stock appeared from nowhere" has to be traceable, and a
+        # correct total with no explanation behind it is not something the owner can act on
+        who = names.get(m.user_id, "unknown user")
+        out.append(_entry(m.created_at.date(), "stock_loss",
+                          f"Stock adjustment {direction} #{m.id} by {who} ({m.reason or 'no reason'})",
                           [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
                           [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
     for session_id, value in sorted(per_session.items(), key=lambda kv: (kv[0] is None, kv[0])):
