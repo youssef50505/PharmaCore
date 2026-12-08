@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page, APIRequestContext } from '@playwright/test';
+import { cashierMedicineNamesOrFail } from './helpers';
 
 // Cashier-path regressions found by hand on the running till (QC counter lane).
 // Each test fails if the behaviour it protects ever stops; no swallowed catches, no visibility branches.
@@ -58,10 +59,10 @@ async function openTill(page: Page) {
   await expect(page.getByText(/أصناف الفاتورة/).first()).toBeVisible({ timeout: 20_000 });
 }
 
-/** Add the first Panadol result and wait until the server has priced the line. */
-async function addPanadol(page: Page) {
+/** Add the first result for a name from the till's own list, and wait until the server has priced the line. */
+async function addFirstMedicine(page: Page, term: string) {
   await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill('Panadol');
+  await page.locator('div.fixed input[type=text]').fill(term);
   const first = page.locator('div.divide-y > div > button.flex-1').first();
   await expect(first).toBeVisible({ timeout: 10_000 });
   await first.click();
@@ -71,7 +72,8 @@ async function addPanadol(page: Page) {
 }
 
 test('a double F9 bills the customer once', async ({ page, request }) => {
-  const { owner } = await api(request);
+  const { owner, branchId } = await api(request);
+  const [tillName] = await cashierMedicineNamesOrFail(request, branchId, owner);
   const before = await salesCount(request, owner);
   const posted: number[] = [];
   page.on('response', (r) => {
@@ -79,7 +81,7 @@ test('a double F9 bills the customer once', async ({ page, request }) => {
   });
 
   await openTill(page);
-  await addPanadol(page);
+  await addFirstMedicine(page, tillName);
   await page.keyboard.press('F9');
   await page.keyboard.press('F9');
 
@@ -89,7 +91,8 @@ test('a double F9 bills the customer once', async ({ page, request }) => {
 });
 
 test('a lost response at F9 and a retry still bill once', async ({ page, request }) => {
-  const { owner } = await api(request);
+  const { owner, branchId } = await api(request);
+  const [tillName] = await cashierMedicineNamesOrFail(request, branchId, owner);
   const before = await salesCount(request, owner);
   let dropped = false;
   await page.route('**/api/sales', async (route) => {
@@ -103,7 +106,7 @@ test('a lost response at F9 and a retry still bill once', async ({ page, request
   });
 
   await openTill(page);
-  await addPanadol(page);
+  await addFirstMedicine(page, tillName);
   await page.keyboard.press('F9');
   // the till saw a failure but the sale is on the server
   await expect.poll(async () => salesCount(request, owner), { timeout: 20_000 }).toBe(before + 1);
@@ -116,9 +119,10 @@ test('a lost response at F9 and a retry still bill once', async ({ page, request
 test('a cashier cannot discount past the 10% cap, at the till or at the server', async ({ page, request }) => {
   const { owner, cashier, branchId } = await api(request);
   const before = await salesCount(request, owner);
+  const [tillName] = await cashierMedicineNamesOrFail(request, branchId, owner);
 
   await openTill(page);
-  await addPanadol(page);
+  await addFirstMedicine(page, tillName);
   const due = Number(await page.locator('#pos-amount-paid').getAttribute('placeholder'));
   expect(due).toBeGreaterThan(0);
 
@@ -132,8 +136,9 @@ test('a cashier cannot discount past the 10% cap, at the till or at the server',
 
   // the same refusal with the till out of the way
   const meds = await (await request.get(`/api/medicines?branch_id=${branchId}`, { headers: owner })).json();
-  const med = (Array.isArray(meds) ? meds : meds.items || []).find((m: any) => /panadol/i.test(m.name_en || ''));
-  expect(med, 'Panadol is in the demo catalogue').toBeTruthy();
+  const list = Array.isArray(meds) ? meds : meds.items || [];
+  const med = list.find((m: any) => Number(m.selling_price) > 0 && !m.controlled_class);
+  expect(med, 'الصيدلية ملهاش أدوية في الـseed').toBeTruthy();
   const price = Number(med.selling_price);
   const discount = Math.round(price * 12) / 100;
   const refused = await request.post('/api/sales', {

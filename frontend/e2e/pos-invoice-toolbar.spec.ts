@@ -50,7 +50,7 @@ async function openPos(page: Page, width: number, height: number) {
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
 }
 
-async function addItem(page: Page, q = 'Panadol') {
+async function addItem(page: Page, q: string) {
   await page.keyboard.press('F2');
   await page.locator('div.fixed input[type=text]').fill(q);
   const first = page.locator('div.divide-y > div > button.flex-1').first();

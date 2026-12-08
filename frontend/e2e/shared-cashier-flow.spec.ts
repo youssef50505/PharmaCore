@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { openMedicineSearch, searchResults } from './posSearch';
+import { cashierMedicineNamesOrFail } from './helpers';
 
 const shot = (name: string) => (process.env.SHOT_DIR ? { path: `${process.env.SHOT_DIR}/${name}.png` } : {});
 
@@ -28,11 +29,13 @@ test('cashier flow on a shared device: sell, switch, sell, close shift', async (
     expect(opened.ok()).toBeTruthy();
     const shift = await opened.json();
 
+    const [tillName] = await cashierMedicineNamesOrFail(request, adm.user.branch_id, owner);
+
     const sellOne = async () => {
       // the previous sale toast must be gone, or we would read the old invoice number
       await expect(page.getByText(/تم إصدار الفاتورة INV-/)).toHaveCount(0, { timeout: 15_000 });
       await page.getByRole('navigation').getByText('نقطة البيع (الكاشير)', { exact: true }).click();
-      const dialog = await openMedicineSearch(page, 'Panadol', (p) => p.getByRole('button', { name: /بحث F2/ }).click());
+      const dialog = await openMedicineSearch(page, tillName, (p) => p.getByRole('button', { name: /بحث F2/ }).click());
       const firstResult = searchResults(dialog).first();
       await expect(firstResult).toBeVisible();  // search is debounced: wait for the result, not for a fixed time
       await firstResult.click();

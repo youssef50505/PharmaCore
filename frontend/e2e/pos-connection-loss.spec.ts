@@ -1,5 +1,6 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
 import { addItem } from './posSearch';
+import { cashierMedicineNamesOrFail } from './helpers';
 
 // POS sale in progress when the connection or the database goes away (PostgreSQL restart, engine restart, a LAN
 // blip). The real page, the real Idempotency-Key middleware, the real database. The cashier keeps the cart, sees an
@@ -7,11 +8,14 @@ import { addItem } from './posSearch';
 // first attempt. Test cases: POS-CONN-01 (answer lost after the sale committed), POS-CONN-02 (database unavailable, 503).
 
 let ownerHeaders: Record<string, string> = {};
+let tillMedicine = '';
 let openedShiftId: number | null = null;
 
 async function prepare(request: APIRequestContext) {
   const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
   ownerHeaders = { Authorization: `Bearer ${adm.access_token}` };
+  // the medicine comes from the till's own branch list: a name typed by hand only lands on the demo seed (#2333)
+  tillMedicine = (await cashierMedicineNamesOrFail(request, adm.user.branch_id, ownerHeaders))[0];
   const cur = await (await request.get('/api/shifts/current', { headers: ownerHeaders })).json();
   if (!cur.shift) {
     const r = await request.post('/api/shifts/open', { headers: ownerHeaders, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
@@ -37,7 +41,7 @@ async function openPosWithOneItem(page: Page) {
   if (await nudge.isVisible({ timeout: 2000 }).catch(() => false)) await nudge.click();
   await page.getByRole('navigation').getByText('Point of Sale (POS)', { exact: true }).click();
   await expect(page.getByText('Invoice items (0)')).toBeVisible();
-  await addItem(page, 'Panadol');
+  await addItem(page, tillMedicine);
   await expect(page.getByText('Invoice items (1)')).toBeVisible();
   // The till puts the line on screen before the server has priced it, and F9 refuses a line with no price yet
   // (priceUpdating). Press F9 in that window and nothing is posted: the cashier is told the prices are still

@@ -4,6 +4,8 @@ import { cashierMedicines } from './helpers';
 const SHOT = process.env.SHOT_DIR;
 
 /** Real invoices through the real API, so the history has something to scroll: no mock, the same rows a till has. */
+let tillName = '';
+
 async function seedSales(request: APIRequestContext, count: number) {
   const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
   const h = { Authorization: `Bearer ${adm.access_token}` };
@@ -16,6 +18,7 @@ async function seedSales(request: APIRequestContext, count: number) {
   const meds = await cashierMedicines<any>(request, adm.user.branch_id, h);
   const list = meds.filter((m: any) => Number(m.selling_price) > 0 && !m.controlled_class);
   expect(list.length).toBeGreaterThan(0);
+  tillName = list[0].name_en;
   for (let i = 0; i < count; i += 1) {
     const r = await request.post('/api/sales', { headers: h, data: {
       branch_id: adm.user.branch_id, payment_method: 'cash', amount_paid: 100000,
@@ -48,7 +51,7 @@ async function openPos(page: Page, width: number, height: number) {
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
 }
 
-async function addItem(page: Page, q = 'Panadol') {
+async function addItem(page: Page, q: string) {
   await page.keyboard.press('F2');
   await page.locator('div.fixed input[type=text]').fill(q);
   const first = page.locator('div.divide-y > div > button.flex-1').first();
@@ -57,9 +60,25 @@ async function addItem(page: Page, q = 'Panadol') {
   await page.keyboard.press('Escape');
 }
 
+// Every test starts with a shift and one name the till can actually search: a name typed by hand only lands on the
+// demo seed, and a spec that keeps one goes red the day the seed changes (#2333).
+test.beforeEach(async ({ request }) => {
+  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  const h = { Authorization: `Bearer ${adm.access_token}` };
+  const cur = await (await request.get('/api/shifts/current', { headers: h })).json();
+  if (!cur.shift) {
+    const r = await request.post('/api/shifts/open', { headers: h, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
+    expect(r.ok()).toBeTruthy();
+  }
+  const meds = await cashierMedicines<any>(request, adm.user.branch_id, h);
+  const list = meds.filter((m: any) => Number(m.selling_price) > 0 && !m.controlled_class);
+  expect(list.length, 'الصيدلية ملهاش أدوية في الـseed').toBeGreaterThan(0);
+  tillName = list[0].name_en;
+});
+
 test('POS-TOAST-01 a refusal leaves the tender bar readable and is said once', async ({ page }) => {
   await openPos(page, 1024, 768);
-  await addItem(page);
+  await addItem(page, tillName);
   // the customer hands over 500, so the change is a real figure the cashier reads
   const paid = page.locator('#pos-amount-paid');
   if (await paid.isVisible().catch(() => false)) await paid.fill('500');

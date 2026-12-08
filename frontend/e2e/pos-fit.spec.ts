@@ -1,6 +1,6 @@
 import { test, expect, Page, APIRequestContext } from '@playwright/test';
 import { addItem } from './posSearch';
-import { cashierMedicines } from './helpers';
+import { cashierMedicines, cashierMedicineNamesOrFail } from './helpers';
 
 // #1558: the register has to fit a pharmacy counter screen.
 // - at 1366x768 and 1280x720 the Complete Sale (F9) button must be on screen without scrolling, because that is
@@ -109,9 +109,10 @@ test.describe('the register fits a counter screen', () => {
     });
   }
 
-  test('at 1024x768 the invoice table fits its card and keeps the units a cashier sells', async ({ page }) => {
+  test('at 1024x768 the invoice table fits its card and keeps the units a cashier sells', async ({ page, request }) => {
     await openPos(page, 1024, 768);
-    await addItem(page);
+    const [name] = await cashierMedicineNamesOrFail(request, ownerBranchId!, ownerHeaders);
+    await addItem(page, name);
     const scroller = page.getByTestId('pos-cart-scroller');
     const m = await scroller.evaluate((el) => ({
       scrollWidth: el.scrollWidth,
