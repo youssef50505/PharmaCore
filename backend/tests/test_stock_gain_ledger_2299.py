@@ -5,8 +5,10 @@ inventory account at its old value: 450,000.00 of stock on the shelf that the ba
 measured case. The books now follow the stored movement instead of the path that wrote it, so a screen that raises
 stock is read the day it ships.
 
-The exception that must not move: a medicine's FIRST stock movement is its opening stock. Its value is stated once in
-the owner's opening balance, and booking it here as well would count the same goods twice (#1516).
+The rule that stays: a medicine's FIRST stock movement is its opening stock. With an opening figure its value is stated
+once there, and booking it here as well would count the same goods twice (#1516). With no figure at all nothing else
+states it, so the movement is booked as opening stock against the owner's equity, Dr 1200 / Cr 3000, and never against
+the P&L, and /api/ledger/opening-stock lists every entry that rule books so the owner can see the total (#1689).
 
 Isolated temporary SQLite database; every test reads its own delta because the class shares one.
 """
@@ -132,33 +134,56 @@ class StockGainLedger2299(unittest.TestCase):
         self.assertEqual(Decimal("200000.00"),
                          self.amount(after, "1200", "balance") - self.amount(before, "1200", "balance"))
 
-    def test_a_manual_batch_on_a_medicine_that_never_moved_is_its_opening_stock(self):
-        """The rule is the stored movement, not the path: a medicine's first stock is opening stock and stays out."""
+    def test_a_manual_batch_on_a_medicine_that_never_moved_is_its_opening_stock_and_posts_to_equity(self):
+        """The first movement is the opening stock: with no figure to state it, it posts Dr 1200 / Cr 3000, never to the
+        P&L, and the memo names the medicine so the entry can be found and challenged."""
         type(self).n += 1
+        name = f"FRESH-2299-{type(self).n}"
         with SessionLocal() as db:
-            fresh = Medicine(name_en=f"FRESH-2299-{type(self).n}", name_ar="جديد", barcode=f"FR-2299-{type(self).n}",
+            fresh = Medicine(name_en=name, name_ar="جديد", barcode=f"FR-2299-{type(self).n}",
                              purchase_price=50, selling_price=68, min_stock=0, egs_tax_code="EG-200002-02",
                              strips_per_box=2, tablets_per_strip=10)
             db.add(fresh)
             db.commit()
             fresh_id = fresh.id
         before = self.books()
+        report_before = self.c.get("/api/ledger/opening-stock", headers=self.h).json()
         r = self.c.post("/api/medicines/batches", headers=self.h,
                         json={"medicine_id": fresh_id, "branch_id": self.branch, "batch_number": "FR-2299-B",
                               "expiry_date": self.expiry.isoformat(), "quantity": 40, "purchase_price": 50})
         self.assertEqual(200, r.status_code, r.text)
         after = self.books()
-        self.assertEqual(self.amount(after, "1200", "balance"), self.amount(before, "1200", "balance"))
+        # 40 boxes at 50.00: the asset rises by its value and the other side is the owner's equity, not a gain
+        self.assertEqual(Decimal("2000.00"),
+                         self.amount(after, "1200", "balance") - self.amount(before, "1200", "balance"))
+        self.assertEqual(Decimal("2000.00"),
+                         self.amount(after, "3000", "credit") - self.amount(before, "3000", "credit"))
+        # no profit invented: 6900 is the P&L account and it does not move
+        self.assertEqual(self.amount(after, "6900", "credit"), self.amount(before, "6900", "credit"))
+        # findable: the memo names the medicine and the movement, and the report lists the line with its amount
+        self.assertTrue(any(name in m and "first stock movement" in m for m in self.journal_memos()), self.journal_memos())
+        report = self.c.get("/api/ledger/opening-stock", headers=self.h).json()
+        self.assertEqual(report["count"], report_before["count"] + 1)
+        line = [i for i in report["items"] if i["medicine"] == name]
+        self.assertEqual(len(line), 1, report["items"])
+        self.assertEqual(Decimal(str(line[0]["amount"])), Decimal("2000.00"))
+        self.assertEqual(Decimal(str(report["total"])),
+                         sum((Decimal(str(i["amount"])) for i in report["items"]), Decimal("0")))
 
-    def test_a_new_medicines_opening_stock_from_the_csv_is_still_not_booked(self):
-        """#1516 stays: the row that creates the medicine is its opening stock, stated once in the opening balance."""
+    def test_a_new_medicines_csv_opening_stock_is_its_opening_stock_and_posts_to_equity(self):
+        """The CSV row that creates a medicine is its opening stock too: 40 boxes at 50.00 raise 1200 by 2,000.00 with
+        3000 as the other side, and nothing reaches the P&L."""
         type(self).n += 1
         before = self.books()
         header = "barcode,name_en,name_ar,purchase_price,selling_price,quantity,expiry_date,batch_number\n"
         r = self.csv(header + f"NEW-2299-{type(self).n},NEW,جديد,50,68,40,{self.expiry.isoformat()},NEW-2299-B\n")
         self.assertEqual(200, r.status_code, r.text)
         after = self.books()
-        self.assertEqual(self.amount(after, "1200", "balance"), self.amount(before, "1200", "balance"))
+        self.assertEqual(Decimal("2000.00"),
+                         self.amount(after, "1200", "balance") - self.amount(before, "1200", "balance"))
+        self.assertEqual(Decimal("2000.00"),
+                         self.amount(after, "3000", "credit") - self.amount(before, "3000", "credit"))
+        self.assertEqual(self.amount(after, "6900", "credit"), self.amount(before, "6900", "credit"))
 
 
 if __name__ == "__main__":

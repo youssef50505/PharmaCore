@@ -28,6 +28,7 @@ from app.modules.finance.ledger_service import (
     reconciliation_view,
     record_settlement_flow,
     reopen_period_flow,
+    recognised_opening_stock_view,
     set_opening_balances_flow,
     statutory_dues_view,
     trial_balance_view,
@@ -60,6 +61,14 @@ def trial_balance(date_from: date = Query(...), date_to: date = Query(...), bran
 @router.get("/api/ledger/opening-balances")
 def get_opening_balances(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return get_opening_balances_view(db, current_user)
+
+
+@router.get("/api/ledger/opening-stock")
+def recognised_opening_stock(as_of: Optional[date] = Query(default=None), db: Session = Depends(get_db),
+                            current_user: User = Depends(get_current_user)):
+    """Every medicine whose starting value was recognised from its first stock movement, because no opening figure
+    states it: the entry is Dr 1200 Inventory / Cr 3000 Owner equity, and `total` is what that rule has booked."""
+    return recognised_opening_stock_view(as_of, db, current_user)
 
 
 @router.put("/api/ledger/opening-balances")

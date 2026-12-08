@@ -15,9 +15,10 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, MedicineBatch,
+from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, Medicine, MedicineBatch,
                         OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
+from app.core import clock
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
@@ -486,10 +487,13 @@ STOCK_UNCREDITED_MOVEMENTS = ("return_supplier",)
 BOOKED_ELSEWHERE_REFERENCES = ("SUPPLIER_RETURN", "PO_CANCEL")
 
 # The first stock movement a medicine ever has is its opening stock: a new medicine's initial quantity, the CSV row
-# that creates it, or the catalog import. Its value is stated once in the owner's opening balance, so booking it here
-# as well would count the same goods twice (#1516). Every LATER increase on a medicine that already moved is a real
-# change to the shelf and is booked. The test is the stored movement, not the path that wrote it, so a new screen
-# that raises stock is read by the ledger the day it ships instead of needing its own line here (#2299).
+# that creates it, or the catalog import. With an opening figure its value is stated once there, so booking it here as
+# well would count the same goods twice (#1516). With no figure nothing else states it, so the movement is booked as
+# what it is - opening stock, Dr 1200 / Cr 3000 against the owner's equity and never the P&L - and
+# recognised_opening_stock() lists every entry that rule books, so the owner can see the total and challenge it (#1689).
+# Every LATER increase on a medicine that already moved is a real change to the shelf and is booked. The test is the
+# stored movement, not the path that wrote it, so a new screen that raises stock is read by the ledger the day it ships
+# instead of needing its own line here (#2299).
 #   movement_type -> what the books do with it, read by tests/test_stock_movement_outcomes.py
 MOVEMENT_LEDGER_OUTCOME = {
     "sale": "sale entry (revenue, VAT, cost of goods sold)",
@@ -642,6 +646,7 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     first_move = dict(db.query(StockMovement.medicine_id, func.min(StockMovement.id))
                       .group_by(StockMovement.medicine_id).all())
     names = {u.id: (u.full_name_en or u.username or f"user {u.id}") for u in db.query(User).all()}
+    med_names = {m.id: (m.name_en or m.name_ar or f"medicine {m.id}") for m in db.query(Medicine).all()}
     per_session: dict = {}
     session_day: dict = {}
     for m in rows:
@@ -651,8 +656,19 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
             continue  # the supplier credit note books it, or the cancelled order took its receipt entries with it
         if (m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id
                 and opened_on is None):
-            # with no opening figure nothing states this medicine's starting value, so its first movement is that
-            # value and booking it would invent a gain; with a figure the date decides, above
+            # With no opening figure nothing else states this medicine's starting value, so its first movement IS that
+            # value: it is opening stock, not a gain, and its other side is the owner's opening equity (3000), the same
+            # account the owner's own figure posts to. Leaving it out of the books entirely left 1200 short of the stock
+            # records by the value of every medicine's first movement, and 1200 has to equal the stock on hand whatever
+            # put it there (#1689). The memo names the medicine and the movement, and recognised_opening_stock() lists
+            # every entry this rule books, so the owner can see the total and challenge any line of it.
+            value = _movement_value(m)
+            if value != ZERO:
+                name = med_names.get(m.medicine_id, f"medicine {m.medicine_id}")
+                out.append(_entry(m.created_at.date(), "opening_stock",
+                                  f"Opening stock of {name}: recognised from its first stock movement #{m.id}",
+                                  [(INVENTORY_ACCOUNT, value, ZERO), ("3000", ZERO, value)] if value > 0 else
+                                  [(INVENTORY_ACCOUNT, ZERO, -value), ("3000", -value, ZERO)]))
             continue
         value = _movement_value(m)
         if m.movement_type == "stocktake":
@@ -675,6 +691,34 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
         out.append(_entry(session_day.get(session_id) or lo.date(), "stock_loss", f"Stocktake #{session_id} variance",
                           [("6900", -value, ZERO), (INVENTORY_ACCOUNT, ZERO, -value)] if value < 0 else
                           [(INVENTORY_ACCOUNT, value, ZERO), ("6900", ZERO, value)]))
+    return out
+
+
+def recognised_opening_stock(db: Session, as_of: Optional[date] = None) -> list[dict]:
+    """Every medicine whose starting value was recognised from its first stock movement, and the amount it booked.
+
+    With no opening figure nothing else states a medicine's starting value, so the first movement a medicine ever had
+    is that value and posts Dr 1200 / Cr 3000 instead of to the P&L (#1689). This lists what that rule booked, line by
+    line, so the owner can see the total and challenge any entry rather than meeting it for the first time in an audit.
+    With an opening figure the date decides and the rule books nothing, so this is empty."""
+    if current_opening(db):
+        return []
+    hi = datetime.combine((as_of or clock.today()) + timedelta(days=1), datetime.min.time())
+    first_move = dict(db.query(StockMovement.medicine_id, func.min(StockMovement.id))
+                      .group_by(StockMovement.medicine_id).all())
+    names = {m.id: (m.name_en or m.name_ar or f"medicine {m.id}") for m in db.query(Medicine).all()}
+    out: list[dict] = []
+    rows = (db.query(StockMovement)
+            .filter(StockMovement.movement_type.in_(STOCK_GAIN_MOVEMENTS), StockMovement.created_at < hi)
+            .order_by(StockMovement.id).all())
+    for m in rows:
+        if first_move.get(m.medicine_id) != m.id:
+            continue
+        value = _movement_value(m)
+        if value == ZERO:
+            continue
+        out.append({"date": m.created_at.date().isoformat(), "movement_id": m.id, "medicine_id": m.medicine_id,
+                    "medicine": names.get(m.medicine_id, f"medicine {m.medicine_id}"), "amount": money_float(value)})
     return out
 
 
