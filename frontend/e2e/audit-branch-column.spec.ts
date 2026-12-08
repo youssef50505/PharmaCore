@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // The audit viewer shows which branch each action happened in, and can filter refused attempts.
 test('audit viewer has a Branch column and a refused-attempts filter (Arabic)', async ({ page, request }) => {

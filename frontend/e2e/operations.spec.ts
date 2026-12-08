@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 test('admin can execute an inter-branch stock transfer', async ({ page }) => {

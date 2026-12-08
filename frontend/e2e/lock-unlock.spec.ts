@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Shared computer: the screen locks when idle, the same person unlocks with the password, work continues.
 test('idle lock then unlock (Arabic)', async ({ page, request }) => {

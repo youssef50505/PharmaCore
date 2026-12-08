@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 import { navItem } from './helpers';
 
 // #1557: the medicines page squeezed into a 1024x768 window, and the add-drug dialog that ran past the bottom of a

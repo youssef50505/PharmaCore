@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { readFileSync } from 'node:fs';
 
 // Owner sees the System Health panel on the Security page; a backup moves the "last backup" card to green.
