@@ -59,7 +59,7 @@ describe('a quantity this tab cannot take (#2538)', () => {
     localStorage.setItem('pharmacore_lang', 'en');
   });
 
-  it('clamps to what the shelf still has when no other tab holds it, and says how much that is', async () => {
+  it('clamps to the 36 whole boxes the shelf still has with one strip already on the line, and says how much that is', async () => {
     stubServer();
     await renderPOS();
     await scan('111');
@@ -68,6 +68,19 @@ describe('a quantity this tab cannot take (#2538)', () => {
     // 3,700 tablets on the shelf, one strip (10) already on the line: 36 whole boxes is what is left
     await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('36'));
     expect(await screen.findByText(/Exceeds available non-expired stock/)).toBeInTheDocument();
+  });
+
+  it('lets an empty line take all 37 boxes, so the clamp is not an off-by-one', async () => {
+    stubServer();
+    await renderPOS();
+    await scan('111');
+    // the scan puts one strip on the line; take it back off so the line is empty
+    const strips = await screen.findByLabelText(/ - strips$/);
+    fireEvent.change(strips, { target: { value: '0' } });
+    const boxes = await screen.findByLabelText(/ - boxes$/);
+    fireEvent.change(boxes, { target: { value: '99' } });
+    // 3,700 tablets on the shelf and nothing on the line: all 37 boxes
+    await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('37'));
   });
 
   it('takes what is left after the other tab\'s hold, not zero', async () => {
