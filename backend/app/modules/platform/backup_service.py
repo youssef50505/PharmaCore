@@ -9,7 +9,8 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.core import clock
-from app.core.database import SessionLocal, WRITE_LOCK
+import app.core.database as _dbm
+from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import User
@@ -124,7 +125,7 @@ def restore_backup(filename: str, confirm: str | None, db: Session, user: User) 
 
 def _record_restore(safe_name: str, safety_path: Path, user: User) -> None:
     """End every earlier session and write the audit entry into the restored database."""
-    fresh = SessionLocal()
+    fresh = _dbm.SessionLocal()
     try:
         # Tokens signed before the restore may point at accounts the backup changed or removed.
         # Bumping every token_version ends all earlier sessions (the owner signs in again).

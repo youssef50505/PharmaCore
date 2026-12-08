@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy.engine import make_url  # noqa: E402
 
+import app.core.database as dbm
 from app.modules.platform import backups  # noqa: E402
 
 SECRET = "s3cr3t/pa:ss@word"
@@ -24,7 +25,7 @@ class PgPasswordTests(unittest.TestCase):
                 Path(cmd[cmd.index("--file") + 1]).write_bytes(b"PGDMP")
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        with mock.patch.object(backups, "engine", fake), \
+        with mock.patch.object(dbm, "engine", fake), \
              mock.patch.object(backups.subprocess, "run", side_effect=fake_run) as run:
             fn(*a)
         return run.call_args
@@ -49,7 +50,7 @@ class PgPasswordTests(unittest.TestCase):
 
     def test_no_password_url_sets_no_env_password(self):
         fake = mock.Mock(url=make_url("postgresql://u@db/x"))
-        with mock.patch.object(backups, "engine", fake):
+        with mock.patch.object(dbm, "engine", fake):
             url, env = backups._pg_conn()
         self.assertEqual(url, "postgresql://u@db/x")
         self.assertNotIn("PGPASSWORD", env)
