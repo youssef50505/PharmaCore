@@ -251,7 +251,10 @@ class ReturnTests(unittest.TestCase):
         # Expired batches are refused; a new batch needs an expiry date.
         old = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "OLD1", "expiry_date": "2020-01-01"}]}
         self.assertEqual(self.call("admin", "POST", "/api/returns", old).status_code, 400)
-        new = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "RET-NEW", "expiry_date": "2030-01-01"}], "refund_method": "card"}
+        # the lot here is incidental setup for the refund-price assertions below: opening it by name is deliberate,
+        # never the default, and a name that matches nothing is refused otherwise (#2448)
+        new = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_number": "RET-NEW", "expiry_date": "2030-01-01",
+                          "create_missing_batch": True}], "refund_method": "card"}
         self.assertEqual(self.call("shift_manager", "POST", "/api/returns", new).status_code, 200)
         remaining_over = self.call("assistant", "POST", "/api/returns", {
             "items": [{"medicine_id": med_id, "quantity": 3, "batch_id": batch_id}],

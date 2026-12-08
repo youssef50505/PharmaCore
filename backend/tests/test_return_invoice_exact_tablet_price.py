@@ -67,7 +67,10 @@ class ReturnInvoiceExactTabletPriceTests(unittest.TestCase):
 
     def give_back(self, unit, qty, price=None):
         line = {"medicine_id": self.med_id, "quantity": qty, "unit": unit,
-                "batch_number": "B-EXACT", "expiry_date": "2028-06-30"}
+                "batch_number": "B-EXACT", "expiry_date": "2028-06-30",
+                # the lot is incidental setup here (this file tests the refund price, not the batch rule):
+                # opening it by name is deliberate, never the default (#2448)
+                "create_missing_batch": True}
         if price is not None:
             line["unit_price"] = price
         r = self.c.post("/api/returns", headers=self.h,

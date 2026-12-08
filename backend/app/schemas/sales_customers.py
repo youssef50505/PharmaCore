@@ -164,6 +164,10 @@ class ReturnInvoiceLine(_Base):
     batch_id: Optional[int] = None  # put it back in this batch
     batch_number: Optional[str] = Field(default=None, max_length=80)  # or open a new batch with these two (the column is 80 wide)
     expiry_date: Optional[date] = None
+    # a name that matches no lot in this branch is refused, exactly like a batch_id that matches none (#2448). The
+    # pharmacy that really takes back a lot it never stocked says so here, and only then is a lot opened: a typo in a
+    # batch name must not become stock that no supplier delivered and no sale ever held.
+    create_missing_batch: bool = False
 
 
 class ReturnInvoiceCreate(_Base):
