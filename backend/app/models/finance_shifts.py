@@ -239,6 +239,49 @@ class AccountingPeriodClose(Base):
     summary = Column(Text, default="")
 
 
+class PeriodJournalEntry(Base):
+    """One journal entry of a month, stored as the ledger computed it when the month was frozen.
+
+    A closed month must print the figures it was closed with, whatever happens to the rows underneath it. The entries
+    are written once, in the same transaction that freezes the month, and the reports of that month read them instead
+    of recomputing. `basis` says how they got there: `closed` when the owner closed the month, `backfilled` when a month
+    that was already closed before the freeze existed was frozen on the figures of the day it was written.
+
+    `lines` is JSON text - `[[account, debit, credit], ...]` - for the same reason `AccountingPeriodClose.summary` is:
+    one row per entry, read whole, never queried inside."""
+    __tablename__ = "period_journal_entries"
+
+    month = Column(String(7), primary_key=True)  # "2026-11"
+    seq = Column(Integer, primary_key=True)  # the entry's place inside the month
+    entry_date = Column(Date, nullable=False)
+    source = Column(String(32), default="")  # the record the entry came from: sales, purchases, expenses, ...
+    memo = Column(String(255), default="")
+    lines = Column(Text, default="")
+    basis = Column(String(16), nullable=False, default="closed")
+
+
+class PeriodJournalBackfillLog(Base):
+    """One row per run of `scripts/backfill_period_journal.py` and one per month it looked at.
+
+    A freeze that cannot be audited is a number nobody can defend. `action` says what the row is: `run` (the header of
+    a run: how many months were looked at, frozen and skipped), `froze` (the month's entries were written), `skipped`
+    (the month already had stored entries, so nothing changed) or `difference` (the summary stored at closing and the
+    figures computed at freeze time disagree: both are kept here with their delta, instead of one overwriting the
+    other). `run_at` is the day the freeze happened, which is what the periods page shows for a backfilled month."""
+    __tablename__ = "period_journal_backfill_log"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_id = Column(String(36), nullable=False, index=True)  # groups one run's rows
+    run_at = Column(DateTime, nullable=False, default=local_now)
+    month = Column(String(7), nullable=True)  # empty on the run header
+    action = Column(String(16), nullable=False)
+    entry_count = Column(Integer, nullable=True)
+    stored_summary = Column(Text, default="")
+    computed_summary = Column(Text, default="")
+    difference = Column(Text, default="")
+    note = Column(String(255), default="")
+
+
 class StatutorySettlement(Base):
     """One payment to the insurance and tax authority, and the part of it that closed each payable.
 

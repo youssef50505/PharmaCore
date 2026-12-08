@@ -40,7 +40,12 @@ def assert_expense_day_open(db: Session, day: Optional[date], message: Optional[
         raise ApiError(409, "period_closed", message or "This accounting month is closed. Reopen it (with a reason) before changing it.")
 
 
-def _summary(db: Session, first: date, next_first: date) -> dict:
+def period_summary(db: Session, first: date, next_first: date) -> dict:
+    """The month's figures as `close_month` stores them: revenue, tax, cogs, the ledger's net income and both totals.
+
+    Public because a month closed before the freeze existed is frozen by `scripts/backfill_period_journal.py` with the
+    same figures the close would compute today: a second implementation of them would drift from this one, and the two
+    would then disagree about the same month."""
     last = next_first - timedelta(days=1)
     tb = ledger.trial_balance(ledger.journal(db, first, last))
     t = totals(sale_effects(db, datetime.combine(first, datetime.min.time()), datetime.combine(next_first, datetime.min.time())))
@@ -108,7 +113,7 @@ def close_month(db: Session, user: User, month: str, note: str) -> dict:
                 f"وردية رقم {open_shift.id} لسه مفتوحة من {open_shift.opened_at.date().isoformat()}؛ اقفلها الأول قبل قفل الشهر. "
                 f"(Shift #{open_shift.id} is still open since {open_shift.opened_at.date().isoformat()}; close it before closing the month.)",
             )
-        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(_summary(db, first, next_first)))
+        row = AccountingPeriodClose(month=month, closed_by=user.id, note=(note or "")[:255], summary=json.dumps(period_summary(db, first, next_first)))
         db.add(row)
         log_audit(db, "PERIOD_CLOSED", "accounting_period", month, f"closed {month}", user=user)
         db.commit()
