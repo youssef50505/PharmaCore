@@ -384,6 +384,15 @@ def pytest_sessionfinish(session, exitstatus):
 #
 # One dump, not a repeating one. A stall long enough to matter is caught by the first dump, and repeating
 # it multiplies the exposure for no extra information.
+#
+# The clock runs per test, not per session (#2529). `dump_traceback_later` counts from the moment it is
+# armed, so arming it once in `pytest_configure` measured the whole session: a shard that simply took
+# longer than the interval - six suites running at once, a slow runner - got a dump on a run that was
+# progressing the whole time, and the dump landed wherever a thread happened to be (inside bcrypt, inside
+# a SQLAlchemy event) rather than on a stall. Three PostgreSQL jobs died that way in one evening, two of
+# them with SIGSEGV, and a re-run went green: the alarm was measuring elapsed time, not a hang. Armed
+# around one test's setup, call and teardown, the same interval means what it says - this test has not
+# come back in N seconds.
 _STALL_DUMP_SECONDS = int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "0"))
 # The real stderr, never pytest's captured one: capture redirects descriptor 2 to a temp file that dies
 # with the test, and a process killed at its wall never flushes a captured stream.
@@ -393,7 +402,23 @@ _STALL_STREAM = sys.__stderr__ or sys.stderr
 def pytest_configure(config):
     if _STALL_DUMP_SECONDS > 0:
         faulthandler.enable(file=_STALL_STREAM)
-        faulthandler.dump_traceback_later(_STALL_DUMP_SECONDS, file=_STALL_STREAM)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """Arm the stall dump for this one test, and disarm it when the test is over.
+
+    The window covers setup, call and teardown, so a hang in a fixture is caught too. cancel first:
+    faulthandler keeps one timer per process, and re-arming without cancelling would leave the previous
+    test's deadline running."""
+    if _STALL_DUMP_SECONDS <= 0:
+        return (yield)
+    faulthandler.cancel_dump_traceback_later()
+    faulthandler.dump_traceback_later(_STALL_DUMP_SECONDS, repeat=False, file=_STALL_STREAM)
+    try:
+        return (yield)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def pytest_unconfigure(config):

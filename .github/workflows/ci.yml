@@ -764,9 +764,11 @@ jobs:
         # faulthandler dump (tests/conftest.py) written to stderr during a hang lands in that temp file and is
         # thrown away with it. Anything a hung or killed test printed was being lost the same way. No capture,
         # no loss: the stack and the last output reach the job log while the job is still alive.
-        # The dump is single-shot at ten minutes, not a repeating timer, and only this job turns it on. A
-        # healthy shard here takes three to six minutes, so a healthy run never reaches it; a stall that used
-        # to run to the wall gets its stack ten minutes in, with six minutes still left on the job.
+        # The dump is single-shot and only this job turns it on. It is armed around one test at a time, so
+        # the ten minutes measure that test and not the shard: a healthy shard takes three to six minutes, and
+        # a busy runner can stretch it past ten, which is how three jobs in one evening dumped a stack on a
+        # run that was progressing and then died (#2529). A test that really is stuck still gets its stack ten
+        # minutes in, with six minutes left on the job.
         run: |
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}')
           echo "files in this shard: $(echo "$files" | wc -l)"
