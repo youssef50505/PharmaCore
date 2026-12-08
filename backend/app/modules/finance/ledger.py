@@ -607,11 +607,22 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     A stocktake is netted per session: a count that is short in one batch and over in another posts one line for the
     net, not two that cancel, because the session is the event the owner approved. A gain debits 1200 and credits
     6900, the same two accounts the loss moves the other way, so a month that both lost and found stock shows the net.
+
+    The opening date is the boundary, not the medicine's first movement (#1516). The owner's figure is the value of the
+    stock on the day it is entered, so a movement dated before that day is already inside it and is not booked again,
+    while a movement dated on or after it changed the shelf and has to reach 1200 - a catalog import or a hand-typed
+    batch on a medicine that never moved before is still stock the shelf gained. 1200 has to equal the stock actually
+    on hand whatever put it there, and the other side of that entry is the gain in 6900.
     """
     out: list[dict] = []
     q = db.query(StockMovement).filter(
         StockMovement.movement_type.in_(STOCK_LOSS_MOVEMENTS + STOCK_GAIN_MOVEMENTS + STOCK_UNCREDITED_MOVEMENTS),
         StockMovement.created_at >= lo, StockMovement.created_at < hi)
+    # the snapshot replaces every day before its own, so stock that moved before the opening date is already inside
+    # the owner's figure and must not be booked a second time (#1516)
+    opened_on = (current_opening(db) or {}).get("as_of")
+    if opened_on:
+        q = q.filter(StockMovement.created_at >= datetime.combine(opened_on, datetime.min.time()))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
     rows = q.order_by(StockMovement.id).all()
@@ -626,8 +637,11 @@ def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
             continue  # the receipt's own entry: _purchase_entries books it with the supplier's input VAT
         if m.movement_type in STOCK_UNCREDITED_MOVEMENTS and (m.reference_type or "") in BOOKED_ELSEWHERE_REFERENCES:
             continue  # the supplier credit note books it, or the cancelled order took its receipt entries with it
-        if m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id:
-            continue  # opening stock: the medicine's own starting value, not a change to the shelf
+        if (m.movement_type in STOCK_GAIN_MOVEMENTS and first_move.get(m.medicine_id) == m.id
+                and opened_on is None):
+            # with no opening figure nothing states this medicine's starting value, so its first movement is that
+            # value and booking it would invent a gain; with a figure the date decides, above
+            continue
         value = _movement_value(m)
         if m.movement_type == "stocktake":
             per_session[m.reference_id] = per_session.get(m.reference_id, ZERO) + value
