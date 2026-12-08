@@ -16,6 +16,13 @@
  *             fact closes a shop mid-day on no evidence - the installed v2.0.10 server does not report `version`
  *             at all, so "missing means block" would stop every terminal in the country on the first update.
  *
+ *             THIS IS TEMPORARY. `unknown` passes because the shipped 2.0.10 server answers without `version`, and
+ *             that is a fact about the field today, not a law of the gate. Flip it to a refusal - with its own
+ *             sentence, different from "cannot reach the server" - once every server in the field returns a
+ *             version. Tracked in #2440, which stays open until that is true. Whoever changes this line: the test
+ *             "lets a till write through while the server declares no version" (desktop/tests/loopback.test.ts)
+ *             exists to make the flip a decision, so it has to change with it.
+ *
  * What makes `major.minor` safe is the rule in CONTRIBUTING.md: an API-contract change (a required field, a renamed
  * field, a changed response shape) bumps `minor`, never `patch`.
  */

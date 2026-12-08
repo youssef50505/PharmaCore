@@ -261,6 +261,9 @@ class SaleReturn(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     shift_id = Column(Integer, nullable=True, index=True)  # the drawer the money went back out of (NULL on older rows)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # the customer the goods came back from, when the till named one: an invoice-less return has no sale to ask
+    # (#1711). NULL on a walk-in return and on every row written before the field existed.
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True, index=True)
     refund_method = Column(String(40), default="cash")  # how the money went back (same as the sale payment)
     refund_amount = Column(Money, default=0.0)
     tax_amount = Column(Money, nullable=True, default=0.0, server_default="0")  # of refund_amount, the VAT handed back
@@ -272,6 +275,7 @@ class SaleReturn(Base):
     created_at = Column(DateTime, default=local_now, index=True)
 
     sale = relationship("Sale")
+    customer = relationship("Customer")
     user = relationship("User")
     items = relationship("SaleReturnItem", back_populates="sale_return", cascade="all, delete-orphan")
 
@@ -286,6 +290,9 @@ class ReturnApprovalRequest(Base):
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # the invoice a sale-linked return is against; NULL for an invoice-less one
+    # the customer named on an invoice-less return, so the approval executes the same settlement the pharmacist asked
+    # for (a named customer's balance is settled before any cash leaves the drawer, #1711)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True, index=True)
     refund_method = Column(String(40), default="cash")
     reason = Column(String(255), default="")
     lines = Column(Text, nullable=False)  # JSON list of the return lines as the till sent them

@@ -198,12 +198,42 @@ function httpPost(url: string): Promise<{ status: number; body: string }> {
 // A terminal on another `major.minor` must not sell. The refusal sits at the one place every cashier write passes
 // through, so settings, reports and support stay open in a shop that is otherwise working.
 describe('LoopbackServer version refusal', () => {
-  const stubMonitor = (state: string, detail = '') => ({
-    snapshot: () => ({ state, detail, serverVersion: '2.1.0', clientVersion: '2.0.10', versionVerdict: 'mismatch' }),
+  const stubMonitor = (state: string, detail = '', versionVerdict = 'mismatch') => ({
+    snapshot: () => ({ state, detail, serverVersion: '2.1.0', clientVersion: '2.0.10', versionVerdict }),
     reportSuccess: () => {},
     reportFailure: () => {},
     start: () => {},
     stop: () => {},
+  });
+
+  // #2440: `unknown` - a server that declares no version - is a pass today, on purpose: the shipped v2.0.10 server
+  // answers without `version`, so refusing on it would stop every terminal in the country. The refusal above is keyed
+  // on `version_mismatch` alone. When #2440 flips `unknown` to a refusal, this test changes with that decision - it
+  // exists so the flip cannot happen by accident.
+  it('lets a till write through while the server declares no version', async () => {
+    const distDir = makeFrontendFixture();
+    const seen: string[] = [];
+    const mockApi = http.createServer((req, res) => {
+      seen.push(req.url || '');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, path: req.url }));
+    });
+    await new Promise<void>((resolve) => mockApi.listen(0, '127.0.0.1', () => resolve()));
+    const apiPort = (mockApi.address() as net.AddressInfo).port;
+    cleanups.push(() => new Promise<void>((resolve) => mockApi.close(() => resolve())));
+
+    const loopback = new LoopbackServer({
+      frontendDist: distDir,
+      getApiTarget: () => `http://127.0.0.1:${apiPort}`,
+      preferredPort: 0,
+      monitor: stubMonitor('version_note', 'السيرفر مابيرجّعش رقم إصدار', 'unknown') as never,
+    });
+    const port = await loopback.start();
+    cleanups.push(() => loopback.stop());
+
+    const sale = await httpPost(`http://127.0.0.1:${port}/api/sales`);
+    expect(sale.status).toBe(200);
+    expect(seen).toContain('/api/sales');
   });
 
   it('refuses a sale with 409 and the Arabic sentence, and still forwards a read', async () => {
