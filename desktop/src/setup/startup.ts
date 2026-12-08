@@ -5,6 +5,11 @@ import { StartupTiming } from '../logging/startupTiming';
 import { decideWizard, SetupStateStore } from './firstRun';
 import type { WindowManager } from '../window/windowManager';
 
+/** The one thing startup needs from the LAN server monitor: a fresh verdict before the selling screen opens. */
+export interface StartupVersionGate {
+  checkNow(): Promise<{ state: string; serverVersion: string | null; clientVersion: string }>;
+}
+
 export interface StartupDeps {
   configStore: ConfigStore;
   stateStore: SetupStateStore;
@@ -14,6 +19,8 @@ export interface StartupDeps {
   isPackaged: boolean;
   env: NodeJS.ProcessEnv;
   log: (message: string) => void;
+  /** LAN terminals only: when present, one version check runs at connect for the log and the till's state. */
+  serverGate?: StartupVersionGate;
 }
 
 /**
@@ -43,8 +50,16 @@ export async function startOrSetUp(deps: StartupDeps): Promise<'wizard' | 'app' 
   await windowManager.loadSplash(sidecar.getStatus());
   timing.mark('splash');
   try {
-    await sidecar.start(configStore.loadConfig());
+    const cfg = configStore.loadConfig();
+    await sidecar.start(cfg);
     timing.mark('engine');
+    // One version check at connect, for the log and for the state the till reads. It never closes the app: a
+    // terminal on another `major.minor` keeps settings, reports and support reachable, and only its writes to the
+    // till are refused (server/loopback.ts). A shop must not lose the app over a version number.
+    if (deps.serverGate && cfg.mode === 'lan') {
+      const snap = await deps.serverGate.checkNow();
+      deps.log(`Startup version check: ${snap.state} (server ${snap.serverVersion ?? 'declares no version'}, app ${snap.clientVersion})`);
+    }
     await windowManager.loadApp(deps.loopbackPort);
     timing.mark('app');
     deps.log(`Startup timing: ${timing.summary()}`);

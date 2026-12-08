@@ -100,6 +100,26 @@ function writeProxyError(res: http.ServerResponse, f: ProxyFailure): void {
   );
 }
 
+/** The cashier's own writes. Everything else stays reachable on an incompatible build. */
+const TILL_WRITES = new Set(['/api/sales', '/api/returns']);
+
+function isTillWrite(pathname: string, method: string | undefined): boolean {
+  return (method ?? 'GET').toUpperCase() === 'POST' && TILL_WRITES.has(pathname);
+}
+
+/**
+ * 409, not 422: nothing about this request is wrong, and retrying it after the update is the right move. The
+ * Arabic sentence is the shell's own (`versionGate.versionMismatchMessage`), so the counter reads one wording.
+ */
+function writeVersionRefusal(res: http.ServerResponse, detail: string): void {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  res.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ code: 'client_version_mismatch', detail, detail_ar: detail, error_ar: detail, maybe_recorded: false }));
+}
+
 function tryListen(server: http.Server, port: number, host: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const onError = (err: NodeJS.ErrnoException) => {
@@ -233,6 +253,13 @@ export class LoopbackServer {
     // /api/health still goes through, so the screen's own health check can see the server come back.
     const pathname = reqUrl.split('?')[0];
     const snap = this.monitor?.snapshot();
+    // The builds are incompatible: refuse the till's writes here, at the one place every cashier write passes
+    // through, and leave the rest of the app reachable - settings, reports and support must stay open in a shop
+    // that is otherwise working. The refusal carries the same Arabic sentence the shell shows, with both numbers.
+    if (snap?.state === 'version_mismatch' && isTillWrite(pathname, req.method)) {
+      writeVersionRefusal(res, snap.detail || 'the terminal and the server are on different versions');
+      return;
+    }
     if (snap?.state === 'offline' && pathname !== '/api/health') {
       writeProxyError(res, { status: 503, target: targetBase, reason: snap.detail || 'server offline', code: 'server_offline', maybeRecorded: false, retryAfterSeconds: 3 });
       return;

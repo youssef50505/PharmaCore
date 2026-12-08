@@ -17,6 +17,10 @@ See [docs/FACTORY.md](docs/FACTORY.md) for how work moves from issue to release,
 9. Version: one number for the whole product. `backend/app/main.py` (`version=`), `frontend/package.json` and
    `desktop/package.json` move together, and `backend/tests/test_version_consistency.py` fails if they drift.
    The current version is 2.0.0.
+   An **API-contract change** - a field that becomes required, a renamed field, a changed response shape - bumps
+   `minor`, never `patch`. A LAN terminal compares `major.minor` with the server's `/api/health` `version` and
+   refuses the till's writes across a minor difference (`desktop/src/server/versionGate.ts`). A `patch` release is
+   contract-free by that rule, which is why a 2.0.10 terminal may sell against a 2.0.11 server.
 10. `main` is protected on `youssef50505/PharmaCore`: a pull request is required, force pushes and deletions are
     blocked, and the checks `backend (py3.12)`, `frontend`, `frontend-tests` and `desktop` must
     pass. `backend (py3.12)` is a fan-in over the suite shards, so a failing shard leaves that check skipped. The
