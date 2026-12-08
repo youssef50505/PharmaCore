@@ -12,13 +12,13 @@ vi.mock('@/modules/dashboard/components/FirstDayChecklist', () => ({ FirstDayChe
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };
 const BACKUP = { filename: 'pharmacore_backup_1.db', size_kb: 12, created_at: '2026-11-27T10:00:00' };
 
-function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunStatus?: number; dryRun?: any; restoreBody?: any } = {}) {
+function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunStatus?: number; dryRun?: any; restoreBody?: any; backups?: any[]; lang?: string } = {}) {
   localStorage.clear();
-  localStorage.setItem('pharmacore_lang', 'en');
+  localStorage.setItem('pharmacore_lang', opts.lang ?? 'en');
   localStorage.setItem('pharmacore_token', 'tok');
   const fn = vi.fn((url: string, init?: RequestInit) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
-    if (url.includes('/api/security/backups')) return Promise.resolve(json(opts.backupsStatus ?? 200, opts.backupsStatus && opts.backupsStatus !== 200 ? { detail: 'Backups are unavailable' } : [BACKUP]));
+    if (url.includes('/api/security/backups')) return Promise.resolve(json(opts.backupsStatus ?? 200, opts.backupsStatus && opts.backupsStatus !== 200 ? { detail: 'Backups are unavailable' } : (opts.backups ?? [BACKUP])));
     if (url.includes('/api/security/backup/download')) return Promise.resolve(json(opts.downloadStatus ?? 200, { detail: 'Download refused' }));
     if (url.includes('/dry-run')) return Promise.resolve(json(opts.dryRunStatus ?? 200, opts.dryRunStatus && opts.dryRunStatus !== 200 ? { detail: 'Backup file is corrupted or not a valid SQLite database.' } : (opts.dryRun ?? { integrity: 'ok', tables: ['users', 'medicines', 'sales'], counts: { users: 7 } })));
     if (url.includes('/api/security/restore/')) return new Promise((r) => setTimeout(() => r(json(200, opts.restoreBody ?? {})), 50));
@@ -94,6 +94,34 @@ describe('SecurityBackupPage', () => {
       expect((txt.match(/٢٧\/١١\/٢٠٢٦/g) || []).length).toBeGreaterThanOrEqual(2); // backup card + audit row
     });
     expect(strip(document.body.textContent || '')).not.toContain('27/11/2026');
+  });
+
+  it('says a copy is not restorable, with every Latin fragment isolated so the Arabic line cannot scramble', async () => {
+    setup({
+      lang: 'ar',
+      backups: [{ filename: 'pharmacore_backup_17.dump', size_kb: 2400, created_at: '2026-12-08T11:44:00',
+        restorable: false, dump_version: '17.2', restore_version: '14.24' }],
+    });
+    const label = await screen.findByText(/قابلة للاسترجاع: لأ/);
+    const badge = label.parentElement as HTMLElement;  // the badge itself, not the first fragment inside it
+    // bidi isolation is the fix (#2314): inside an Arabic sentence "pg_dump 17.2" otherwise jumps to the wrong end
+    expect([...badge.querySelectorAll('bdi')].map((b) => b.textContent)).toEqual(['pg_dump 17.2', '14.24']);
+    expect(badge.textContent).toContain('والسيرفر عنده');
+    expect(badge.textContent).toContain('مكتوبة بـ');
+  });
+
+  it('lays the English line out left to right even inside an RTL box, so it cannot read as the opposite', async () => {
+    setup({
+      backups: [{ filename: 'pharmacore_backup_17.dump', size_kb: 2400, created_at: '2026-12-08T11:44:00',
+        restorable: false, dump_version: '17.2', restore_version: '14.24' }],
+    });
+    const label = await screen.findByText(/Restorable: no/);
+    const badge = label.parentElement as HTMLElement;
+    // the direction comes from the interface language, not from whatever container the row sits in
+    expect(badge.getAttribute('dir')).toBe('ltr');
+    const parts = [...badge.children].map((el) => el.textContent?.trim());
+    expect(parts[0]).toBe('Restorable: no -');
+    expect(parts[parts.length - 1]).toBe('14.24');
   });
 
   it('shows the error when the backups list fails to load', async () => {

@@ -27,7 +27,10 @@ class PgPasswordTests(unittest.TestCase):
         with mock.patch.object(backups, "engine", fake), \
              mock.patch.object(backups.subprocess, "run", side_effect=fake_run) as run:
             fn(*a)
-        return run.call_args
+        # the version probes (pg_dump --version / pg_restore --version, #2314) are not the call under test:
+        # they carry no connection and no password, so the assertion is about the dump/restore argv itself
+        real = [c for c in run.call_args_list if "--version" not in c[0][0]]
+        return real[-1]
 
     def _check(self, call):
         cmd = call[0][0]

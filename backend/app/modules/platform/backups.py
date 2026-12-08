@@ -13,6 +13,7 @@ Scheduled backup is driven by three settings (editable from PUT /api/settings):
 Pre-restore safety copies are never pruned.
 """
 import base64
+import json
 import logging
 import hashlib
 import os
@@ -107,6 +108,12 @@ def encrypt_backup(path: Path) -> Path:
             pass
         raise
     path.unlink()  # only after the encrypted copy is safely in place
+    side = version_sidecar(path)  # the version record follows the file it describes
+    if side.exists():
+        try:
+            os.replace(side, version_sidecar(dest))
+        except OSError:
+            logger.warning("could not carry the pg_dump version record over to %s", dest.name, exc_info=True)
     return dest
 
 
@@ -173,6 +180,124 @@ def pg_tools_available() -> bool:
     return shutil.which("pg_dump") is not None and shutil.which("pg_restore") is not None
 
 
+VERSION_SUFFIX = ".version.json"
+
+
+class UnrestorableBackup(RuntimeError):
+    """The dump this server's pg_dump writes cannot be read by this server's pg_restore.
+
+    Not a failure of the backup: a failure of the pair. A backup nobody can restore is not a backup, so this refuses
+    instead of writing a file that lists as valid and is discovered to be useless on the day it is needed (#2314)."""
+
+    def __init__(self, dump_version: Optional[str], restore_version: Optional[str]):
+        self.dump_version = dump_version
+        self.restore_version = restore_version
+        super().__init__(unrestorable_message(dump_version, restore_version))
+
+
+def version_sidecar(path: Path) -> Path:
+    """Where the version a dump was written with is kept. Not a backup name, so it is never listed or pruned."""
+    return Path(path).with_name(Path(path).name + VERSION_SUFFIX)
+
+
+def _tool_version(tool: str) -> Optional[str]:
+    """'pg_dump (PostgreSQL) 14.24 (Ubuntu ...)' -> '14.24'. None when the tool is missing or unreadable."""
+    try:
+        proc = subprocess.run([tool, "--version"], capture_output=True, text=True, timeout=30)
+    except (FileNotFoundError, OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    m = re.search(r"(\d+)\.(\d+)", proc.stdout or "")
+    return m.group(0) if m else None
+
+
+def pg_dump_version() -> Optional[str]:
+    return _tool_version("pg_dump")
+
+
+def pg_restore_version() -> Optional[str]:
+    return _tool_version("pg_restore")
+
+
+def record_dump_version(path: Path, version: Optional[str] = None) -> None:
+    """Write the pg_dump version next to a fresh dump.
+
+    Best effort on purpose: the version record is what makes a restore refusal readable, and failing a good backup
+    over its metadata would be the worse trade. A dump with no record is reported as "unknown", never as "fine"."""
+    v = version if version is not None else pg_dump_version()
+    if not v:
+        return
+    try:
+        _write_private(version_sidecar(path),
+                       json.dumps({"pg_dump": v, "recorded_at": clock.now().isoformat()}).encode("utf-8"))
+    except OSError:
+        logger.warning("could not record the pg_dump version for %s", Path(path).name, exc_info=True)
+
+
+def recorded_dump_version(path: Path) -> Optional[str]:
+    """The pg_dump version recorded for this snapshot, or None for one taken before the record existed."""
+    try:
+        data = json.loads(version_sidecar(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    v = data.get("pg_dump") if isinstance(data, dict) else None
+    return v if isinstance(v, str) and v else None
+
+
+def _major(version: Optional[str]) -> Optional[int]:
+    if not version:
+        return None
+    try:
+        return int(str(version).split(".")[0])
+    except ValueError:
+        return None
+
+
+def archive_restorability(dump_version: Optional[str], restore_version: Optional[str]) -> tuple[Optional[bool], str]:
+    """(True/False/None, reason). None means the question cannot be answered, and that is not a yes.
+
+    The rule PostgreSQL documents: a dump is loadable by a pg_restore of the same or a newer major version. A minor
+    difference within one major is not a mismatch, so it does not refuse anything; the two full versions are still
+    recorded and shown."""
+    if not dump_version:
+        return None, "version_not_recorded"
+    if not restore_version:
+        return None, "pg_restore_missing"
+    d, r = _major(dump_version), _major(restore_version)
+    if d is None or r is None:
+        return None, "version_unreadable"
+    if r >= d:
+        return True, ""
+    return False, "client_older_than_backup"
+
+
+def unrestorable_message(dump_version: Optional[str], restore_version: Optional[str]) -> str:
+    """The sentence the owner reads instead of pg_restore's English about file headers."""
+    return (f"This backup was written by pg_dump {dump_version or 'an unknown version'} and this server has pg_restore "
+            f"{restore_version or 'none installed'}: the client here is older than the backup, so it cannot read it. "
+            "Install a PostgreSQL client the same version or newer on this server, then try again.")
+
+
+def unrestorable_message_ar(dump_version: Optional[str], restore_version: Optional[str]) -> str:
+    return (f"النسخة دي اتكتبت بـpg_dump {dump_version or 'إصدار مش معروف'} والسيرفر عنده pg_restore "
+            f"{restore_version or 'مش مثبّت'}: العميل عندك أقدم من النسخة فمش قادر يقراها. ثبّت عميل PostgreSQL "
+            "بنفس الإصدار أو أحدث على السيرفر، وبعدين جرّب تاني.")
+
+
+def restorability(path: Path, restore_version: Optional[str] = None) -> dict:
+    """Can this server restore this snapshot? The answer the backups list shows per file.
+
+    SQLite snapshots have no client version and are always restorable by the same engine that wrote them.
+    restore_version lets a list of twenty files ask the installed client once instead of twenty times."""
+    if backup_kind(Path(path).name) != DUMP_SUFFIX:
+        return {"restorable": True, "dump_version": None, "restore_version": None, "reason": ""}
+    dump_v = recorded_dump_version(path)
+    restore_v = restore_version if restore_version is not None else pg_restore_version()
+    ok, reason = archive_restorability(dump_v, restore_v)
+    return {"restorable": ok, "dump_version": dump_v, "restore_version": restore_v, "reason": reason}
+
+
 def _run_pg(cmd: list[str], timeout: int = 600, env: Optional[dict] = None) -> None:
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -218,6 +343,8 @@ def pg_dump_to(dest: Path) -> None:
         except OSError:
             pass
         raise
+    # Which client wrote this file: the only way to answer "can the pg_restore here read it" before trying.
+    record_dump_version(dest)
 
 
 def pg_restore_from(source: Path) -> None:
@@ -302,8 +429,13 @@ def _mirror_to_second_destination(dest: Path) -> Optional[str]:
     return mirror_snapshot(dest, target, keep_last)
 
 
-def create_backup_file() -> Path:
+def create_backup_file(*, allow_unrestorable: bool = False) -> Path:
     """Snapshot the live database into BACKUP_DIR and return the new file's path.
+
+    Refuses, before writing anything, when this server's pg_dump would write a dump its own pg_restore cannot
+    read (pg_dump newer than pg_restore): a snapshot nobody here can restore is not a backup, and finding that out
+    on the day it is needed is worse than finding it out now. allow_unrestorable is the owner's explicit override;
+    the caller must record it in the audit log (#2314).
 
     Also mirrors the snapshot to the optional second destination (backup_second_dir)."""
     ts = clock.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -316,6 +448,10 @@ def create_backup_file() -> Path:
         dest = encrypt_backup(dest)
         logger.info("Backup created: %s (SQLite, %s bytes)", dest.name, dest.stat().st_size)
     else:
+        dump_v, restore_v = pg_dump_version(), pg_restore_version()
+        restorable, _reason = archive_restorability(dump_v, restore_v)
+        if restorable is False and not allow_unrestorable:
+            raise UnrestorableBackup(dump_v, restore_v)
         dest = _backup_dir() / f"{BACKUP_PREFIX}{ts}{DUMP_SUFFIX}"
         pg_dump_to(dest)
         dest = encrypt_backup(dest)
@@ -339,6 +475,11 @@ def inspect_backup(path: Path) -> dict:
     integrity_check, core tables, row counts. PostgreSQL custom dump: pg_restore --list
     table of contents. Encrypted (.enc) files are decrypted with PHARMACORE_BACKUP_KEY first.
     Raises ValueError when the file cannot serve as a restore source."""
+    if backup_kind(Path(path).name) == DUMP_SUFFIX:
+        # Answer the version question before pg_restore gets a chance to fail at it in its own words.
+        ok, _reason = archive_restorability(recorded_dump_version(path), pg_restore_version())
+        if ok is False:
+            raise ValueError(unrestorable_message(recorded_dump_version(path), pg_restore_version()))
     real, is_temp = materialize_backup(path)
     try:
         return _inspect_plain_backup(real)
@@ -357,6 +498,11 @@ def _inspect_plain_backup(path: Path) -> dict:
         except FileNotFoundError:
             raise ValueError("pg_restore is not installed on this server; cannot inspect PostgreSQL backups.")
         if proc.returncode != 0:
+            if "unsupported version" in (proc.stderr or "").lower():
+                # Older dumps carry no version record, so this is where the mismatch is first visible.
+                raise ValueError("This backup was written by a newer pg_dump than the pg_restore installed on this "
+                                 "server, so it cannot be read here. Install a matching PostgreSQL client (same "
+                                 "version or newer) on this server, then try again.")
             raise ValueError("Backup file is corrupted or not a valid pg_dump archive.")
         tables = sorted({ln.split()[5] for ln in proc.stdout.splitlines()
                          if len(ln.split()) > 5 and ln.split()[3] == "TABLE"})
@@ -395,6 +541,10 @@ def prune_backups(keep_last: int) -> list[str]:
     for p in snapshots[max(keep_last, 0):]:
         try:
             p.unlink()
+            try:
+                version_sidecar(p).unlink()  # a record for a file that is gone answers nothing
+            except OSError:
+                pass
             deleted.append(p.name)
         except OSError:
             pass

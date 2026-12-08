@@ -37,6 +37,8 @@ class PgBackupUnitTests(unittest.TestCase):
         dest_holder = {}
 
         def fake_run(cmd, **kwargs):
+            if cmd[1:] == ["--version"]:  # the version probe before the dump (#2314)
+                return subprocess.CompletedProcess(cmd, 0, f"{cmd[0]} (PostgreSQL) 14.24 (Ubuntu)", "")
             self.assertEqual(cmd[0], "pg_dump")
             self.assertIn("--format=custom", cmd)
             dest = Path(cmd[cmd.index("--file") + 1])
@@ -123,6 +125,8 @@ class PgBackupUnitTests(unittest.TestCase):
         dest = TMP / "dump_perm.dump"
 
         def fake_run(cmd, **kw):
+            if cmd[1:] == ["--version"]:  # the version probe before the dump (#2314)
+                return subprocess.CompletedProcess(cmd, 0, f"{cmd[0]} (PostgreSQL) 14.24 (Ubuntu)", "")
             side = Path(cmd[cmd.index("--file") + 1])
             side.write_bytes(b"PGDMP")
             side.chmod(0o644)  # what pg_dump leaves under a normal umask

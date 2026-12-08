@@ -6,6 +6,7 @@ the tests that call these directly and the first-run restore all reach the same 
 """
 import logging
 from pathlib import Path
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -14,6 +15,7 @@ from app.core.database import BACKUP_DIR, WRITE_LOCK, engine
 from app.core.errors import ApiError
 from app.modules.platform.backups import (
     DUMP_SUFFIX,
+    archive_restorability,
     backup_kind,
     consistent_backup,
     encrypt_backup,
@@ -22,8 +24,12 @@ from app.modules.platform.backups import (
     materialize_backup,
     pg_dump_to,
     pg_restore_from,
+    pg_restore_version,
     pg_tools_available,
+    recorded_dump_version,
     resolve_backup_path,
+    unrestorable_message,
+    unrestorable_message_ar,
 )
 
 logger = logging.getLogger("pharmacore")
@@ -39,6 +45,22 @@ def _backup_file_or_404(filename: str) -> Path:
         raise ApiError(404, "backup_not_found", "Backup file not found.")
     return path
 
+def version_refusal(source: Path) -> Optional[ApiError]:
+    """The refusal a restore and a dry run answer with when this server's pg_restore is older than the snapshot.
+
+    Answered before anything is inspected or swapped, and in the owner's words: pg_restore's own line about an
+    unsupported archive version reads like the file is broken, and it is not - the client here is (#2314)."""
+    if backup_kind(source.name) != DUMP_SUFFIX:
+        return None
+    dump_v, restore_v = recorded_dump_version(source), pg_restore_version()
+    ok, _reason = archive_restorability(dump_v, restore_v)
+    if ok is not False:
+        return None
+    return ApiError(409, "backup_client_too_old", unrestorable_message(dump_v, restore_v),
+                    detail_ar=unrestorable_message_ar(dump_v, restore_v),
+                    extra={"dump_version": dump_v, "restore_version": restore_v})
+
+
 def restore_snapshot_file(db: Session, safe_name: str) -> Path:
     """Deep-check a BACKUP_DIR file and replace the live database with it; returns the
     pre-restore safety copy. Shared by the admin restore and the first-run restore
@@ -47,6 +69,10 @@ def restore_snapshot_file(db: Session, safe_name: str) -> Path:
     kind = backup_kind(source.name)
     if kind is None:
         raise ApiError(404, "backup_not_found", "Backup file not found.")
+
+    refusal = version_refusal(source)  # before the deep check: a newer archive is not a damaged one
+    if refusal is not None:
+        raise refusal
 
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
