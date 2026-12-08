@@ -32,7 +32,10 @@ const METHODS: [string, string][] = [['bank_transfer', 'تحويل بنكي'], [
 export const StatutoryDuesPanel: React.FC = () => {
   const { lang } = useApp();
   const pick = (en: string, ar: string) => (lang === 'ar' ? ar : en);
-  const money = (v: number) => formatEGP(Number(v || 0), lang);
+  // a figure the server did not send is not 0.00: `v || 0` turns an absent amount into a zero and prints it with
+  // the same confidence as a real one, so the reader cannot tell the two apart. Say the figure is missing.
+  const money = (v: number | null | undefined) =>
+    (v === null || v === undefined ? pick('not recorded', 'غير مسجل') : formatEGP(v, lang));
   const [rows, setRows] = useState<Payable[]>([]);
   const [total, setTotal] = useState(0);
   const [history, setHistory] = useState<Settlement[]>([]);
