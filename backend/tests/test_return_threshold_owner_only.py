@@ -78,6 +78,9 @@ class ReturnThresholdIsTheOwnersTests(unittest.TestCase):
             "branch_id": self.branch_id, "refund_method": "cash", "reason": "customer changed their mind",
             "items": [{"medicine_id": self.med_id, "quantity": quantity, "unit": "box",
                        "batch_number": f"RET-{role}-{quantity}",
+                       # the lot is incidental setup for these tests (they test something else, not the batch
+                       # rule): opening a lot by name is deliberate here, never the default (#2448)
+                       "create_missing_batch": True,
                        "expiry_date": (date.today() + timedelta(days=365)).isoformat()}],
         })
 
