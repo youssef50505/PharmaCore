@@ -41,6 +41,9 @@ interface Props {
   taxRatePct?: number;
   /** wallet fee % from settings (wallet_fee_pct) for the fee row label */
   walletFeePct?: number;
+  /** the insurance cover on this cart, when a policy is picked: the row that explains why the net is below the shelf
+   * price. Same figures the receipt shows, so the till and the slip cannot disagree about the cover. */
+  insurance?: { label: string; pct: number; share: number } | null;
   changeDue: number;
   underpaid: boolean;
   diff: number;
@@ -58,7 +61,7 @@ interface Props {
 
 /** Discount, payment method and totals panels plus the Complete Sale button (F9). Pure view: all state lives in POSPage. */
 export const POSTotalsCards: React.FC<Props> = ({
-  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
+  cap, maxDiscount, invoiceDiscount, setInvoiceDiscount, overCap, overSubtotal, discountPct, selectedCustomer, redeemPoints, setRedeemPoints, paymentMethod, setPaymentMethod, amountPaid, setAmountPaid, paidRef, hasCart, amountDue, changeDue, underpaid, diff, grossSubtotal, lineDiscounts, loyaltyDiscount, walletFee, taxAmount = 0, taxRatePct = 0, walletFeePct = 1, insurance = null, blocked, submitting, onComplete, legs = [], setLegs, collectAtDoor = false,
 }) => {
   const numOr = (raw: string): number | null => (raw.trim() === '' ? 0 : parseMoney(raw));
 
@@ -173,8 +176,18 @@ export const POSTotalsCards: React.FC<Props> = ({
         {walletFee > 0 && (
           <div className="flex justify-between text-amber-700 font-semibold"><span>{L(`رسوم المحفظة (${formatPct(walletFeePct, lang)})`, `Wallet fee (${formatPct(walletFeePct, lang)})`)}</span><span>+{money(walletFee)}</span></div>
         )}
-        <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
-          <span>{walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span><span className="text-teal-700">{money(amountDue)}</span>
+        {/* One figure, one label: the cover rides on the net row's own label instead of taking a row of its own, so
+            the card still ends on the number the cashier quotes and nothing is pushed below the fold (#1503). */}
+        <div data-testid="pos-net-row" className="flex items-baseline justify-between gap-2 text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+          <span className="min-w-0 flex flex-wrap items-baseline gap-x-1">
+            <span>{insurance ? L('الإجمالي المستحق', 'Customer pays') : walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}</span>
+            {insurance && (
+              <span data-testid="pos-insurance-note" className="text-[10px] font-semibold text-sky-800">
+                · {L('تغطية', 'Covered by')} {insurance.label} (<bdi dir="ltr">{formatPct(insurance.pct, lang)}</bdi>)
+              </span>
+            )}
+          </span>
+          <span className="text-teal-700 whitespace-nowrap">{money(amountDue)}</span>
         </div>
       </div>
     </div>

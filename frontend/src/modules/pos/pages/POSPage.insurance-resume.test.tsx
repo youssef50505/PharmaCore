@@ -85,7 +85,7 @@ describe('POS resumed insured cart', () => {
       expect(sel.value).toBe('2');
     });
     // and the till quotes the customer his share, not the whole invoice
-    await waitFor(() => expect(screen.getByText(/Customer pays/).parentElement?.textContent).toMatch(/81\.60/));
+    await waitFor(() => expect(screen.getByTestId('pos-net-row').textContent).toMatch(/81\.60/));
     fireEvent.keyDown(window, { key: 'F9' });
     await waitFor(() => expect(server.sales).toHaveLength(1));
     expect(server.sales[0].insurance_policy_id).toBe(2);
