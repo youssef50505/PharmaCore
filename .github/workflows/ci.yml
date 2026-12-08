@@ -42,9 +42,10 @@ on:
 # main.
 #
 # Main-only, with the reason: backend-313 (the shipped interpreter's full suite, minutes after the merge and
-# nightly - the pull request lane keeps the supported floor py3.12, which is the required context) and
-# postgres-api-soak (the POS load soak is a soak, not a per-commit check). Nothing else is skipped on a pull
-# request, and no required check is main-only.
+# nightly - the pull request lane keeps the supported floor py3.12, which is the required context),
+# postgres-api-soak (the POS load soak is a soak, not a per-commit check) and main-failure-report (the failure
+# alert belongs to the run that actually happens - the matrix on a push to main - not to a cron that no longer
+# exists). Nothing else is skipped on a pull request, and no required check is main-only.
 #
 # A skipped required check is a PASS to GitHub, which is why a required check that a path filter skips on a pull
 # request is a delay, not a guard: `frontend`, `frontend-tests` and `desktop` are required and skip on a
@@ -1064,4 +1065,62 @@ jobs:
             for number in $(gh issue list --label ci-nightly --state open --json number --jq '.[].number' 2>/dev/null || true); do
               gh issue close "$number" --comment "Nightly full matrix passed on $SHA: $RUN_URL"
             done
+          fi
+
+  main-failure-report:
+    # The matrix runs on every push to main, so a red merge has to say so on that run. This job files one issue
+    # under its own label (ci-main) with the failing jobs, the commit and the run, comments on that same issue
+    # while it stays red, and closes it on the first push to main whose matrix is green. It does not reuse the
+    # ci-nightly label: an open ci-nightly issue can be a hand-written note about CI (#2399), and a green push
+    # would close it as if the note were the alert.
+    #
+    # It never speaks on a superseded run. The tip guard skips every job there, and a matrix that skipped is not
+    # a green one, so the is_tip condition below is what keeps a green verdict from being read off a skipped run.
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.tip-guard.outputs.is_tip == 'true'
+    needs:
+      - tip-guard
+      - secret-scan
+      - dependency-audit
+      - backend-312
+      - backend-313
+      - frontend
+      - frontend-tests
+      - desktop
+      - desktop-resilience
+      - e2e
+      - postgres-suite
+      - postgres-migration-drill
+      - postgres-api-soak
+      - compose-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
+      - name: File the issue when the matrix failed, close it when it passed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          gh label create ci-main --color B60205 --description "Matrix failure on a push to main" 2>/dev/null || true
+          failed=$(printf '%s' "$RESULTS" | jq -r 'to_entries
+            | map(select(.key != "tip-guard" and (.value.result == "failure" or .value.result == "timed_out" or .value.result == "action_required")))
+            | map("\(.key) (\(.value.result))") | join(", ")')
+          open=$(gh issue list --label ci-main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$failed" ]; then
+            if [ -z "$open" ]; then
+              gh issue create --title "Matrix failed on main" --label ci-main \
+                --body "$(printf 'The matrix on a push to main failed.\n\nFailed jobs: %s\nCommit: %s\nRun: %s\n\nThis issue closes on the first push to main whose matrix is green.' "$failed" "$SHA" "$RUN_URL")"
+            else
+              gh issue comment "$open" --body "$(printf 'Still red on %s.\n\nFailed jobs: %s\nRun: %s' "$SHA" "$failed" "$RUN_URL")"
+            fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "Matrix green on main at $SHA: $RUN_URL"
           fi

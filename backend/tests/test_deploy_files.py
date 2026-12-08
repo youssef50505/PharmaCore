@@ -136,6 +136,7 @@ class CiWorkflow(unittest.TestCase):
     MAIN_ONLY_JOBS = {
         "backend-313": "the shipped interpreter's full suite runs on main and nightly",
         "postgres-api-soak": "the POS load soak runs on main and nightly",
+        "main-failure-report": "the failure alert belongs to the matrix on a push to main, not to a cron",
     }
 
     def test_the_py313_suite_reports_itself_and_nothing_waits_on_a_summary_job(self):
@@ -245,7 +246,7 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("ls-remote", GUARD_SCRIPT, "the guard does not read the live remote")
         self.assertNotIn("origin/main", GUARD_SCRIPT, "the guard compares against the checkout it is building")
 
-        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312"}
+        ungated = {"tip-guard", "superseded", "nightly-report", "backend-py312", "main-failure-report"}
         for name, job in jobs.items():
             if "runs-on:" not in job or name in ungated:
                 continue
