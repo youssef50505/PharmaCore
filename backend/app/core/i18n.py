@@ -455,6 +455,7 @@ EXACT: dict[str, str] = {
 # Pattern catalog for f-string details: (regex, arabic template with {n} placeholders
 # filled from the match groups in order). Day names are re-mapped to Arabic.
 PATTERNS: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"^This adjustment moves ([\d.,]+) of stock value, over the owner's limit\. The owner has to record it\.$"), "التسوية دي بتحرّك مخزون بقيمة {0}، أكبر من حد المالك. لازم المالك يسجّلها بنفسه."),
     (re.compile(r"^Backup file failed its integrity check: (.+)$"), "النسخة فشلت في فحص السلامة: {0}"),
     (re.compile(r"^VAT treatment must be one of (.+); got (.+)\.$"), "نوع ضريبة القيمة المضافة لازم يكون واحد من {0}؛ جالك {1}."),
     (re.compile(r"^(.+) is not a reason for (\w+); use one of (.+)\.$"), "{0} مش سبب صالح لـ {1}؛ استخدم واحد من {2}."),

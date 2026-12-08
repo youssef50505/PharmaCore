@@ -306,6 +306,9 @@ export async function apiRequest<T = any>(
     if (code === 'stocktake_needs_approval') {
       msg = say('الفرق في الجرد أكبر من حد المالك. ابعته كجرد بالسكان عشان المالك يوافق عليه.', 'This count differs by more than the owner\'s limit. Send it as a stock count so the owner can approve it.');
     }
+    if (code === 'adjustment_needs_approval') {
+      msg = say('التسوية دي بتحرّك مخزون بقيمة أكبر من حد المالك. لازم المالك يسجّلها بنفسه.', 'This adjustment moves more stock value than the owner\'s limit. The owner has to record it.');
+    }
     if (code === 'count_not_awaiting_approval') {
       msg = say('الجرد ده مش في انتظار موافقة (يمكن حد وافق عليه أو رجّعه).', 'This count is not waiting for approval (someone may have already approved or sent it back).');
     }
