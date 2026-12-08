@@ -254,8 +254,11 @@ export const POSCartTable: React.FC<Props> = ({
     poolFor: (m) => (handlers.current.poolFor ? handlers.current.poolFor(m) : poolTablets(m)),
   }), []);
 
+  // Header plus one line, and the empty area below gives way: the table used to reserve 180px of blank space on a
+  // 900px-tall window for a single line of items, which pushed the cards under it - and with them the net row - past
+  // the bottom of the register's scroll area (#1503).
   return (
-    <div data-testid="pos-cart-scroller" className="min-h-[96px] [@media(min-height:900px)]:min-h-[180px] max-h-[32vh] overflow-auto rounded-b-2xl">
+    <div data-testid="pos-cart-scroller" className="min-h-[78px] max-h-[32vh] overflow-auto rounded-b-2xl">
       <table className="w-full text-xs min-w-0 xl:min-w-[820px]">
         <thead className="bg-slate-100 text-slate-600 sticky top-0 z-10">
           <tr>

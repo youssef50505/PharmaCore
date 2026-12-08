@@ -1628,6 +1628,7 @@ export const POSPage: React.FC = () => {
             taxAmount={taxAmount}
             taxRatePct={taxRatePct}
             walletFeePct={walletFeePct}
+            insurance={policy ? { label: policy.label, pct: policy.pct, share: insuranceShare } : null}
             blocked={blocked || !!idemRefusal}
             submitting={submitting}
             onComplete={handleCompleteSale}
