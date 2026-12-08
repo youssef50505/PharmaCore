@@ -344,7 +344,7 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
             # sale refunded in December came off November's rate-less net as well). The eight other readers of this
             # subquery all join it - reports_refunds.py:53, reports_customer_books.py:50, reports_employee.py:77,
             # vat_book.py:117 and :147, accounting.py:77 and :295, ledger.py:183 - this was the only one missing
-            # (#2397).
+            # (#2432).
             back_q = (db.query(Sale).options(joinedload(Sale.items))
                       .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
                       .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
