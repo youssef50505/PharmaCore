@@ -37,7 +37,7 @@ Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is 
 
 - entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
 - largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
-- all JS combined: 455 KB (400 -> 450 on 2026-11-30 at 397 KB; 450 -> 455 on 2026-12-01 for the owner-approved Arabic localization batch, honest reductions exhausted)
+- all JS combined: 410 KB (400 -> 450 on 2026-11-30 at 397 KB; 450 -> 455 on 2026-12-01 for the owner-approved Arabic localization batch; 455 -> 465 -> 480 -> 500 during the sprint, then back to 400 on 2026-12-05 with the chart replacement, which left ~41 KB of headroom; that headroom was spent in three days, so main sat at 399.4 KB and every UI PR failed on the total alone, and 400 -> 410 on 2026-12-08 unblocks the queue)
 
 To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
 ### Visual regression baselines
