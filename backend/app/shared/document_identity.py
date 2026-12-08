@@ -13,7 +13,7 @@ from typing import Any, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from app.models.document_identity import DocumentIdentity
-from app.modules.finance.einvoice_config import branch_identity
+from app.shared.eta_identity import branch_identity
 
 SALE_RECEIPT = "sale_receipt"
 SUPPLIER_CREDIT_NOTE = "supplier_credit_note"
