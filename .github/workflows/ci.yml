@@ -298,8 +298,13 @@ jobs:
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%4==k%4')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # A file's shard is its own name's checksum, not its position in the sorted list. With positions,
+          # one added test file shifted every file after it by one place and moved unrelated tests between
+          # shards, so the same failing test reddened shard 2 on main and shard 3 on a branch that only
+          # added a file. With the checksum a file keeps its shard until it is renamed, and a new file
+          # changes nothing but its own shard.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 4)) -eq $(( ${{ matrix.shard }} % 4 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           # Coverage is reported per shard, never enforced. There is no single job that holds every data
           # file any more, so the cross-shard combined total is gone; each shard reports its own.
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
@@ -350,8 +355,9 @@ jobs:
         working-directory: backend
         run: |
           rc=0
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%3==k%3')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Sharded by name checksum, like the py3.12 shards above: a file keeps its shard until renamed.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 3)) -eq $(( ${{ matrix.shard }} % 3 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           COVERAGE_FILE=/tmp/.coverage python -m pytest $files -q --durations=10 --cov=app --cov-report= > /tmp/shard.log 2>&1 || rc=$?
           tail -60 /tmp/shard.log
           {
@@ -770,8 +776,9 @@ jobs:
         # run that was progressing and then died (#2529). A test that really is stuck still gets its stack ten
         # minutes in, with six minutes left on the job.
         run: |
-          files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}')
-          echo "files in this shard: $(echo "$files" | wc -l)"
+          # Sharded by name checksum, like the backend shards above: a file keeps its shard until renamed.
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % ${{ strategy.job-total }})) -eq $(( ${{ matrix.shard }} % ${{ strategy.job-total }} )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal

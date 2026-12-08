@@ -355,15 +355,18 @@ class CiWorkflow(unittest.TestCase):
                 self.assertIn("pytest", jobs[dep], f"'{name}' fans in over '{dep}', which runs no tests")
 
     def test_each_suite_is_sharded_and_every_shard_selects_its_own_share(self):
-        """Shards are file-level round robins: the modulus must equal the shard count, or a shard would
-        run a subset twice or not at all, and the union would stop being the whole suite."""
+        """Shards partition the file list by the file name's checksum: the modulus must equal the shard count, or a
+        shard would run a subset twice or not at all, and the union would stop being the whole suite. The key is the
+        name, not the file's position in the list, so adding one test file cannot move another file's shard."""
         jobs = self.jobs()
         for job_id, count in (("backend-312", 4), ("backend-313", 3)):
             self.assertIn(job_id, jobs, f"suite shard job '{job_id}' is missing from ci.yml")
             job = jobs[job_id]
             self.assertIn("shard: [%s]" % ", ".join(str(i) for i in range(1, count + 1)), job)
-            self.assertIn("NR%%%d==k%%%d" % (count, count), job,
-                          f"'{job_id}' does not split the file list {count} ways")
+            self.assertIn("cksum", job, f"'{job_id}' does not key the shard on the file name")
+            self.assertIn("h %% %d" % count, job, f"'{job_id}' does not split the file list {count} ways")
+            self.assertIn("${{ matrix.shard }} %% %d" % count, job,
+                          f"'{job_id}' does not compare against the shard number {count} ways")
 
     def test_the_postgres_suite_is_sharded_wider_on_main_than_on_a_pull_request(self):
         """Both widths must stay a partition of the whole suite: the modulus is the job total, not a literal.
@@ -375,8 +378,11 @@ class CiWorkflow(unittest.TestCase):
         self.assertIn("fromJSON('[1, 2, 3, 4]')", job, "the pull request lane is not four postgres shards")
         self.assertIn("fromJSON('[1, 2, 3, 4, 5, 6, 7, 8]')", job, "main is not eight postgres shards")
         self.assertIn("github.event_name == 'pull_request'", job)
-        self.assertIn("NR%${{ strategy.job-total }}==k%${{ strategy.job-total }}", job,
+        self.assertIn("cksum", job, "the postgres shard is not keyed on the file name")
+        self.assertIn("h % ${{ strategy.job-total }}", job,
                       "the shard modulus is not the job total, so a shard would not be a partition")
+        self.assertIn("${{ matrix.shard }} % ${{ strategy.job-total }}", job,
+                      "the shard number is not compared against the job total")
         self.assertIn("${{ strategy.job-total }}", job.split("name: postgres suite", 1)[1].split("\n", 1)[0],
                       "the check name does not carry the shard total, so a PR and a main run report the same name")
 
