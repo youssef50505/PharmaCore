@@ -140,9 +140,12 @@ def _expenses_side(db: Session, day: date, lo: datetime, hi: datetime, branch_id
     if branch_id:
         recq = recq.filter(Expense.branch_id == branch_id)
     expenses_written = recq.all()
-    written_elsewhere = [e for e in expenses_written if e.expense_date != day]
-    written_elsewhere_total = sum((D(e.amount) for e in written_elsewhere), Decimal("0"))
-    written_elsewhere_cash = sum((D(e.amount) for e in written_elsewhere if e.payment_method == "cash"), Decimal("0"))
+    # the same block the expense register prints, from the same function: one rule, two pages (#2146)
+    from app.modules.finance.finance_service import written_elsewhere_block  # local import: finance is a leaf here
+    elsewhere = written_elsewhere_block(expenses_written, day, day)
+    written_elsewhere = elsewhere["rows"]
+    written_elsewhere_total = elsewhere["total"]
+    written_elsewhere_cash = elsewhere["cash"]
     expenses_written_cash = sum((D(e.amount) for e in expenses_written if e.payment_method == "cash"), Decimal("0"))
     spq = db.query(SupplierPayment).filter(SupplierPayment.paid_at >= lo, SupplierPayment.paid_at < hi)
     if branch_id:

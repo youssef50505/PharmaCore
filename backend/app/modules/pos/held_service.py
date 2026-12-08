@@ -27,6 +27,7 @@ from app.core.security import in_own_branch, log_audit
 from app.models import Branch, Customer, HeldInvoice, Medicine, User
 from app.models.insurance import CustomerPolicy, InsuranceCompany
 from app.modules.pos import insurance_service
+from app.modules.pos.cart_tax import cart_tax
 from app.modules.pos.counter_refusals import LOYALTY_POINT_VALUE, enforce_discount_caps, refuse_over_credit_limit
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, open_shift_for
 from app.shared.services import (
@@ -132,14 +133,15 @@ def _missing_line(med, item, unit: str) -> dict:
             "unit": unit, "quantity": item.quantity, "unit_price": 0.0, "line_total": 0.0, "missing": True}
 
 
-def _cart_line(db: Session, branch_id: int, item) -> tuple[dict, Optional[dict], Decimal, Decimal]:
-    """One cart line priced from the catalogue, the stock row it needs, its gross and its line discount.
+def _cart_line(db: Session, branch_id: int, item) -> tuple[dict, Optional[dict], Decimal, Decimal, str]:
+    """One cart line priced from the catalogue, the stock row it needs, its gross, its line discount and its
+    tax treatment.
 
     The stock row is None for a line that cannot be priced."""
     med = db.query(Medicine).filter(Medicine.id == item.medicine_id).first()
     unit = (item.unit or "box").lower()
     if med is None or not med.is_active:
-        return _missing_line(med, item, unit), None, Decimal("0"), Decimal("0")
+        return _missing_line(med, item, unit), None, Decimal("0"), Decimal("0"), "shop"
     try:
         if unit == "box":
             unit_price = money_round(D(med.selling_price))
@@ -149,7 +151,7 @@ def _cart_line(db: Session, branch_id: int, item) -> tuple[dict, Optional[dict],
             unit_price = money_round(D(med.selling_price) * D(size) / D(tablets_per_box(med)))
             needed = item.quantity * size
     except ValueError:
-        return _missing_line(med, item, unit), None, Decimal("0"), Decimal("0")
+        return _missing_line(med, item, unit), None, Decimal("0"), Decimal("0"), "shop"
     line_gross = money_round(unit_price * D(item.quantity))
     line_disc = money_round(D(item.discount_amount))
     if line_disc > line_gross:
@@ -160,7 +162,7 @@ def _cart_line(db: Session, branch_id: int, item) -> tuple[dict, Optional[dict],
     line = {"medicine_id": med.id, "name_en": med.name_en or "", "name_ar": med.name_ar or "", "unit": unit,
             "quantity": item.quantity, "unit_price": money_float(unit_price),
             "line_total": money_float(money_round(line_gross - line_disc)), "missing": False}
-    return line, need, line_gross, line_disc
+    return line, need, line_gross, line_disc, (getattr(med, "tax_treatment", None) or "shop")
 
 
 def _insurance_share(db: Session, payload, total: Decimal, out: dict) -> None:
@@ -194,10 +196,13 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
     # "ok" (issue #1125). The row keeps the tablets the whole cart needs, which is what the till keys on.
     stock_by_med: dict[int, dict] = {}
     gross = item_discounts = Decimal("0")
+    line_nets, treatments = [], []
     for item in payload.items:
-        line, need, line_gross, line_disc = _cart_line(db, branch_id, item)
+        line, need, line_gross, line_disc, treatment = _cart_line(db, branch_id, item)
         gross += line_gross
         item_discounts += line_disc
+        line_nets.append(max(Decimal("0"), money_round(line_gross - line_disc)))
+        treatments.append(treatment)
         if need is not None:
             row = stock_by_med.get(need["medicine_id"])
             if row is None:
@@ -211,13 +216,15 @@ def _price_cart(db: Session, branch_id: int, payload, pricing_policy: str = "def
 
     net_subtotal = money_round(gross - item_discounts)
     invoice_discount = min(money_round(D(payload.discount_amount)), net_subtotal)
-    taxable = max(Decimal("0"), net_subtotal - invoice_discount)
-    tax = money_round(taxable * (tax_rate / Decimal("100")))
+    # The rule the sale charges with (#2208): a line carries the rate only when its own treatment says so, so a cart
+    # of exempt medicines is quoted the figure the invoice collects, not the shop rate on the whole cart.
+    taxable, tax, line_taxes = cart_tax(line_nets, treatments, invoice_discount, tax_rate)
     total = money_round(taxable + tax)
     out = {"lines": lines, "stock": stock, "gross": money_float(gross), "item_discounts": money_float(item_discounts),
            "invoice_discount": money_float(invoice_discount), "tax_rate": money_float(tax_rate),
            "tax": money_float(tax), "total": money_float(total), "customer_share": money_float(total),
-           "company_share": 0.0, "insurance": None}
+           "company_share": 0.0, "insurance": None, "treatments": list(treatments),
+           "line_taxes": [money_float(t) for t in line_taxes]}
     _insurance_share(db, payload, total, out)
     return out
 
@@ -271,8 +278,16 @@ def _estimate_stale(payload: dict, parked_total: Decimal, tax_rate_now: Decimal)
                          money_round(D(i["unit_price"]) * D(i.get("quantity") or 0))) for i in priced), Decimal("0"))
     net = money_round(gross - item_disc)
     invoice_discount = min(money_round(D(payload.get("discount_amount") or 0)), net)
-    taxable = max(Decimal("0"), net - invoice_discount)
-    now_total = money_round(taxable + money_round(taxable * tax_rate_now / Decimal("100")))
+    treatments = (payload.get("parked_estimate") or {}).get("treatments") or []
+    if len(treatments) != len(priced):
+        # a row parked before the estimate recorded its treatments: the shop rate on the whole cart is all we can say
+        treatments = ["shop"] * len(priced)
+    line_nets = [max(Decimal("0"), money_round(D(i["unit_price"]) * D(i.get("quantity") or 0)
+                                               - min(money_round(D(i.get("discount_amount") or 0)),
+                                                     money_round(D(i["unit_price"]) * D(i.get("quantity") or 0)))))
+                 for i in priced]
+    taxable, tax, _line_taxes = cart_tax(line_nets, treatments, invoice_discount, tax_rate_now)
+    now_total = money_round(taxable + tax)
     return now_total != money_round(parked_total)
 
 
@@ -417,7 +432,10 @@ def hold(db: Session, payload, user: User) -> dict:
             item.unit_price = line["unit_price"]
         stored_payload = payload.model_dump(mode="json")
         stored_payload["parked_estimate"] = {"total": money_float(cart["total"]),
-                                             "tax_rate": money_float(cart["tax_rate"])}
+                                             "tax_rate": money_float(cart["tax_rate"]),
+                                             # the treatments the figure was quoted with, so a later rate change is
+                                             # re-priced line by line without reading the catalogue (#2208)
+                                             "treatments": cart.get("treatments") or []}
         snapshot = _insurance_snapshot(cart, payload.insurance_policy_id)
         if snapshot:
             stored_payload["insurance_snapshot"] = snapshot  # so a resume can tell that the cover moved
