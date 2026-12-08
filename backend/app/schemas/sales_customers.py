@@ -119,6 +119,9 @@ class RegisterIn(_Base):
 
 class ShiftReopen(_Base):
     reason: str = Field(min_length=5, max_length=255)
+    # the cash left in the drawer at the moment of reopening. No default on purpose: null is "not stated", and a
+    # zero nobody counted would look on the page exactly like a zero somebody counted (#2028)
+    counted_cash: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class ShiftClose(_Base):

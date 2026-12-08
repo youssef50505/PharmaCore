@@ -196,6 +196,17 @@ export const ShiftsPage: React.FC = () => {
         </div>
       )}
 
+      {shift?.drawer_baseline_stated === false && (
+        <div data-testid="baseline-unstated" className="rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 p-4">
+          <div className="font-bold text-sm">{ar ? 'الدرج اتفتح تاني من غير عدّ' : 'The drawer was reopened without a count'}</div>
+          <p className="text-xs mt-1">
+            {ar
+              ? 'محدش قال الدرج فيه كام وقت إعادة الفتح، فالبداية محسوبة من صفر. عدّ الدرج قبل ما تقفله، والفرق اللي هيطلع هو الفرق الحقيقي.'
+              : 'Nobody said what was in the drawer when it was reopened, so it starts from zero. Count the drawer before closing and the difference you see is the real one.'}
+          </p>
+        </div>
+      )}
+
       {!shift && (
         <div className={`${card} p-5 space-y-3`}>
           <div className="font-bold text-sm">{ar ? 'مفيش شفت مفتوح' : 'No shift is open'}</div>
@@ -701,7 +712,14 @@ export const ShiftsPage: React.FC = () => {
                       {h.can_reopen && (
                         <button disabled={busy} className="max-lg:min-h-[44px] text-[11px] font-bold text-rose-600 disabled:opacity-50 cursor-pointer min-h-10 inline-flex items-center" onClick={() => {
                           const r = window.prompt(ar ? 'سبب إعادة فتح الشفت المقفول (إجباري):' : 'Reason for reopening this locked shift (required):');
-                          if (r && r.trim().length >= 5) act(() => apiRequest(`/api/shifts/${h.id}/reopen`, { method: 'POST', body: JSON.stringify({ reason: r.trim() }) }), ar ? 'اتفتح الشفت' : 'Shift reopened');
+                          if (r && r.trim().length >= 5) {
+                            // the person reopening is standing at the drawer: what is in it now is the drawer's new
+                            // baseline. Left empty is "not stated", and the shift then says so instead of printing a
+                            // zero nobody counted (#2028)
+                            const c = window.prompt(ar ? 'الدرج فيه كام كاش دلوقتي؟ (سيبه فاضي لو مش هتعدّه)' : 'How much cash is in the drawer now? (leave it empty if you are not counting it)');
+                            const stated = c !== null && c !== undefined && c.trim() !== '' && !Number.isNaN(Number(c)) ? Number(c) : undefined;
+                            act(() => apiRequest(`/api/shifts/${h.id}/reopen`, { method: 'POST', body: JSON.stringify(stated === undefined ? { reason: r.trim() } : { reason: r.trim(), counted_cash: stated }) }), ar ? 'اتفتح الشفت' : 'Shift reopened');
+                          }
                         }}>{ar ? 'إعادة فتح' : 'Reopen'}</button>
                       )}
                     </td>

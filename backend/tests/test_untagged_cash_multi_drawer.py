@@ -183,7 +183,7 @@ class UntaggedCashMultiDrawerTests(unittest.TestCase):
             for sid in (a, b):
                 sh = db.get(Shift, sid)
                 fig = shift_figures(db, sh)
-                _, opening = drawer_segment(db, sh)
+                _, opening, _stated = drawer_segment(db, sh)
                 net = sum((Decimal(str(p["net"])) for p in figures_by_person(db, sh)), Decimal("0"))
                 self.assertEqual(net, Decimal(str(fig["expected_cash"])) - Decimal(str(opening)),
                                  f"per-person rows of drawer {sid} do not add up to the drawer")

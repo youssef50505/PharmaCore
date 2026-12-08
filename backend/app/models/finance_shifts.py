@@ -94,6 +94,10 @@ class Shift(Base):
     reopened_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     reopened_at = Column(DateTime, nullable=True)
     reopen_reason = Column(String(255), default="")
+    # the cash left in the drawer when it was reopened, as the person standing at it stated it. NULL means nobody
+    # said: the drawer segment then starts at zero and the shift says the baseline was not counted, because a zero
+    # nobody measured must not read on the page like a zero somebody did (#2028)
+    reopen_counted_cash = Column(Money, nullable=True)
     # the figures the drawer was counted at, kept when a reopen wipes the live ones: the day sheet an owner
     # reviews shows the count and the variance it was closed on, while the drawer itself is open again
     last_closed_expected_cash = Column(Money, nullable=True)

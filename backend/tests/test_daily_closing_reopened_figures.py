@@ -86,8 +86,9 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         self.assertEqual(before["difference"], -10.0)
         expected_at_close = before["expected_cash"]
 
+        # the drawer is recounted as it stands: 220.00 is what the cashier counted and what is still in it (#2028)
         reopened = self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
-                               json={"reason": "the second cashier recounted the drawer"})
+                               json={"reason": "the second cashier recounted the drawer", "counted_cash": 220})
         self.assertEqual(reopened.status_code, 200, reopened.text)
 
         day = self._day()
@@ -148,8 +149,9 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertEqual(self._row(self._day(), shift_id)["difference"], -10.0)
 
+        # the recount found the float whole: the drawer holds 100.00, and that count is the new baseline (#2028)
         self.assertEqual(self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
-                                     json={"reason": "recount the drawer"}).status_code, 200)
+                                     json={"reason": "recount the drawer", "counted_cash": 100}).status_code, 200)
         again = self.c.post(f"/api/shifts/{shift_id}/close", headers=self.h["pharmacist"],
                             json={"counted_cash": 100, "difference_reason": "", "notes": ""})
         self.assertEqual(again.status_code, 200, again.text)
@@ -171,7 +173,7 @@ class DailyClosingReopenedFiguresTests(unittest.TestCase):
                              json={"counted_cash": 40, "difference_reason": "ten short", "notes": ""})
         self.assertEqual(closed.status_code, 200, closed.text)
         self.assertEqual(self.c.post(f"/api/shifts/{shift_id}/reopen", headers=self.h["admin"],
-                                     json={"reason": "recount the drawer"}).status_code, 200)
+                                     json={"reason": "recount the drawer", "counted_cash": 40}).status_code, 200)
 
         db = SessionLocal()
         try:
