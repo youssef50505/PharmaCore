@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import io
+import re
 import zipfile
 from dataclasses import dataclass, field
 from typing import Any
@@ -41,11 +42,42 @@ class Table:
     columns: list[str] = field(default_factory=list)          # canonical fields found, in file order
     ignored_headers: list[str] = field(default_factory=list)  # headers we did not recognise
     sha256: str = ""
+    rows_fingerprint: str = ""                                 # identity of the rows, whatever the bytes looked like
     kind: str = "csv"
 
 
 def file_sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+# "12.50" -> "12.5", "12.00" -> "12": the same number typed by a spreadsheet in another format. Only zeros after the
+# decimal point go; the value never changes, so 12.5 and 12.6 stay different.
+_TRAILING_ZEROS = re.compile(r"^(-?\d+)\.(\d*?)0+$")
+_CELL_SEP = "\x1f"
+
+
+def _cell_identity(value) -> str:
+    """One cell as the fingerprint sees it.
+
+    What a spreadsheet changes on its own is normalised away: line endings never reach here (the reader splits the
+    rows), spaces are collapsed and trimmed by clean_text, and a decimal is read without its trailing zeros. What a
+    person means is kept: a price, a quantity, a name, an expiry date all stay as written, so a real edit still
+    reads as a different file."""
+    text = clean_text(value)
+    m = _TRAILING_ZEROS.match(text)
+    if m:
+        text = f"{m.group(1)}.{m.group(2)}".rstrip(".")
+    return text
+
+
+def rows_fingerprint(rows: list[RawRow]) -> str:
+    """Identity of the data, not of the bytes: the same rows re-exported with other line endings, spacing, quoting or
+    decimal formatting hash the same, while a changed price or quantity does not.
+
+    Row order and column order are normalised away (both are the spreadsheet's choice, not the owner's), and only the
+    columns the import actually reads take part. `line` is left out: it moves when a blank row is added above."""
+    lines = sorted(_CELL_SEP.join(_cell_identity(v) for _, v in sorted(r.values.items())) for r in rows)
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
 def _map_headers(cells: list) -> tuple[dict[int, str], list[str]]:
@@ -153,4 +185,5 @@ def read_table(data: bytes, filename: str, max_rows: int = 50_000) -> Table:
         table.rows.append(RawRow(line=offset, values=values))
     if not table.rows:
         raise FileProblem("no_rows", "The file has a header but no data rows.")
+    table.rows_fingerprint = rows_fingerprint(table.rows)
     return table

@@ -79,6 +79,9 @@ class CatalogImportRun(Base):
     kind = Column(String(20), nullable=False, index=True)        # catalog | price_list
     filename = Column(String(200), default="")
     file_sha256 = Column(String(64), nullable=False, index=True)
+    # identity of the rows, so the same data re-exported with other line endings or number formatting is still the
+    # same import (#2356). file_sha256 stays the fast path: it answers "this exact file" without reading the rows.
+    rows_fingerprint = Column(String(64), nullable=False, default="", server_default="", index=True)
     options = Column(Text, default="{}")                          # JSON of what the owner chose
     rows_total = Column(Integer, default=0)
     created_count = Column(Integer, default=0)

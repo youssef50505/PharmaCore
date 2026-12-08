@@ -60,8 +60,20 @@ def load_snapshots(db: Session) -> list[MedSnap]:
 
 
 def previous_run(db: Session, kind: str, file_sha256: str) -> Optional[CatalogImportRun]:
-    """The run that already applied this exact file, if any (newest first)."""
+    """The run that already applied this exact file, if any (newest first). The fast path: bytes, no row reading."""
     return (db.query(CatalogImportRun).filter(CatalogImportRun.kind == kind, CatalogImportRun.file_sha256 == file_sha256)
+            .order_by(CatalogImportRun.id.desc()).first())
+
+
+def previous_run_by_rows(db: Session, kind: str, fingerprint: str) -> Optional[CatalogImportRun]:
+    """The run that already applied these exact rows, whatever its bytes looked like (#2356).
+
+    The same export re-saved by another spreadsheet arrives with other line endings or other decimal formatting: a
+    different sha256, the same data. Applying it again adds its opening stock a second time, so identity has to be the
+    row set. Runs written before the fingerprint existed carry "" and are only ever found by their bytes."""
+    if not fingerprint:
+        return None
+    return (db.query(CatalogImportRun).filter(CatalogImportRun.kind == kind, CatalogImportRun.rows_fingerprint == fingerprint)
             .order_by(CatalogImportRun.id.desc()).first())
 
 
@@ -72,16 +84,23 @@ def build_plan(db: Session, table: Table, kind: str, options: ImportOptions, tod
     existing = load_snapshots(db)
     if kind in ("catalog", "eda_catalog"):
         plan = plan_catalog(rows, existing, options)
-        prev = previous_run(db, kind, table.sha256) if any(it.lots for it in plan.items) else None
+        carries_stock = any(it.lots for it in plan.items)
+        # bytes first (cheap and exact), then the row set: the same data re-exported is the same import (#2356)
+        prev, match = (previous_run(db, kind, table.sha256) if carries_stock else None), "bytes"
+        if not prev and carries_stock:
+            prev, match = previous_run_by_rows(db, kind, table.rows_fingerprint), "rows"
         if prev:
             # opening stock adds a new batch every time: applying the same file twice would double the stock
             when = prev.created_at.strftime("%Y-%m-%d %H:%M") if prev.created_at else ""
             plan.already_applied = {"run_id": prev.id, "applied_at": prev.created_at.isoformat() if prev.created_at else None,
-                                    "username": prev.username or ""}
+                                    "username": prev.username or "", "match": match}
             for it in plan.items:
                 if it.lots:
-                    it.issues.append(Issue("file_already_applied", "quantity",
-                                           f"This exact file was already applied in run #{prev.id} ({when}). Applying it again adds the stock a second time.", "warning"))
+                    text = (f"This exact file was already applied in run #{prev.id} ({when}). Applying it again adds the stock a second time."
+                            if match == "bytes" else
+                            f"These same rows were already applied in run #{prev.id} ({when}), from a file that differed only in formatting "
+                            "(line endings, spacing or how the numbers were written). Applying them again adds the stock a second time.")
+                    it.issues.append(Issue("file_already_applied", "quantity", text, "warning"))
         return plan
     return plan_price_list(rows, existing, options, today or clock.today())
 
@@ -127,15 +146,26 @@ def apply(db: Session, data: bytes, filename: str, kind: str, options: ImportOpt
         raise ApplyRefused("file_changed", "This is not the file that was previewed. Preview it again, then apply.")
     with WRITE_LOCK:
         plan = build_plan(db, table, kind, options)
-        if plan.already_applied and not confirm_duplicate:
+        # confirm_duplicate is the owner saying "yes, do it again"; overwrite is the same intent expressed by the run
+        # options, and refusing it would be an obstacle rather than a safety (#2356)
+        if plan.already_applied and not (confirm_duplicate or options.overwrite):
+            run_id = plan.already_applied["run_id"]
+            if plan.already_applied.get("match") == "rows":
+                raise ApplyRefused("duplicate_rows",
+                                   f"These same rows were already applied in run #{run_id}, from a file that differed only in formatting "
+                                   "(line endings, spacing or how the numbers were written). Applying them again adds its opening stock a second time. "
+                                   "Confirm if that is really what you want. / نفس الصفوف دي اتنفّذت قبل كده في run "
+                                   f"#{run_id}، من ملف فرقه التنسيق بس (نهاية السطور أو المسافات أو شكل كتابة الأرقام). تنفيذها تاني "
+                                   "هيضيف الكميات مرة تانية. أكّد لو ده مقصود.")
             raise ApplyRefused("duplicate_file",
-                               f"This exact file was already applied in run #{plan.already_applied['run_id']}. Applying it again adds its opening stock a second time. "
+                               f"This exact file was already applied in run #{run_id}. Applying it again adds its opening stock a second time. "
                                "Confirm if that is really what you want. / نفس الملف ده اتنفّذ قبل كده، وتنفيذه تاني هيضيف الكميات مرة تانية. أكّد لو ده مقصود.")
         writes = [it for it in plan.items if it.action in ("create", "update")]
         if not writes:
             raise ApplyRefused("nothing_to_apply", "Nothing to apply: every row is unchanged, held or has a problem.")
         run = CatalogImportRun(
             kind=kind, filename=(filename or "")[:200], file_sha256=table.sha256,
+            rows_fingerprint=table.rows_fingerprint,
             options=json.dumps(dataclasses.asdict(options)), rows_total=len(table.rows),
             source_label=(source_label or "")[:160], user_id=getattr(user, "id", None),
             username=getattr(user, "username", "") or "")
