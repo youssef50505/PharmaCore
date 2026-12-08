@@ -54,6 +54,25 @@ describe('CustomerAccountModal', () => {
     expect(String(posts[0].body.idempotency_key).length).toBeGreaterThan(8);
   });
 
+  it('a 422 says the payment is recorded already, and the button waits instead of paying twice', async () => {
+    // the sentence the pharmacist reads is the server's Arabic
+    localStorage.setItem('pharmacore_lang', 'ar');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, USER));
+      if (init?.method === 'POST') return Promise.resolve(json(422, { code: 'idempotency_key_reused', detail: 'idempotency_key_reused', detail_ar: 'الفاتورة دي اتسجلت خلاص.' }));
+      if (url.includes('/statement')) return Promise.resolve(json(200, ST));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><CustomerAccountModal customer={{ id: 4, name_en: 'Mona' }} onClose={() => {}} /></AppProvider>);
+    await screen.findByText('INV-3');
+    fireEvent.change(screen.getByLabelText(/Amount received|المبلغ المستلم/), { target: { value: '100' } });
+    await userEvent.click(screen.getByRole('button', { name: /Take payment|استلام دفعة/ }));
+    const banner = await screen.findByTestId('idempotency-banner');
+    expect(banner).toHaveAttribute('data-kind', 'recorded');
+    expect(banner).toHaveTextContent('الفاتورة دي اتسجلت خلاص');
+    expect(screen.getByRole('button', { name: /Take payment|استلام دفعة/ })).toBeDisabled();
+  });
+
   it('accepts Arabic-Indic digits in the payment amount', async () => {
     const posts = setup();
     await screen.findByText('INV-3');
