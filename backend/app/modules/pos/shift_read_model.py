@@ -79,6 +79,20 @@ def drawer_condition(model, shift: Shift, start, end, time_col=None):
     )
 
 
+def claim_settlement_condition(shift: Shift, start, end):
+    """A cash settlement inside a drawer.
+
+    An open drawer counts only what is tagged to it: an untagged row is the safe, or a row written before drawers were
+    recorded, and it is not this till's cash (the daily closing counts it outside the drawers). A closed shift keeps
+    the figures it was closed on, so an untagged row inside its window still counts there, which is exactly the rule
+    `drawer_condition` documents.
+    """
+    cond = drawer_condition(ClaimSettlement, shift, start, end)
+    if shift.closed_at is None:
+        cond = and_(cond, ClaimSettlement.shift_id == shift.id)
+    return cond
+
+
 def drawers_open_at(db: Session, shift: Shift, start, end) -> list:
     """The branch's shifts that overlap this drawer's segment: the drawers an untagged cash row could belong to."""
     return (
@@ -537,7 +551,7 @@ def shift_figures(db: Session, shift: Shift) -> dict:
     # cash a company handed over for its claims at this counter: it is in the drawer, so the count must expect it.
     # A settlement with no drawer (a transfer, the safe, or anything recorded before drawers were recorded) is not here.
     settle_cash = sum((D(s.amount) for s in db.query(ClaimSettlement).filter(
-        drawer_condition(ClaimSettlement, shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
+        claim_settlement_condition(shift, start, end), ClaimSettlement.method == "cash").all()), Decimal("0"))
     # cash paid to the insurance and tax authority out of this till: it left the drawer like a cash expense, so the
     # count must expect less. A bank remittance carries no drawer and is not here.
     statutory_cash = sum(
@@ -640,7 +654,9 @@ def figures_by_person(db: Session, shift: Shift) -> list:
     for cp in db.query(CustomerPayment).filter(drawer_condition(CustomerPayment, shift, start, end),
                                                CustomerPayment.method == "cash").all():
         row(cp.user_id, None)["cash_debt_collections"] += D(cp.amount)
-    for st in db.query(ClaimSettlement).filter(drawer_condition(ClaimSettlement, shift, start, end),
+    # only the settlement tagged to this drawer: a row with no shift_id is the safe or a row written before drawers
+    # were recorded, and it is not this till's cash (the daily closing counts it outside the drawers)
+    for st in db.query(ClaimSettlement).filter(claim_settlement_condition(shift, start, end),
                                                ClaimSettlement.method == "cash").all():
         row(st.user_id, None)["cash_claim_settlements"] += D(st.amount)
     # the same predicate shift_figures uses: a payment tagged with another drawer of the same branch must not be
