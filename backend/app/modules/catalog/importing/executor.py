@@ -159,7 +159,8 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 # history row cannot be skipped by a planner bug. This fired for real (#2383): a row with a selling
                 # price and no official one reached this loop and wrote 68.00 -> 320.00 with no refusal and no trace.
                 raise ApiError(500, "price_change_escaped_the_guard",
-                               f"internal: {f} reached the plain change list instead of the price guard")
+                               f"خطأ داخلي: تغيير «{f}» وصل لقايمة التغييرات العادية بدل حارس الأسعار، "
+                               f"فالسطر ماتنفّذش والسعر ماتغيّرش")
             col = "egs_tax_code" if f == "egs_code" else f
             setattr(med, col, _db_value(f, new))
         if it.changes:
