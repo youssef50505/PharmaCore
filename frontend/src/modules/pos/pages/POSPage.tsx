@@ -25,6 +25,7 @@ import { ReturnInvoice } from '@/modules/pos/components/ReturnInvoice';
 import { ReturnApprovals } from '@/modules/pos/components/ReturnApprovals';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
+import { VersionMismatchBanner } from '@/modules/pos/components/VersionMismatchBanner';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
@@ -1252,6 +1253,8 @@ export const POSPage: React.FC = () => {
 
   return (
     <div className="flex h-[calc(100dvh-9.5rem)] min-h-0 flex-col gap-3 overflow-hidden">
+      {/* A terminal on another major.minor version: the shell refuses the save, and the cashier hears it now. */}
+      <VersionMismatchBanner />
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">

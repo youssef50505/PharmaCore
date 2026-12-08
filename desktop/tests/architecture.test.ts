@@ -82,7 +82,9 @@ describe('Desktop architecture & commercial asset invariants', () => {
     }
 
     const mainLines = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'main.ts'), 'utf-8').split(/\r?\n/).length;
-    expect(mainLines).toBeLessThan(200);
+    // Exact, not a budget: main.ts is at its cap, so the next thing that wants a line here goes to lifecycle/
+    // instead (the LAN version gate lives in lifecycle/lanMonitor.ts for that reason).
+    expect(mainLines).toBeLessThanOrEqual(199);
   });
 
   it('uses centralized IPC_CHANNELS constants in preload.ts and ipc/handlers.ts (no magic strings)', () => {
