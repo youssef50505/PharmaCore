@@ -1,4 +1,4 @@
-import { test, expect, Page, APIRequestContext } from '@playwright/test';
+import { test, expect, Page, APIRequestContext } from './fixtures';
 import { cashierMedicines } from './helpers';
 
 const SHOT = process.env.SHOT_DIR;

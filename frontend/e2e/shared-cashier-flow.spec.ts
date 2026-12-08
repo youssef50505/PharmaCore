@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { openMedicineSearch, searchResults } from './posSearch';
 import { cashierMedicineNamesOrFail } from './helpers';
 

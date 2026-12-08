@@ -460,6 +460,9 @@ export async function apiDownload(path: string, fallbackFilename: string) {
     } catch {
       // not json
     }
+    // the same catalog the JSON path uses: a refused download is the same refusal, and the screen has one language
+    const known = ERROR_MESSAGES[code];
+    if (known) msg = say(known.ar, known.en);
     if (res.status === 401 && token && token === getStoredToken()) {
       if (code === 'session_locked') {
         // the screen is only locked: keep the token, the lock screen takes over (same as apiRequest)

@@ -1,4 +1,4 @@
-import { test, expect, Page, Locator } from '@playwright/test';
+import { test, expect, Page, Locator } from './fixtures';
 
 // Visual regression baselines for the key owner pages, Arabic RTL, mobile + desktop.
 // Compared in verify.sh; update baselines with:

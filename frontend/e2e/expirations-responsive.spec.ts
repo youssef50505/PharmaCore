@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 // #1555: at 1024x768 the expiring-batches table is 40px wider than its card, so the actions column (and
 // its two buttons) sat outside the visible area at rest. The column is now pinned to the card's inline end,

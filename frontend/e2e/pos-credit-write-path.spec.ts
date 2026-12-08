@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Page } from './fixtures';
 import { cashierMedicineNamesOrFail } from './helpers';
 
 async function nav(page: Page, label: string) {

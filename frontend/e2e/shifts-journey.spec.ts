@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 import { login, navItem } from './helpers';
 
 // TC-SH-01..05: the owner's shift journey through the real UI (open, cash-out, mismatch close, slip, history).

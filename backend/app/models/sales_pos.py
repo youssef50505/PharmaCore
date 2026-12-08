@@ -311,6 +311,11 @@ class SaleReturnItem(Base):
     unit_price = Column(Price, default=0.0)
     quantity = Column(Integer, nullable=False)  # box or tablet, see unit
     amount = Column(Money, default=0.0)
+    # what the customer paid for this line, fixed when the return is posted: the VAT of a posted return is read from
+    # this figure, not from today's split of the bill, so a rule change cannot rewrite a closed day (#1939 follow-up).
+    # NULL means the row predates the column: the reader falls back to the split formula for those rows only, and no
+    # past row is backfilled - the share it carried was never recorded, and guessing it is the defect this closes.
+    paid_share = Column(Money, nullable=True)
 
     sale_return = relationship("SaleReturn", back_populates="items")
     sale_item = relationship("SaleItem", back_populates="return_items")

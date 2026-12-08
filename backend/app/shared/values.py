@@ -186,7 +186,13 @@ def _refund_line_tax(ri, it, shares, sale, line_taxed) -> Decimal:
         return money_round(D(str(ri.amount)) * D(str(getattr(it, "tax_amount", 0) or 0)) / gross) if gross > 0 \
             else Decimal("0")
     if line_taxed:
-        share = shares.get(getattr(it, "id", None), Decimal("0"))
+        # the share is what the customer paid for that line when the return was posted, stored on the return line.
+        # Reading it from the bill instead re-derives a posted document with today's rule: on a 192.60 bill the same
+        # return read 12.60 of VAT under one split and 12.67 under the one before it, moving 0.07 between 2100 and
+        # 4900 on a day that was already closed (#1939 follow-up). Rows written before the column have no share, and
+        # they keep the old formula - nothing was stored for them and nothing is guessed.
+        stored = getattr(ri, "paid_share", None)
+        share = D(str(stored)) if stored is not None else shares.get(getattr(it, "id", None), Decimal("0"))
         if share <= Decimal("0"):
             return Decimal("0")
         # the returned amount is tax-inclusive, so the share is taken against what the customer paid for
