@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiDownload, apiRequest, filenameFromDisposition, getStoredToken, setActiveUserId, setStoredToken } from '@/shared/api/api';
+import { ERROR_MESSAGES } from '@/shared/api/errorMessages';
 
 const blobResponse = (headers: Record<string, string> = {}) =>
   new Response('x', { status: 200, headers });
@@ -91,5 +92,20 @@ describe('client error text follows the screen language', () => {
     await expect(apiRequest('/api/x')).rejects.toThrow('Cannot reach the server');
     localStorage.removeItem('pharmacore_lang');
     await expect(apiRequest('/api/x')).rejects.toThrow('مشكلة في الاتصال');
+  });
+
+  it('a refused download shows the Arabic line the JSON path shows, not the English detail', async () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    setStoredToken('tok');
+    (fetch as any).mockResolvedValueOnce(
+      json(403, { code: 'medicine_not_found', detail: 'Medicine not found.' }),
+    );
+    await expect(apiDownload('/api/x', 'x.csv')).rejects.toThrow(ERROR_MESSAGES.medicine_not_found.ar);
+  });
+
+  it('a code the catalog does not know still shows the server detail', async () => {
+    setStoredToken('tok');
+    (fetch as any).mockResolvedValueOnce(json(409, { code: 'something_new', detail: 'A sentence nobody translated.' }));
+    await expect(apiDownload('/api/x', 'x.csv')).rejects.toThrow('A sentence nobody translated.');
   });
 });
