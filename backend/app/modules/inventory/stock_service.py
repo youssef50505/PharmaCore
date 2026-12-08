@@ -754,6 +754,14 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
         loose_note = f" + {loose} loose tablets" if loose else ""
         if qty <= 0 and loose <= 0:
             raise ApiError(400, "batch_empty", "Batch already has zero stock.")
+        if action == "return_supplier" and not batch.supplier_id:
+            # A lot with no supplier behind it cannot go back to one. Booked as a supplier return it took the stock off
+            # the shelf with no credit note, no ledger line and no reference at all (#1787, measured: 500.00 of stock
+            # gone, 1200 and 6900 both untouched, credit notes 0). Refused before anything is written, and the refusal
+            # names the one screen that does book it, because a refusal with no way forward gets worked around.
+            raise ApiError(400, "batch_has_no_supplier",
+                           "This lot has no supplier, so it cannot be returned to one. Record it as a disposal from the "
+                           "disposal screen instead.")
 
         loss_val = money_round(_batch_cost(batch))
         new_status = "disposed" if action == "dispose" else "returned"
