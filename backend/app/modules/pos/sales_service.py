@@ -488,6 +488,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if need_chk > have_chk:
                 # stock that is on the shelf but cannot be sold is a different refusal from stock that is not there
                 _refuse_expired_only_stock(db, med_chk, payload.branch_id, need_chk, have_chk)
+                # The sentence names the medicine and the count, and it is the sentence the cashier must see: the
+                # inventory table's line for this code says only that a batch is short, and overwriting it left the
+                # till reading the stock screen's wording with no name and no number (#1493). The Arabic comes from
+                # the code dictionary, which carries the two numbers through its own pattern.
                 raise ApiError(400, "stock_insufficient", f"{med_chk.name_en}: only {have_chk} tablets in stock for this invoice (boxes + strips + tablets together).")
 
         # controlled medicines (narcotic/psychotropic) may not leave the till without the prescription they came with
