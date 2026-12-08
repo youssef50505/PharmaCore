@@ -51,13 +51,8 @@ def chart_window(today: date, period: str) -> tuple[datetime, datetime]:
             datetime.combine(today + timedelta(days=1), datetime.min.time()))
 
 
-def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db: Optional[Session] = None, branch_id: Optional[int] = None,
-                cashier_id: Optional[int] = None) -> list:
-    """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
-    One grouped query over the whole rendered range instead of a query per bucket.
-    With db the shop-wide chart is net of refunds on the refund day (accounting.sale_effects); the per-cashier
-    chart (cashier_id) is net of refunds per bucket like his KPI card; the per-shift chart (db=None) counts completed sales."""
-    lo, hi = chart_window(today, period)
+def _chart_daily(sales_q, lo, hi, db, branch_id, cashier_id) -> dict:
+    """Per-day (count, sales, cost, tax) over the chart window. The shop-wide chart is net of refunds on the refund day."""
     rows = [] if (db is not None and cashier_id is None) else (
         sales_q.with_entities(
             func.date(Sale.created_at),
@@ -80,48 +75,64 @@ def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db:
             cancelled = sum(r["count"] for r in rows_ if r["sign"] < 0 and r.get("whole"))
             # (count, gross sales, cost, tax) net of refunds
             daily[d_.isoformat()] = (t["invoices"] - cancelled, t["sales_total"] - t["refund_total"], t["cogs"], t["tax"])
+    return daily
 
-    def bucket(d0: date, d1: date):
-        if cashier_id is not None and db is not None:
-            # one cashier's chart is net of refunds like his KPI card (accounting.cashier_effects)
-            mine = cashier_effects(db, datetime.combine(d0, datetime.min.time()),
-                                   datetime.combine(d1 + timedelta(days=1), datetime.min.time()), None).get(cashier_id)
-            return {"sales": money_float(mine["total"]) if mine else 0.0, "transactions": max(int(mine["count"]), 0) if mine else 0}
-        n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
-        d = d0
-        while d <= d1:
-            v = daily.get(d.isoformat())
-            if v:
-                n += v[0]
-                amt += v[1]
-                cost += v[2]
-                tax += v[3]
-            d += timedelta(days=1)
-        row = {"sales": money_float(amt), "transactions": n}
-        if with_profit:
-            row["profit"] = money_float(amt - tax - cost)  # tax collected is not profit
-        return row
 
-    chart_data = []
+def _chart_bucket(d0: date, d1: date, daily: dict, cashier_id, db, with_profit: bool) -> dict:
+    """One chart point: the sales and transactions of a day range, profit only where the caller asked for it."""
+    if cashier_id is not None and db is not None:
+        # one cashier's chart is net of refunds like his KPI card (accounting.cashier_effects)
+        mine = cashier_effects(db, datetime.combine(d0, datetime.min.time()),
+                               datetime.combine(d1 + timedelta(days=1), datetime.min.time()), None).get(cashier_id)
+        return {"sales": money_float(mine["total"]) if mine else 0.0, "transactions": max(int(mine["count"]), 0) if mine else 0}
+    n, amt, cost, tax = 0, Decimal("0"), Decimal("0"), Decimal("0")
+    d = d0
+    while d <= d1:
+        v = daily.get(d.isoformat())
+        if v:
+            n += v[0]
+            amt += v[1]
+            cost += v[2]
+            tax += v[3]
+        d += timedelta(days=1)
+    row = {"sales": money_float(amt), "transactions": n}
+    if with_profit:
+        row["profit"] = money_float(amt - tax - cost)  # tax collected is not profit
+    return row
+
+
+def _chart_points(today: date, period: str) -> list[tuple[date, date, str]]:
+    """The ranges the chart draws and their labels: 14 days, 6 weeks, or the last six months."""
+    points = []
     if period == "daily":
         for i in range(13, -1, -1):
             d = today - timedelta(days=i)
-            row = bucket(d, d)
-            row["label"] = d.strftime("%b %d")
-            chart_data.append(row)
+            points.append((d, d, d.strftime("%b %d")))
     elif period == "weekly":
         for w in range(5, -1, -1):
             end_d = today - timedelta(days=w * 7)
             start_d = end_d - timedelta(days=6)
-            row = bucket(start_d, end_d)
-            row["label"] = f"{start_d.strftime('%b %d')}"
-            chart_data.append(row)
+            points.append((start_d, end_d, f"{start_d.strftime('%b %d')}"))
     else:
         for m_start in month_starts(today):
             next_m = (m_start + timedelta(days=32)).replace(day=1)
-            row = bucket(m_start, next_m - timedelta(days=1))
-            row["label"] = m_start.strftime("%b %Y")
-            chart_data.append(row)
+            points.append((m_start, next_m - timedelta(days=1), m_start.strftime("%b %Y")))
+    return points
+
+
+def sales_chart(sales_q, today: date, period: str, with_profit: bool = True, db: Optional[Session] = None, branch_id: Optional[int] = None,
+                cashier_id: Optional[int] = None) -> list:
+    """Revenue/transactions buckets for the chart. Profit rows only for the owner view.
+    One grouped query over the whole rendered range instead of a query per bucket.
+    With db the shop-wide chart is net of refunds on the refund day (accounting.sale_effects); the per-cashier
+    chart (cashier_id) is net of refunds per bucket like his KPI card; the per-shift chart (db=None) counts completed sales."""
+    lo, hi = chart_window(today, period)
+    daily = _chart_daily(sales_q, lo, hi, db, branch_id, cashier_id)
+    chart_data = []
+    for d0, d1, label in _chart_points(today, period):
+        row = _chart_bucket(d0, d1, daily, cashier_id, db, with_profit)
+        row["label"] = label
+        chart_data.append(row)
     # keep the original key order: label first, then sales/transactions[/profit]
     return [{"label": r.pop("label"), **r} for r in chart_data]
 
@@ -280,22 +291,19 @@ def _today_kpis(db, branch_id, today_start) -> dict:
     }
 
 
-def _stock_kpis(db, branch_id, today):
-    """Stock, low-stock, expiry and inventory-value figures, plus the two alert lists the dashboard shows."""
-    # SQL aggregates over active medicines & sellable batches instead of loading all Medicine ORM rows.
-    total_medicines = int(db.query(func.count(Medicine.id)).filter(Medicine.is_active == True).scalar() or 0)
-
-    sellable_cond = and_(
+def _sellable_batches(branch_id, today):
+    """The batch condition behind every stock figure: active, not empty, not expired, and this branch when scoped."""
+    return and_(
         MedicineBatch.status == "active",
         # an opened box leaves loose tablets with quantity 0: they are still sellable stock
         or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0),
         MedicineBatch.expiry_date > today,
         *([MedicineBatch.branch_id == branch_id] if branch_id else []),
     )
-    # A batch's stock is its whole boxes PLUS loose tablets (same rule as serialize_medicine and the overview
-    # valuation): loose tablets are a share of a box, tpb never below 1 on either factor.
-    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
-    loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
+
+
+def _stock_units(db, sellable_cond, tpb, loose_boxes) -> int:
+    """Whole units on the shelf: a batch's boxes plus its loose tablets, counted as a share of a box."""
     units, loose_share = (
         db.query(func.coalesce(func.sum(MedicineBatch.quantity), 0), func.coalesce(func.sum(loose_boxes), 0.0))
         .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
@@ -304,8 +312,11 @@ def _stock_kpis(db, branch_id, today):
     )
     # round before flooring: the per-row float division can sit one ulp under a whole box
     # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
-    total_stock_units = int(D(units or 0) + D(round(float(loose_share or 0), 6)))
+    return int(D(units or 0) + D(round(float(loose_share or 0), 6)))
 
+
+def _low_stock(db, branch_id, sellable_cond, tpb) -> tuple[int, list]:
+    """How many medicines sit at or below their minimum, and the eight that are furthest under."""
     # the low-stock rule in whole tablets on both sides, like serialize_medicine: loose tablets count, and no
     # float division can flip a boundary
     avail_expr = func.coalesce(func.sum(MedicineBatch.quantity * tpb + MedicineBatch.loose_units), 0)
@@ -321,9 +332,12 @@ def _stock_kpis(db, branch_id, today):
     )
     low_stock_count = int(db.query(func.count()).select_from(low_q.subquery()).scalar() or 0)
     top_low_ids = [r.med_id for r in low_q.order_by((avail_expr * 1.0 / tpb).asc(), Medicine.id.asc()).limit(8).all()]
+    return low_stock_count, top_low_ids
 
-    near_cutoff = today + timedelta(days=_near_days(db))  # the owner's near_expiry_days setting, like the alerts and reports
-    near_med_ids = [
+
+def _near_expiry_medicine_ids(db, sellable_cond, near_cutoff) -> list:
+    """The six medicines whose next batch expires soonest."""
+    return [
         r[0]
         for r in (
             db.query(MedicineBatch.medicine_id)
@@ -336,21 +350,25 @@ def _stock_kpis(db, branch_id, today):
         )
     ]
 
-    alert_ids = list(set(top_low_ids) | set(near_med_ids))
-    if alert_ids:
-        meds_map = {
-            m.id: m
-            for m in db.query(Medicine)
-            .options(selectinload(Medicine.batches).joinedload(MedicineBatch.branch))
-            .filter(Medicine.id.in_(alert_ids))
-            .all()
-        }
-        low_stock_alerts = [serialize_medicine(meds_map[mid], branch_id) for mid in top_low_ids if mid in meds_map]
-        near_expiry_alerts = [serialize_medicine(meds_map[mid], branch_id) for mid in near_med_ids if mid in meds_map]
-    else:
-        low_stock_alerts = []
-        near_expiry_alerts = []
 
+def _stock_alerts(db, top_low_ids, near_med_ids, branch_id) -> tuple[list, list]:
+    """The dashboard's two alert lists, each in the order its ids came back."""
+    alert_ids = list(set(top_low_ids) | set(near_med_ids))
+    if not alert_ids:
+        return [], []
+    meds_map = {
+        m.id: m
+        for m in db.query(Medicine)
+        .options(selectinload(Medicine.batches).joinedload(MedicineBatch.branch))
+        .filter(Medicine.id.in_(alert_ids))
+        .all()
+    }
+    return ([serialize_medicine(meds_map[mid], branch_id) for mid in top_low_ids if mid in meds_map],
+            [serialize_medicine(meds_map[mid], branch_id) for mid in near_med_ids if mid in meds_map])
+
+
+def _batch_counts(db, branch_id, today, near_cutoff, loose_boxes) -> tuple[int, int, float]:
+    """Expired batches, near-expiry batches, and what the stock on hand is worth at cost."""
     cnt_q = db.query(
         func.coalesce(func.sum(case((or_(MedicineBatch.expiry_date <= today, MedicineBatch.status == "expired"), 1), else_=0)), 0),
         func.coalesce(func.sum(case((and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today, MedicineBatch.expiry_date <= near_cutoff), 1), else_=0)), 0),
@@ -361,15 +379,33 @@ def _stock_kpis(db, branch_id, today):
     if branch_id:
         cnt_q = cnt_q.filter(MedicineBatch.branch_id == branch_id)
     expired_batches_count, near_expiry_batches_count, inv_value = cnt_q.one()
-    inventory_value_cost = money_float(D(str(inv_value)))
+    return int(expired_batches_count or 0), int(near_expiry_batches_count or 0), money_float(D(str(inv_value)))
+
+
+def _stock_kpis(db, branch_id, today):
+    """Stock, low-stock, expiry and inventory-value figures, plus the two alert lists the dashboard shows."""
+    # SQL aggregates over active medicines & sellable batches instead of loading all Medicine ORM rows.
+    total_medicines = int(db.query(func.count(Medicine.id)).filter(Medicine.is_active == True).scalar() or 0)
+    sellable_cond = _sellable_batches(branch_id, today)
+    # A batch's stock is its whole boxes PLUS loose tablets (same rule as serialize_medicine and the overview
+    # valuation): loose tablets are a share of a box, tpb never below 1 on either factor.
+    tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
+    loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
+    total_stock_units = _stock_units(db, sellable_cond, tpb, loose_boxes)
+    low_stock_count, top_low_ids = _low_stock(db, branch_id, sellable_cond, tpb)
+    near_cutoff = today + timedelta(days=_near_days(db))  # the owner's near_expiry_days setting, like the alerts and reports
+    near_med_ids = _near_expiry_medicine_ids(db, sellable_cond, near_cutoff)
+    low_stock_alerts, near_expiry_alerts = _stock_alerts(db, top_low_ids, near_med_ids, branch_id)
+    expired_batches_count, near_expiry_batches_count, inventory_value_cost = _batch_counts(
+        db, branch_id, today, near_cutoff, loose_boxes)
 
     kpis = {
         "total_medicines": total_medicines,
         "total_stock_units": total_stock_units,
         "inventory_value_cost": inventory_value_cost,
         "low_stock_count": low_stock_count,
-        "expired_batches_count": int(expired_batches_count or 0),
-        "near_expiry_batches_count": int(near_expiry_batches_count or 0),
+        "expired_batches_count": expired_batches_count,
+        "near_expiry_batches_count": near_expiry_batches_count,
     }
     return kpis, low_stock_alerts, near_expiry_alerts
 
