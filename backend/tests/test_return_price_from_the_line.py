@@ -60,7 +60,10 @@ class ReturnPriceFromTheLineTests(unittest.TestCase):
         med_id = med.json()["id"]
         batch = self.c.post("/api/medicines/batches", json={
             "medicine_id": med_id, "branch_id": 1, "batch_number": f"RP-{barcode}", "quantity": 10,
-            "purchase_price": 10, "selling_price": 400.0, "expiry_date": "2028-06-30"}, headers=self.h)
+            "purchase_price": 10, "selling_price": 400.0, "expiry_date": "2028-06-30",
+            # 400 on a 68 catalogue is +488.2%, past the shop's 25% limit: the owner's approval is the route the
+            # guard opens for it. The test is about the return keeping the typed price, not about dodging the limit.
+            "approve_price_change": True}, headers=self.h)
         self.assertEqual(batch.status_code, 200, batch.text)
         sale = self.c.post("/api/sales", json={
             "branch_id": 1, "payment_method": "cash",
