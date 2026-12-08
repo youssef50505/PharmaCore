@@ -251,6 +251,157 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
             e["rota_absent_count"] = r["absent_count"] if r else None
 
 
+def _owner_sales_and_bonuses(db: Session, current_user: User, first: date, last: date, month_key: str) -> tuple[dict, dict]:
+    """Sales per cashier and the month's bonus rows. Owner only: a shift manager reads neither."""
+    if not is_owner(current_user):
+        return {}, {}
+    sales_by_user = dict(
+        db.query(Sale.cashier_id, func.coalesce(func.sum(Sale.total_amount), 0.0))
+        .filter(Sale.status == "completed", Sale.created_at >= datetime.combine(first, time(0, 0)),
+                Sale.created_at < datetime.combine(last, time(0, 0)) + timedelta(days=1))
+        .group_by(Sale.cashier_id)
+        .all()
+    )
+    bonuses = {
+        b.user_id: b
+        for b in db.query(PayrollBonus).filter(PayrollBonus.month == month_key).all()
+    }
+    return sales_by_user, bonuses
+
+
+def _row_extras(sales_by_user: dict, bonuses: dict, uid: int) -> dict:
+    """The employee's month sales and bonus on the row: zeros and an empty note when he has neither."""
+    b = bonuses.get(uid)
+    return {
+        "month_sales": round(float(sales_by_user.get(uid, 0.0)), 2),
+        "bonus_amount": round(b.amount, 2) if b else 0.0,
+        "bonus_note": b.note if b else "",
+    }
+
+
+def _owner_pay_and_statutory(db: Session) -> tuple[dict, dict]:
+    """Pay settings and statutory rates from one settings read for the whole report. Owner only."""
+    from app.modules.hr.statutory import DEFAULTS as STATUTORY_DEFAULTS, statutory_settings  # owner only: statutory rates too
+    keys = (PAYROLL_DIVISOR_KEY, OT_DAY_KEY, OT_NIGHT_KEY) + tuple(STATUTORY_DEFAULTS)
+    setting_values = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(keys)).all()}  # ONE settings read for the whole report
+    return pay_settings(db, setting_values), statutory_settings(db, setting_values)
+
+
+def _month_hours(days: dict, sched, today: date, now: datetime, month_end: datetime) -> tuple[float, float, float, list[str]]:
+    """Hours worked this month, split into session and manual hours, plus the days whose checkout was never written."""
+    unclosed_days: list[str] = []
+    hours = session_hours = manual_hours = 0.0
+    for d, rows in days.items():
+        sched_end = day_bounds(d, *sched)[1] if sched else None
+        spans, sess_spans, man_spans = [], [], []
+        for a in rows:
+            if not a.check_in:
+                continue
+            if a.check_out:
+                end = a.check_out
+            elif d >= today:
+                end = now  # still at work today
+            else:
+                # forgotten checkout on a past day: cap instead of counting hours until now
+                cap = a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS)
+                # a check-in after the scheduled end (evening cover) is bounded by the cap alone;
+                # clamping to a sched_end before the check-in would record real work as 0 hours
+                end = min(sched_end, cap) if sched_end and sched_end > a.check_in else cap
+                # A row without a check-out is still running (or was never closed): it can never count hours that
+                # have not been worked yet, and hours past this month's last midnight belong to the next month.
+                # Without the month cut a night shift started on the last day of the month paid its whole night
+                # here, and the next month counted the same hours again once the session closed.
+                end = min(end, now, month_end)
+                if d.isoformat() not in unclosed_days:
+                    unclosed_days.append(d.isoformat())
+            if end > a.check_in:
+                spans.append((a.check_in, end))
+                (sess_spans if a.source == "session" else man_spans).append((a.check_in, end))
+        # union per day: a manual check-in overlapping a session is counted once, not twice
+        hours += _union_seconds(spans) / 3600
+        session_hours += _union_seconds(sess_spans) / 3600
+        manual_hours += _union_seconds(man_spans) / 3600
+    return hours, session_hours, manual_hours, unclosed_days
+
+
+def _punctuality(u: User, sched, days: dict, user_leave_days: dict, weekly_off: set[int], first: date, last: date,
+                 now: datetime, grace: int) -> dict:
+    """Late, early-leave, overtime and absent days for one employee, judged day by day over the month."""
+    late_days, early_days, absent_days, overtime_days = [], [], [], []
+    late_min = early_min = overtime_min = 0
+    absence_hours = 0.0
+    if sched:
+        created = u.created_at.date() if u.created_at else first
+        d = first
+        # a leaver is judged only up to his last day, never absent after he left
+        judge_until = last
+        if not u.is_active:
+            judge_until = min(last, u.termination_date or (max(days) if days else first))
+        while d <= judge_until:
+            if d.weekday() not in weekly_off and d >= created:
+                if d in user_leave_days and user_leave_days[d] != "permission":  # approved full-day leave is not an absence
+                    d += timedelta(days=1)
+                    continue
+                s, e = day_bounds(d, *sched)
+                rows = [a for a in days.get(d, []) if a.check_in]
+                if rows:
+                    cin = min(a.check_in for a in rows)
+                    late = int((cin - s).total_seconds() // 60)
+                    if late > grace:
+                        late_days.append({"date": d.isoformat(), "minutes": late})
+                        late_min += late
+                    outs = [a.check_out for a in rows if a.check_out]
+                    if outs and len(outs) == len(rows):
+                        last_out = max(outs)
+                        early = int((e - last_out).total_seconds() // 60)
+                        if early > grace:
+                            early_days.append({"date": d.isoformat(), "minutes": early})
+                            early_min += early
+                        overtime = int((last_out - e).total_seconds() // 60)
+                        if overtime > grace:
+                            overtime_days.append({"date": d.isoformat(), "minutes": overtime})
+                            overtime_min += overtime
+                elif e < now:  # the whole shift is over and he never checked in
+                    absent_days.append(d.isoformat())
+                    absence_hours += (e - s).total_seconds() / 3600
+            d += timedelta(days=1)
+    return {"late_days": late_days, "late_minutes": late_min, "early_days": early_days,
+            "early_leave_minutes": early_min, "overtime_days": overtime_days, "overtime_minutes": overtime_min,
+            "absent_days": absent_days, "absence_hours": absence_hours}
+
+
+def _pro_rata_fields(u: User, sched, days: dict, first: date, last: date, weekly_off: set[int], allowance: float) -> dict:
+    """A monthly salary with no attendance rows at all: pro rata for the month he joined or left, else the whole month."""
+    pro_rata, pro_rata_days, pro_rata_scheduled, pro_rata_amount = False, 0, 0, 0.0
+    # the fixed monthly allowance is an earning on the payslip, so it follows the same days the salary does
+    pro_rata_allowance = allowance
+    full_salary_no_attendance = False
+    if sched and not days and (u.salary or 0) > 0:
+        started = bool(u.hire_date and first <= u.hire_date <= last)
+        left = bool(u.termination_date and first <= u.termination_date <= last)
+        if started or left:
+            employed_from = max(first, u.hire_date) if u.hire_date else first
+            employed_to = min(last, u.termination_date) if u.termination_date else last
+            if employed_from <= employed_to:
+                pro_rata_scheduled = _scheduled_days(first, last, weekly_off)
+                pro_rata_days = _scheduled_days(employed_from, employed_to, weekly_off)
+                pro_rata_amount = round(float(u.salary or 0) * pro_rata_days / pro_rata_scheduled, 2)
+                pro_rata_allowance = round(allowance * pro_rata_days / pro_rata_scheduled, 2)
+                pro_rata = True
+        else:
+            # A monthly salary is the month's pay, not an hourly total. No attendance rows means nothing was
+            # recorded, not that nothing is owed, and paying zero for a full month is the worst number this
+            # screen can show. The row pays the month and says why, so an owner who expected deductions sees
+            # the reason instead of a zero.
+            pro_rata_amount = round(float(u.salary or 0), 2)
+            full_salary_no_attendance = True
+    return {"pro_rata": pro_rata, "pro_rata_days": pro_rata_days,
+            "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount,
+            "pro_rata_allowance": pro_rata_allowance,
+            # no attendance rows in a full month: the full salary is paid and the row says so
+            "full_salary_no_attendance": full_salary_no_attendance}
+
+
 def build_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int) -> dict:
     """The attendance report computation, shared by the API endpoint and the payroll export."""
     today = clock.today()
@@ -260,147 +411,37 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
     by_user, leave_days_by_user, permission_hours_by_user, review_by_user = _report_inputs(db, users, first, last)
 
     month_key = f"{y:04d}-{m:02d}"
-    sales_by_user = dict(
-        db.query(Sale.cashier_id, func.coalesce(func.sum(Sale.total_amount), 0.0))
-        .filter(Sale.status == "completed", Sale.created_at >= datetime.combine(first, time(0, 0)),
-                Sale.created_at < datetime.combine(last, time(0, 0)) + timedelta(days=1))
-        .group_by(Sale.cashier_id)
-        .all()
-    ) if is_owner(current_user) else {}
-    bonuses = {
-        b.user_id: b
-        for b in db.query(PayrollBonus).filter(PayrollBonus.month == month_key).all()
-    } if is_owner(current_user) else {}
-
-    def _extras(uid: int) -> dict:
-        b = bonuses.get(uid)
-        return {
-            "month_sales": round(float(sales_by_user.get(uid, 0.0)), 2),
-            "bonus_amount": round(b.amount, 2) if b else 0.0,
-            "bonus_note": b.note if b else "",
-        }
-
-    out = []
+    sales_by_user, bonuses = _owner_sales_and_bonuses(db, current_user, first, last, month_key)
     if is_owner(current_user):
-        from app.modules.hr.statutory import DEFAULTS as STATUTORY_DEFAULTS, statutory_settings  # owner only: statutory rates too
-        keys = (PAYROLL_DIVISOR_KEY, OT_DAY_KEY, OT_NIGHT_KEY) + tuple(STATUTORY_DEFAULTS)
-        setting_values = {r.key: r.value for r in db.query(SystemSetting).filter(SystemSetting.key.in_(keys)).all()}  # ONE settings read for the whole report
-        pays, stat = pay_settings(db, setting_values), statutory_settings(db, setting_values)
+        pays, stat = _owner_pay_and_statutory(db)
     else:
         pays = stat = None
+
+    out = []
     for u in users:
         sched = parse_schedule(u.shift_schedule)
         weekly_off = parse_weekly_off(u.weekly_off)
         days = by_user.get(u.id, {})
-        late_days, early_days, absent_days, overtime_days, unclosed_days = [], [], [], [], []
         user_leave_days = leave_days_by_user.get(u.id, {})
         # full-day leave (vacation/sick/unpaid) skips the day; a permission is partial-day and does not
         leave_list = [{"date": d.isoformat(), "kind": k} for d, k in sorted(user_leave_days.items())
                       if d.weekday() not in weekly_off and k != "permission"]
         permission_list = [{"date": d.isoformat(), "hours": h} for d, h in sorted(permission_hours_by_user.get(u.id, {}).items())]
-        late_min = early_min = overtime_min = 0
-        absence_hours = 0.0  # scheduled hours the employee did not work: what the absence cost him
-        hours = 0.0
-        session_hours = manual_hours = 0.0
-        for d, rows in days.items():
-            sched_end = day_bounds(d, *sched)[1] if sched else None
-            spans, sess_spans, man_spans = [], [], []
-            for a in rows:
-                if not a.check_in:
-                    continue
-                if a.check_out:
-                    end = a.check_out
-                elif d >= today:
-                    end = now  # still at work today
-                else:
-                    # forgotten checkout on a past day: cap instead of counting hours until now
-                    cap = a.check_in + timedelta(hours=UNCLOSED_CAP_HOURS)
-                    # a check-in after the scheduled end (evening cover) is bounded by the cap alone;
-                    # clamping to a sched_end before the check-in would record real work as 0 hours
-                    end = min(sched_end, cap) if sched_end and sched_end > a.check_in else cap
-                    # A row without a check-out is still running (or was never closed): it can never count hours that
-                    # have not been worked yet, and hours past this month's last midnight belong to the next month.
-                    # Without the month cut a night shift started on the last day of the month paid its whole night
-                    # here, and the next month counted the same hours again once the session closed.
-                    end = min(end, now, month_end)
-                    if d.isoformat() not in unclosed_days:
-                        unclosed_days.append(d.isoformat())
-                if end > a.check_in:
-                    spans.append((a.check_in, end))
-                    (sess_spans if a.source == "session" else man_spans).append((a.check_in, end))
-            # union per day: a manual check-in overlapping a session is counted once, not twice
-            hours += _union_seconds(spans) / 3600
-            session_hours += _union_seconds(sess_spans) / 3600
-            manual_hours += _union_seconds(man_spans) / 3600
-        if sched:
-            created = u.created_at.date() if u.created_at else first
-            d = first
-            # a leaver is judged only up to his last day, never absent after he left
-            judge_until = last
-            if not u.is_active:
-                judge_until = min(last, u.termination_date or (max(days) if days else first))
-            while d <= judge_until:
-                if d.weekday() not in weekly_off and d >= created:
-                    if d in user_leave_days and user_leave_days[d] != "permission":  # approved full-day leave is not an absence
-                        d += timedelta(days=1)
-                        continue
-                    s, e = day_bounds(d, *sched)
-                    rows = [a for a in days.get(d, []) if a.check_in]
-                    if rows:
-                        cin = min(a.check_in for a in rows)
-                        late = int((cin - s).total_seconds() // 60)
-                        if late > grace:
-                            late_days.append({"date": d.isoformat(), "minutes": late})
-                            late_min += late
-                        outs = [a.check_out for a in rows if a.check_out]
-                        if outs and len(outs) == len(rows):
-                            last_out = max(outs)
-                            early = int((e - last_out).total_seconds() // 60)
-                            if early > grace:
-                                early_days.append({"date": d.isoformat(), "minutes": early})
-                                early_min += early
-                            overtime = int((last_out - e).total_seconds() // 60)
-                            if overtime > grace:
-                                overtime_days.append({"date": d.isoformat(), "minutes": overtime})
-                                overtime_min += overtime
-                    elif e < now:  # the whole shift is over and he never checked in
-                        absent_days.append(d.isoformat())
-                        absence_hours += (e - s).total_seconds() / 3600
-                d += timedelta(days=1)
+        hours, session_hours, manual_hours, unclosed_days = _month_hours(days, sched, today, now, month_end)
+        punct = _punctuality(u, sched, days, user_leave_days, weekly_off, first, last, now, grace)
+        absent_days, absence_hours = punct["absent_days"], punct["absence_hours"]
         # a monthly-salaried employee with no attendance rows at all is paid for the days he was employed: the month
         # he leaves, or the month he starts. Anyone with rows keeps the hourly pay exactly as before.
-        pro_rata, pro_rata_days, pro_rata_scheduled, pro_rata_amount = False, 0, 0, 0.0
-        # the fixed monthly allowance is an earning on the payslip, so it follows the same days the salary does
         allowance = round(float(getattr(u, "allowance", 0.0) or 0.0), 2)
-        pro_rata_allowance = allowance
-        full_salary_no_attendance = False
-        if sched and not days and (u.salary or 0) > 0:
-            started = bool(u.hire_date and first <= u.hire_date <= last)
-            left = bool(u.termination_date and first <= u.termination_date <= last)
-            if started or left:
-                employed_from = max(first, u.hire_date) if u.hire_date else first
-                employed_to = min(last, u.termination_date) if u.termination_date else last
-                if employed_from <= employed_to:
-                    pro_rata_scheduled = _scheduled_days(first, last, weekly_off)
-                    pro_rata_days = _scheduled_days(employed_from, employed_to, weekly_off)
-                    pro_rata_amount = round(float(u.salary or 0) * pro_rata_days / pro_rata_scheduled, 2)
-                    pro_rata_allowance = round(allowance * pro_rata_days / pro_rata_scheduled, 2)
-                    pro_rata = True
-                    absent_days, absence_hours = [], 0.0  # he is paid for the days he was employed: not listed as absent
-            else:
-                # A monthly salary is the month's pay, not an hourly total. No attendance rows means nothing was
-                # recorded, not that nothing is owed, and paying zero for a full month is the worst number this
-                # screen can show. The row pays the month and says why, so an owner who expected deductions sees
-                # the reason instead of a zero.
-                pro_rata_amount = round(float(u.salary or 0), 2)
-                full_salary_no_attendance = True
+        pro = _pro_rata_fields(u, sched, days, first, last, weekly_off, allowance)
+        if pro["pro_rata"]:
+            absent_days, absence_hours = [], 0.0  # he is paid for the days he was employed: not listed as absent
         out.append({
             "user_id": u.id,
-            **({"pro_rata": pro_rata, "pro_rata_days": pro_rata_days,
-                "pro_rata_scheduled_days": pro_rata_scheduled, "pro_rata_amount": pro_rata_amount,
-                "pro_rata_allowance": pro_rata_allowance,
-                # no attendance rows in a full month: the full salary is paid and the row says so
-                "full_salary_no_attendance": full_salary_no_attendance}
+            **({"pro_rata": pro["pro_rata"], "pro_rata_days": pro["pro_rata_days"],
+                "pro_rata_scheduled_days": pro["pro_rata_scheduled_days"], "pro_rata_amount": pro["pro_rata_amount"],
+                "pro_rata_allowance": pro["pro_rata_allowance"],
+                "full_salary_no_attendance": pro["full_salary_no_attendance"]}
                if is_owner(current_user) else {}),
             "name_en": u.full_name_en,
             "name_ar": u.full_name_ar,
@@ -414,18 +455,18 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "session_hours": round(session_hours, 2),
             "manual_hours": round(manual_hours, 2),
             "needs_review_count": review_by_user.get(u.id, 0),
-            "late_count": len(late_days),
-            "late_minutes": late_min,
-            "late_days": late_days,
-            "early_leave_count": len(early_days),
-            "early_leave_minutes": early_min,
-            "early_days": early_days,
+            "late_count": len(punct["late_days"]),
+            "late_minutes": punct["late_minutes"],
+            "late_days": punct["late_days"],
+            "early_leave_count": len(punct["early_days"]),
+            "early_leave_minutes": punct["early_leave_minutes"],
+            "early_days": punct["early_days"],
             "absent_count": len(absent_days),
             "absent_days": absent_days,
             "absence_hours": round(absence_hours, 2),
-            "overtime_count": len(overtime_days),
-            "overtime_minutes": overtime_min,
-            "overtime_days": overtime_days,
+            "overtime_count": len(punct["overtime_days"]),
+            "overtime_minutes": punct["overtime_minutes"],
+            "overtime_days": punct["overtime_days"],
             "unclosed_days": unclosed_days,
             "weekly_off": u.weekly_off or "Friday",
             "leave_count": len(leave_list),
@@ -434,11 +475,11 @@ def build_report(db: Session, current_user: User, month: Optional[str], branch_i
             "permission_hours": round(sum(p["hours"] for p in permission_list), 2),
             "permission_days": permission_list,
             **(pay_block(db, u, hours, pays) if is_owner(current_user) else {}),
-            **(_extras(u.id) if is_owner(current_user) else {}),
+            **(_row_extras(sales_by_user, bonuses, u.id) if is_owner(current_user) else {}),
         })
     if is_owner(current_user) and out:
-        _apply_owner_totals(db, out, users, current_user, f"{y:04d}-{m:02d}", grace, stat)
-    return {"month": f"{y:04d}-{m:02d}", "grace_minutes": grace, "employees": out}
+        _apply_owner_totals(db, out, users, current_user, month_key, grace, stat)
+    return {"month": month_key, "grace_minutes": grace, "employees": out}
 
 
 def month_ok(month: str) -> None:
