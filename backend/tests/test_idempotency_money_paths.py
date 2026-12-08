@@ -67,6 +67,9 @@ class IdempotencyPathCoverage(unittest.TestCase):
 class IdempotencyUnderConcurrency(unittest.TestCase):
     """Two requests, one key, one document - measured with threads and a barrier, not with a sleep."""
 
+    # A customer's phone is unique on file, so every customer this class builds needs a number no earlier row holds.
+    _phones = 0
+
     @classmethod
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
@@ -82,8 +85,13 @@ class IdempotencyUnderConcurrency(unittest.TestCase):
         assert cls.c.post("/api/shifts/open", headers=cls.h, json={"branch_id": 1, "opening_cash": 500}).status_code == 200
 
     def a_customer_owing(self, amount=100.0):
+        # A counter, not the clock: `clock.now().microsecond % 10000` repeats every 10 ms and a customer create takes
+        # about that long, so two rounds of the loop below minted the same number and the second create was refused
+        # with customer_phone_shared before either payment was sent (#2532).
+        IdempotencyUnderConcurrency._phones += 1
         r = self.c.post("/api/customers", headers=self.h,
-                        json={"name_en": "Idem Cust", "phone": f"0100000{clock.now().microsecond % 10000:04d}",
+                        json={"name_en": "Idem Cust",
+                              "phone": f"0100000{IdempotencyUnderConcurrency._phones:04d}",
                               "address": "12 Nile Street"})
         self.assertEqual(r.status_code, 200, r.text)
         cid = r.json()["id"]
