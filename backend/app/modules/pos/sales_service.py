@@ -692,7 +692,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             shift_id=open_shift.id,
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
-            subtotal=money_float(net_subtotal),
+            # the paper and the books say what the customer was charged and what they were let off: the subtotal is
+            # the gross of the lines, so the receipt's discount row has something to add up to, and every discount
+            # stays in the column it belongs to - the line's own on `SaleItem.discount_amount`, the invoice's on
+            # `Sale.discount_amount` - and whoever wants the total of them adds the two up explicitly. Net was the
+            # subtotal and a line discount was nobody's figure: the till discounts per line, so the shop's own reports
+            # counted none of it and the receipt printed a net subtotal with no discount row (#2088)
+            subtotal=money_float(gross_subtotal),
             discount_amount=money_float(total_invoice_discount),
             tax_amount=money_float(tax_amount),
             total_amount=money_float(total_amount),
@@ -953,6 +959,22 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if payload.payment_method == "credit":
                 unpaid = max(Decimal("0"), total_amount - paid_dec)
                 customer.debt_balance = money_float(D(customer.debt_balance) + unpaid)
+
+        # a discount the cashier put on a line has to come back off that line's parts to the piaster: the split over
+        # batches and units rounds, and a rest that lands nowhere is money the shop gave away twice or never (#2088)
+        db.flush()
+        given: dict = {}
+        for _med, item_in, _allocs, item_disc, _unit, _gross in prepared_allocations:
+            given[item_in.medicine_id] = given.get(item_in.medicine_id, Decimal("0")) + item_disc
+        parts: dict = {}
+        for line in sale.items:
+            parts[line.medicine_id] = parts.get(line.medicine_id, Decimal("0")) + D(line.discount_amount or 0)
+        for med_id, want in given.items():
+            if abs(parts.get(med_id, Decimal("0")) - want) > Decimal("0.005"):
+                db.rollback()
+                raise ApiError(500, "discount_split",
+                               f"the line discount on medicine {med_id} was split into {parts.get(med_id, 0)} "
+                               f"of {want}")
 
         log_audit(
             db,

@@ -144,12 +144,13 @@ export function pickLang(lang: Lang, en?: string | null, ar?: string | null): st
   return en || ar || '';
 }
 
-export function formatEGP(value: number | undefined | null, lang: Lang = 'en'): string {
+/** `decimals` exists for one caller: a unit price that has to print at four decimals so its row multiplies out (#2458). */
+export function formatEGP(value: number | undefined | null, lang: Lang = 'en', decimals = 2): string {
   const num = Number(value || 0);
   // format the absolute value and add the sign ourselves: the locale puts invisible direction marks around "-" and it jumps to the wrong side in RTL
   const formatted = Math.abs(num).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
   const neg = num <= -0.005 ? '-' : '';
   // Arabic: isolate the whole amount as left-to-right (LRI ... PDI) so the sign stays in front of the digits and the currency after them, whatever the surrounding RTL text does

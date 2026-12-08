@@ -3,7 +3,7 @@ import { printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
-import { formatDateLong, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
+import { formatDateLong, formatEGP, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
 import { SaleRecord } from '@/shared/types';
 import { buildThermalReceiptDocument, getDesktopBridge, isDesktopApp } from '@/shared/lib/desktop';
 import { digitsToAscii } from '@/shared/lib/countInput';
@@ -153,6 +153,31 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
     }
   };
 
+  // #2088: the server's `subtotal` is the gross of the lines and `discount_amount` is the invoice's own discount, so
+  // printing that field alone printed 10.00 for an invoice whose discounts were 13.60 - and the backend PDF for the
+  // same invoice printed 13.60. The slip prints every discount the customer was given, and each item row prints its
+  // own gross (the stored amount plus the discount stored on that line) so the rows above add up to the subtotal row
+  // and the discount row takes every discount off once. Net rows against a gross subtotal left the slip a piastre
+  // short of its own subtotal on any bill that discounted a line (#2098).
+  const lineDiscounts = (sale.items || []).reduce((sum, it) => sum + (it.discount_amount || 0), 0);
+  const totalDiscount = (sale.discount_amount || 0) + lineDiscounts;
+
+  // The unit price prints at the precision that makes its own row multiply out, the same rule the backend PDF uses
+  // (sold_unit_price_text): three boxes at 33.3267 are 99.98, and a price printed as 33.33 reads 99.99 beside an
+  // amount of 99.98 - a piastre the customer can work out at the counter (#2458). Two decimals when they multiply
+  // out, four when they do not, and the exact per-unit share when the stored price cannot be made true by precision.
+  const unitPriceText = (per: number, qty: number, amount: number): string => {
+    const round = (v: number, d: number) => Math.round((v + Number.EPSILON) * 10 ** d) / 10 ** d;
+    const target = round(amount, 2);
+    const two = round(per, 2);
+    if (!qty || round(two * qty, 2) === target) return money(two);
+    const four = round(per, 4);
+    if (round(four * qty, 2) === target) return formatEGP(four, lang, 4);
+    const share = round(target / qty, 4);
+    if (round(share * qty, 2) === target) return formatEGP(share, lang, 4);
+    return money(two);
+  };
+
   return (
     <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={L('إيصال البيع', 'Sale receipt')}>
       <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl">
@@ -247,6 +272,8 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   const soldUnit = (it.sold_unit || it.unit || 'box').toLowerCase();
                   const soldQty = it.sold_quantity ?? it.quantity;
                   const soldPrice = it.sold_unit_price ?? it.unit_price;
+                  // the row is the line's gross: its stored amount plus the discount stored on it (#2098)
+                  const lineGross = it.line_total + (it.discount_amount || 0);
                   const qtyText = formatNum(soldQty, lang, Number.isInteger(soldQty) ? 0 : 3);
                   const unitText =
                     soldUnit === 'tablet' ? (soldQty === 1 ? L('قرص', 'tablet') : L('قرص', 'tablets'))
@@ -257,7 +284,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     <div className="flex justify-between gap-2">
                       <div className="min-w-0 font-semibold">{pick(it.medicine_name_en, it.medicine_name_ar)}</div>
                       <div className="whitespace-nowrap font-bold leading-[1.7]">
-                        <span className="amount">{money(it.line_total)}</span>
+                        <span className="amount">{money(lineGross)}</span>
                       </div>
                     </div>
                     {/* the qty line and the batch line run the full slip width: kept inside the name column they were
@@ -270,7 +297,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                       {it.sold_unit === 'strip' && it.sold_quantity != null
                         ? `(${formatNum(it.quantity, lang)} ${L('قرص', 'tablets')}) `
                         : ''}
-                      × <span className="amount">{money(soldPrice)}</span>
+                      × <span className="amount">{unitPriceText(soldPrice, soldQty, lineGross)}</span>
                     </div>
                     <div className="text-[10px] leading-[1.7] text-slate-400">
                       {L('تشغيلة', 'Batch')}: <span dir="ltr" className="whitespace-nowrap">{it.batch_number}</span>
@@ -284,12 +311,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   <span>{t('subtotal')}</span>
                   <span><span className="amount">{money(sale.subtotal)}</span></span>
                 </div>
-                {sale.discount_amount > 0 && (
-                  <div className="flex justify-between text-emerald-700">
+                {totalDiscount > 0 && (
+                  <div className="flex justify-between text-emerald-700" data-testid="receipt-discount-line">
                     <span>{t('discount')}</span>
                     {/* the discount reads as an accounting deduction, not as a minus glued to the currency: "-EGP
                         36.45" looked like a currency symbol with a dash in front of it */}
-                    <span className="whitespace-nowrap">(<span className="amount">{money(sale.discount_amount)}</span>)</span>
+                    <span className="whitespace-nowrap">(<span className="amount">{money(totalDiscount)}</span>)</span>
                   </div>
                 )}
                 {/* The tax the bill was charged, printed where the arithmetic reads top to bottom: subtotal, then
