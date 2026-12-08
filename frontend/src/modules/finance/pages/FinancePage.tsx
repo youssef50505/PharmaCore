@@ -6,6 +6,7 @@ import { parseMoney } from '@/shared/lib/countInput';
 import { Plus, FileDown } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from '@/shared/ui/charts';
 import { apiDownload, apiRequest, retryKeyFor } from '@/shared/api/api';
+import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { useApp } from '@/shared/state/AppContext';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { formatDate, formatNum, formatPct } from '@/shared/i18n/i18n';
@@ -98,6 +99,14 @@ export const FinancePage: React.FC = () => {
     a.href = URL.createObjectURL(blob); a.download = 'expenses.csv'; a.click(); URL.revokeObjectURL(a.href);
   };
 
+  // An idempotency refusal on a money write from this page: the first call is still running, its key already
+  // belongs to a recorded document, or nobody knows whether it was saved. Kept on screen, not in a toast.
+  const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
+  const noteRefusal = (err: any) => {
+    const r = refusalOf(err);
+    if (r) setIdemRefusal({ kind: r.kind, message: r.message });
+  };
+
   useEffect(() => {
     load();
   }, [days, selectedBranchId, dFrom, dTo, tick]);
@@ -110,6 +119,7 @@ export const FinancePage: React.FC = () => {
       load();
     } catch (err: any) {
       notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
+      noteRefusal(err);
     }
   };
 
@@ -130,6 +140,7 @@ export const FinancePage: React.FC = () => {
       await apiDownload(`/api/reports/export?${qs.toString()}`, 'financial_report.pdf');
     } catch (err: any) {
       notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
+      noteRefusal(err);
     }
   };
 
@@ -157,6 +168,7 @@ export const FinancePage: React.FC = () => {
     }
     await guard(async () => {
       setSaving(true);
+      setIdemRefusal(null); // a fresh attempt answers the last refusal
       try {
         const body = JSON.stringify({ ...expForm, branch_id: expBranchId, amount });
         // a retry after a dropped connection carries the same key, so the server never records the expense twice
@@ -167,6 +179,7 @@ export const FinancePage: React.FC = () => {
         load();
       } catch (err: any) {
         notify(err?.code === 'period_closed' ? (lang === 'ar' ? 'الشهر المحاسبي ده مقفول. أعد فتحه من دفتر الأستاذ (قفل الشهور) الأول.' : 'This accounting month is closed. Reopen it in the Ledger (Month close) first.') : err.message, 'error');
+      noteRefusal(err);
       } finally {
         setSaving(false);
       }
@@ -187,6 +200,9 @@ export const FinancePage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {idemRefusal && (
+        <IdempotencyBanner kind={idemRefusal.kind} message={idemRefusal.message} disableSubmit={idemRefusal.kind === 'in-progress'} />
+      )}
       {/* Quick View Tabs (defaults to All so all financial sections remain immediately accessible) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-2 flex flex-wrap gap-1.5" role="tablist" aria-label={tr('Finance sections', 'أقسام الإدارة المالية')}>
         {([
@@ -383,7 +399,7 @@ export const FinancePage: React.FC = () => {
                 <option value="instapay">InstaPay</option>
               </select>
             </div>
-            <button type="submit" disabled={saving} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
+            <button type="submit" disabled={saving || !!idemRefusal} className="w-full py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs font-bold cursor-pointer">
               {lang === 'ar' ? 'حفظ المصروف' : 'Save Expense'}
             </button>
           </form>
