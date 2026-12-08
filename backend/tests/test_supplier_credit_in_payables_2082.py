@@ -120,8 +120,9 @@ class SupplierCreditInPayables2082(unittest.TestCase):
         self.assertEqual(abs(ledger_2000), Decimal("1000.00"))
 
         statement = self.call("GET", f"/api/suppliers/{sid}/statement").json()
-        self.assertEqual(Decimal(str(statement["balance_due"])), Decimal("-1000.00"))
+        self.assertEqual(Decimal(str(statement["balance_due"])), Decimal("0.00"))  # nothing is owed against the note
         self.assertEqual(Decimal(str(statement["credits_unapplied"])), Decimal("1000.00"))
+        self.assertEqual(Decimal(str(statement["net_balance"])), Decimal("-1000.00"))  # the figure that ties to 2000
         notes = statement["credit_notes"]
         self.assertEqual(len(notes), 1, notes)  # an unapplied note is a row, not a number with no document
         self.assertEqual(Decimal(str(notes[0]["unapplied_amount"])), Decimal("1000.00"))

@@ -30,7 +30,7 @@ from app.shared.services import (
     D, build_pdf_report, count_en, get_settings_dict, ledger_row, money_float, money_round, movement_cost,
     next_sequence_number, shop_identity_extra, tablets_per_box, unit_qty,
 )
-from app.modules.purchasing.supplier_credit import unapplied_credit
+from app.modules.purchasing.supplier_credit import unapplied_credit, unapplied_credit_by_supplier
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
 from app.core.errors import ApiError
 from app.shared.print_format import document_date, document_money
@@ -162,22 +162,20 @@ def payables_summary(db: Session) -> dict:
     The suppliers page shows a total payables figure; summing the rows it happened to load made that figure
     shrink as soon as the list was paged. One aggregate query answers both numbers.
 
-    A supplier in credit (a negative balance, when a credit note was larger than what was still payable) counts here
-    and is included in the signed total, because leaving them out made this say 0.00 while account 2000 carried
-    1,000.00 in our favour (#2082). `suppliers_in_credit` and `credit_total` state that part in words so a negative
-    total is not read as a mistake."""
-    count, total = (
-        db.query(func.count(Supplier.id), func.coalesce(func.sum(Supplier.balance_due), 0))
-        .filter(Supplier.is_active == True, Supplier.balance_due != 0)  # noqa: E712
-        .one()
-    )
-    credit_count, credit_total = (
-        db.query(func.count(Supplier.id), func.coalesce(func.sum(Supplier.balance_due), 0))
-        .filter(Supplier.is_active == True, Supplier.balance_due < 0)  # noqa: E712
-        .one()
-    )
-    return {"suppliers_with_balance": int(count or 0), "total_outstanding": money_float(D(total or 0)),
-            "suppliers_in_credit": int(credit_count or 0), "credit_total": money_float(abs(D(credit_total or 0)))}
+    A supplier in credit (a credit note larger than what was still payable) counts here with their net position, what
+    we owe less the unapplied part of their notes, and is included in the signed total, because leaving them out made
+    this say 0.00 while account 2000 carried 1,000.00 in our favour (#2082). `suppliers_in_credit` and `credit_total`
+    state that part in words so a negative total is not read as a mistake."""
+    credits = unapplied_credit_by_supplier(db)
+    net = []
+    for s in db.query(Supplier).filter(Supplier.is_active == True).all():  # noqa: E712
+        position = D(s.balance_due) - credits.get(s.id, Decimal("0"))
+        if position != Decimal("0"):
+            net.append(position)
+    total = sum(net, Decimal("0"))
+    in_credit = [v for v in net if v < 0]
+    return {"suppliers_with_balance": len(net), "total_outstanding": money_float(total),
+            "suppliers_in_credit": len(in_credit), "credit_total": money_float(-sum(in_credit, Decimal("0")))}
 
 
 def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:
@@ -657,15 +655,15 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
     )
     credit_notes = credits
     credits_applied = sum((D(c.applied_amount or 0) for c in credits), Decimal("0"))
-    # The part of a credit note nothing was owed against is money in our favour, and it is the reason the balance can
-    # be negative. It is a row on the statement with its own number, so `balance_due` ties to account 2000 and the
-    # supplier can reconcile the sheet instead of meeting an unexplained credit (#2082).
+    # The part of a credit note nothing was owed against is money in our favour, and it is the reason the net position
+    # can be negative. It is a row on the statement with its own number, so the sheet explains the figure instead of
+    # showing a balance due of 0.00 next to a credit_available of 1,000.00 (#2082).
     credits_unapplied = sum((D(c.amount) - D(c.applied_amount or 0) for c in credits), Decimal("0"))
     # An opening row is the only thing called an opening balance. A balance typed on the card with no row behind it
     # stays in the adjustments line, where it already was named (#1066) - this change only stops that line from also
     # swallowing the credit notes.
     opening_balance = D(opening.amount) if opening else Decimal("0")
-    other_adjustments = balance_due - (opening_balance + total_purchased - credits_applied - credits_unapplied - total_paid)
+    other_adjustments = balance_due - (opening_balance + total_purchased - credits_applied - total_paid)
     return {
         "supplier_id": sup.id,
         "name_en": sup.name_en,
@@ -673,6 +671,9 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         "payment_terms": sup.payment_terms,
         "is_active": sup.is_active,
         "balance_due": money_float(balance_due),
+        # the position the supplier and we actually stand in once the unapplied credit notes are read: this is the
+        # figure that ties to account 2000, and it is negative when the supplier owes us money (#2082)
+        "net_balance": money_float(balance_due - credits_unapplied),
         "opening_balance": money_float(opening_balance),
         "credits_applied": money_float(credits_applied),
         "credits_unapplied": money_float(credits_unapplied),
