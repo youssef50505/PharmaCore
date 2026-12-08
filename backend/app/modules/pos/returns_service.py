@@ -1187,15 +1187,23 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if line.expiry_date <= clock.today():
                     raise ApiError(400, "batch_expired", f"{med.name_en} is expired, it cannot go back to stock.")
                 lot_recall = _quarantining_recall(db, med.id, line.batch_number)
-                if lot_recall is not None:
-                    # a recalled lot comes back quarantined, never as sellable stock (join the lot's quarantine row)
-                    batch = (
-                        db.query(MedicineBatch)
-                        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
-                                MedicineBatch.batch_number == line.batch_number.strip(),
-                                MedicineBatch.expiry_date == line.expiry_date, MedicineBatch.status == "recalled")
-                        .with_for_update().populate_existing().first()
-                    )
+                # the lot is looked up whatever its status: the unique index on (medicine, branch, number, expiry)
+                # does not care about status, so building a second row for a lot that is already on the shelf is
+                # an IntegrityError, and the savepoint recovery then crashed on a detached instance (#2368)
+                batch = (
+                    db.query(MedicineBatch)
+                    .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                            MedicineBatch.batch_number == line.batch_number.strip(),
+                            MedicineBatch.expiry_date == line.expiry_date)
+                    .with_for_update().populate_existing().first()
+                )
+                if batch is not None and batch.status in ("disposed", "returned"):
+                    # the same refusal the batch_id branch gives: a written-off lot stays closed
+                    raise ApiError(400, "batch_unavailable",
+                                   f"Batch {batch.batch_number} of {med.name_en} was disposed or returned to the "
+                                   f"supplier. Choose another batch.")
+                if batch is not None and lot_recall is not None:
+                    # a recalled lot comes back quarantined, never as sellable stock
                     quarantine[id(line)] = lot_recall
                 if batch is None:
                     batch = MedicineBatch(
@@ -1386,7 +1394,10 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     # a concurrent return opened the same lot first (the unique active-lot index fired) and
                     # committed: restore into that row, locked and fresh, instead of failing the return
                     number, expiry = batch.batch_number, batch.expiry_date
-                    db.expunge(batch)  # the pending insert stays queued otherwise and re-fails at commit
+                    try:
+                        db.expunge(batch)  # the pending insert stays queued otherwise and re-fails at commit
+                    except Exception:  # already detached by the savepoint rollback: nothing to expunge
+                        pass
                     batch = (
                         db.query(MedicineBatch)
                         .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
