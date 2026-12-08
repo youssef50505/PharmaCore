@@ -75,6 +75,9 @@ class ReceivePOItemIn(_Base):
     batch_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     update_default_selling_price: bool = False
     new_default_selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    # the same explicit switch the medicine form carries: past the shop's limit only the owner can say yes, and a
+    # receipt is no more a way around that than an edit is (#1969)
+    approve_price_change: bool = False
 
 
 class ReceivePORequest(_Base):

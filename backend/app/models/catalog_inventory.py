@@ -104,6 +104,7 @@ class MedicinePriceHistory(Base):
     old_value = Column(Price, nullable=True)
     new_value = Column(Price, nullable=False)
     rule = Column(String(20), default="")                         # set | follows | capped | file
+    source = Column(String(20), nullable=True)                    # form | import | receive: where the move came from
     run_id = Column(Integer, ForeignKey("catalog_import_runs.id", ondelete="SET NULL"), nullable=True, index=True)
     effective_date = Column(Date, nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
