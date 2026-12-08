@@ -445,9 +445,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         sent_tax = None if payload.tax_rate is None else D(payload.tax_rate)
         # A desktop build that shipped before the rate was carried (v2.0.10, tag 4b40d05d) sends `tax_rate: 0` on every
         # sale as a placeholder - it is not a statement that the sale is untaxed. A shop that charges a rate would
-        # refuse every sale from that till, and the desktop loads its own frontend with no auto-update, so the fix
-        # cannot reach it. The rule that changes is not "zero is accepted": it is that a zero from a client that does
-        # not know the rate is not a zero-rate declaration, so it is read as "left out" and the line says so.
+        # refuse every sale from that till. The desktop does auto-update (`desktop/src/updater/*`, electron-updater),
+        # but this branch stays so an installed terminal that has not yet taken an update can still sell. The rule
+        # that changes is not "zero is accepted": it is that a zero from a client that does not know the rate is not a
+        # zero-rate declaration, so it is read as "left out" and the line says so.
         legacy_zero_tax = sent_tax is not None and sent_tax == 0 and shop_tax > 0
         if legacy_zero_tax:
             sent_tax = None
