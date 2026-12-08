@@ -191,6 +191,35 @@ CASES: list[dict] = [
         "payment": {"method": "cash", "tax_rate": 10.0},
     },
     {
+        "name": "an exempt line beside a taxed one",
+        "why": "the rate lands on the shop line only: the till priced the whole basket and over-quoted the customer",
+        "medicines": [
+            {"selling_price": 100.0, "strips_per_box": 1, "tablets_per_strip": 1},
+            {"selling_price": 100.0, "strips_per_box": 1, "tablets_per_strip": 1,
+             "tax_treatment": "exempt", "tax_reason_code": "vat_exempt_medicine"},
+        ],
+        "cart": [
+            {"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+            {"medicine": 1, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+        ],
+        "payment": {"method": "cash", "tax_rate": 14.0},
+    },
+    {
+        "name": "an exempt line with an invoice discount",
+        "why": "the discount is spread over both lines before tax, so the shop line is taxed on its share only",
+        "medicines": [
+            {"selling_price": 300.0, "strips_per_box": 1, "tablets_per_strip": 1},
+            {"selling_price": 100.0, "strips_per_box": 1, "tablets_per_strip": 1,
+             "tax_treatment": "exempt", "tax_reason_code": "vat_exempt_medicine"},
+        ],
+        "cart": [
+            {"medicine": 0, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+            {"medicine": 1, "boxes": 1, "strips": 0, "tabs": 0, "discount": 0.0},
+        ],
+        "invoice_discount": 100.0,
+        "payment": {"method": "cash", "tax_rate": 14.0},
+    },
+    {
         "name": "wallet fee at a shop rate of 2.5%",
         "why": "the fee follows the shop setting, not the till's default 1%",
         "medicines": [{"selling_price": 68.0, "strips_per_box": 10, "tablets_per_strip": 10}],
@@ -343,7 +372,9 @@ def build_fixture() -> dict:
                                barcode=f"GOLDEN-{ci}-{mi}", purchase_price=spec["selling_price"] / 2,
                                selling_price=spec["selling_price"], min_stock=0,
                                strips_per_box=spec["strips_per_box"],
-                               tablets_per_strip=spec["tablets_per_strip"])
+                               tablets_per_strip=spec["tablets_per_strip"],
+                               tax_treatment=spec.get("tax_treatment", "shop"),
+                               tax_reason_code=spec.get("tax_reason_code", "shop_default"))
                 db.add(med)
                 db.flush()
                 db.add(MedicineBatch(medicine_id=med.id, branch_id=branch.id, batch_number=f"G{ci}-{mi}",
@@ -402,7 +433,8 @@ def build_fixture() -> dict:
             "why": case["why"],
             "medicines": [{"selling_price": _money(m["selling_price"]),
                            "strips_per_box": m["strips_per_box"],
-                           "tablets_per_strip": m["tablets_per_strip"]} for m in case["medicines"]],
+                           "tablets_per_strip": m["tablets_per_strip"],
+                           "tax_treatment": m.get("tax_treatment", "shop")} for m in case["medicines"]],
             "cart": [{**line, "discount": _money(line.get("discount", 0.0))} for line in case["cart"]],
             "inputs": {k: (_money(v) if k in ("invoiceDiscount", "splitWallet", "splitOther", "insuranceShare") else v)
                        for k, v in inputs.items()},

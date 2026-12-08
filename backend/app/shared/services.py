@@ -205,6 +205,10 @@ def serialize_medicine(med: Medicine, branch_id: Optional[int] = None) -> dict:
         "package_size": med.package_size,
         "purchase_price": med.purchase_price,
         "selling_price": med.selling_price,
+        # the till prices a cart line by line, so the treatment has to travel with the medicine: an exempt line
+        # carries none of the shop rate, and the till cannot know that from the price alone (#2163)
+        "tax_treatment": med.tax_treatment or "shop",
+        "tax_reason_code": med.tax_reason_code or "shop_default",
         # official public price from the price list; None until a list was loaded (the screen shows a dash)
         "official_price": med.official_price,
         "margin_percent": _margin_percent(med),

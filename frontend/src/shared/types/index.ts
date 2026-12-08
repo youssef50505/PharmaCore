@@ -76,6 +76,9 @@ export interface MedicineItem {
   /** official public price from the price list; null until a list was loaded */
   official_price?: number | null;
   margin_percent: number;
+  /** "shop" carries the shop's VAT rate; any other treatment (an exempt medicine) carries none of it (#2163) */
+  tax_treatment?: string;
+  tax_reason_code?: string;
   min_stock: number;
   storage_requirements: string;
   image_url: string;
