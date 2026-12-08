@@ -3,6 +3,7 @@
 The routes in `api/backup_api.py` keep the guards, the models and the docstrings the API schema carries; everything
 that reads a backup file, writes one, or touches the database on the way is here.
 """
+import logging
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -46,7 +47,9 @@ def create_backup(db: Session, user: User) -> dict:
         except FileNotFoundError:
             raise ApiError(404, "backup_source_missing", "SQLite database file not found.")
         except RuntimeError as exc:
-            raise ApiError(500, "backup_failed", str(exc))
+            logging.getLogger("pharmacore").warning("backup failed: %s", exc, exc_info=True)
+            raise ApiError(500, "backup_failed",
+                           "The backup could not be created. Nothing changed; try again, and check the server log if it keeps failing.")
         detail = f"Created consistent backup {dest.name}"
         if dest.name.endswith(".enc"):
             detail += " (encrypted at rest)"
@@ -62,6 +65,8 @@ def download_backup(filename: str, db: Session, user: User) -> tuple[bytes, str]
     try:
         real, is_temp = materialize_backup(target)
     except ValueError as exc:
+        # the message is ours (app/modules/platform/backups.py), written for the owner: it stays, and the catalog
+        # translates it. Only exception text nobody wrote for a user is replaced.
         raise ApiError(400, "backup_invalid", str(exc))
     try:
         content = real.read_bytes()

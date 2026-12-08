@@ -1,6 +1,8 @@
 """ETA e-receipt queries and guards: readiness, queue status and the receipt preview behind the routes."""
 from __future__ import annotations
 
+import logging
+
 import json
 from decimal import Decimal
 from typing import Optional
@@ -142,7 +144,9 @@ def reissue_receipt(db: Session, outbox_id: int, request: Request, current_user:
     except ReceiptBuildError as exc:
         raise ApiError(422, "einvoice_invalid", {"problems": exc.problems})
     except ValueError as exc:
-        raise ApiError(409, "einvoice_conflict", str(exc))
+        logging.getLogger("pharmacore").warning("receipt re-issue refused: %s", exc, exc_info=True)
+        raise ApiError(409, "einvoice_conflict",
+                       "This receipt cannot be re-issued in its current state. Check it and try again.")
     return {"id": row.id, "uuid": row.uuid, "status": row.status}
 
 

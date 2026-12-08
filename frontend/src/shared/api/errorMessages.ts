@@ -9,6 +9,8 @@
  * and fails when one of their codes has no Arabic sentence on either side, so this table cannot quietly fall behind.
  */
 export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
+  // the server sends a list of problems in `detail`, which the screen cannot read: it needs a sentence
+  einvoice_invalid: { ar: 'الفاتورة فيها مشاكل لازم تتصلح قبل ما تتصدر. راجع المشاكل وجرّب تاني.', en: 'This receipt has problems that must be fixed before it can be issued.' },
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
   batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
   batch_mismatch: { ar: 'الدفعة اللي اخترتها مش من نفس الصنف.', en: 'The batch you picked is not for this medicine.' },
