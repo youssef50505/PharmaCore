@@ -150,7 +150,7 @@ def _sold_units_ar(med) -> str:
         units.append("strip")
     if tablets_per_box(med) > 1:
         units.append("tablet")
-    return " أو ".join(_UNIT_AR[unit] for unit in units)
+    return " أو ب".join(_UNIT_AR[unit] for unit in units)
 
 
 def require_unit_size(med, unit: str) -> int:
@@ -165,8 +165,8 @@ def require_unit_size(med, unit: str) -> int:
         return unit_size(med, unit)
     except ValueError:
         raise ApiError(400, "unit_not_sold",
-                       f"{med.name_en}: الصنف ده مبيتباعش بال{_UNIT_AR.get(unit, unit)}، "
-                       f"اتباعه بال{_sold_units_ar(med)}.")
+                       f"{med.name_en}: الصنف ده مبيتباعش ب{_UNIT_AR.get(unit, unit)}، "
+                       f"اتباعه ب{_sold_units_ar(med)}.")
 
 
 def _sold_units(med) -> str:
@@ -234,6 +234,7 @@ def _serialize_return(r: SaleReturn) -> dict:
     return {
         "id": r.id,
         "sale_id": r.sale_id,
+        "customer_id": getattr(r, "customer_id", None),
         "invoice_number": r.sale.invoice_number if r.sale else "",
         "return_number": f"RET-{r.id:05d}",
         "branch_id": r.branch_id,
@@ -599,6 +600,33 @@ def _return_debt_part(db: Session, sale: Sale, refund_total: Decimal, alloc: Opt
     if alloc is None:
         alloc = debt_paid_allocation(db, sale, exclude_return_id=exclude_return_id)
     return min(refund_total, max(Decimal("0"), open_debt - alloc))
+
+
+def _named_customer(db: Session, customer_id: Optional[int]) -> Optional[Customer]:
+    """The customer an invoice-less return came from, row-locked, or None for a walk-in return.
+
+    Locked here, right after the drawer: the same order sales, refunds, payments and remittances take the two rows,
+    so a return and a debt payment on the same customer cannot deadlock each other."""
+    if customer_id is None:
+        return None
+    # one line on purpose: the lock pin in tests/test_customer_row_lock.py reads every customer read on its own line
+    customer = db.query(Customer).filter(Customer.id == customer_id).with_for_update().populate_existing().first()
+    if customer is None:
+        raise ApiError(404, "customer_not_found",
+                       "العميل ده مش موجود. اختار العميل تاني أو سجّل المرتجع من غير عميل. "
+                       "(That customer does not exist. Pick the customer again, or record the return without one.)")
+    return customer
+
+
+def _settle_against_balance(customer: Optional[Customer], total: Decimal) -> Decimal:
+    """How much of a return pays off the customer's unpaid balance instead of leaving the drawer (#1711).
+
+    A customer who owes money and brings goods back has not paid for those goods: handing them cash for the return
+    pays twice and leaves the debt standing. So the balance is settled first, and only what is left over is paid out
+    by the chosen method. Never more than the balance and never more than the return."""
+    if customer is None or total <= 0:
+        return Decimal("0")
+    return money_round(min(total, max(Decimal("0"), D(customer.debt_balance))))
 
 
 def _limit_for_owner(db: Session, current_user: User, approved_by: Optional[User], cash_out: Decimal) -> Optional[Decimal]:
@@ -1111,6 +1139,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
             return replay
         refund_shift = _refund_drawer(db, branch_id, approved_by, current_user)
+        # who is bringing the goods back (optional): a named customer's unpaid balance is settled before any cash
+        # leaves the drawer, so the customer row is taken here, after the drawer and before the medicines (#1711)
+        customer = _named_customer(db, payload.customer_id)
         # Serialize return allowance checks per medicine across workers, not only threads
         # inside one process. The lock is held until the transaction commits or rolls back.
         medicine_ids = sorted({line.medicine_id for line in payload.items})
@@ -1359,29 +1390,43 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     Decimal("0")) + _returned_off_this_sale_without_it(db, src_sale)
             company_total += insurance_service.reverse_for_return(src_sale, D(amount), prior_refunded[src_sale.id])
             prior_refunded[src_sale.id] += D(amount)
+        # the balance this return settles, and the rest: only the rest is money the drawer has to find
+        debt_settled = _settle_against_balance(customer, total)
+        cash_out = money_round(total - debt_settled)
         # Above the owner's limit a non-owner's return waits for the owner: the till gets a pending request back
         # instead of a refusal, and nothing moves until the owner approves it. The approval path passes approved_by.
-        approval_threshold = _limit_for_owner(db, current_user, approved_by, total)
+        # The limit is on the cash that leaves the drawer; the part that settles a balance never does.
+        approval_threshold = _limit_for_owner(db, current_user, approved_by, cash_out)
         if approval_threshold is not None:
             request = ReturnApprovalRequest(
-                branch_id=branch_id, sale_id=linked_sale_id, refund_method=method, reason=(payload.reason or "")[:255],
+                branch_id=branch_id, sale_id=linked_sale_id,
+                customer_id=customer.id if customer is not None else None,
+                refund_method=method, reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
-                total=money_float(total), requested_by=current_user.id, status="pending", created_at=clock.now(),
+                total=money_float(cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
             )
             db.add(request)
             db.flush()
             log_audit(db, "RETURN_APPROVAL_REQUESTED", "return_approval_request", str(request.id),
                       f"Return invoice {money_float(total):.2f} EGP by {method} is above {approval_threshold:.2f}; "
-                      f"waiting for the owner.", user=current_user, severity="warning")
+                      f"waiting for the owner." +
+                      (f" {money_float(debt_settled):.2f} of it settles customer #{customer.id}'s balance."
+                       if debt_settled > 0 else ""), user=current_user, severity="warning")
             db.commit()
-            return {"pending": True, "request_id": request.id, "total": money_float(total),
-                    "threshold": money_float(approval_threshold)}
+            return {"pending": True, "request_id": request.id, "total": money_float(cash_out),
+                    "threshold": money_float(approval_threshold), "refund_amount": money_float(total),
+                    "debt_settled": money_float(debt_settled),
+                    "customer_id": customer.id if customer is not None else None}
         # a return that names its invoice is booked against it; one that names none keeps an empty header and lets
         # its lines carry the sale they came off - the customer's receipt must not print an invoice number for a
         # return that was made without one (#2123)
         ret = SaleReturn(
-            sale_id=linked_sale_id, branch_id=branch_id, shift_id=refund_shift.id, user_id=current_user.id, refund_method=method,
+            sale_id=linked_sale_id, branch_id=branch_id, shift_id=refund_shift.id,
+            customer_id=customer.id if customer is not None else None,
+            user_id=current_user.id, refund_method=method,
             refund_amount=money_float(total), company_part=money_float(company_total),
+            # a named customer's split is stored on the return, so later payments cannot move the drawer figures
+            debt_part=(money_float(debt_settled) if customer is not None else None),
             reason=(payload.reason or "")[:255], idempotency_key=key,
         )
         db.add(ret)
@@ -1465,9 +1510,15 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         # recomputing a figure nobody can reconstruct (#2074). One place computes it, everything else reads it.
         db.flush()
         ret.tax_amount = money_float(refund_tax_of(ret, None))
+        if customer is not None and debt_settled > 0:
+            # the balance goes down by what the return settled: the same document the statement reads
+            customer.debt_balance = money_float(max(Decimal("0"), D(customer.debt_balance) - debt_settled))
         log_audit(
             db, "SALE_RETURN", "return", str(ret.id),
-            f"Return invoice RET-{ret.id:05d}: {money_float(total):.2f} EGP back by {method}", user=current_user, severity="warning",
+            f"Return invoice RET-{ret.id:05d}: {money_float(total):.2f} EGP back by {method}"
+            + (f"; {money_float(debt_settled):.2f} settled against customer #{customer.id}'s balance"
+               f" ({money_float(cash_out):.2f} out of the drawer)" if customer is not None else ""),
+            user=current_user, severity="warning",
         )
         if approved_by is not None:
             log_audit(db, "RETURN_APPROVED_BY_OWNER", "return", str(ret.id),
@@ -1518,6 +1569,7 @@ def _return_request_out(req: ReturnApprovalRequest, db: Session) -> dict:
         "id": req.id,
         "branch_id": req.branch_id,
         "sale_id": req.sale_id,
+        "customer_id": getattr(req, "customer_id", None),
         "invoice_number": (db.get(Sale, req.sale_id).invoice_number if req.sale_id and db.get(Sale, req.sale_id) else ""),
         "status": req.status,
         "refund_method": req.refund_method,
@@ -1627,27 +1679,32 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
             db.commit()
             return {"id": req.id, "status": "approved", "sale_return": result}
         payload = ReturnInvoiceCreate(
-            branch_id=req.branch_id, sale_id=req.sale_id, refund_method=req.refund_method or "cash",
+            branch_id=req.branch_id, sale_id=req.sale_id, customer_id=getattr(req, "customer_id", None),
+            refund_method=req.refund_method or "cash",
             reason=req.reason or "", items=stored_lines,
             idempotency_key=f"returnreq-{req.id}",
         )
-        # The return is priced again here, so it must price at what the owner actually approved. A medicine whose
-        # price moved since the request would pay a different amount than the one signed off (half of it, or ten times
-        # it), so nothing moves and the owner is shown both figures instead.
+        # The return is priced again here, so it must pay out what the owner actually approved. A medicine whose
+        # price moved since the request, or a balance the customer paid down in the meantime, would take a different
+        # amount out of the drawer than the one signed off (half of it, or ten times it), so nothing moves and the
+        # owner is shown both figures instead. What was approved is the cash: `total` is what leaves the drawer.
         approved_total = money_round(D(req.total))
         quoted_total = _quote_return_total(db, payload.items, req.branch_id, req.sale_id)
-        if quoted_total != approved_total:
+        customer = _named_customer(db, payload.customer_id)
+        quoted_cash = money_round(quoted_total - _settle_against_balance(customer, quoted_total))
+        if quoted_cash != approved_total:
             log_audit(db, "RETURN_APPROVAL_BLOCKED", "return_approval_request", str(req.id),
-                      f"Owner approval of request #{req.id} refused: approved at {money_float(approved_total):.2f} EGP, "
-                      f"prices at {money_float(quoted_total):.2f} EGP now (a price changed after the return was asked "
-                      f"for). Nothing was paid.", user=current_user, severity="warning")
+                      f"Owner approval of request #{req.id} refused: approved at {money_float(approved_total):.2f} EGP "
+                      f"out of the drawer, it takes {money_float(quoted_cash):.2f} EGP now (a price or a customer "
+                      f"balance changed after the return was asked for). Nothing was paid.",
+                      user=current_user, severity="warning")
             db.commit()
             raise ApiError(
                 409, "return_request_amount_changed",
-                f"المرتجع ده اتوافق عليه بمبلغ {money_float(approved_total):.2f} جنيه، لكن سعره دلوقتي "
-                f"{money_float(quoted_total):.2f} جنيه، فمفيش أي فلوس اتحركت. ارفضه واطلب مرتجع جديد بسعر النهاردة. "
-                f"(This return was approved at {money_float(approved_total):.2f} EGP but prices at "
-                f"{money_float(quoted_total):.2f} EGP now, so nothing was paid. Reject it and ask for a fresh return "
+                f"المرتجع ده اتوافق عليه بمبلغ {money_float(approved_total):.2f} جنيه من الدرج، لكنه دلوقتي "
+                f"{money_float(quoted_cash):.2f} جنيه، فمفيش أي فلوس اتحركت. ارفضه واطلب مرتجع جديد بسعر النهاردة. "
+                f"(This return was approved at {money_float(approved_total):.2f} EGP out of the drawer but takes "
+                f"{money_float(quoted_cash):.2f} EGP now, so nothing was paid. Reject it and ask for a fresh return "
                 f"at today's price.)",
             )
         result = create_return_invoice(db, requester, payload, idem_key=f"returnreq-{req.id}", approved_by=current_user)
@@ -1656,7 +1713,7 @@ def approve_return_approval_request(db: Session, current_user: User, request_id:
         req.sale_return_id = result["id"]
         # the money trail states what left the drawer next to what the owner approved; they agree, or the approval
         # above refused, so a reader can check the two figures against each other
-        paid = D(result.get("refund_amount") or 0)
+        paid = D(result.get("refund_amount") or 0) - D(result.get("debt_part") or 0)
         paid_from = db.get(SaleReturn, result["id"])
         drawer = f" from drawer #{paid_from.shift_id}" if paid_from is not None and paid_from.shift_id else ""
         log_audit(db, "RETURN_APPROVAL_APPROVED", "return_approval_request", str(req.id),

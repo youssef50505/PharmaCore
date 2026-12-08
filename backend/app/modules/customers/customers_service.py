@@ -1,5 +1,6 @@
 """Customers and delivery drivers (rules, queries, transactions; HTTP routes are in `api/customers_api.py`)."""
 import re
+import zlib
 from typing import Optional
 
 from decimal import Decimal
@@ -7,7 +8,7 @@ from decimal import Decimal
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
+from app.core.concurrency import PRECONDITION_DETAIL, advisory_write_lock, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
@@ -219,6 +220,16 @@ def _clean_address(value: Optional[str], min_len: int = 2) -> str:
     return addr
 
 
+def _phone_lock_key(key: str) -> int:
+    """A lock per phone number, so the phone check and the insert cannot be interleaved by another till.
+
+    A lock and not a unique constraint: `Customer.phone` is deliberately not unique, because one family often gives
+    the pharmacy one line (see the comment on the column). The lock serialises the check; it does not forbid the
+    value, so a father and his son can still share a number when the pharmacist says so.
+    """
+    return zlib.crc32(f"customer_phone:{key}".encode()) & 0x7FFFFFFF
+
+
 def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     if not has_role(current_user, "admin", "pharmacist", "cashier"):
         raise ApiError(403, "customer_create_forbidden", "Your role cannot add customers.")
@@ -231,16 +242,21 @@ def create_customer(db: Session, current_user: User, payload: CustomerCreate):
     data["phone"] = _clean_phone(data["phone"])
     data["address"] = _clean_address(data["address"])
     data.pop("allow_shared_phone", None)
-    owner = _phone_owner(db, data["phone"])
-    if owner and not payload.allow_shared_phone:
-        # the pharmacist is told who already has the number and decides: open that customer, or add this one anyway
-        raise _shared_phone_error(owner)
-    cust = Customer(**data)
-    db.add(cust)
-    db.flush()
-    log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
-    db.commit()
-    db.refresh(cust)
+    # The check and the insert are one step (#2413). Measured before this lock: two tills creating the same number at
+    # the same moment both returned 200 and wrote two rows, while the same request a second later was refused - the
+    # refusal was real but the race walked past it. No IntegrityError to catch here: the column is not unique by
+    # design, so nothing would raise.
+    with advisory_write_lock(db, _phone_lock_key(phone_key(data["phone"]))):
+        owner = _phone_owner(db, data["phone"])
+        if owner and not payload.allow_shared_phone:
+            # the pharmacist is told who already has the number and decides: open that customer, or add this one anyway
+            raise _shared_phone_error(owner)
+        cust = Customer(**data)
+        db.add(cust)
+        db.flush()
+        log_audit(db, "CUSTOMER_CREATED", "customer", str(cust.id), f"Created customer {cust.name_en}", user=current_user)
+        db.commit()
+        db.refresh(cust)
     # same shape as an update (etag included), so a client can If-Match the row it just created without a GET
     return row_with_etag(cust, customer_etag(cust))
 
@@ -317,6 +333,9 @@ def _has_history(db: Session, customer_id: int) -> bool:
     if db.query(CustomerPayment.id).filter(CustomerPayment.customer_id == customer_id).first():
         return True
     if db.query(CustomerPolicy.id).filter(CustomerPolicy.customer_id == customer_id).first():
+        return True
+    # a return that settled part of the balance: the document that explains the card
+    if db.query(SaleReturn.id).filter(SaleReturn.customer_id == customer_id).first():
         return True
     return db.query(PartyOpeningBalance.id).filter_by(kind="customer", party_id=customer_id).first() is not None
 

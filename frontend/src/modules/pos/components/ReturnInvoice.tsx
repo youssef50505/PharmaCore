@@ -50,6 +50,12 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   const [lines, setLines] = useState<Line[]>([]);
   const [method, setMethod] = useState('cash');
   const [reason, setReason] = useState('');
+  // Who is bringing the goods back. Optional (a walk-in still gets cash), but a named customer's unpaid balance is
+  // settled before any cash leaves the drawer (#1711): the screen shows that split before the money moves.
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [customerId, setCustomerId] = useState<number | ''>('');
+  const [custQuery, setCustQuery] = useState('');
+  const [custOpen, setCustOpen] = useState(false);
   // Stable key for the composed return: a retry after a dropped
   // connection replays it so the backend dedupes the double submit.
   const idemKeyRef = useRef(newIdempotencyKey());
@@ -60,6 +66,14 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
 
   // a changed form is a different return, so the refusal that answered the old one is answered by this attempt
   useEffect(() => { setRefusal(null); }, [lines, method, reason]);
+
+  useEffect(() => {
+    let stale = false;
+    apiRequest<any[]>('/api/customers?limit=1000')
+      .then((rows) => { if (!stale) setCustomers(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!stale) setCustomers([]); });
+    return () => { stale = true; };
+  }, []);
 
   useEffect(() => {
     if (query.trim().length < 2) { setFound([]); return; }
@@ -103,6 +117,22 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
   const change = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const total = lines.reduce((s, l) => s + lineTotal(l), 0);
 
+  const picked = customers.find((c) => c.id === customerId);
+  const custDebt = Math.max(0, Number(picked?.debt_balance || 0));
+  // the same rule the server applies: the balance is settled first, never more than it and never more than the return
+  const settled = picked ? Math.round(Math.min(total, custDebt) * 100) / 100 : 0;
+  const cashOut = Math.round((total - settled) * 100) / 100;
+  const custMatches = (() => {
+    const q = custQuery.trim().toLowerCase();
+    if (!q) return [];
+    return customers.filter((c) => {
+      const hay = `${c.code || ''} ${c.name_en || ''} ${c.name_ar || ''} ${c.phone || ''}`.toLowerCase();
+      return hay.includes(q) || String(c.phone || '').replace(/\D/g, '').includes(q.replace(/\D/g, ''));
+    }).slice(0, 8);
+  })();
+  const pickCustomer = (c: any) => { setCustomerId(c.id); setCustQuery(''); setCustOpen(false); };
+  const clearCustomer = () => { setCustomerId(''); setCustQuery(''); };
+
   const submit = async () => {
     if (!lines.length) { notify(L('ضيف صنف للمرتجع', 'Add an item to return'), 'error'); return; }
     const problem = lineProblem(lines);
@@ -120,21 +150,28 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
       const res = await apiRequest('/api/returns', {
         method: 'POST',
         headers: { 'Idempotency-Key': idemKeyRef.current },
-        body: JSON.stringify({ branch_id: branchId, items, refund_method: method, reason }),
+        body: JSON.stringify({ branch_id: branchId, ...(customerId ? { customer_id: customerId } : {}), items, refund_method: method, reason }),
       });
       idemKeyRef.current = newIdempotencyKey();
       if (res?.pending) {
         // above the owner's approval limit: the return waits for the owner, so nothing was refunded yet
-        notify(L(`المرتجع فوق حد الموافقة (${money(res.total)}). اتبعت للمالك للموافقة، ومفيش كاش خرج لسه.`,
-                 `Return of ${money(res.total)} is above the owner's limit. It was sent to the owner for approval and no cash has gone back yet.`), 'success');
+        notify(L(`المرتجع فوق حد الموافقة (${money(res.total)} كاش من الدرج). اتبعت للمالك للموافقة، ومفيش كاش خرج لسه.`,
+                 `Return of ${money(res.total)} out of the drawer is above the owner's limit. It was sent to the owner for approval and no cash has gone back yet.`), 'success');
         setLines([]);
         setReason('');
+        clearCustomer();
         onDone && onDone(res);
         return;
       }
-      notify(L(`تم المرتجع ${res.return_number} - رجّع ${money(res.refund_amount)}`, `Return ${res.return_number} saved - refund ${money(res.refund_amount)}`), 'success');
+      const settledBack = Number(res.debt_part || 0);
+      const cashBack = Math.round((Number(res.refund_amount || 0) - settledBack) * 100) / 100;
+      notify(settledBack > 0
+        ? L(`تم المرتجع ${res.return_number} - ${money(settledBack)} اتخصمت من مديونية العميل و${money(cashBack)} كاش`,
+            `Return ${res.return_number} saved - ${money(settledBack)} settled against the customer's balance and ${money(cashBack)} in cash`)
+        : L(`تم المرتجع ${res.return_number} - رجّع ${money(res.refund_amount)}`, `Return ${res.return_number} saved - refund ${money(res.refund_amount)}`), 'success');
       setLines([]);
       setReason('');
+      clearCustomer();
       onDone && onDone(res);
     } catch (err: any) {
       notify(err.message, 'error');
@@ -151,6 +188,49 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
         <div className="flex items-center justify-between mb-2">
           <h3 className="font-bold text-slate-900">{L('فاتورة مرتجع', 'Return invoice')}</h3>
           <span className="text-xs text-slate-500">{L('ضيف أي صنف الزبون رجّعه، مش لازم فاتورة قديمة.', 'Add any item the customer brings back. No old invoice needed.')}</span>
+        </div>
+        <div className="mb-2 relative">
+          <input
+            value={picked ? `${picked.code || ''} • ${picked.name_en || picked.name_ar}` : custQuery}
+            onFocus={(e) => { setCustOpen(true); if (picked) e.target.select(); }}
+            onBlur={() => setTimeout(() => setCustOpen(false), 150)}
+            onChange={(e) => { if (customerId) setCustomerId(''); setCustQuery(e.target.value); setCustOpen(true); }}
+            placeholder={L('العميل اللي بيرجّع (اختياري): رقم / اسم / تليفون', 'Who is returning it (optional): no. / name / phone')}
+            aria-label={L('العميل', 'Customer')}
+            className="w-full sm:w-80 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+          />
+          {picked && (
+            <button onClick={clearCustomer} className="absolute end-2 top-1.5 text-slate-400 hover:text-rose-600 cursor-pointer text-xs">
+              {L('مسح', 'Clear')}
+            </button>
+          )}
+          {custOpen && !picked && custQuery.trim() !== '' && (
+            <div className="absolute z-30 mt-1 w-80 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
+              {custMatches.length === 0 && (
+                <div className="px-3 py-2 text-slate-400 text-xs">{L('مفيش عميل بالبيانات دي (هيتسجل كزبون نقدي)', 'No match (kept as a walk-in)')}</div>
+              )}
+              {custMatches.map((c) => (
+                <button
+                  key={c.id}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pickCustomer(c)}
+                  className="w-full text-start px-3 py-1.5 flex items-center gap-2 hover:bg-slate-50 cursor-pointer"
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 font-bold text-xs">{c.code}</span>
+                  <span className="flex-1 truncate font-semibold text-slate-800 text-xs">{c.name_en || c.name_ar}</span>
+                  <span className="text-slate-400 text-xs" dir="ltr">{c.phone}</span>
+                  {Number(c.debt_balance || 0) > 0 && (
+                    <span className="text-amber-700 text-xs font-bold whitespace-nowrap">{L('عليه', 'owes')} {money(Number(c.debt_balance))}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+          {picked && (
+            <div className="mt-1 text-xs text-slate-600" data-testid="return-customer-balance">
+              {L('مديونية العميل:', "Customer's balance:")} <bdi dir="ltr">{money(custDebt)}</bdi>
+            </div>
+          )}
         </div>
         <div className="relative">
           <Search className="w-4 h-4 text-slate-400 absolute top-3 start-3" />
@@ -261,6 +341,14 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
         <div className="text-end">
           <div className="text-xs text-slate-500">{L('المرتجع قبل الضريبة', 'Refund before VAT')}</div>
           <div className="text-2xl font-extrabold text-slate-900">{money(total)}</div>
+          {picked && (
+            <div className="mt-1 text-xs text-slate-600" data-testid="return-settlement">
+              {settled > 0 && (
+                <div>{L('يتخصم من مديونية العميل', 'Settles the balance')}: <bdi dir="ltr">{money(settled)}</bdi></div>
+              )}
+              <div>{L('كاش من الدرج', 'Out of the drawer')}: <bdi dir="ltr">{money(cashOut)}</bdi></div>
+            </div>
+          )}
           {refusal && (
             <div className="mt-2">
               <IdempotencyBanner kind={refusal.kind} message={refusal.message} disableSubmit={refusal.kind === 'in-progress'} />

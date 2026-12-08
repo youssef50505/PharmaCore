@@ -31,6 +31,7 @@ from app.models import (
     User,
 )
 from app.core.permissions import can_see_cost, effective_roles, has_role, is_owner
+from app.modules.pos.cart_tax import allocate_by_weight as _allocate_by_weight, cart_tax
 from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
@@ -354,21 +355,6 @@ def preview_line_price(db: Session, current_user: User, medicine_id: int, branch
     }
 
 
-def _allocate_by_weight(total: Decimal, weights: list) -> list:
-    """Split `total` over `weights` with `allocate_money`, but never hand a share to a zero weight.
-
-    A line discounted to nothing, or an exempt line in a mixed basket, has no taxable amount: it takes zero, and the
-    rounding remainder goes to the last line that does have one (#1683)."""
-    out = [Decimal("0")] * len(weights)
-    positive = [i for i, w in enumerate(weights) if D(w) > 0]
-    if not positive or D(total) == 0:
-        return out
-    parts = allocate_money(D(total), [D(weights[i]) for i in positive])
-    for i, part in zip(positive, parts):
-        out[i] = part
-    return out
-
-
 def _store_line_tax(rows: list, line_tax, treatment: str, reason: str, shop_rate: Decimal) -> None:
     """A cart line's tax onto the rows it was split into: the rows add up to the line's tax, and a row with no taxable
     amount gets nothing."""
@@ -445,9 +431,10 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         sent_tax = None if payload.tax_rate is None else D(payload.tax_rate)
         # A desktop build that shipped before the rate was carried (v2.0.10, tag 4b40d05d) sends `tax_rate: 0` on every
         # sale as a placeholder - it is not a statement that the sale is untaxed. A shop that charges a rate would
-        # refuse every sale from that till, and the desktop loads its own frontend with no auto-update, so the fix
-        # cannot reach it. The rule that changes is not "zero is accepted": it is that a zero from a client that does
-        # not know the rate is not a zero-rate declaration, so it is read as "left out" and the line says so.
+        # refuse every sale from that till. The desktop does auto-update (`desktop/src/updater/*`, electron-updater),
+        # but this branch stays so an installed terminal that has not yet taken an update can still sell. The rule
+        # that changes is not "zero is accepted": it is that a zero from a client that does not know the rate is not a
+        # zero-rate declaration, so it is read as "left out" and the line says so.
         legacy_zero_tax = sent_tax is not None and sent_tax == 0 and shop_tax > 0
         if legacy_zero_tax:
             sent_tax = None
@@ -592,23 +579,14 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         if total_invoice_discount > net_subtotal:
             total_invoice_discount = net_subtotal
 
-        taxable = max(Decimal("0"), net_subtotal - total_invoice_discount)
-        # Per-line VAT (#1683). The invoice discount is spread over the lines before tax, so each line's tax stands on
-        # its own; a basket that is entirely at the shop rate keeps today's invoice figure exactly, and the line taxes
-        # are an allocation of that figure so they still add up to it.
+        # Per-line VAT (#1683), from the one rule the parked-cart estimate prices with too (#2208): the invoice
+        # discount is spread over the lines before tax so each line's tax stands on its own, and a line whose
+        # treatment is not "shop" carries none of the rate.
         line_nets = [max(Decimal("0"), money_round(line_gross - item_disc))
                      for _m, _i, _a, item_disc, _u, line_gross in prepared_allocations]
-        disc_shares = _allocate_by_weight(total_invoice_discount, line_nets)
-        line_taxable = [max(Decimal("0"), net - share) for net, share in zip(line_nets, disc_shares)]
         treatments = [((getattr(med, "tax_treatment", None) or "shop")) for med, *_ in prepared_allocations]
         reasons = [((getattr(med, "tax_reason_code", None) or "shop_default")) for med, *_ in prepared_allocations]
-        if all(t == "shop" for t in treatments):
-            tax_amount = money_round(taxable * (charge_rate / Decimal("100")))
-            line_taxes = _allocate_by_weight(tax_amount, line_taxable)
-        else:
-            line_taxes = [money_round(net * (charge_rate if t == "shop" else Decimal("0")) / Decimal("100"))
-                          for net, t in zip(line_taxable, treatments)]
-            tax_amount = money_round(sum(line_taxes, Decimal("0")))
+        taxable, tax_amount, line_taxes = cart_tax(line_nets, treatments, total_invoice_discount, charge_rate)
         total_amount = money_round(taxable + tax_amount)
         claim_plan = None
         if payload.insurance_policy_id:
@@ -714,7 +692,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             shift_id=open_shift.id,
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
-            subtotal=money_float(net_subtotal),
+            # the paper and the books say what the customer was charged and what they were let off: the subtotal is
+            # the gross of the lines, so the receipt's discount row has something to add up to, and every discount
+            # stays in the column it belongs to - the line's own on `SaleItem.discount_amount`, the invoice's on
+            # `Sale.discount_amount` - and whoever wants the total of them adds the two up explicitly. Net was the
+            # subtotal and a line discount was nobody's figure: the till discounts per line, so the shop's own reports
+            # counted none of it and the receipt printed a net subtotal with no discount row (#2088)
+            subtotal=money_float(gross_subtotal),
             discount_amount=money_float(total_invoice_discount),
             tax_amount=money_float(tax_amount),
             total_amount=money_float(total_amount),
@@ -975,6 +959,22 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             if payload.payment_method == "credit":
                 unpaid = max(Decimal("0"), total_amount - paid_dec)
                 customer.debt_balance = money_float(D(customer.debt_balance) + unpaid)
+
+        # a discount the cashier put on a line has to come back off that line's parts to the piaster: the split over
+        # batches and units rounds, and a rest that lands nowhere is money the shop gave away twice or never (#2088)
+        db.flush()
+        given: dict = {}
+        for _med, item_in, _allocs, item_disc, _unit, _gross in prepared_allocations:
+            given[item_in.medicine_id] = given.get(item_in.medicine_id, Decimal("0")) + item_disc
+        parts: dict = {}
+        for line in sale.items:
+            parts[line.medicine_id] = parts.get(line.medicine_id, Decimal("0")) + D(line.discount_amount or 0)
+        for med_id, want in given.items():
+            if abs(parts.get(med_id, Decimal("0")) - want) > Decimal("0.005"):
+                db.rollback()
+                raise ApiError(500, "discount_split",
+                               f"the line discount on medicine {med_id} was split into {parts.get(med_id, 0)} "
+                               f"of {want}")
 
         log_audit(
             db,

@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+import warnings
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -24,7 +25,8 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shift,  # noqa: E402
-                        ShiftMember, SystemSetting)
+                        ShiftMember, StockMovement, SystemSetting)
+from sqlalchemy.exc import SAWarning  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -105,6 +107,44 @@ class VatLinesWithoutRate(unittest.TestCase):
         r = self.c.get(f"/api/reports/vat?month={month[0]:04d}-{month[1]:02d}", headers=self.h)
         self.assertEqual(200, r.status_code, r.text)
         return r.json()
+
+    def _refund_whole(self, sale_id, month):
+        """The whole invoice goes back on `month`. A whole-invoice refund writes no SaleReturn row: its day is the
+        first REFUND stock movement, so that is what the report reads and what this moves."""
+        r = self.c.post(f"/api/sales/{sale_id}/refund", headers=self.h, json={"reason": "all back"})
+        self.assertEqual(200, r.status_code, r.text)
+        db = SessionLocal()
+        try:
+            mov = (db.query(StockMovement)
+                   .filter(StockMovement.reference_type == "REFUND", StockMovement.reference_id == sale_id).first())
+            self.assertIsNotNone(mov, "the refund recorded no REFUND movement")
+            mov.created_at = datetime(month[0], month[1], 16, 12, 0, 0)
+            db.commit()
+        finally:
+            db.close()
+
+    def test_a_refund_in_another_month_does_not_come_off_this_month(self):
+        """A shop at 0%, two 200.00 invoices sold in November, one refunded in November and one in December: November
+        still sold 200.00 of rate-less stock, so its rate-less net is 200.00. The refund subquery was read without
+        its join condition, so every refunded invoice paired with every refund row and November took off both - it
+        printed 0.00 (#2397)."""
+        first = self._sell((2025, 5), 2, None, stored_rate=False)      # 200.00 sold in May
+        second = self._sell((2025, 5), 2, None, stored_rate=False)     # 200.00 sold in May
+        self._refund_whole(first, (2025, 5))                           # back in May
+        self._refund_whole(second, (2025, 6))                          # back in June
+        body = self._report((2025, 5))
+        self.assertEqual(200.0, body["lines_without_rate_net"], body)
+        self.assertEqual(200.0, body["taxable_sales"], body)
+
+    def test_reading_the_report_does_not_cross_join_the_refunds(self):
+        """A cartesian product warns before it prints a wrong figure, and a warning nobody reads is how the wrong
+        figure shipped: reading the report must not raise SAWarning (#2397)."""
+        sale = self._sell((2025, 7), 2, None, stored_rate=False)
+        self._refund_whole(sale, (2025, 8))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", SAWarning)
+            body = self._report((2025, 7))
+        self.assertEqual(200.0, body["lines_without_rate_net"], body)
 
     def test_the_lines_with_no_rate_come_with_their_net(self):
         self._sell((2024, 9), 2, 14)      # 200.00 at 14%: 28.00 of tax
