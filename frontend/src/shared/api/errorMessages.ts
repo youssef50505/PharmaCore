@@ -62,6 +62,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   sale_has_returns: { ar: 'الفاتورة دي عليها مرتجعات، مينفعش تتلغي.', en: 'This sale has returns against it and cannot be voided.' },
   sale_not_completed: { ar: 'الفاتورة مش مكتملة.', en: 'That sale is not completed.' },
   sale_not_found: { ar: 'الفاتورة مش موجودة.', en: 'That sale does not exist.' },
+  stock_conflict: { ar: 'حد تاني خد الكمية دي في نفس اللحظة. راجع الكمية وجرّب تاني.', en: 'Another sale took this stock at the same moment. Check the quantity and try again.' },
   stock_insufficient: { ar: 'المخزون مش كفاية للكمية دي.', en: 'There is not enough stock for that quantity.' },
   tax_rate_forbidden: { ar: 'المحل مالوش نسبة ضريبة، والنسبة إعداد المالك: مينفعش الكاشير يحددها.', en: 'This shop has no tax rate, and the rate is the owner setting: the till cannot set one.' },
   amount_too_small: { ar: 'المبلغ أصغر من الحد المسموح.', en: "That amount is below the minimum." },
