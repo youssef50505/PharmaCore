@@ -9,7 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
-import warnings
+import re
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -26,7 +26,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (Medicine, MedicineBatch, Sale, SaleItem, SaleReturn, Shift,  # noqa: E402
                         ShiftMember, StockMovement, SystemSetting)
-from sqlalchemy.exc import SAWarning  # noqa: E402
+from sqlalchemy import event  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -136,15 +136,34 @@ class VatLinesWithoutRate(unittest.TestCase):
         self.assertEqual(200.0, body["lines_without_rate_net"], body)
         self.assertEqual(200.0, body["taxable_sales"], body)
 
-    def test_reading_the_report_does_not_cross_join_the_refunds(self):
-        """A cartesian product warns before it prints a wrong figure, and a warning nobody reads is how the wrong
-        figure shipped: reading the report must not raise SAWarning (#2397)."""
+    def test_the_refund_query_carries_its_join_condition(self):
+        """#2397: `back_q` filtered on the first refund's date without joining that subquery to the sale it speaks
+        for, so every refunded invoice paired with every refund row and the figure came back short.
+
+        Asserted on the SQL that actually ran, not on `-W error::SAWarning`: SQLAlchemy raises the cartesian-product
+        warning while it compiles a statement, and the compiled cache then serves that statement without compiling
+        it again, so a warnings-as-errors test goes green the moment an earlier test has warmed the cache. The text
+        of the executed statement cannot be cached away. Do not turn this back into a warning filter.
+        """
         sale = self._sell((2025, 7), 2, None, stored_rate=False)
         self._refund_whole(sale, (2025, 8))
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", SAWarning)
-            body = self._report((2025, 7))
-        self.assertEqual(200.0, body["lines_without_rate_net"], body)
+        seen = []
+
+        def capture(conn, cursor, statement, parameters, context, executemany):
+            seen.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture)
+        try:
+            self._report((2025, 7))
+        finally:
+            event.remove(engine, "before_cursor_execute", capture)
+        # the statement that filters on the refund's own day is the one this defect lived in; other readers of the
+        # same subquery in the same request are joined, so "some joined statement exists" would pass on broken code
+        back = [s for s in seen if "coalesce(anon_1.at, sales.created_at)" in s]
+        self.assertTrue(back, "the refunded-sale query did not run at all")
+        for statement in back:
+            self.assertRegex(statement, r"ON anon_1\.sale_id = sales\.id",
+                             "the first-refund subquery is not joined to the sale it speaks for:\n" + statement)
 
     def test_the_lines_with_no_rate_come_with_their_net(self):
         self._sell((2024, 9), 2, 14)      # 200.00 at 14%: 28.00 of tax
