@@ -16,10 +16,16 @@ Covered means one of:
   * the frontend owns the code: a row in errorMessages.ts / deliveryErrors.ts / inventoryErrors.ts, or one of the
     `code === '...'` branches in api.ts that writes its own Arabic sentence.
 
-KNOWN_MISSING is the measured state when the guard landed: 68 codes, 0 of them Arabic. Most carry an English
+KNOWN_MISSING is the measured state when the guard landed: 50 codes, 0 of them Arabic. Most carry an English
 sentence, some an f-string; a few carry `str(exc)` - the driver's own words, which is worse than English. The list can only shrink - translating a code fails this test until its line is deleted,
 so the list cannot quietly rot, and adding a code that nothing translates fails it too. Paying a line down is the
 work; the list is the queue.
+
+This guard watches for the *presence* of a translation. A machine token the frontend matches on is a second
+contract: `tests/test_error_i18n.py::test_machine_codes_pass_through` pins that `detail` keeps the token
+(`session_closed`, `not_locked`, `attendance_managed_by_sessions`, ...), so translating one in the catalog breaks
+the screen instead of fixing it - the row belongs in `frontend/src/shared/api/errorMessages.ts`, and this guard
+counts that row as coverage. Translating a token here is the mistake to make once, not twice.
 """
 import ast
 import re
@@ -40,8 +46,6 @@ MAX_VARIANTS = 24
 
 KNOWN_MISSING = frozenset({
     "advance_unsettled_locked_month",
-    "attendance_managed_by_sessions",
-    "attendance_report_forbidden",
     "backup_invalid",
     "batch_duplicate",
     "batch_not_returnable",
@@ -53,41 +57,27 @@ KNOWN_MISSING = frozenset({
     "csv_negative_values",
     "csv_numeric_invalid",
     "csv_price_too_large",
-    "customer_merge_forbidden",
     "customer_merge_inactive_card",
-    "customer_merge_preview_required",
-    "customer_merge_same_card",
-    "customer_merge_stale",
     "customer_phone_shared",
     "date_invalid",
     "date_range_invalid",
-    "demo_reset_unavailable",
-    "diagnostics_invalid",
-    "diagnostics_too_large",
     "eptts_invalid",
     "expense_cash_over_limit",
-    "held_invoice_empty",
-    "held_invoice_not_found",
     "leave_range_too_long",
     "limit_out_of_range",
     "login_throttled",
     "medicine_inactive",
     "muted_invalid",
-    "no_session",
-    "not_locked",
     "opening_already_recorded",
     "opening_as_of_mismatch",
     "opening_balance_negative",
     "opening_duplicate_party",
     "opening_exceeds_balance",
     "opening_itemised",
-    "opening_not_recorded",
-    "owner_only",
     "page_forbidden",
     "payment_exceeds_balance",
     "payment_exceeds_debt",
     "payment_exceeds_po_balance",
-    "payroll_month_locked",
     "po_awaiting_approval",
     "po_has_payments",
     "po_item_not_found",
@@ -99,10 +89,8 @@ KNOWN_MISSING = frozenset({
     "role_forbidden",
     "rota_copy_overlap",
     "rota_slot_overlap",
-    "session_closed",
     "settlement_exceeds_balance",
     "settlement_exceeds_outstanding",
-    "setup_already_done",
     "supplier_has_balance",
     "tax_reason_code_invalid",
     "transfer_not_in_transit",

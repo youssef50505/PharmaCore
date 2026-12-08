@@ -79,6 +79,24 @@ EXACT: dict[str, str] = {
         "النسخة ناقصة: جداول الصيدلية الأساسية مش موجودة فيها.",
     "invalid backup name": "اسم ملف النسخة غير صالح.",
     "backup path escapes the backup folder": "مسار الملف بيخرج بره مجلد النسخ.",
+    # The queue the shrink-only guard tracks (backend/tests/test_error_messages_arabic_coverage.py), batch 1: the
+    # refusals whose detail is one fixed sentence. A machine token (`session_closed`, `not_locked`, ...) is not
+    # translated here on purpose - the frontend matches on it - so those got a row in errorMessages.ts instead.
+    "Only the owner can reset a PIN.": "تصفير الرقم السري للمالك بس.",
+    "Only the owner can do this.": "الحاجة دي للمالك بس.",
+    "Only the owner can change the books.": "تعديل الدفاتر للمالك بس.",
+    "Only the owner or an admin can merge customer cards.": "دمج كروت العملاء للمالك أو الأدمن بس.",
+    "A card cannot be merged into itself.": "مينفعش تدمج الكارت في نفسه.",
+    "Preview the merge first; the merge carries the snapshot of what was previewed.":
+        "اعمل معاينة للدمج الأول؛ الدمج بيمشي على اللي اتشاف في المعاينة.",
+    "One of the two cards changed after the preview. Preview the merge again.":
+        "واحد من الكارتين اتغيّر بعد المعاينة. اعمل معاينة تاني.",
+    "No opening balance is recorded for this party.": "مفيش رصيد افتتاحي مسجّل للطرف ده.",
+    "Not allowed.": "مش مسموح.",
+    "Diagnostics bundle is too large.": "ملف التشخيص أكبر من المسموح.",
+    "Not a diagnostics bundle.": "الملف ده مش ملف تشخيص.",
+    "A held invoice needs at least one line.": "الفاتورة المعلّقة لازم يكون فيها سطر واحد على الأقل.",
+    "This held invoice is not here.": "الفاتورة المعلّقة دي مش موجودة.",
     # The framework's own sentences. FastAPI and Starlette raise these themselves - a path that does not exist, a
     # method that is not allowed, a bare 500 - and no router wrote them, so the catalog missed them and an Arabic
     # screen answered "Not Found" in English on every wrong link. Every status default the handlers can produce
