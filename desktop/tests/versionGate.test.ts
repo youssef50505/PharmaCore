@@ -1,0 +1,103 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { compareServerVersion, majorMinor, versionMismatchMessage } from '../src/server/versionGate';
+
+const DESKTOP_ROOT = path.resolve(__dirname, '..');
+
+// The rule is `major.minor`, not the whole string, and it refuses only on evidence of incompatibility: a patch gap
+// is release bookkeeping (three independent literals nothing forces to move together), and a missing version is a
+// missing fact. Both are allowed and logged; only another `major.minor` closes the till.
+describe('compareServerVersion', () => {
+  it('the same build is ok', () => {
+    expect(compareServerVersion('2.0.10', '2.0.10')).toBe('ok');
+    expect(compareServerVersion(' 2.0.10 ', '2.0.10')).toBe('ok');
+  });
+
+  it('a patch difference is allowed, never a mismatch', () => {
+    expect(compareServerVersion('2.0.11', '2.0.10')).toBe('patch');
+    expect(compareServerVersion('2.0.9', '2.0.10')).toBe('patch');
+    expect(compareServerVersion('2.0.110', '2.0.10')).toBe('patch');
+  });
+
+  it('an -rc build of the same major.minor is allowed', () => {
+    expect(compareServerVersion('2.0.11', '2.0.11-rc2')).toBe('patch');
+    expect(compareServerVersion('2.0.11-rc2', '2.0.11')).toBe('patch');
+    expect(compareServerVersion('2.0.10', '2.0.10-rc1')).toBe('patch');
+  });
+
+  it('another major.minor is a mismatch', () => {
+    expect(compareServerVersion('2.1.0', '2.0.10')).toBe('mismatch');
+    expect(compareServerVersion('3.0.0', '2.0.10')).toBe('mismatch');
+    expect(compareServerVersion('1.9.9', '2.0.10')).toBe('mismatch');
+  });
+
+  it('a server that declares no version is unknown, and unknown allows selling', () => {
+    expect(compareServerVersion(undefined, '2.0.10')).toBe('unknown');
+    expect(compareServerVersion('', '2.0.10')).toBe('unknown');
+    expect(compareServerVersion('   ', '2.0.10')).toBe('unknown');
+    // the installed v2.0.10 server answers without a `version` field: blocking on that stops every terminal
+    expect(compareServerVersion(undefined, '2.0.10')).not.toBe('mismatch');
+  });
+
+  it('an unreadable version is unknown too, not a guess', () => {
+    expect(compareServerVersion('dev', '2.0.10')).toBe('unknown');
+    expect(compareServerVersion('2.0.10', 'dev')).toBe('unknown');
+  });
+
+  it('reads the pair out of a normal version string', () => {
+    expect(majorMinor('2.0.10')).toBe('2.0');
+    expect(majorMinor('v2.0.10')).toBe('2.0');
+    expect(majorMinor('2.0.11-rc3')).toBe('2.0');
+    expect(majorMinor('dev')).toBeNull();
+  });
+});
+
+// "مسؤول النظام" (system administrator) is the intended addressee, not a typo for the product's usual "المدير":
+// a shared LAN server is updated by whoever runs it, which is not always the owner.
+describe('versionMismatchMessage', () => {
+  it('names both versions and says who can fix it', () => {
+    const m = versionMismatchMessage('2.0.11', '2.0.10');
+    expect(m).toContain('2.0.11');
+    expect(m).toContain('2.0.10');
+    expect(m).toContain('مسؤول النظام');
+  });
+
+  it('does not invent a server version when the server declares none', () => {
+    const m = versionMismatchMessage(null, '2.0.10');
+    expect(m).toContain('2.0.10');
+    expect(m).not.toContain('null');
+    expect(m).not.toContain('undefined');
+    expect(m).not.toMatch(/\bX\b/);
+    expect(m).toContain('مش معلن');
+  });
+});
+
+describe('wiring', () => {
+  it('the shell builds the gate with this build version and passes it to startup', () => {
+    const main = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'main.ts'), 'utf-8');
+    expect(main).toContain('createLanGate({ getTarget:');
+    expect(main).toContain('serverGate: serverMonitor');
+  });
+
+  it('the gate is told this build version, and it never swaps the window', () => {
+    const gate = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'lifecycle', 'lanMonitor.ts'), 'utf-8');
+    expect(gate).toContain('clientVersion: opts.appVersion');
+    // the old design loaded a version page over the whole app, which also closed settings and support
+    expect(gate).not.toContain('loadVersionMismatch');
+    expect(gate).not.toContain('loadApp');
+  });
+
+  it('the mismatch page is gone, so nothing can close the app over a version number', () => {
+    const wm = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'window', 'windowManager.ts'), 'utf-8');
+    expect(wm).not.toContain('version-mismatch.html');
+    expect(fs.existsSync(path.join(DESKTOP_ROOT, 'assets', 'version-mismatch.html'))).toBe(false);
+  });
+
+  it('the till writes are refused at the proxy, which is where every cashier write passes', () => {
+    const loopback = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'server', 'loopback.ts'), 'utf-8');
+    expect(loopback).toContain("new Set(['/api/sales', '/api/returns'])");
+    expect(loopback).toContain('client_version_mismatch');
+    expect(loopback).toContain("snap?.state === 'version_mismatch' && isTillWrite(");
+  });
+});

@@ -175,3 +175,94 @@ describe('LoopbackServer', () => {
     expect(res.body).toContain('PharmaCore SPA');
   });
 });
+
+
+function httpPost(url: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const req = http.request(
+      { host: target.hostname, port: target.port, path: target.pathname + target.search, method: 'POST', headers: { 'Content-Type': 'application/json' } },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk) => {
+          body += String(chunk);
+        });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      }
+    );
+    req.on('error', reject);
+    req.end(JSON.stringify({}));
+  });
+}
+
+// A terminal on another `major.minor` must not sell. The refusal sits at the one place every cashier write passes
+// through, so settings, reports and support stay open in a shop that is otherwise working.
+describe('LoopbackServer version refusal', () => {
+  const stubMonitor = (state: string, detail = '') => ({
+    snapshot: () => ({ state, detail, serverVersion: '2.1.0', clientVersion: '2.0.10', versionVerdict: 'mismatch' }),
+    reportSuccess: () => {},
+    reportFailure: () => {},
+    start: () => {},
+    stop: () => {},
+  });
+
+  it('refuses a sale with 409 and the Arabic sentence, and still forwards a read', async () => {
+    const distDir = makeFrontendFixture();
+    const mockApi = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, path: req.url }));
+    });
+    await new Promise<void>((resolve) => mockApi.listen(0, '127.0.0.1', () => resolve()));
+    const apiPort = (mockApi.address() as net.AddressInfo).port;
+    cleanups.push(() => new Promise<void>((resolve) => mockApi.close(() => resolve())));
+
+    const detail = 'السيرفر على إصدار 2.1.0 والبرنامج على إصدار 2.0.10. حدّث البرنامج أو كلّم مسؤول النظام.';
+    const loopback = new LoopbackServer({
+      frontendDist: distDir,
+      getApiTarget: () => `http://127.0.0.1:${apiPort}`,
+      preferredPort: 0,
+      monitor: stubMonitor('version_mismatch', detail) as never,
+    });
+    const port = await loopback.start();
+    cleanups.push(() => loopback.stop());
+
+    const sale = await httpPost(`http://127.0.0.1:${port}/api/sales`);
+    expect(sale.status).toBe(409);
+    const body = JSON.parse(sale.body) as Record<string, string | boolean>;
+    expect(body.code).toBe('client_version_mismatch');
+    expect(body.detail).toBe(detail);
+    expect(body.detail_ar).toBe(detail);
+    expect(body.maybe_recorded).toBe(false);
+
+    const ret = await httpPost(`http://127.0.0.1:${port}/api/returns`);
+    expect(ret.status).toBe(409);
+
+    // everything else still reaches the server: settings, reports, support
+    const read = await httpGet(`http://127.0.0.1:${port}/api/medicines?branch_id=1`);
+    expect(read.status).toBe(200);
+    expect(JSON.parse(read.body)).toMatchObject({ ok: true });
+  });
+
+  it('forwards the sale when the builds are compatible', async () => {
+    const distDir = makeFrontendFixture();
+    const mockApi = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, path: req.url }));
+    });
+    await new Promise<void>((resolve) => mockApi.listen(0, '127.0.0.1', () => resolve()));
+    const apiPort = (mockApi.address() as net.AddressInfo).port;
+    cleanups.push(() => new Promise<void>((resolve) => mockApi.close(() => resolve())));
+
+    const loopback = new LoopbackServer({
+      frontendDist: distDir,
+      getApiTarget: () => `http://127.0.0.1:${apiPort}`,
+      preferredPort: 0,
+      monitor: stubMonitor('online') as never,
+    });
+    const port = await loopback.start();
+    cleanups.push(() => loopback.stop());
+
+    const sale = await httpPost(`http://127.0.0.1:${port}/api/sales`);
+    expect(sale.status).toBe(200);
+  });
+});
