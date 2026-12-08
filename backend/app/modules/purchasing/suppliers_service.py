@@ -161,13 +161,23 @@ def payables_summary(db: Session) -> dict:
 
     The suppliers page shows a total payables figure; summing the rows it happened to load made that figure
     shrink as soon as the list was paged. One aggregate query answers both numbers.
-    """
+
+    A supplier in credit (a negative balance, when a credit note was larger than what was still payable) counts here
+    and is included in the signed total, because leaving them out made this say 0.00 while account 2000 carried
+    1,000.00 in our favour (#2082). `suppliers_in_credit` and `credit_total` state that part in words so a negative
+    total is not read as a mistake."""
     count, total = (
         db.query(func.count(Supplier.id), func.coalesce(func.sum(Supplier.balance_due), 0))
-        .filter(Supplier.is_active == True, Supplier.balance_due > 0)  # noqa: E712
+        .filter(Supplier.is_active == True, Supplier.balance_due != 0)  # noqa: E712
         .one()
     )
-    return {"suppliers_with_balance": int(count or 0), "total_outstanding": money_float(D(total or 0))}
+    credit_count, credit_total = (
+        db.query(func.count(Supplier.id), func.coalesce(func.sum(Supplier.balance_due), 0))
+        .filter(Supplier.is_active == True, Supplier.balance_due < 0)  # noqa: E712
+        .one()
+    )
+    return {"suppliers_with_balance": int(count or 0), "total_outstanding": money_float(D(total or 0)),
+            "suppliers_in_credit": int(credit_count or 0), "credit_total": money_float(abs(D(credit_total or 0)))}
 
 
 def _name_pair_taken(db: Session, name_en: str, name_ar: str, exclude_id: Optional[int] = None) -> bool:
@@ -315,6 +325,10 @@ def return_to_supplier(supplier_id: int, payload: SupplierReturnIn, db: Session,
         )
         db.commit()
         return {
+            # the note the return created, by identity and by number: a caller that has to fetch the note to find out
+            # what it just made cannot print the document it is holding (#2082)
+            "id": cn.id,
+            "credit_note_number": cn.credit_number,
             "credit_number": cn.credit_number,
             "amount": money_float(amount),
             "applied_to_balance": money_float(applied),
@@ -641,13 +655,17 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         .order_by(SupplierCreditNote.created_at.asc(), SupplierCreditNote.id.asc())
         .all()
     )
-    credit_notes = [c for c in credits if D(c.applied_amount or 0) > 0]
-    credits_applied = sum((D(c.applied_amount or 0) for c in credit_notes), Decimal("0"))
+    credit_notes = credits
+    credits_applied = sum((D(c.applied_amount or 0) for c in credits), Decimal("0"))
+    # The part of a credit note nothing was owed against is money in our favour, and it is the reason the balance can
+    # be negative. It is a row on the statement with its own number, so `balance_due` ties to account 2000 and the
+    # supplier can reconcile the sheet instead of meeting an unexplained credit (#2082).
+    credits_unapplied = sum((D(c.amount) - D(c.applied_amount or 0) for c in credits), Decimal("0"))
     # An opening row is the only thing called an opening balance. A balance typed on the card with no row behind it
     # stays in the adjustments line, where it already was named (#1066) - this change only stops that line from also
     # swallowing the credit notes.
     opening_balance = D(opening.amount) if opening else Decimal("0")
-    other_adjustments = balance_due - (opening_balance + total_purchased - credits_applied - total_paid)
+    other_adjustments = balance_due - (opening_balance + total_purchased - credits_applied - credits_unapplied - total_paid)
     return {
         "supplier_id": sup.id,
         "name_en": sup.name_en,
@@ -657,9 +675,11 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         "balance_due": money_float(balance_due),
         "opening_balance": money_float(opening_balance),
         "credits_applied": money_float(credits_applied),
+        "credits_unapplied": money_float(credits_unapplied),
         "credit_notes": [
             {"id": c.id, "credit_number": c.credit_number, "amount": money_float(D(c.amount)),
              "applied_amount": money_float(D(c.applied_amount or 0)),
+             "unapplied_amount": money_float(D(c.amount) - D(c.applied_amount or 0)),
              "created_at": c.created_at.isoformat() if c.created_at else None}
             for c in credit_notes
         ],
