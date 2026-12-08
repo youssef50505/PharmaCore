@@ -56,6 +56,27 @@ export const maxManualDiscount = (grossSubtotal: number, capPct: number): number
   return Math.max(0, Math.floor((grossCents * Math.max(0, capPct)) / 100 + 1e-9)) / 100;
 };
 
+/** The server's `allocate_money` (backend/app/shared/values.py), in whole piastres: floor each line's exact share,
+ * then hand the piastres left over to the lines rounded down the furthest, a tie going to the later line. The parts
+ * always add up to the amount being split, which is what lets the till spread an invoice discount over the lines
+ * before tax exactly as the server does (#2163). */
+const allocateMoney = (total: number, weights: number[]): number[] => {
+  const totalCents = Math.round(total * 100);
+  const weightSum = weights.reduce((a, w) => a + w, 0);
+  const out = weights.map(() => 0);
+  if (totalCents === 0 || weightSum === 0) return out;
+  const exact = weights.map((w) => (totalCents * w) / weightSum);
+  const shares = exact.map((v) => Math.floor(v + 1e-9));
+  const left = totalCents - shares.reduce((a, v) => a + v, 0);
+  if (left > 0) {
+    const order = exact
+      .map((v, i) => ({ rem: v - shares[i], i }))
+      .sort((a, b) => b.rem - a.rem || b.i - a.i);
+    for (const o of order.slice(0, left)) shares[o.i] += 1;
+  }
+  return shares.map((s) => s / 100);
+};
+
 export const tabsPerBox = (m: MedicineItem) => Math.max(1, m.strips_per_box || 1) * Math.max(1, m.tablets_per_strip || 1);
 export const unitSize = (m: MedicineItem, u: Unit) => (u === 'box' ? tabsPerBox(m) : u === 'strip' ? Math.max(1, m.tablets_per_strip || 1) : 1);
 export const unitPrice = (m: MedicineItem, u: Unit) => round2((m.selling_price * unitSize(m, u)) / tabsPerBox(m));
@@ -152,7 +173,24 @@ export function computeTotals(cart: PosLine[], i: TotalsInput) {
   const overSubtotal = i.invoiceDiscount + loyaltyDiscount > netLines + 0.0001;
   // Same order as the server: tax on the discounted net, then the wallet fee on the customer's share of the taxed total.
   const taxable = Math.max(0, fixed2(netLines - i.invoiceDiscount - loyaltyDiscount));
-  const taxAmount = pctOfCents(taxable, i.taxRatePct ?? 0);
+  // Per line, in the server's order (#2163, backend cart_tax): each line's own discount, then the invoice discount
+  // and the redeemed points spread over the lines by weight in whole piastres, then the rate on the lines whose own
+  // treatment is "shop" only. A basket entirely at the shop rate keeps the single-figure arithmetic it always had, so
+  // nothing moves for the shops that sell no exempt medicine.
+  const treatments = cart.map((l) => l.medicine.tax_treatment ?? 'shop');
+  let taxAmount: number;
+  if (treatments.every((t) => t === 'shop')) {
+    taxAmount = pctOfCents(taxable, i.taxRatePct ?? 0);
+  } else {
+    const lineNets = cart.map((l) => Math.max(0, fixed2(lineGross(l) - l.discount)));
+    const shares = allocateMoney(Math.min(fixed2(i.invoiceDiscount + loyaltyDiscount), netLines), lineNets);
+    taxAmount = fixed2(
+      cart.reduce((sum, _l, idx) => {
+        const lineTaxable = Math.max(0, fixed2(lineNets[idx] - shares[idx]));
+        return sum + (treatments[idx] === 'shop' ? pctOfCents(lineTaxable, i.taxRatePct ?? 0) : 0);
+      }, 0),
+    );
+  }
   const totalDue = fixed2(taxable + taxAmount);
   const hasCart = cart.length > 0;
   const customerPart = Math.max(0, fixed2(totalDue - Math.min(i.insuranceShare ?? 0, totalDue)));
