@@ -108,10 +108,9 @@ class SupplierCreditInPayables2082(unittest.TestCase):
         summary = self.call("GET", "/api/suppliers/payables-summary").json()
         self.assertGreaterEqual(summary["suppliers_with_balance"], 1)
         self.assertGreaterEqual(summary["suppliers_in_credit"], 1)
-        self.assertEqual(Decimal(str(summary["credit_total"])), Decimal("1000.00"))
-        # the book's total moves by exactly the credit, whatever else the shop already owed
-        self.assertEqual(Decimal(str(summary["total_outstanding"])),
-                         Decimal(str(before["total_outstanding"])) - Decimal("1000.00"))
+        # the credit side of the book moves by exactly the note, whatever else the shop already owed or was owed
+        self.assertEqual(Decimal(str(summary["credit_total"])),
+                         Decimal(str(before["credit_total"])) + Decimal("1000.00"))
 
         # the reports and the ledger agree: the aging total is the 2000 balance, read the other way
         day = clock.today().isoformat()

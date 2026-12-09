@@ -82,7 +82,8 @@ class PayablesAgingQueryCountOneSupplier(unittest.TestCase):
         warnings.warn(f"aging queries at 1 supplier: {calls['n']} (budget {QUERY_BUDGET}, "
                       f"test_payables_aging_perf.py prints the same number at 1,000)")
         self.assertLessEqual(calls["n"], QUERY_BUDGET, f"{calls['n']} queries for one aging read at one supplier")
-        self.assertEqual(len(r.json()["suppliers"]), 1)
+        # the demo shop carries suppliers of its own, so the check is that ours is in the answer, not that it is alone
+        self.assertIn("One Supplier", [s["name_en"] for s in r.json()["suppliers"]])
 
 
 if __name__ == "__main__":
