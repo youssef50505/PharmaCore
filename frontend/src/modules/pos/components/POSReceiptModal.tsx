@@ -188,6 +188,15 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   // own gross (the stored amount plus the discount stored on that line) so the rows above add up to the subtotal row
   // and the discount row takes every discount off once. Net rows against a gross subtotal left the slip a piastre
   // short of its own subtotal on any bill that discounted a line (#2098).
+  // The identity this paper prints is the one frozen on the sale when it was issued, and the server sends it with
+  // the sale. The settings snapshot the till took when the page opened can be newer than the invoice it is reprinting
+  // - the owner changed the tax number in July, this is March's invoice - and a printed tax number is the ETA
+  // identity of the document, not a decoration (#2429). `frozen: false` is the one case the sale has no identity of
+  // its own, and the numbers fall back to that snapshot. The logo always comes from the snapshot: it is not sent with
+  // a sale.
+  const { frozen: _identityFrozen, ...issuedIdentity } = sale.shop || {};
+  const shopPrint: Record<string, string | undefined> = { ...shop, ...issuedIdentity };
+
   const lineDiscounts = (sale.items || []).reduce((sum, it) => sum + (it.discount_amount || 0), 0);
   const totalDiscount = (sale.discount_amount || 0) + lineDiscounts;
 
@@ -229,26 +238,26 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               style={ci < copies - 1 ? { breakAfter: 'page' } : undefined}
             >
               <div className="text-center border-b border-dashed border-slate-300 pb-3">
-                {shop.pharmacy_logo && (
-                  <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
+                {shopPrint.pharmacy_logo && (
+                  <img src={shopPrint.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
                 )}
                 <div className="font-extrabold text-base text-slate-900">
                   {/* the pharmacy's own language first: an Arabic slip leads with its Arabic name */}
                   {lang === 'ar'
-                    ? (shop.pharmacy_name_ar || 'صيدلية فارما كور') + (shop.pharmacy_name_en ? ` • ${shop.pharmacy_name_en}` : '')
-                    : (shop.pharmacy_name_en || 'PharmaCore Pharmacy') + (shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : '')}
+                    ? (shopPrint.pharmacy_name_ar || 'صيدلية فارما كور') + (shopPrint.pharmacy_name_en ? ` • ${shopPrint.pharmacy_name_en}` : '')
+                    : (shopPrint.pharmacy_name_en || 'PharmaCore Pharmacy') + (shopPrint.pharmacy_name_ar ? ` • ${shopPrint.pharmacy_name_ar}` : '')}
                 </div>
                 <div className="text-slate-500 mt-0.5">{pick(sale.branch_name_en, sale.branch_name_ar)}</div>
                 {/* The pharmacy's tax number and phone, printed only when the settings hold them: a slip without a
                     tax number is a slip, not a slip with an empty "Tax No.:" line. No address here - the stored
                     address is the branch's, not the pharmacy's. */}
-                {(shop.tax_number || shop.phone) && (
+                {(shopPrint.tax_number || shopPrint.phone) && (
                   <div className="flex flex-wrap items-center justify-center gap-x-3 text-[11px] text-slate-500 mt-0.5">
-                    {shop.tax_number ? (
-                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shop.tax_number}</span></span>
+                    {shopPrint.tax_number ? (
+                      <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shopPrint.tax_number}</span></span>
                     ) : null}
-                    {shop.phone ? (
-                      <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shop.phone}</span></span>
+                    {shopPrint.phone ? (
+                      <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shopPrint.phone}</span></span>
                     ) : null}
                   </div>
                 )}

@@ -107,6 +107,17 @@ export interface SaleRecord {
   branch_id: number;
   branch_name_en: string;
   branch_name_ar: string;
+  /** the shop identity frozen on this sale when it was issued, so a reprint prints the company the customer was
+   *  handed and not the settings of the day (#2429, #2245) */
+  shop?: {
+    pharmacy_name_en?: string;
+    pharmacy_name_ar?: string;
+    phone?: string;
+    tax_number?: string;
+    /** false on a sale written before the identity was frozen: the numbers above are today's settings, not the
+     *  ones the paper was issued under */
+    frozen?: boolean;
+  } | null;
   customer_id: number | null;
   customer_name_en: string;
   customer_name_ar: string;

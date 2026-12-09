@@ -2,7 +2,7 @@
 
 import logging
 from datetime import datetime, time
-from typing import Optional
+from typing import Mapping, Optional, Sequence
 from fastapi import Response
 from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +19,7 @@ from app.models import (
     ControlledDispensing,
     Customer,
     DeliveryEvent,
+    DocumentIdentity,
     Driver,
     Medicine,
     MedicineBatch,
@@ -37,7 +38,7 @@ from app.modules.pos.cart_tax import allocate_by_weight as _allocate_by_weight, 
 from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.document_identity import SALE_RECEIPT, freeze_identity, paper_identity
+from app.shared.document_identity import SALE_RECEIPT, freeze_identity, identity_settings, paper_identity
 from app.shared.pack_cost import pack_refusal
 from app.shared.services import (
     D,
@@ -87,8 +88,56 @@ def hide_cost(data: dict) -> dict:
     return data
 
 
-def serialize_sale(sale: Sale, viewer: Optional[User] = None, returns_known: bool = True) -> dict:
-    data = _serialize_sale_full(sale, returns_known=returns_known)
+def _shop_block(settings: Mapping[str, str], frozen: bool) -> dict:
+    """The four fields a receipt prints, plus whether they came from a frozen row."""
+    return {
+        "pharmacy_name_en": settings.get("pharmacy_name_en", "") or "",
+        "pharmacy_name_ar": settings.get("pharmacy_name_ar", "") or "",
+        "phone": settings.get("phone", "") or "",
+        "tax_number": settings.get("tax_number", "") or "",
+        # false on a sale written before the identity table existed: that paper prints today's settings and says so,
+        # the same sentence the PDF carries (#2245)
+        "frozen": frozen,
+    }
+
+
+def receipt_identities(db: Session, sales: Sequence[Sale]) -> dict:
+    """The shop identity each of these sales was issued under, read from the row frozen when the sale was written.
+
+    A sale is a document, not a view: the number on the paper is the number the shop had when the invoice was issued,
+    so changing the tax number in July leaves March's reprint saying March's number (#2245, #2429). One query for the
+    identity rows and one read of the settings for the whole page, because the history screen asks for a page of
+    sales and a query per row would cost a round trip each.
+
+    A sale written before the identity table existed has no row. It prints the settings as they are now, which is the
+    only identity left to print, and the block says `frozen: False` so the paper can say which identity it is showing.
+    """
+    ids = [s.id for s in sales if getattr(s, "id", None) is not None]
+    rows = {}
+    if ids:
+        rows = {
+            row.document_id: row
+            for row in db.query(DocumentIdentity).filter(
+                DocumentIdentity.document_type == SALE_RECEIPT,
+                DocumentIdentity.document_id.in_(ids),
+            )
+        }
+    settings = get_settings_dict(db)
+    out = {}
+    for sale in sales:
+        row = rows.get(sale.id)
+        out[sale.id] = _shop_block(identity_settings(settings, row, getattr(sale, "branch", None)), row is not None)
+    return out
+
+
+def sale_identity(db: Session, sale: Sale) -> dict:
+    """The identity one sale's paper prints: the row frozen at issue, or today's settings for a sale that has none."""
+    return receipt_identities(db, [sale])[sale.id]
+
+
+def serialize_sale(sale: Sale, viewer: Optional[User] = None, returns_known: bool = True,
+                   shop: Optional[dict] = None) -> dict:
+    data = _serialize_sale_full(sale, returns_known=returns_known, shop=shop)
     return data if viewer is None or can_see_cost(viewer) else hide_cost(data)
 
 
@@ -128,13 +177,15 @@ def _line_return_json(it, returns_known: bool = True) -> dict:
     }
 
 
-def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
-    return {
+def _serialize_sale_full(sale: Sale, returns_known: bool = True, shop: Optional[dict] = None) -> dict:
+    data = {
         "id": sale.id,
         "invoice_number": sale.invoice_number,
         "branch_id": sale.branch_id,
         "branch_name_en": sale.branch.name_en if sale.branch else "",
         "branch_name_ar": sale.branch.name_ar if sale.branch else "",
+        # the identity the receipt prints: the row frozen in the transaction that wrote this sale (#2429)
+        "shop": shop,
         "customer_id": sale.customer_id,
         "customer_name_en": sale.customer.name_en if sale.customer else "Walk-in Customer",
         "customer_name_ar": sale.customer.name_ar if sale.customer else "عميل نقدي",
@@ -200,6 +251,7 @@ def _serialize_sale_full(sale: Sale, returns_known: bool = True) -> dict:
             for it in sale.items
         ],
     }
+    return data
 
 
 def _sale_by_idempotency_key(db: Session, idem_key: str) -> Optional[Sale]:
@@ -297,7 +349,7 @@ def _replay_sale(db: Session, existing: Sale, payload: SaleCreate, current_user:
         raise ApiError(422, "idempotency_key_reused", "This Idempotency-Key was already used for a different cart.")
     if response is not None:
         response.headers["Idempotent-Replayed"] = "true"
-    return serialize_sale(existing, current_user)
+    return serialize_sale(existing, current_user, shop=sale_identity(db, existing))
 
 
 def _line_gross(allocs, med, pricing_policy: str) -> Decimal:
@@ -994,7 +1046,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         from app.modules.finance.einvoice_queue import enqueue_sale_receipt_quietly
         enqueue_sale_receipt_quietly(db, sale)
         # a fresh invoice has no returns, so the checkout answer must not pay a query per line to prove it
-        out = serialize_sale(sale, current_user, returns_known=False)
+        out = serialize_sale(sale, current_user, returns_known=False, shop=sale_identity(db, sale))
         if customer:
             # the slip the customer takes home has to say what he owes now and what he owed before this invoice, not
             # just this invoice's share (#1473). Both come from the row this sale just wrote, in the same transaction.
@@ -1061,7 +1113,10 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
         .limit(limit)
         .all()
     )
-    return [serialize_sale(s, current_user) for s in rows]
+    # one read of the settings and one of the frozen identity rows for the whole page: a reprint from the history
+    # prints the number each invoice was issued under, not the one the terminal opened with (#2429)
+    identities = receipt_identities(db, rows)
+    return [serialize_sale(s, current_user, shop=identities[s.id]) for s in rows]
 
 
 def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[str] = None):
@@ -1174,7 +1229,7 @@ def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[
         )
         db.commit()
         db.refresh(sale)
-        return serialize_sale(sale, current_user)
+        return serialize_sale(sale, current_user, shop=sale_identity(db, sale))
 
 
 RECEIPT_PRINTED = "receipt_printed"

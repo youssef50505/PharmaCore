@@ -430,4 +430,23 @@ describe('a failed silent print on an Arabic till', () => {
     );
     expect(screen.queryByTestId('receipt-discount-line')).toBeNull();
   });
+  it('prints the tax number the sale carries, not the settings snapshot the till opened with (#2429)', async () => {
+    // The owner changes the tax number while a terminal is open. The snapshot the page took at load is older than the
+    // sale, and the paper is the ETA document: it prints what the server wrote with the sale.
+    render(
+      <AppProvider>
+        <POSReceiptModal
+          sale={{ ...SAMPLE_SALE, shop: { tax_number: '999-888-777', pharmacy_name_en: 'Pharmacy Now' } }}
+          shop={{ tax_number: '111-222-333', pharmacy_name_en: 'Pharmacy Then' }}
+          onClose={() => {}}
+          onPrint={() => {}}
+        />
+      </AppProvider>
+    );
+    const text = document.body.textContent || '';
+    expect(text).toContain('999-888-777');
+    expect(text).not.toContain('111-222-333');
+    expect(text).toContain('Pharmacy Now');
+    expect(text).not.toContain('Pharmacy Then');
+  });
 });
