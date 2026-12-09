@@ -30,14 +30,22 @@ def unapplied_credit(db: Session, supplier_id: int) -> Decimal:
     return money_round(total)
 
 
-def unapplied_credit_total(db: Session) -> Decimal:
-    """Every supplier's unapplied credit added up, in one read (the sum of `unapplied_credit` over all suppliers)."""
+def unapplied_credit_by_supplier(db: Session) -> dict[int, Decimal]:
+    """Every supplier's unapplied credit, in one read.
+
+    The payables reports need each supplier's net position (what we owe less what the supplier owes us), and asking
+    `unapplied_credit` per supplier turns one report into one query per row (#2082)."""
     per_supplier: dict[int, Decimal] = {}
     for n in db.query(SupplierCreditNote).all():
         left = D(n.amount) + D(getattr(n, "tax_amount", 0) or 0) - D(n.applied_amount)
         if left > ZERO:
             per_supplier[n.supplier_id] = per_supplier.get(n.supplier_id, ZERO) + left
-    return sum((money_round(v) for v in per_supplier.values()), ZERO)
+    return {k: money_round(v) for k, v in per_supplier.items()}
+
+
+def unapplied_credit_total(db: Session) -> Decimal:
+    """Every supplier's unapplied credit added up, in one read (the sum of `unapplied_credit` over all suppliers)."""
+    return sum(unapplied_credit_by_supplier(db).values(), ZERO)
 
 
 def use_credit_for_balance(db: Session, sup: Supplier) -> Decimal:

@@ -59,7 +59,9 @@ class ShiftDayTieOutTests(unittest.TestCase):
             db.commit()
             cls.med_id = med.id
             from app.models import Supplier
-            cls.supplier_id = db.query(Supplier.id).first()[0]
+            # a supplier that actually owes something: the seeded balances are derived from the demo's orders now, so
+            # the first row is not guaranteed to carry a payable (#2082)
+            cls.supplier_id = db.query(Supplier.id).filter(Supplier.balance_due > 0).first()[0]
         finally:
             db.close()
         cls.c = TestClient(app)

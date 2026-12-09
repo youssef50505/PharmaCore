@@ -39,7 +39,7 @@ from app.shared.services import (
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.catalog import price_change_guard
-from app.modules.purchasing.supplier_credit import give_back_credit, use_credit_for_balance
+from app.modules.purchasing.supplier_credit import give_back_credit, unapplied_credit_by_supplier, use_credit_for_balance
 from app.shared.print_format import document_date, document_digits, document_money
 
 
@@ -214,11 +214,19 @@ def po_owed_value(po, items=None) -> Decimal:
 
 def compute_payables_aging(db: Session) -> list:
     """Per-supplier payable buckets by due date (receipt date + payment terms).
-    On-account payments are allocated to the oldest open POs first (FIFO)."""
+    On-account payments are allocated to the oldest open POs first (FIFO).
+
+    A supplier whose balance is negative is in credit: we owe them nothing and they owe us money, because a credit note
+    for returned goods was larger than what was still payable (#2082). Their position here is what we owe less what is
+    unapplied on their credit notes, so they appear with that negative balance and the credit sits in `current`,
+    because no open order explains it: the buckets still add up to the balance and the aging total still ties to
+    account 2000 instead of the supplier disappearing from the report."""
     today = clock.today()
     out = []
     # inactive suppliers stay in: a PO ordered before deactivation can still be received and then owes money
-    owing = [sup for sup in db.query(Supplier).all() if D(sup.balance_due) > Decimal("0")]
+    credits = unapplied_credit_by_supplier(db)
+    owing = [sup for sup in db.query(Supplier).all()
+             if D(sup.balance_due) - credits.get(sup.id, Decimal("0")) != Decimal("0")]
     # one query for every owing supplier's received/partial POs and one for their first receipts (was 2 queries per supplier)
     pos_by_supplier: dict[int, list] = {}
     if owing:
@@ -255,7 +263,7 @@ def compute_payables_aging(db: Session) -> list:
             .all()
         }
     for sup in owing:
-        bal = D(sup.balance_due)
+        bal = D(sup.balance_due) - credits.get(sup.id, Decimal("0"))
         days = payment_terms_days(sup.payment_terms)
         pos = pos_by_supplier.get(sup.id, [])
         first_receipt = first_receipt_all
@@ -297,8 +305,9 @@ def compute_payables_aging(db: Session) -> list:
                 overdue_pos.append(
                     {"po_number": p.po_number, "due_date": due.isoformat(), "days_overdue": od, "outstanding": money_float(owed)}
                 )
-        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue
-        buckets["current"] += max(remaining, Decimal("0"))
+        # balance not allocatable to a received/partial PO (e.g. goods not received yet) is not overdue; a negative
+        # balance is a credit with this supplier and sits here too, so the buckets keep adding up to the balance
+        buckets["current"] += remaining
         entry = {
             "supplier_id": sup.id,
             "name_en": sup.name_en,
