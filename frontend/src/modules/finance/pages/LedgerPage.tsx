@@ -18,7 +18,9 @@ interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: n
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
-interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean }
+interface StockReconciliation { as_of: string; account: string; ledger_value: number; shelf_value: number; difference: number; tolerance: number; agrees: boolean }
+interface SheetWarning { code: string; severity: 'error' | 'warning'; message_en: string; message_ar: string; difference?: number; ledger_value?: number; shelf_value?: number }
+interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[]; stock_reconciliation?: StockReconciliation }
 interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
@@ -323,6 +325,32 @@ export const LedgerPage: React.FC = () => {
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('No opening balances yet: the sheet starts from nothing. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه: الميزانية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}
                 </p>
+              )}
+              {(bs.warnings || []).map((w) => (
+                <p key={w.code} role="alert" data-testid={`sheet-warning-${w.code}`}
+                  className={`text-xs rounded-xl p-3 border ${w.severity === 'error' ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+                  {pick(w.message_en, w.message_ar)}
+                </p>
+              ))}
+              {bs.stock_reconciliation && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-3" data-testid="stock-reconciliation">
+                  <h2 className="text-sm font-bold text-slate-800 mb-2">{pick('Stock on the shelf against the books', 'المخزون على الرف مقابل الدفتر')}</h2>
+                  <table className="w-full"><tbody>
+                    <tr>
+                      <td className={td}>{pick('Records say', 'السجلات بتقول')}: {money(bs.stock_reconciliation.shelf_value)}</td>
+                      <td className={td}>{pick('Ledger', 'الدفتر')}: {money(bs.stock_reconciliation.ledger_value)}</td>
+                      <td className={`${td} font-bold ${bs.stock_reconciliation.agrees ? 'text-emerald-700' : bs.stock_reconciliation.difference > 0 ? 'text-rose-700' : 'text-amber-700'}`}>
+                        {pick('Difference', 'الفرق')}: {money(bs.stock_reconciliation.difference)}
+                      </td>
+                    </tr>
+                  </tbody></table>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {bs.stock_reconciliation.agrees
+                      ? pick(`The two agree within ${money(bs.stock_reconciliation.tolerance)}. The difference is printed even so: it is what the gap does over time that matters.`,
+                             `الاتنين متطابقين في حدود ${money(bs.stock_reconciliation.tolerance)}. والفرق مطبوع برضه: اللي يهم هو الفرق بيكبر إزاي مع الوقت.`)
+                      : pick('The two do not agree: the warning above says which number to look at.', 'الاتنين مش متطابقين: التحذير اللي فوق بيقول تبص على أنهي رقم.')}
+                  </p>
+                </div>
               )}
               <div className="grid md:grid-cols-2 gap-3">
                 {([['Assets', 'الأصول', bs.assets, bs.total_assets], ['Liabilities', 'الالتزامات', bs.liabilities, bs.total_liabilities]] as const).map(([en, ar, rows, total]) => (
