@@ -43,6 +43,8 @@ const typeQty = async (n: string) => {
   const q = screen.getByDisplayValue('0');
   await user.clear(q);
   await user.type(q, n);
+  // the counter says what condition the goods came back in before anything can be confirmed (#2014)
+  await user.selectOptions(screen.getByRole('combobox', { name: /Condition|حالة/ }), 'sellable');
 };
 
 describe('POSReturnModal on a credit sale', () => {

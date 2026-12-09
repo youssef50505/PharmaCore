@@ -124,7 +124,8 @@ total = float(sale["total_amount"])
 step("the sale is priced from the received batch", total > 0, total)
 
 st, refund, _, _ = call("POST", f"/api/sales/{sale['id']}/returns", {
-    "items": [{"sale_item_id": sale["items"][0]["id"], "quantity": 1}], "reason": "write day",
+    # the goods came back sellable: a return line has to say so, the API refuses one that does not (#2014)
+    "items": [{"sale_item_id": sale["items"][0]["id"], "quantity": 1, "condition": "sellable"}], "reason": "write day",
 }, token)
 step("return one box", st == 200 and refund.get("id"), refund)
 refunded = float(refund.get("refund_amount") or 0)

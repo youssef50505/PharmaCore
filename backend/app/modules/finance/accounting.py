@@ -188,9 +188,15 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
 
 def _return_cost(ret: SaleReturn, sale_items: dict, meds: dict) -> Decimal:
     """What the items of one return cost: a strip or tablet handed back off a box line is a share of the box,
-    priced against the pack the line was sold under (unit_cost_share)."""
+    priced against the pack the line was sold under (unit_cost_share).
+
+    Only goods that came back sellable reverse their cost. A damaged, expired or opened unit did not return to
+    inventory, so the refund entry must not credit 1200 for it: its cost stays where the sale put it, which is what
+    the loss is (#2014). A row written before the condition column was restocked, so NULL reads as sellable."""
     cost = ZERO
     for ri in ret.items:
+        if (ri.condition or "sellable") != "sellable":
+            continue
         if ri.sale_item_id:
             it = sale_items.get(ri.sale_item_id)
             med = meds.get(ri.medicine_id or (it.medicine_id if it else None))

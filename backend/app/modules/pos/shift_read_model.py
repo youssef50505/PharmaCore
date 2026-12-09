@@ -842,6 +842,16 @@ def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     return [{"name_en": r[0], "name_ar": r[1] or "", "total": money_float(D(r[2]))} for r in rows]
 
 
+def returns_not_sellable(db: Session, shift: Shift) -> dict:
+    """What this drawer refunded for goods that came back damaged, opened or expired (#2014)."""
+    from app.models import SaleReturnItem
+    count, amount = (db.query(func.count(SaleReturnItem.id), func.coalesce(func.sum(SaleReturnItem.amount), 0))
+                     .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+                     .filter(SaleReturn.shift_id == shift.id, SaleReturnItem.condition.isnot(None),
+                             SaleReturnItem.condition != "sellable").one())
+    return {"not_sellable_count": int(count or 0), "not_sellable_amount": money_float(D(str(amount or 0)))}
+
+
 def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
     pending = pending_return_requests(db, shift)
     earlier = returns_paid_here_from_another_shift(db, shift)
@@ -859,7 +869,10 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
         "invoices_rung": fig["invoices_rung"], "gross_sales": fig["gross_sales"],
         "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
-                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"]},
+                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"],
+                    # the units this drawer took back that did not go onto the sellable shelf (#2014): the slip says
+                    # so, because the refund is in the drawer's cash and the stock is not on its shelf
+                    **returns_not_sellable(db, shift)},
         # a return still waiting for the owner is money the drawer is holding and owes the customer. The slip prints
         # it, so a shift cannot close "balanced" with the customer's money inside it (#2013). It is on both copies:
         # the person who asked for the return needs to see it did not go through.
