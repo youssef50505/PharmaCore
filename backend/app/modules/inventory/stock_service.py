@@ -22,6 +22,7 @@ from app.shared.services import (
 from app.shared.supplier_returns import tax_share_of_return
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
+from app.modules.inventory.transit_value import in_transit_stock
 
 
 def batch_sell_price(b: MedicineBatch):
@@ -69,6 +70,20 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
     if can_see_profit(user):
         valuation["cost_value"] = money_float(D(cost or 0))
         valuation["potential_profit"] = money_float(D(valuation["retail_value"]) - D(valuation["cost_value"]))
+    # Goods on a transfer that has been shipped and not yet received exist in no batch row, so everything above
+    # reads low by their value while 1200 still carries it (#2516). They are reported as their own figures, never
+    # folded into cost_value: a caller that wants the figure tying to the ledger adds them, and one that wants the
+    # shelf alone does not.
+    transit = in_transit_stock(db, branch_id)
+    valuation["in_transit_transfers"] = transit["transfers"]
+    # a box equivalent to three decimals, not floored: a ten-tablet transfer of a thirty-tablet box is a third
+    # of a box, and reporting 0 while 13.33 is on the road is the same silence this figure exists to end
+    valuation["in_transit_units"] = round(float(transit["units"]), 3)
+    valuation["in_transit_units_unit"] = "box_equivalent"
+    if can_see_profit(user):
+        valuation["in_transit_cost_value"] = money_float(transit["cost_value"])
+        valuation["cost_value_with_in_transit"] = money_float(
+            D(valuation["cost_value"]) + transit["cost_value"])
     return valuation
 
 
