@@ -335,15 +335,13 @@ export const LedgerPage: React.FC = () => {
               {bs.stock_reconciliation && (
                 <div className="bg-white rounded-2xl border border-slate-200 p-3" data-testid="stock-reconciliation">
                   <h2 className="text-sm font-bold text-slate-800 mb-2">{pick('Stock on the shelf against the books', 'المخزون على الرف مقابل الدفتر')}</h2>
-                  <table className="w-full"><tbody>
-                    <tr>
-                      <td className={td}>{pick('Records say', 'السجلات بتقول')}: {money(bs.stock_reconciliation.shelf_value)}</td>
-                      <td className={td}>{pick('Ledger', 'الدفتر')}: {money(bs.stock_reconciliation.ledger_value)}</td>
-                      <td className={`${td} font-bold ${bs.stock_reconciliation.agrees ? 'text-emerald-700' : bs.stock_reconciliation.difference > 0 ? 'text-rose-700' : 'text-amber-700'}`}>
-                        {pick('Difference', 'الفرق')}: {money(bs.stock_reconciliation.difference)}
-                      </td>
-                    </tr>
-                  </tbody></table>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                    <div className={td}>{pick('Records say', 'السجلات بتقول')}: <span className="font-bold">{money(bs.stock_reconciliation.shelf_value)}</span></div>
+                    <div className={td}>{pick('Ledger', 'الدفتر')}: <span className="font-bold">{money(bs.stock_reconciliation.ledger_value)}</span></div>
+                    <div className={`${td} font-bold ${bs.stock_reconciliation.agrees ? 'text-emerald-700' : bs.stock_reconciliation.difference > 0 ? 'text-rose-700' : 'text-amber-700'}`}>
+                      {pick('Difference', 'الفرق')}: {money(bs.stock_reconciliation.difference)}
+                    </div>
+                  </div>
                   <p className="text-[11px] text-slate-500 mt-1">
                     {bs.stock_reconciliation.agrees
                       ? pick(`The two agree within ${money(bs.stock_reconciliation.tolerance)}. The difference is printed even so: it is what the gap does over time that matters.`,
