@@ -404,6 +404,7 @@
   "tests/test_migrations.py": 6,
   "tests/test_money_float.py": 2,
   "tests/test_money_flow_integration.py": 3,
+  "tests/test_money_helper_units.py": 6,
   "tests/test_money_numeric.py": 4,
   "tests/test_money_reconciliation.py": 12,
   "tests/test_monitoring.py": 8,
