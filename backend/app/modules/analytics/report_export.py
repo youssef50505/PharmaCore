@@ -245,50 +245,73 @@ def _rota_cells(e: dict) -> list[str]:
     return [f"{e['rota_scheduled_hours']:.2f}", f"{e['rota_difference']:+.2f}", str(e["rota_late_count"]), str(e["rota_absent_count"])]
 
 
+_ATTENDANCE_HEADERS = ("Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)",
+                       "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours",
+                       "Manual Hours", "Forgotten Logouts")
+_ROTA_HEADERS = ("Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)")
+
+
+def _attendance_headers(with_rota: bool) -> list[str]:
+    """The export's columns: the figures every reader sees, plus the rota columns that are owner only."""
+    return list(_ATTENDANCE_HEADERS) + (list(_ROTA_HEADERS) if with_rota else [])
+
+
+def _attendance_row(e: dict, req: ExportRequest, with_rota: bool) -> list:
+    """One employee as a row: name and schedule in the export's language, every figure as text, "-" where a figure
+    does not apply to him."""
+    row = [
+        (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
+        (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
+        ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
+        str(e["days_worked"]),
+        f"{e['hours']:.2f}",
+        str(e["late_minutes"]),
+        str(e["early_leave_minutes"]),
+        str(e["overtime_minutes"]),
+        str(e["leave_count"]),
+        str(e["absent_count"]) if e["schedule_known"] else "-",
+        ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
+        f"{e['session_hours']:.2f}",
+        f"{e['manual_hours']:.2f}",
+        str(e["needs_review_count"]),
+    ]
+    return row + (_rota_cells(e) if with_rota else [])
+
+
+def _attendance_totals(emps: list, req: ExportRequest, with_rota: bool) -> list:
+    """The closing row: every figure summed over the employees, labelled in the export's language. The day off and
+    the missing-checkout list have no total, so they stay empty."""
+    row = [
+        req.total_label(), "", "",
+        str(sum(e["days_worked"] for e in emps)),
+        f"{sum(e['hours'] for e in emps):.2f}",
+        str(sum(e["late_minutes"] for e in emps)),
+        str(sum(e["early_leave_minutes"] for e in emps)),
+        str(sum(e["overtime_minutes"] for e in emps)),
+        str(sum(e["leave_count"] for e in emps)),
+        str(sum(e["absent_count"] for e in emps)),
+        "",
+        f"{sum(e['session_hours'] for e in emps):.2f}",
+        f"{sum(e['manual_hours'] for e in emps):.2f}",
+        str(sum(e["needs_review_count"] for e in emps)),
+    ]
+    if with_rota:
+        row += [f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}",
+                f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
+                str(sum(e['rota_late_count'] or 0 for e in emps)),
+                str(sum(e['rota_absent_count'] or 0 for e in emps))]
+    return row
+
+
 def _attendance_sheet(req: ExportRequest) -> Sheet:
     from app.modules.hr.attendance_report_service import build_report
     rep = build_report(req.db, req.user, req.month, req.branch_id, grace=10)
     emps = rep["employees"]
     with_rota = bool(emps) and "rota_difference" in emps[0]  # owner only
-    headers = ["Employee", "Schedule", "Day Off", "Days", "Hours", "Late (min)", "Early Leave (min)", "Overtime (min)", "Leave (days)", "Absent (days)", "Missing Checkout", "Session Hours", "Manual Hours", "Forgotten Logouts"]
-    if with_rota:
-        headers += ["Rota Scheduled (h)", "Rota Diff (h)", "Rota Late (days)", "Rota Absent (days)"]
-    rows = [
-        [
-            (e["name_ar"] or e["name_en"]) if req.ar else e["name_en"],
-            (ar_shift_schedule(e["schedule"]) if req.ar else e["schedule"]) if e["schedule_known"] else req.pick("not set", "غير محدد"),
-            ar_weekdays(e["weekly_off"]) if req.ar else e["weekly_off"],
-            str(e["days_worked"]),
-            f"{e['hours']:.2f}",
-            str(e["late_minutes"]),
-            str(e["early_leave_minutes"]),
-            str(e["overtime_minutes"]),
-            str(e["leave_count"]),
-            str(e["absent_count"]) if e["schedule_known"] else "-",
-            ",".join(e["unclosed_days"]) if e["unclosed_days"] else "-",
-            f"{e['session_hours']:.2f}",
-            f"{e['manual_hours']:.2f}",
-            str(e["needs_review_count"]),
-        ] + (_rota_cells(e) if with_rota else [])
-        for e in emps
-    ]
+    rows = [_attendance_row(e, req, with_rota) for e in emps]
     if emps:
-        rows.append([
-            req.total_label(), "", "",
-            str(sum(e["days_worked"] for e in emps)),
-            f"{sum(e['hours'] for e in emps):.2f}",
-            str(sum(e["late_minutes"] for e in emps)),
-            str(sum(e["early_leave_minutes"] for e in emps)),
-            str(sum(e["overtime_minutes"] for e in emps)),
-            str(sum(e["leave_count"] for e in emps)),
-            str(sum(e["absent_count"] for e in emps)),
-            "",
-            f"{sum(e['session_hours'] for e in emps):.2f}",
-            f"{sum(e['manual_hours'] for e in emps):.2f}",
-            str(sum(e["needs_review_count"] for e in emps)),
-        ] + ([f"{sum(e['rota_scheduled_hours'] or 0 for e in emps):.2f}", f"{sum(e['rota_difference'] or 0 for e in emps):+.2f}",
-              str(sum(e['rota_late_count'] or 0 for e in emps)), str(sum(e['rota_absent_count'] or 0 for e in emps))] if with_rota else []))
-    return Sheet(headers, rows, text_cols=[1, 2, 10], period=rep["month"])
+        rows.append(_attendance_totals(emps, req, with_rota))
+    return Sheet(_attendance_headers(with_rota), rows, text_cols=[1, 2, 10], period=rep["month"])
 
 
 def _notifications_sheet(req: ExportRequest) -> Sheet:
