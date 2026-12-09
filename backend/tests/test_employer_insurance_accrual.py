@@ -26,7 +26,7 @@ from app.modules.finance import ledger  # noqa: E402
 from app.modules.finance.finance_service import finance_summary  # noqa: E402
 from app.modules.hr.statutory import statutory_deductions  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import dec, login_headers  # noqa: E402
 
 MONTH = "2026-03"
 NET = Decimal("4088.98")              # 4980.00 gross - 547.80 insurance - 343.22 tax (no advance in this test)
@@ -106,7 +106,7 @@ class EmployerShare(unittest.TestCase):
 
     def test_a_the_employee_with_a_percentage_accrues_the_employer_share(self):
         # 4980.00 x 12% = 597.60, on the same base the employee's own 11% came from
-        self.assertEqual(self.payments()[self.ids["with_pct"]].employer_insurance, float(EMPLOYER))
+        self.assertEqual(self.payments()[self.ids["with_pct"]].employer_insurance, EMPLOYER)
         db = SessionLocal()
         try:
             entries = [e for e in ledger.journal(db, date(2026, 3, 1), date(2026, 3, 31)) if e["source"] == "employer_insurance"]
@@ -121,7 +121,7 @@ class EmployerShare(unittest.TestCase):
         self.assertEqual(self.run_result["insurance_employer_missing_count"], 1)
         self.assertEqual([m["user_id"] for m in self.run_result["insurance_employer_missing"]], [self.ids["no_pct"]])
         # and the month is not short of the amount he would have accrued: it is simply not there
-        self.assertEqual(self.run_result["insurance_employer_total"], float(EMPLOYER))
+        self.assertEqual(dec(self.run_result["insurance_employer_total"]), EMPLOYER)
 
     def test_c_the_total_expense_is_net_plus_insurance_plus_tax_plus_advance_plus_the_employer_share(self):
         db = SessionLocal()
@@ -135,7 +135,7 @@ class EmployerShare(unittest.TestCase):
             db.close()
         r = rows_of(tb)
         self.assertEqual(r["6100"]["debit"], float(GROSS * 2))      # both pays at their gross
-        self.assertEqual(r["6150"]["debit"], float(EMPLOYER))       # one employer share: the other has no percentage
+        self.assertEqual(dec(r["6150"]["debit"]), EMPLOYER)       # one employer share: the other has no percentage
         self.assertEqual(Decimal(str(round(r["6100"]["debit"] + r["6150"]["debit"], 2))), TOTAL_BOTH)
         # per pay: net + insurance + tax + the employer share; summed over the two pays
         self.assertEqual(TOTAL_ONE, NET + INSURANCE + TAX + EMPLOYER)

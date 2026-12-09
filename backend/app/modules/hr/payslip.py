@@ -8,7 +8,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from app.shared.services import _escape, _register_fonts, shape_ar
+from app.shared.services import D, _escape, _register_fonts, shape_ar
 from app.shared.print_format import document_digits, document_money, document_month
 
 ROLE_AR = {"admin": "المدير", "pharmacist": "صيدلي", "assistant": "مساعد", "shift_manager": "مدير وردية", "inventory_manager": "مدير مخزون",
@@ -198,7 +198,9 @@ def build_payslips_xlsx(employees: list[dict], month: str, lang: str = "ar") -> 
             net_pay(e), e["late_count"], e["early_leave_count"], e["absent_count"], e.get("absence_pay", 0.0), pay_basis(e, ar),
         ])
     if rows:
-        tot = lambda i: round(sum(r[i] for r in rows), 2)  # noqa: E731
+        # the columns are money, and a column can hold a Decimal for one employee and a default 0.0 for the next, so
+        # the total is summed as Decimal rather than relying on whichever type the first row happened to carry
+        tot = lambda i: round(sum((D(r[i]) for r in rows), D(0)), 2)  # noqa: E731
         rows.append(["الإجمالي" if ar else "TOTAL", "", tot(2), tot(3), tot(4), "", tot(6), tot(7), tot(8), tot(9), tot(10), tot(11), tot(12), tot(13), tot(14), tot(15), tot(16), tot(17), tot(18), ""])
     # the sheet name is data, not paper: a "/" in ١٢/٢٠٢٦ is invalid in an Excel sheet title, so the month stays ISO here
     title = (f"مرتبات {month}" if ar else f"Payroll {month}")

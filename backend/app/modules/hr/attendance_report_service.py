@@ -31,6 +31,8 @@ from app.core.errors import ApiError
 
 from app.modules.hr.attendance_report_schemas import PayrollLockIn
 from app.shared.services import D, money_round
+from app.core.json_money import dump_exact
+from decimal import Decimal
 
 
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -500,7 +502,7 @@ def locked_snapshot(db: Session, month: str) -> Optional[list[dict]]:
         return None
     rows = (db.query(PayrollSnapshot).filter(PayrollSnapshot.month == month, PayrollSnapshot.version == top)
             .order_by(PayrollSnapshot.user_id).all())
-    return [json.loads(r.data) for r in rows]
+    return [json.loads(r.data, parse_float=Decimal) for r in rows]
 
 
 def month_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int, live: bool = False) -> dict:
@@ -577,7 +579,9 @@ def lock_payroll_month(payload: PayrollLockIn, db: Session, current_user: User):
         rows = build_report(db, current_user, payload.month, None, 10)["employees"]
         version = int(db.query(func.max(PayrollSnapshot.version)).filter(PayrollSnapshot.month == payload.month).scalar() or 0) + 1
         for e in rows:
-            db.add(PayrollSnapshot(month=payload.month, user_id=e["user_id"], version=version, data=json.dumps(e, ensure_ascii=False)))
+            # the frozen snapshot is money, so it is written with the exact-decimal renderer and read back as
+            # Decimal: json.dumps would refuse a Decimal, and json.loads would hand back a float (#2543)
+            db.add(PayrollSnapshot(month=payload.month, user_id=e["user_id"], version=version, data=dump_exact(e)))
         log_audit(db, "PAYROLL_MONTH_LOCKED", "payroll_month", payload.month, details=f"Payroll {payload.month} locked. {payload.note}".strip(), user=current_user)
         db.commit()
     return {"status": "locked", "month": payload.month}

@@ -132,3 +132,20 @@ class ExactTestClient(TestClient):
             headers = dict(headers or {})
             headers.setdefault("Content-Type", "application/json")
         return super().request(method, url, content=content, headers=headers, **kwargs)
+
+
+def dec(value):
+    """The same number as a `Decimal`.
+
+    Money columns read as `Decimal` now (#2543), so an expectation written as a float literal compares a binary
+    double against exact digits and fails on a figure that never moved: `Decimal('3869.08') != 3869.08`. Passing both
+    sides through here keeps the hand-written number and compares its digits.
+    """
+    if isinstance(value, (Decimal, bool)) or not isinstance(value, (int, float)):
+        return value
+    return Decimal(str(value))
+
+
+def dec_map(values):
+    """`dec` over a dict's values, for a whole row compared at once."""
+    return {k: dec(v) for k, v in values.items()}
