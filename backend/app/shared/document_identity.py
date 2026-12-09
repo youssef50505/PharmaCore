@@ -18,6 +18,12 @@ from app.shared.eta_identity import branch_identity
 SALE_RECEIPT = "sale_receipt"
 SALE_RETURN = "sale_return"
 SUPPLIER_CREDIT_NOTE = "supplier_credit_note"
+# Neither of these is ever written by `freeze_identity`: a purchase order is an order, not a tax document, and
+# a customer statement is a view of a balance rather than a document issued once (#2594). They read through
+# `paper_identity` so the paper prints the settings it was handed and says, in the same sentence as every other
+# unfrozen paper, that the identity is the one current at the print date.
+PURCHASE_ORDER = "purchase_order"
+CUSTOMER_STATEMENT = "customer_statement"
 
 # The sentence a document carries when its identity was never frozen. The owner's words, printed exactly on a PDF:
 # a reprint that silently shows today's identity is the defect this table removes, so the paper says which identity

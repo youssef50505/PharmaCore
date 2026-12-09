@@ -36,7 +36,9 @@ from app.shared.services import (
     payment_terms_days,
     unit_qty,
     movement_cost,
+    seller_block,
 )
+from app.shared.document_identity import PURCHASE_ORDER, paper_identity
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.catalog import price_change_guard
@@ -162,12 +164,18 @@ def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user
     if not po:
         raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
     require_own_branch(current_user, po.branch_id)
+    # The supplier holding this order has to be able to tell which registered shop sent it (#2594). A purchase order
+    # is not a tax document and freezes no identity, so the reader hands back today's settings and the sentence that
+    # says they are the ones current at the print date.
+    settings = get_settings_dict(db)
+    paper_settings, identity_note = paper_identity(db, PURCHASE_ORDER, po.id, settings, po.branch, lang)
     pdf_bytes = build_pdf_report(
         po_document_title(po, lang),
         po_document_subtitle(po, lang),
         po_document_headers(lang),
         po_document_rows(po, lang),
         lang=lang,
+        extra=seller_block(paper_settings, identity_note, lang, po.branch),
     )
     return Response(
         content=pdf_bytes,

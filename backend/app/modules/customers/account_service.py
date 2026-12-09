@@ -15,7 +15,8 @@ from app.models import (AuditLog, Branch, Customer, CustomerPayment, CustomerPay
                         Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User)
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
-from app.shared.services import D, build_pdf_report, money_float, money_for_column, money_round
+from app.shared.document_identity import CUSTOMER_STATEMENT, paper_identity
+from app.shared.services import D, build_pdf_report, get_settings_dict, money_float, money_for_column, money_round, seller_block
 from app.shared.print_format import document_date, document_money
 
 _CHUNK = 500
@@ -633,5 +634,11 @@ def statement_pdf(db: Session, customer_id: int, date_from: Optional[str], date_
     data = statement(db, customer_id, date_from, date_to, user)
     lang = "en" if str(lang).lower().startswith("en") else "ar"
     lab = _STATEMENT_LABELS[lang]
+    # The customer holding this paper has to be able to tell which registered shop issued it (#2594). A statement is
+    # a view of a balance, not a document issued once, so there is no frozen row to read and none is invented: the
+    # seller block is the settings as of the print date, and the paper says so on its own line.
+    settings = get_settings_dict(db)
+    paper_settings, identity_note = paper_identity(db, CUSTOMER_STATEMENT, 0, settings, None, lang)
     return build_pdf_report(lab["title"], statement_document_subtitle(data, lang), lab["headers"],
-                            statement_document_rows(data, lang), lang=lang)
+                            statement_document_rows(data, lang), lang=lang,
+                            extra=seller_block(paper_settings, identity_note, lang))
