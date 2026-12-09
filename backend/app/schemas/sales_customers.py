@@ -146,6 +146,10 @@ class ReturnLine(_Base):
     # the unit the customer is handing back; empty means the invoice line's own unit. A box line can come
     # back as strips or tablets, which is how a customer returns part of a box.
     unit: str = ""
+    # what condition the goods came back in: sellable, damaged, expired or opened. Empty is refused by the service
+    # (400 return_condition_required) rather than defaulted: a default of sellable is exactly the silent
+    # "straight back on the shelf" this field exists to stop (#2014).
+    condition: str = ""
 
 
 class SaleReturnCreate(_Base):
@@ -161,6 +165,8 @@ class ReturnInvoiceLine(_Base):
     medicine_id: int
     quantity: int = Field(gt=0, le=100000)
     unit: str = "box"  # box or tablet
+    # sellable, damaged, expired or opened; empty is refused (400 return_condition_required) - see ReturnLine (#2014)
+    condition: str = ""
     unit_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # empty = current price
     batch_id: Optional[int] = None  # put it back in this batch
     batch_number: Optional[str] = Field(default=None, max_length=80)  # or open a new batch with these two (the column is 80 wide)

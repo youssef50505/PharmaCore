@@ -281,6 +281,8 @@ def _serialize_return(r: SaleReturn, shop: Optional[dict] = None) -> dict:
                 "unit_price": i.unit_price,
                 "quantity": i.quantity,
                 "amount": i.amount,
+                # what the goods came back in; NULL on a row written before the column, which was restocked (#2014)
+                "condition": i.condition or "sellable",
             }
             for i in r.items
         ],
@@ -576,6 +578,30 @@ def _requested_sale_lines(payload) -> list:
     return [((line.unit or "").strip().lower(), int(line.quantity), line.sale_item_id) for line in payload.items]
 
 
+RETURN_CONDITIONS = ("sellable", "damaged", "expired", "opened")
+
+
+def _conditions(payload, key) -> dict:
+    """What condition each returned line came back in, keyed by the line's `key` (a sale item id, or a medicine id on
+    the invoice-less route). Refused when absent or unknown (#2014): the field's whole job is to stop a returned unit
+    going back onto the sellable shelf by default, so a missing answer cannot be read as "sellable"."""
+    out: dict = {}
+    for line in payload.items:
+        raw = (getattr(line, "condition", "") or "").strip().lower()
+        if not raw:
+            raise ApiError(400, "return_condition_required",
+                           "Say what condition the goods came back in: sellable, damaged, expired or opened.")
+        if raw not in RETURN_CONDITIONS:
+            raise ApiError(400, "return_condition_invalid",
+                           "A return line's condition is sellable, damaged, expired or opened.")
+        ident = key(line)
+        if out.get(ident, raw) != raw:
+            raise ApiError(400, "return_condition_conflict",
+                           "One returned line cannot come back in two conditions; split it into two returns.")
+        out[ident] = raw
+    return out
+
+
 def _same_sale_lines(written, requested) -> bool:
     """Whether the return already written is the return this body asks for, line for line."""
     stored = [((item.unit or "box").strip().lower(), int(item.quantity), item.sale_item_id) for item in written]
@@ -748,6 +774,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                                 f"The accounting month {today.year:04d}-{today.month:02d} of this return is closed. "
                                 f"The owner can reopen it to record the return.")
 
+        conditions = _conditions(payload, lambda line: line.sale_item_id)
         plan = _plan_sale_refund(db, sale, _wanted_lines(payload))
 
         refund_total = sum((a for *_, a in plan), Decimal("0"))
@@ -826,32 +853,39 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
 
         for it, unit, qty, amount in plan:
             unit = unit or (it.unit or "box")
+            condition = conditions.get(it.id, "sellable")
             # The price of the unit that came back, not the sale line's stored price: that one is the line's basis
             # (the tablet price on a strip sale, the box price on a box sale), so a returned strip printed 1.52 or
             # 36.50 against a refund of 18.25. The refund per returned unit is the money actually handed back.
             per_unit = (D(amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(amount)
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
                                   unit=unit, unit_price=money_for_column(SaleReturnItem.unit_price, per_unit), quantity=qty, amount=money_for_column(SaleReturnItem.amount, amount),
-                                  paid_share=money_for_column(SaleReturnItem.paid_share, _paid_share_of_line(sale, it))))
-            receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
-            # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line was
-            # sold with (the same size the money side uses)
-            moved = qty * _unit_tablets(_med_of(it), unit, it)
-            db.add(
-                StockMovement(
-                    medicine_id=it.medicine_id,
-                    batch_id=receiving_batch_id or it.batch_id,
-                    branch_id=sale.branch_id,
-                    movement_type="refund",
-                    quantity_change=moved,
-                    units_per_box=_line_pack(it)[0] or tablets_per_box(_med_of(it)),
-                    **movement_cost(_refund_box_cost(db, it, receiving_batch_id), _med_of(it)),
-                    reference_type="RETURN",
-                    reference_id=ret.id,
-                    reason=f"Return on {sale.invoice_number}",
-                    user_id=current_user.id,
+                                  paid_share=money_for_column(SaleReturnItem.paid_share, _paid_share_of_line(sale, it)),
+                                  condition=condition))
+            # Only goods that came back sellable go back onto the shelf. A damaged, expired or opened unit is refunded
+            # and never re-enters stock: the shelf figure does not rise and no refund movement is written, so the
+            # ledger leaves that unit's cost where the sale put it instead of crediting inventory for goods that are
+            # gone (#2014). The condition on the line is the record of where they went.
+            if condition == "sellable":
+                receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
+                # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line
+                # was sold with (the same size the money side uses)
+                moved = qty * _unit_tablets(_med_of(it), unit, it)
+                db.add(
+                    StockMovement(
+                        medicine_id=it.medicine_id,
+                        batch_id=receiving_batch_id or it.batch_id,
+                        branch_id=sale.branch_id,
+                        movement_type="refund",
+                        quantity_change=moved,
+                        units_per_box=_line_pack(it)[0] or tablets_per_box(_med_of(it)),
+                        **movement_cost(_refund_box_cost(db, it, receiving_batch_id), _med_of(it)),
+                        reference_type="RETURN",
+                        reference_id=ret.id,
+                        reason=f"Return on {sale.invoice_number}",
+                        user_id=current_user.id,
+                    )
                 )
-            )
 
         # customer: take back a share of the points, lower the debt on credit sales and short door collections
         if sale.customer_id:
@@ -1494,6 +1528,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     Decimal("0")) + _returned_off_this_sale_without_it(db, src_sale)
             company_total += insurance_service.reverse_for_return(src_sale, D(amount), prior_refunded[src_sale.id])
             prior_refunded[src_sale.id] += D(amount)
+        conditions = _conditions(payload, lambda line: line.medicine_id)
         # the balance this return settles, and the rest: only the rest is money the drawer has to find
         debt_settled = _settle_against_balance(customer, total)
         cash_out = money_round(total - debt_settled)
@@ -1554,7 +1589,11 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 if src_sale is not None:
                     src_shares[src.id] = money_float(_paid_share_of_line(src_sale, src))
         for med, batch, unit, qty, price, tpb, lot_recall, amount, src_item_id, net_unit in plan:
-            if batch.id is None:
+            condition = conditions.get(med.id, "sellable")
+            if condition != "sellable":
+                # a damaged or expired unit never lands on a shelf row: no lot is opened for it and nothing is restored
+                lot_recall = None
+            if batch.id is None and condition == "sellable":
                 db.add(batch)
                 try:
                     with db.begin_nested():  # savepoint: losing this race must not sink the whole return
@@ -1580,37 +1619,40 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                     db.add(BatchRecallItem(recall_id=lot_recall.id, batch_id=batch.id, branch_id=branch_id, quantity=qty))
                 else:
                     db.execute(update(BatchRecallItem).where(BatchRecallItem.id == item.id).values(quantity=BatchRecallItem.quantity + qty))
-            if unit == "strip":
-                # a strip is never a whole box on the shelf: it goes back as loose tablets, like a tablet return
-                restore_tablets(batch, qty * max(1, med.tablets_per_strip or 1), tpb, db=db)
-            elif unit == "tablet":
-                restore_tablets(batch, qty, tpb, db=db)
-            else:
-                # a SQL increment, not an absolute write: a tablet line on the same batch may already have
-                # restored through its own statement, and an ORM write of a stale read would undo it
-                if getattr(batch, "id", None) is None:
-                    batch.quantity = (batch.quantity or 0) + qty
+            if condition == "sellable":
+                if unit == "strip":
+                    # a strip is never a whole box on the shelf: it goes back as loose tablets, like a tablet return
+                    restore_tablets(batch, qty * max(1, med.tablets_per_strip or 1), tpb, db=db)
+                elif unit == "tablet":
+                    restore_tablets(batch, qty, tpb, db=db)
                 else:
-                    db.execute(update(MedicineBatch).where(MedicineBatch.id == batch.id)
-                               .values(quantity=MedicineBatch.quantity + qty))
-                    db.expire(batch, ["quantity", "loose_units"])
-            if batch.status not in ("active", "recalled"):  # a recalled lot stays quarantined, the returned units go back into it
-                batch.status = "active"
+                    # a SQL increment, not an absolute write: a tablet line on the same batch may already have
+                    # restored through its own statement, and an ORM write of a stale read would undo it
+                    if getattr(batch, "id", None) is None:
+                        batch.quantity = (batch.quantity or 0) + qty
+                    else:
+                        db.execute(update(MedicineBatch).where(MedicineBatch.id == batch.id)
+                                   .values(quantity=MedicineBatch.quantity + qty))
+                        db.expire(batch, ["quantity", "loose_units"])
+                if batch.status not in ("active", "recalled"):  # a recalled lot stays quarantined, the returned units go back into it
+                    batch.status = "active"
             line_amount = money_round(price * qty) if amount is None else money_round(D(amount))
             # the price of the unit that came back, not the pack's: what the voucher prints next to the quantity
             per_unit = net_unit if net_unit is not None else (
                 (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount))
-            db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id, batch_id=batch.id, unit=unit,
+            db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id,
+                                  batch_id=(batch.id if batch.id is not None else None), unit=unit,
                                   unit_price=money_for_column(SaleReturnItem.unit_price, per_unit), quantity=qty, amount=money_float(line_amount),
-                                  paid_share=src_shares.get(src_item_id)))
-            db.add(
-                StockMovement(
-                    medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
-                    quantity_change=qty * require_unit_size(med, unit), units_per_box=tablets_per_box(med),
-                    **movement_cost(med.purchase_price or 0.0, med), reference_type="RETURN",
-                    reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
+                                  paid_share=src_shares.get(src_item_id), condition=condition))
+            if condition == "sellable":
+                db.add(
+                    StockMovement(
+                        medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="refund",
+                        quantity_change=qty * require_unit_size(med, unit), units_per_box=tablets_per_box(med),
+                        **movement_cost(med.purchase_price or 0.0, med), reference_type="RETURN",
+                        reference_id=ret.id, reason=f"Return invoice RET-{ret.id:05d}", user_id=current_user.id,
+                    )
                 )
-            )
         # The VAT this return hands back, stored on the return itself: a return entered without the invoice has no
         # sale to read a line tax from afterwards, so the ledger and both VAT reports read this row instead of
         # recomputing a figure nobody can reconstruct (#2074). One place computes it, everything else reads it.
