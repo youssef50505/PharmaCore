@@ -14,11 +14,13 @@ interface Transfer {
   id: number; transfer_number: string; status: string; from_branch_id: number; from_branch_en: string; from_branch_ar: string;
   to_branch_id: number; to_branch_en: string; to_branch_ar: string; medicine_name_en: string; medicine_name_ar: string; quantity: number;
   unit?: string; notes: string; created_at: string | null; batches: { batch_number: string; expiry_date: string | null; quantity: number }[];
+  // what the goods on this transfer are worth: cost, so the server sends it only to a user who may see cost
+  quantity_boxes?: number; value?: number | null;
 }
 
 /** Transfers that travel: ship stock from one branch, see what is in transit, confirm receipt at the other end or cancel and return it. */
 export const TransfersPage: React.FC = () => {
-  const { pick, lang, branches, user, notify, refreshGlobal } = useApp();
+  const { pick, lang, branches, user, notify, refreshGlobal, money } = useApp();
   const guard = useSubmitGuard();
   const [rows, setRows] = useState<Transfer[]>([]);
   const [meds, setMeds] = useState<MedicineItem[]>([]);
@@ -120,6 +122,7 @@ export const TransfersPage: React.FC = () => {
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
               <th className={th}>{pick('Number', 'الرقم')}</th><th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Qty', 'الكمية')}</th>
+              <th className={th}>{pick('Value (EGP)', 'القيمة (ج.م)')}</th>
               <th className={th}>{pick('From', 'من')}</th><th className={th}>{pick('To', 'إلى')}</th><th className={th}>{pick('Shipped', 'تاريخ الشحن')}</th><th className={th}></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
@@ -128,6 +131,9 @@ export const TransfersPage: React.FC = () => {
                   <td className={`${td} font-mono font-bold text-teal-700`}>{t.transfer_number}</td>
                   <td className={`${td} font-medium`}>{pick(t.medicine_name_en, t.medicine_name_ar)}</td>
                   <td className={`${td} tabular-nums`}>{formatNum(t.quantity, lang)} {t.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('boxes', 'علب')}</td>
+                  <td className={`${td} tabular-nums whitespace-nowrap`} title={pick('What the goods on the road cost', 'تكلفة البضاعة اللي في الطريق')}>
+                    {t.value == null ? '—' : money(t.value)}
+                  </td>
                   <td className={td}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
                   <td className={td}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{formatDate(t.created_at, lang, true)}</td>
