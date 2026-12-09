@@ -13,10 +13,12 @@ or body-size mistake shows up here and not in the shop. Stdlib only: it has to r
 Exit code 0 only when every step passed; the first failure prints what was called, what came back and
 what was expected.
 """
+import calendar
 import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,8 +35,11 @@ API = BASE + "/api"
 _token = None
 
 
-def call(method, path, body=None, token=True, expect=(200, 201)):
-    """One request through the web origin. Returns the decoded JSON body."""
+def call(method, path, body=None, token=True, expect=(200, 201), soft=False):
+    """One request through the web origin. Returns the decoded JSON body.
+
+    `soft` answers None instead of ending the walk when the status is not in `expect`. It exists for the one place
+    that has to poll a stack which is deliberately restarting under it (the restore), not as a way to ignore errors."""
     url = API + path
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Accept": "application/json"}
@@ -54,6 +59,8 @@ def call(method, path, body=None, token=True, expect=(200, 201)):
     if "Traceback (most recent call last)" in text:
         fail(f"{method} {url} leaked a stack trace to the client: {text[:400]}")
     if status not in expect:
+        if soft:
+            return None
         fail(f"{method} {url} -> {status}, wanted {expect}: {text[:400]}")
     try:
         return json.loads(text) if text.strip() else None
@@ -140,6 +147,192 @@ def fail(message):
 
 def ok(message):
     print("ok: " + message)
+
+
+def month_bounds(month):
+    """First and last day of a YYYY-MM month, so the declaration and the ledger are asked about the same days."""
+    year, mon = int(month[:4]), int(month[5:7])
+    return date(year, mon, 1), date(year, mon, calendar.monthrange(year, mon)[1])
+
+
+def trial_balance_between(first, last, branch_id=1):
+    """The trial balance over a date range: the declaration is monthly, so the ledger has to be read monthly too."""
+    tb = call("GET", f"/ledger/trial-balance?date_from={first.isoformat()}&date_to={last.isoformat()}"
+                     f"&branch_id={branch_id}")
+    if not isinstance(tb, dict) or "accounts" not in tb:
+        fail(f"/api/ledger/trial-balance answered without its accounts: {tb}")
+    return tb
+
+
+def balance_of(tb, code):
+    """One account's balance, debit minus credit."""
+    row = next((a for a in (tb.get("accounts") or []) if a.get("code") == code), None)
+    return float((row or {}).get("balance") or 0)
+
+
+def step_supplier():
+    """11) A supplier, created and read back with the terms the form was given.
+
+    A stack that already carries this supplier (the deploy smoke writes its own rows and a second run of the walk
+    lands on its own) reuses it, and its terms are checked all the same: the check is that the form's values
+    survive the round trip, not that the row is new."""
+    name = "Production walk supplier"
+    created = call("POST", "/suppliers", {
+        "name_en": name,
+        "name_ar": "مورد تجربة الإنتاج",
+        "phone": "01000000002",
+        "address": "Production walk address",
+        "payment_terms": "Net 15",
+    }, expect=(200, 201, 400, 409, 422))
+    supplier_id = created.get("id") if isinstance(created, dict) else None
+    if not supplier_id:
+        rows = call("GET", "/suppliers")
+        row = next((r for r in rows if (r.get("name_en") or "") == name), None) if isinstance(rows, list) else None
+        supplier_id = (row or {}).get("id")
+        if not supplier_id:
+            fail(f"the supplier was neither created nor found on this stack: {created}")
+    rows = call("GET", "/suppliers")
+    row = next((r for r in rows if r.get("id") == supplier_id), None) if isinstance(rows, list) else None
+    if row is None:
+        fail(f"supplier {supplier_id} is missing from its own list")
+    if (row.get("payment_terms") or "") != "Net 15":
+        fail(f"the supplier reads back with terms {row.get('payment_terms')!r}, wanted 'Net 15': "
+             f"the terms the form was given were not saved")
+    if (row.get("phone") or "") != "01000000002":
+        fail(f"the supplier reads back with phone {row.get('phone')!r}, wanted '01000000002'")
+    balance = float(row.get("balance_due") or 0)
+    ok(f"supplier created and read back: terms {row.get('payment_terms')!r}, phone {row.get('phone')!r}, "
+       f"balance {balance:.2f}")
+    return supplier_id, balance
+
+
+def step_purchase_receipt(medicine_id, supplier_id, stock_before, balance_before, available):
+    """12) A purchase order and its receipt: stock and the payable both move by the order's own figures.
+
+    The receipt's own total is compared with the sum of the lines it received, and the payable with that receipt
+    plus the order's tax, because the tax is what the ledger books onto the supplier. The order's printed total is
+    deliberately not asserted here: it prints the goods without their tax today (#2515), and a gate that wrote that
+    number down as correct would hide the defect instead of guarding against it."""
+    qty, unit_cost, tax = 5, 5.0, 7.0
+    order = call("POST", "/purchases", {
+        "supplier_id": supplier_id,
+        "branch_id": 1,
+        "tax_amount": tax,
+        "items": [{"medicine_id": medicine_id, "quantity_ordered": qty, "unit_cost": unit_cost}],
+    })
+    po_id = (order or {}).get("id")
+    if not po_id:
+        fail(f"the purchase order answered without an id: {order}")
+    row = next((p for p in call("GET", "/purchases?limit=20") if p.get("id") == po_id), None)
+    if row is None:
+        fail(f"purchase order {po_id} is missing from its own list")
+    items = row.get("items") or []
+    goods = sum(int(i.get("quantity_ordered") or 0) * float(i.get("unit_cost") or 0) for i in items)
+    if abs(goods - qty * unit_cost) > 0.001:
+        fail(f"the order's lines add up to {goods:.2f}, wanted {qty * unit_cost:.2f}")
+    if abs(float(row.get("tax_amount") or 0) - tax) > 0.001:
+        fail(f"the order kept tax {row.get('tax_amount')}, wanted {tax:.2f}")
+    item = (items or [{}])[0]
+    received = call("POST", f"/purchases/{po_id}/receive", {
+        "items": [{
+            "item_id": item.get("id"),
+            "quantity_received": qty,
+            "batch_number": "PW-PO1",
+            "expiry_date": (date.today() + timedelta(days=400)).isoformat(),
+        }],
+    })
+    if (received or {}).get("status") not in ("received", "partial"):
+        fail(f"the receipt answered {received}, wanted a received order")
+    received_value = float((received or {}).get("received_value") or 0)
+    lines = sum(float(i.get("line_total") or 0) for i in items)
+    if abs(received_value - lines) > 0.001:
+        fail(f"the receipt totals {received_value:.2f}, its own lines add up to {lines:.2f}")
+    stock_after = available()
+    if stock_after != stock_before + qty:
+        fail(f"stock after receiving {qty} is {stock_after}, wanted {stock_before + qty}")
+    sup = next((r for r in call("GET", "/suppliers") if r.get("id") == supplier_id), None)
+    balance_after = float((sup or {}).get("balance_due") or 0)
+    moved = balance_after - balance_before
+    if abs(moved - (received_value + tax)) > 0.001:
+        fail(f"the payable moved {moved:.2f} on a receipt of {received_value:.2f} plus {tax:.2f} of tax, "
+             f"wanted {received_value + tax:.2f}")
+    ok(f"purchase order received: stock {stock_before} -> {stock_after}, payable {balance_before:.2f} -> "
+       f"{balance_after:.2f} (the receipt's {received_value:.2f} plus {tax:.2f} tax)")
+    return balance_after
+
+
+def step_declaration():
+    """13) The VAT declaration, and the figure it prints is the ledger's own.
+
+    `net_vat_payable` is the output VAT less the input VAT the ledger booked, so it must equal minus the balance of
+    2100 over the same month; the sign flips because a credit balance reads negative in the trial balance. Asked
+    monthly, because the declaration is a month and a day's ledger cannot answer for it."""
+    month = harness_day.app_day(lambda path: call("GET", path), "/finance/daily-closing")[:7]
+    first, last = month_bounds(month)
+    vat = call("GET", f"/reports/vat?month={month}&branch_id=1")
+    if not isinstance(vat, dict) or vat.get("net_vat_payable") is None:
+        fail(f"/api/reports/vat answered without a net_vat_payable for {month}: {vat}")
+    tb = trial_balance_between(first, last)
+    ledger_vat = -balance_of(tb, "2100")
+    printed = float(vat.get("net_vat_payable") or 0)
+    if abs(printed - ledger_vat) > 0.01:
+        fail(f"the declaration prints {printed:.2f} net VAT payable for {month} and the ledger's 2100 over the "
+             f"same month says {ledger_vat:.2f}: the paper and the books disagree")
+    ok(f"declaration for {month}: net VAT payable {printed:.2f} equals minus the ledger's 2100 balance "
+       f"({balance_of(tb, '2100'):.2f}); collected {float(vat.get('tax_collected') or 0):.2f}, "
+       f"refunded {float(vat.get('tax_refunded') or 0):.2f}, input {float(vat.get('input_vat') or 0):.2f}")
+    return printed
+
+
+def step_restore(read_figures):
+    """14) A backup, a restore of it, and the same four figures before and after.
+
+    The marker customer is written after the snapshot is taken, so it has to be gone once the snapshot is back.
+    That is what proves the restore replaced the database instead of answering 200 and changing nothing; the four
+    figures alone would pass on a stack where the restore did nothing at all."""
+    global _token
+    snapshot = call("POST", "/security/backup")
+    filename = (snapshot or {}).get("filename")
+    if not filename:
+        fail(f"the backup answered without a filename: {snapshot}")
+    before = read_figures()
+    marker = "Production walk restore marker"
+    call("POST", "/customers", {"name_en": marker, "name_ar": "علامة استرجاع", "phone": "01000000003",
+                                  "address": "Production walk restore marker"})
+    found = call("GET", "/customers?search=" + urllib.parse.quote("01000000003"))
+    if not any((c.get("name_en") or "") == marker for c in (found if isinstance(found, list) else [])):
+        fail(f"the marker customer is not readable before the restore, so a restore that removed it would prove "
+             f"nothing: {found}")
+    call("POST", f"/security/restore/{urllib.parse.quote(filename)}/dry-run")
+    call("POST", f"/security/restore/{urllib.parse.quote(filename)}", {"confirm": filename})
+    # the restore replaces the database. On PostgreSQL the pool drops its connections for a moment, so the first
+    # request after it can fail while the stack is healthy: wait for health before trusting anything that follows,
+    # rather than reading a dropped connection as a failed restore.
+    healthy = False
+    for _ in range(30):
+        if call("GET", "/health", token=False, soft=True):
+            healthy = True
+            break
+        time.sleep(0.5)
+    if not healthy:
+        fail("the stack did not answer /api/health within 15s of the restore")
+    # sign in again rather than assume a token issued before the restore still works
+    login = call("POST", "/auth/login", {"username": "admin", "password": PASSWORD}, token=False)
+    _token = (login or {}).get("access_token") or _token
+    if not _token:
+        fail("login answered without an access_token after the restore")
+    after = read_figures()
+    differing = [f"{key}: {before[key]:.2f} before, {after.get(key)} after"
+                 for key in before if abs(before[key] - float(after.get(key) or 0)) > 0.001]
+    if differing:
+        fail("the restore did not put the snapshot back: " + "; ".join(differing))
+    found = call("GET", "/customers?search=" + urllib.parse.quote("01000000003"))
+    if any((c.get("name_en") or "") == marker for c in (found if isinstance(found, list) else [])):
+        fail("the marker customer written after the backup survived the restore: the snapshot was not put back")
+    ok(f"backup {filename} restored and the four figures are identical: "
+       + ", ".join(f"{key} {before[key]:.2f}" for key in before)
+       + ", and the marker written after the snapshot is gone")
+    return after
 
 
 def main():
@@ -526,6 +719,30 @@ def main():
         fail(f"an invalid medicine answered {bad}, wanted a detail or a code")
     call("GET", "/suppliers/999999/statement", expect=(404,))
     ok("an invalid write and a missing row are both named refusals")
+
+    # 11) a supplier, created and read back with the terms the form was given
+    supplier_id, supplier_balance = step_supplier()
+
+    # 12) a purchase order and its receipt: stock and the payable both move by the order's own figures
+    step_purchase_receipt(medicine_id, supplier_id, available(), supplier_balance, available)
+
+    # 13) the declaration: the figure it prints has to be the ledger's own
+    step_declaration()
+
+    # 14) the restore: a backup, a restore of it, and the same four figures on both sides
+    def four_figures():
+        """The four figures the restore is judged on: what is on the shelf, what is owed to the supplier, and the
+        two ledger balances those two write to. Read from the screens' own endpoints, not from the database."""
+        tb = trial_balance()
+        supplier = next((r for r in call("GET", "/suppliers") if r.get("id") == supplier_id), None)
+        return {
+            "stock available": float(available()),
+            "supplier payable": float((supplier or {}).get("balance_due") or 0),
+            "inventory 1200": account_balance(tb, "1200"),
+            "payable 2000": account_balance(tb, "2000"),
+        }
+
+    step_restore(four_figures)
 
     print("PRODUCTION-WALK-OK")
 
