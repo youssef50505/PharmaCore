@@ -25,6 +25,7 @@ from app.models import (
 )
 from app.core.security import hash_password
 from app.core import clock
+from app.shared.document_identity import SALE_RECEIPT, freeze_identity
 from app.shared.services import ledger_row, money_float, movement_cost
 
 
@@ -532,6 +533,33 @@ def seed_database(db: Session) -> dict:
             db.add(PartyOpeningBalance(kind="customer", party_id=c.id, as_of=today, amount=c.debt_balance))
     db.flush()
 
+    # The identity the shop has while the demo is written. It is defined here, before the sales, because each
+    # seeded sale freezes the identity it was rung under (#2630); section 14 writes this same dict into
+    # SystemSetting.
+    default_settings = {
+        "pharmacy_name_en": "PharmaCore Care Pharmacy",
+        "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
+        "currency": "EGP",
+        "currency_symbol_ar": "ج.م",
+        "tax_rate": "0",
+        "near_expiry_days": "60",
+        "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
+        "default_min_stock": "15",
+        "auto_logout_minutes": "60",
+        "pricing_policy": "default_price",  # default_price | batch_price
+        "receipt_footer_en": "Wishing you good health! Keep medicines out of reach of children.",
+        "receipt_footer_ar": "نتمنى لكم دوام الصحة والعافية! يُحفظ الدواء بعيداً عن متناول الأطفال.",
+        "phone": "19011",
+        "tax_number": "EG-774-552-901",
+        "default_language": "en",
+        # Shared single-device mode (session-based attendance). See docs/shared-device-sessions-contract.md
+        "shared_device_mode": "false",        # one computer: login = check-in, logout/switch/idle = check-out
+        "session_pin_required": "false",      # ask for the user's PIN on switch/unlock (lane B)
+        "session_idle_lock_minutes": "10",    # lock the counted session after this much idle time
+        "session_idle_grace_minutes": "2",    # counted up to last activity + grace on idle close
+        "session_max_hours": "14",            # longer open session is treated as a forgotten logout
+    }
+
     # 7. Historical Sales (executes the plan drawn above; the batches were inserted already
     # deducted to their advertised quantities, so nothing is updated here - only sales, items and
     # the SALE movements that account for the difference are inserted)
@@ -590,6 +618,10 @@ def seed_database(db: Session) -> dict:
         )
         db.add(sale)
         db.flush()  # movements reference the sale id
+        # The identity this sale was rung under, frozen in the transaction that wrote it, the way `create_sale`
+        # does: a receipt reprinted after Settings change has to keep the seller it was issued under (#2630). The
+        # settings are the demo shop's own, defined above, not whatever the database holds when someone prints.
+        freeze_identity(db, SALE_RECEIPT, sale.id, default_settings, branch_for_sale)
         for m, batch, qty in sold_from:
             db.add(
                 StockMovement(
@@ -860,29 +892,6 @@ def seed_database(db: Session) -> dict:
     )
 
     # 14. System Settings
-    default_settings = {
-        "pharmacy_name_en": "PharmaCore Care Pharmacy",
-        "pharmacy_name_ar": "صيدلية فارما كور للعناية الدوائية",
-        "currency": "EGP",
-        "currency_symbol_ar": "ج.م",
-        "tax_rate": "0",
-        "near_expiry_days": "60",
-        "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
-        "default_min_stock": "15",
-        "auto_logout_minutes": "60",
-        "pricing_policy": "default_price",  # default_price | batch_price
-        "receipt_footer_en": "Wishing you good health! Keep medicines out of reach of children.",
-        "receipt_footer_ar": "نتمنى لكم دوام الصحة والعافية! يُحفظ الدواء بعيداً عن متناول الأطفال.",
-        "phone": "19011",
-        "tax_number": "EG-774-552-901",
-        "default_language": "en",
-        # Shared single-device mode (session-based attendance). See docs/shared-device-sessions-contract.md
-        "shared_device_mode": "false",        # one computer: login = check-in, logout/switch/idle = check-out
-        "session_pin_required": "false",      # ask for the user's PIN on switch/unlock (lane B)
-        "session_idle_lock_minutes": "10",    # lock the counted session after this much idle time
-        "session_idle_grace_minutes": "2",    # counted up to last activity + grace on idle close
-        "session_max_hours": "14",            # longer open session is treated as a forgotten logout
-    }
     for k, v in default_settings.items():
         db.add(SystemSetting(key=k, value=v))
 
