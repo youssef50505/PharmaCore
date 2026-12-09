@@ -23,6 +23,7 @@ from app.core.permissions import can_see_cost, has_role
 from app.schemas import MAX_MONEY
 from app.modules.catalog import price_change_guard
 from app.modules.catalog.importing.normalize import normalize_header, parse_decimal
+from app.modules.catalog.importing.prices import plan_price_change
 from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
@@ -344,8 +345,8 @@ def _pack_locked_by_stock(db: Session, medicine_id: int) -> bool:
     ).first() is not None
 
 
-def _read_import_csv(data: bytes) -> tuple[list[dict], dict]:
-    """(rows, the canonical columns the file provided).
+def _read_import_csv(data: bytes) -> tuple[list[dict], dict, list[str]]:
+    """(rows, the canonical columns the file provided, the headers nothing reads).
 
     Each row keeps its own headers and also answers to the canonical name, so a file written as "strips per box"
     or "عدد الشرائط" fills strips_per_box instead of being read as a medicine that cannot be sold by strip.
@@ -367,7 +368,11 @@ def _read_import_csv(data: bytes) -> tuple[list[dict], dict]:
             if canonical not in row or not (row.get(canonical) or "").strip():
                 row[canonical] = row.get(actual)
         rows.append(row)
-    return rows, resolved
+    # A column no importer reads used to vanish without a word, so a file carrying the official price column could be
+    # answered `updated: 1` while the price it named never moved (#2349). The answer names it now; the file still runs.
+    known = {normalize_header(a) for aliases in HEADER_ALIASES.values() for a in aliases}
+    unknown = [h for h in (reader.fieldnames or []) if normalize_header((h or "").strip()) not in known]
+    return rows, resolved, unknown
 
 
 def _pack_values(row: dict, idx: int, existing) -> tuple[int, int]:
@@ -530,7 +535,7 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
 
 
 def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
-    rows, provided = _read_import_csv(data)
+    rows, provided, unknown_columns = _read_import_csv(data)
     known = _known_medicines(db, rows)
     # a file with no strip columns imports medicines that can only be sold by the box: the answer says so instead of
     # returning a silent 200 that leaves the pharmacist with a dead strip field and no explanation
@@ -542,6 +547,16 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                        "can be sold by the box only. Add both columns and import again to sell by strip or tablet. / "
                        "الملف مافيهوش عمود strips_per_box أو tablets_per_strip، فكل دواء مستورد منه هيتاع بالعلبة بس. "
                        "ضيف العمودين واستورد تاني لو عايز تبيع بالشريط أو القرص.",
+        })
+    if unknown_columns:
+        pack_warnings.append({
+            "code": "columns_ignored",
+            "columns": unknown_columns,
+            "rows": len(rows),
+            "message": f"The file has {len(unknown_columns)} column(s) this import does not read "
+                       f"({', '.join(unknown_columns)}), so its {len(rows)} row(s) were imported without them. / "
+                       f"الملف فيه {len(unknown_columns)} عمود الاستيراد مش بيقرأهم ({', '.join(unknown_columns)})، "
+                       f"فـ{len(rows)} صف اتستوردوا من غيرهم.",
         })
     seen_rows: dict[str, int] = {}
     created = 0
@@ -584,8 +599,48 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
             # A price file uploaded by the owner is its own approval: they chose the prices and can see them. A pharmacist
             # uploading the same jump is refused (403) and the whole file fails - a silently skipped row in a
             # money path is worse than a failed import, because the screen looks like it worked.
+            old_selling = D(existing.selling_price or 0)
             price_change_guard.apply(db, existing, D(s_price), approved=has_role(current_user, "admin"),
                                      source="csv_import", user=current_user)
+            # The official price is the public ceiling, and this import is the only route that brings it in (#2349).
+            # It goes through plan_price_change so both importers obey one rule: a shelf price that followed the
+            # ceiling follows it, one above the ceiling is capped, and one below it is the pharmacy's own discount and
+            # is left alone.
+            official = _csv_number(row, idx, "official_price")
+            file_named_a_shelf_price = bool((row.get("selling_price") or "").strip())
+            if official is not None:
+                change = plan_price_change(
+                    None if existing.official_price is None else D(existing.official_price),
+                    old_selling, official)
+                if change.official_changed:
+                    db.add(MedicinePriceHistory(
+                        medicine_id=existing.id, field="official_price",
+                        old_value=None if change.old_official is None else money_float(change.old_official),
+                        new_value=money_float(change.new_official),
+                        rule=change.selling_rule if change.old_official is None else "file",
+                        effective_date=clock.today(), user_id=current_user.id))
+                    existing.official_price = money_float(change.new_official)
+                existing.official_price_updated_at = clock.now()
+                if file_named_a_shelf_price:
+                    # The ceiling is a ceiling: a shelf price the file names above it comes down to it, and the answer
+                    # says so rather than capping in silence. A price below it is the pharmacy's discount and is left
+                    # alone. Same rule and same wording as the catalogue import's selling_above_official warning.
+                    if D(s_price) > change.new_official:
+                        price_change_guard.apply(db, existing, change.new_official,
+                                                 approved=has_role(current_user, "admin"),
+                                                 source="csv_import", user=current_user, rule="capped")
+                        pack_warnings.append({
+                            "code": "selling_above_official",
+                            "row": idx,
+                            "message": f"Row {idx}: the file's selling price {s_price} is above the official price "
+                                       f"{change.new_official}, so it was capped to it. / السطر {idx}: سعر البيع في "
+                                       f"الملف {s_price} فوق السعر الرسمي {change.new_official}، فاتقصّ للسعر الرسمي.",
+                        })
+                elif change.selling_changed:
+                    # the file named no shelf price, so the shelf follows the ceiling the same way the catalogue import
+                    # makes it follow
+                    price_change_guard.apply(db, existing, change.new_selling, approved=has_role(current_user, "admin"),
+                                             source="csv_import", user=current_user, rule=change.selling_rule)
             if (existing.strips_per_box, existing.tablets_per_strip) != (strips, tablets):
                 if _pack_locked_by_stock(db, existing.id):
                     # the same rule the edit form applies (#1477): changing the pack under stock re-counts the shelf
@@ -612,6 +667,10 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
                 stock_skipped += 1
         else:
             new_med = _new_medicine(row, barcode, name_en, p_price, s_price, m_stock, strips, tablets)
+            official = _csv_number(row, idx, "official_price")
+            if official is not None:  # a new medicine has no old price to compare, so the file's ceiling is the one
+                new_med.official_price = money_float(official)
+                new_med.official_price_updated_at = clock.now()
             db.add(new_med)
             if lot:
                 lots.append((new_med, *lot, idx))
