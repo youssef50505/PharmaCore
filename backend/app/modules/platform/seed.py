@@ -659,6 +659,7 @@ def seed_database(db: Session) -> dict:
         if sup is not s_ibn:
             po_seq += 1
         items = _order_items(rows)
+        _total = _order_total(items)
         # the cash-on-delivery supplier is paid when the goods arrive, so its delivery is dated today: an order dated
         # ten days back would read as overdue on the day the shop opens and raise an alert nobody earned
         _cod = (sup.payment_terms or "").lower().startswith("cash")
@@ -668,8 +669,10 @@ def seed_database(db: Session) -> dict:
             supplier_id=sup.id,
             branch_id=b_main.id,
             status="received",
-            total_amount=_order_total(items),
-            paid_amount=8000.0 if sup is s_ibn else 0.0,
+            total_amount=_total,
+            # cash on delivery means paid at delivery: the goods arrived today and the money went with them
+            paid_amount=_total if (sup.payment_terms or "").lower().startswith("cash")
+            else (8000.0 if sup is s_ibn else 0.0),
             order_date=_ordered,
             expected_date=_received,
             received_date=_received,
@@ -678,6 +681,20 @@ def seed_database(db: Session) -> dict:
             items=items,
         )
     db.add_all(list(received_orders.values()))
+    db.flush()
+    for _sup in suppliers:
+        _order = received_orders.get(_sup.id)
+        if _order is None or not (_sup.payment_terms or "").lower().startswith("cash"):
+            continue
+        db.add(SupplierPayment(
+            supplier_id=_sup.id,
+            purchase_order_id=_order.id,
+            amount=_order.total_amount,
+            payment_method="cash",
+            reference_no=f"COD-{_order.po_number}",
+            notes=f"Paid on delivery for {_order.po_number}",
+            paid_by=u_admin.id,
+        ))
 
     # The pending order stays on purpose: a demo that shows only received orders hides half the purchase workflow.
     po2 = PurchaseOrder(
