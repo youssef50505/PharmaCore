@@ -4,7 +4,6 @@ import hashlib
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
-from decimal import Decimal
 from typing import Optional
 
 

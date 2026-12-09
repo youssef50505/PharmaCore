@@ -41,6 +41,7 @@ from app.shared.services import (
     serialize_medicine,
     strip_medicine_cost,
     movement_cost,
+    money_for_column,
 )
 
 # the four decimals a Price column carries (app.models.base), so a review line reads like the row it describes
@@ -707,8 +708,8 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         dosage_form=payload.dosage_form.strip(),
         strength=payload.strength.strip(),
         package_size=payload.package_size.strip(),
-        purchase_price=money_float(D(payload.purchase_price)),
-        selling_price=money_float(D(payload.selling_price)),
+        purchase_price=money_for_column(Medicine.purchase_price, D(payload.purchase_price)),
+        selling_price=money_for_column(Medicine.selling_price, D(payload.selling_price)),
         min_stock=payload.min_stock,
         storage_requirements=payload.storage_requirements.strip(),
         image_url=payload.image_url.strip(),
@@ -1034,7 +1035,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         expiry_date=payload.expiry_date,
         quantity=payload.quantity,
         initial_quantity=payload.quantity,
-        purchase_price=money_float(D(payload.purchase_price)),
+        purchase_price=money_for_column(MedicineBatch.purchase_price, D(payload.purchase_price)),
         # the lot enters at the medicine's price; a price in the payload moves it through the guard just below, so a
         # lot cannot arrive carrying a price the limit never saw (#2385)
         selling_price=med.selling_price,

@@ -38,6 +38,7 @@ from app.shared.services import (
     serialize_medicine,
     tablets_per_box,
     unit_size,
+    money_for_column,
 )
 
 STAFF = ("admin", "pharmacist", "cashier", "shift_manager")
@@ -448,7 +449,7 @@ def hold(db: Session, payload, user: User) -> dict:
             note=(payload.notes or "").strip()[:255],
             payload=json.dumps(stored_payload, ensure_ascii=False),
             item_count=sum(int(i.quantity) for i in payload.items),
-            estimated_total=money_float(cart["total"]),
+            estimated_total=money_for_column(HeldInvoice.estimated_total, cart["total"]),
             status="held",
             created_by=user.id,
             created_at=now,

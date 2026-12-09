@@ -36,7 +36,7 @@ from app.core.permissions import is_owner
 from app.modules.analytics.report_export import report_period
 from app.schemas import ExpenseCreate
 from app.core.security import in_own_branch, log_audit, log_denied
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 
 # "purchase" is not here on purpose: buying stock is recorded by receiving its purchase order, which creates the batch
 # and moves the inventory. An expense row for it counted the goods as a cost and left the shelf empty.
@@ -387,7 +387,7 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
             shift_id=drawer.id if drawer else None,
             category=payload.category,
             description=payload.description.strip(),
-            amount=money_float(D(payload.amount)),
+            amount=money_for_column(Expense.amount, D(payload.amount)),
             payment_method=payload.payment_method,
             expense_date=payload.expense_date or clock.today(),
             reference_no=payload.reference_no,

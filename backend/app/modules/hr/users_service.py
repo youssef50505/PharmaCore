@@ -20,7 +20,7 @@ from app.core.permissions import (
     valid_role,
 )
 from app.core.security import hash_password, log_audit
-from app.shared.services import D, money_float
+from app.shared.services import D, money_float, money_for_column
 
 
 EMPLOYMENT_FIELDS = ("hire_date", "termination_date", "contract_type", "contract_end_date", "contract_notes", "insured_salary",
@@ -288,10 +288,10 @@ def create_user(db: Session, payload, current_user: User) -> dict:
         phone=payload.phone.strip(),
         role=payload.role,
         branch_id=branch_id,
-        salary=money_float(D(payload.salary)),
-        insured_salary=money_float(D(payload.insured_salary)) if payload.insured_salary is not None else None,
-        insurance_employer_pct=money_float(D(payload.insurance_employer_pct)) if payload.insurance_employer_pct is not None else None,
-        allowance=money_float(D(payload.allowance)),
+        salary=money_for_column(User.salary, D(payload.salary)),
+        insured_salary=money_for_column(User.insured_salary, D(payload.insured_salary)) if payload.insured_salary is not None else None,
+        insurance_employer_pct=money_for_column(User.insurance_employer_pct, D(payload.insurance_employer_pct)) if payload.insurance_employer_pct is not None else None,
+        allowance=money_for_column(User.allowance, D(payload.allowance)),
         shift_schedule=payload.shift_schedule,
         weekly_off=payload.weekly_off,
     )

@@ -26,7 +26,7 @@ from app.models import (
 from app.modules.auth.sessions import close_session, shared_mode_on
 from app.modules.finance.period_close import assert_expense_day_open
 from app.shared.dedupe import pg_serialize, window_start
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 from app.modules.pos.shift_read_model import (
     CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name,
     close_slip, shift_out,
@@ -268,7 +268,7 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
             raise ApiError(400, "staff_in_open_shift", f"{who.username} is already in an open shift.")
         shift = Shift(branch_id=bid, register_id=register.id, opened_by=current_user.id,
                       opened_session_id=current_session_id(), opened_at=clock.now(),
-                      opening_cash=money_float(D(payload.opening_cash)), status="open")
+                      opening_cash=money_for_column(Shift.opening_cash, D(payload.opening_cash)), status="open")
         shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
         db.add(shift)
         db.flush()
@@ -569,7 +569,7 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
             raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
         who = current_user.id
         row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
-                            counted_cash=money_float(counted), expected_cash=money_float(expected),
+                            counted_cash=money_for_column(ShiftHandover.counted_cash, counted), expected_cash=money_for_column(ShiftHandover.expected_cash, expected),
                             difference=diff, reason=reason, notes=payload.notes.strip(), created_at=clock.now())
         db.add(row)
         for m in shift.members:

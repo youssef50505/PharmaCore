@@ -13,9 +13,8 @@ whose reference can be missing must refuse rather than pass (#1969).
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 
-from decimal import Decimal
 from app.core.errors import ApiError
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 
 SETTING_KEY = "max_price_change_pct"
 DEFAULT_LIMIT_PCT = Decimal("25")
@@ -123,8 +122,8 @@ def apply(db, med, new_price, *, approved: bool, source: str, user=None, setting
     row = None
     if old_value != new_value:
         row = MedicinePriceHistory(
-            medicine_id=med.id, field="selling_price", old_value=money_float(old_value),
-            new_value=money_float(new_value), rule=rule or "", run_id=getattr(run, "id", None),
+            medicine_id=med.id, field="selling_price", old_value=money_for_column(MedicinePriceHistory.old_value, old_value),
+            new_value=money_for_column(MedicinePriceHistory.new_value, new_value), rule=rule or "", run_id=getattr(run, "id", None),
             effective_date=effective_date, user_id=getattr(user, "id", None), source=source)
         db.add(row)
         med.selling_price = money_float(new_value)

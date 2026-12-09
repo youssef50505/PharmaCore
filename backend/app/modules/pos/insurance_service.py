@@ -16,7 +16,7 @@ from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
 from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, Shift, User
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 
 KINDS = ("insurer", "company")
 SETTLEMENT_METHODS = ("bank", "cash", "cheque")  # what the page offers; the ledger books cash to 1000 and the rest to 1010
@@ -229,8 +229,8 @@ def plan_claim(db: Session, customer_id: Optional[int], policy_id: int, total_am
 
 def record_claim(db: Session, sale: Sale, plan: dict) -> None:
     db.add(SaleClaim(sale_id=sale.id, company_id=plan["company"].id, policy_id=plan["policy"].id, member_no=plan["policy"].member_no or "",
-                     coverage_pct=money_float(plan["pct"]), company_share=money_float(plan["company_share"]),
-                     customer_share=money_float(plan["customer_share"])))
+                     coverage_pct=money_for_column(SaleClaim.coverage_pct, plan["pct"]), company_share=money_for_column(SaleClaim.company_share, plan["company_share"]),
+                     customer_share=money_for_column(SaleClaim.customer_share, plan["customer_share"])))
 
 
 def claim_outstanding(c: SaleClaim) -> Decimal:

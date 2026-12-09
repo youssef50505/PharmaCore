@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import re
 from decimal import Decimal, InvalidOperation
-from decimal import Decimal
 from typing import Callable
 
 MAX_KEYS = 60

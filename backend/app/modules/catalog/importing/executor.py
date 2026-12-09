@@ -13,7 +13,7 @@ from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, Medici
 from app.modules.catalog.importing.planner import Plan
 from app.modules.catalog.price_change_guard import apply as guard_apply
 from app.modules.inventory.recall_service import is_recalled
-from app.shared.services import ledger_row, money_float, movement_cost
+from app.shared.services import ledger_row, money_float, money_for_column, movement_cost
 
 _MONEY = ("purchase_price", "selling_price", "official_price")
 
@@ -131,7 +131,7 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 active_ingredient=d.get("active_ingredient", ""), category=d.get("category", "General"),
                 manufacturer=d.get("manufacturer", ""), dosage_form=d.get("dosage_form", "Tablet"),
                 strength=d.get("strength", ""), package_size=d.get("package_size", ""),
-                purchase_price=money_float(d["purchase_price"]), selling_price=money_float(d["selling_price"]),
+                purchase_price=money_for_column(Medicine.purchase_price, d["purchase_price"]), selling_price=money_for_column(Medicine.selling_price, d["selling_price"]),
                 min_stock=d["min_stock"], requires_prescription=d.get("requires_prescription", False),
                 storage_requirements=d.get("storage_requirements") or "Room temp (<25°C)",
                 strips_per_box=d.get("strips_per_box", 1), tablets_per_strip=d.get("tablets_per_strip", 1),

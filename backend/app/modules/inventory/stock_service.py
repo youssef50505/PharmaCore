@@ -18,6 +18,7 @@ from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
     D, has_batch_rows_expr, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
     next_sequence_number, sellable_tablets, tablets_per_box, tablets_per_box_expr,
+    money_for_column,
 )
 from app.shared.supplier_returns import tax_share_of_return
 from app.core.errors import ApiError
@@ -458,7 +459,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                     branch_id=batch.branch_id,
                     category="damage_loss",
                     description=f"Damaged stock write-off ({payload.quantity} units, batch {batch.batch_number})",
-                    amount=money_float(D(payload.quantity) * D(batch.purchase_price)),
+                    amount=money_for_column(Expense.amount, D(payload.quantity) * D(batch.purchase_price)),
                     payment_method="internal",
                     expense_date=today,
                     recorded_by=current_user.id,
@@ -829,7 +830,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     branch_id=batch.branch_id,
                     category="damage_loss",
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units{loose_note})",
-                    amount=money_float(loss_val),
+                    amount=money_for_column(Expense.amount, loss_val),
                     payment_method="internal",
                     expense_date=clock.today(),
                     recorded_by=current_user.id,
@@ -853,9 +854,9 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     purchase_order_id=batch.purchase_order_id,
                     medicine_id=batch.medicine_id,
                     quantity=qty,
-                    amount=money_float(loss_val),
-                    tax_amount=money_float(tax_share),
-                    applied_amount=money_float(applied),
+                    amount=money_for_column(SupplierCreditNote.amount, loss_val),
+                    tax_amount=money_for_column(SupplierCreditNote.tax_amount, tax_share),
+                    applied_amount=money_for_column(SupplierCreditNote.applied_amount, applied),
                     reason=(reason or f"Expired batch {action}") + loose_note,
                     created_by=current_user.id,
                 )

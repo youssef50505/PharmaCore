@@ -23,7 +23,7 @@ from app.core.security import log_audit
 from app.models import Branch, PayrollPayment, StatutorySettlement, User
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
-from app.shared.values import money_float, money_round
+from app.shared.values import money_float, money_for_column, money_round
 
 D = Decimal
 ZERO = Decimal("0.00")
@@ -184,9 +184,9 @@ def record(db: Session, payload, current_user: User) -> dict:
         drawer = open_drawer_or_none(db, branch_id, current_user) if method == "cash" and branch_id is not None else None
         parts = _split(payload, amt, due)
         paid_at = datetime.combine(day, clock.now().time())
-        s = StatutorySettlement(branch_id=branch_id, shift_id=drawer.id if drawer else None, amount=money_float(amt),
-                                insurance_amount=money_float(parts["insurance"]), tax_amount=money_float(parts["tax"]),
-                                employer_amount=money_float(parts["employer"]), payment_method=method,
+        s = StatutorySettlement(branch_id=branch_id, shift_id=drawer.id if drawer else None, amount=money_for_column(StatutorySettlement.amount, amt),
+                                insurance_amount=money_for_column(StatutorySettlement.insurance_amount, parts["insurance"]), tax_amount=money_for_column(StatutorySettlement.tax_amount, parts["tax"]),
+                                employer_amount=money_for_column(StatutorySettlement.employer_amount, parts["employer"]), payment_method=method,
                                 reference_no=payload.reference_no, notes=payload.notes, paid_by=current_user.id,
                                 paid_at=paid_at)
         db.add(s)
