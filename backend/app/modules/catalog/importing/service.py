@@ -4,12 +4,12 @@ import dataclasses
 import datetime as dt
 import io
 import json
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.security import log_audit

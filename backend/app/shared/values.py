@@ -2,6 +2,7 @@
 payment terms, and the CSV cell guard. Kept apart from the ORM helpers in services.py so modules that only need
 these values (the PDF and Excel builders) can import them without the database side."""
 import re
+from decimal import Decimal
 from decimal import Decimal, ROUND_HALF_UP
 
 

@@ -4,6 +4,7 @@ import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 from typing import Optional
+from decimal import Decimal
 from app.modules.catalog.importing.codes import (  # noqa: F401  (moved out; these names stay importable here)
     _ARABIC_DIGITS,
     _TASHKEEL,

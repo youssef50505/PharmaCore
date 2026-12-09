@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
 from typing import Any, Iterable, Optional
 
+from decimal import Decimal
 from app.core import clock
 from app.modules.finance import einvoice_codes as codes
 from app.modules.finance.einvoice_config import EtaConfig

@@ -10,12 +10,12 @@ The split across the three accounts is decided when the remittance is recorded a
 exactly what was closed and never recomputes it from a balance that has moved since.
 """
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError

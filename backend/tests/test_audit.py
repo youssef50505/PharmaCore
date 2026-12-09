@@ -15,7 +15,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-from support import login_headers  # noqa: E402
+from support import ExactTestClient, login_headers  # noqa: E402
 
 
 class AuditTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class AuditTests(unittest.TestCase):
             seed_database(db)
         finally:
             db.close()
-        cls.c = TestClient(app)
+        cls.c = ExactTestClient(app)
         cls.h = login_headers(cls.c, {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123")})
 
     @classmethod

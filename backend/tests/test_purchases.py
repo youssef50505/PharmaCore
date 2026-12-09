@@ -319,12 +319,12 @@ class PurchaseTests(unittest.TestCase):
                 po_paid = sum(
                     (p.paid_amount for p in db.query(PurchaseOrder)
                      .filter(PurchaseOrder.supplier_id == sup.id, PurchaseOrder.status != "cancelled").all()),
-                    0.0,
+                    0,
                 )
                 pays = sum(
                     (p.amount for p in db.query(SupplierPayment)
                      .filter(SupplierPayment.supplier_id == sup.id, SupplierPayment.purchase_order_id.isnot(None)).all()),
-                    0.0,
+                    0,
                 )
                 self.assertAlmostEqual(po_paid, pays, places=2, msg=f"supplier {sup.name_en}")
         finally:

@@ -1,10 +1,10 @@
 """Finance: summary and expenses (rules and queries; HTTP routes are in `api/finance_api.py`)."""
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, user_holds_drawer
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,

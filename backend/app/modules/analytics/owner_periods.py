@@ -4,11 +4,11 @@ Read only. Every number here comes from `finance.accounting` so the dashboard, t
 what a sale or a refund is worth. Moved out of `owner_kpi_service` unchanged.
 """
 from datetime import datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core.errors import ApiError
 from app.models import Branch, Shift
 from app.modules.finance.accounting import sale_effects, totals

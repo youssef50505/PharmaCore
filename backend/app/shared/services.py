@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, object_session
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
+from decimal import Decimal
 from app.core import clock
 from app.core.database import IS_SQLITE
 from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting

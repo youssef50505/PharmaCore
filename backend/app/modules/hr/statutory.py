@@ -8,6 +8,7 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import SystemSetting
 from app.shared.services import D, money_round
 

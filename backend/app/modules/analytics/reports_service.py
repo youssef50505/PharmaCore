@@ -1,11 +1,11 @@
 """Analytics reports: sales analytics, branch comparison, expiry by branch, employee sales and export."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.modules.finance.accounting import cashier_effects, pct_change, sale_effects, totals as acct_totals
 from app.models import (Branch, Customer, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,

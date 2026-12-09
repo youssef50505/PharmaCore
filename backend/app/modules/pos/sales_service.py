@@ -2,7 +2,6 @@
 
 import logging
 from datetime import datetime, time
-from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, or_, update
@@ -10,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 import json
 
+from decimal import Decimal
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for

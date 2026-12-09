@@ -4,11 +4,11 @@ Coverage base: the invoice total (after discounts and tax). The company pays pct
 per-invoice limit; the customer pays the rest. The split is frozen on the sale (SaleClaim), so a later change to a
 policy never moves an old invoice."""
 from datetime import date, datetime, time
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.core import clock
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK

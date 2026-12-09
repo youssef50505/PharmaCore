@@ -1,11 +1,11 @@
 """Writes a plan to the database in the caller's transaction. Nothing here commits: the service does, once, at the end."""
 import datetime as dt
 import json
-from decimal import Decimal
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import has_role

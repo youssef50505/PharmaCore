@@ -2,6 +2,7 @@ import re
 from datetime import date, datetime
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from decimal import Decimal
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required
 
 
@@ -32,8 +33,8 @@ class UserCreate(_Base):
     phone: str = Field(default="", max_length=40)
     role: str = Field(default="pharmacist", max_length=30)
     branch_id: Optional[int] = None
-    salary: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    insured_salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    salary: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    insured_salary: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     insurance_employer_pct: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     allowance: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     shift_schedule: str = Field(default="Morning (09:00 - 17:00)", max_length=120)
@@ -63,8 +64,8 @@ class UserUpdate(_Base):
     phone: Optional[str] = Field(default=None, max_length=40)
     role: Optional[str] = Field(default=None, max_length=30)
     branch_id: Optional[int] = None
-    salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    insured_salary: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    salary: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    insured_salary: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     insurance_employer_pct: Optional[float] = Field(default=None, ge=0, le=100, allow_inf_nan=False)
     allowance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     shift_schedule: Optional[str] = Field(default=None, max_length=120)

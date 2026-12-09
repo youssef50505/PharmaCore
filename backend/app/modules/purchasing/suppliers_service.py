@@ -1,10 +1,10 @@
 """Suppliers: master data, statements, payments against balances and purchase orders, returns to supplier."""
 
 import logging
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query, phone_digits_column, phone_like_patterns
 from app.core import clock

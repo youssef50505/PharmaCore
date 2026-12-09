@@ -7,6 +7,7 @@ from fastapi import Response
 from sqlalchemy import func, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.models import (

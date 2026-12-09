@@ -13,6 +13,7 @@ whose reference can be missing must refuse rather than pass (#1969).
 from decimal import Decimal, InvalidOperation
 from typing import Optional
 
+from decimal import Decimal
 from app.core.errors import ApiError
 from app.shared.services import D, money_float, money_round
 

@@ -10,8 +10,8 @@ Everything that is not a container or a `Decimal` goes through `json.dumps` unch
 encoder cannot render still raises instead of being quietly stringified.
 """
 import json
-from decimal import Decimal
 
+from decimal import Decimal
 from fastapi.responses import JSONResponse
 
 

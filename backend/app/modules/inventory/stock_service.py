@@ -2,11 +2,11 @@
 
 import math
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import List, Optional
 from fastapi import Response
 from sqlalchemy import and_, case, func, or_, update
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK

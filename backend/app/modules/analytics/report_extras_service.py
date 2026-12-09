@@ -7,7 +7,6 @@ the month (supplier payments are not deducted twice)."""
 import calendar
 import re
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
@@ -15,6 +14,7 @@ from fastapi.responses import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.modules.analytics.report_export import pct_of
 from app.modules.analytics.reports_figures import margin_pct
 from app.modules.purchasing.purchases_service import po_tax_share

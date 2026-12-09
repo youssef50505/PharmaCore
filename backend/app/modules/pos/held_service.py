@@ -13,12 +13,12 @@ the till. Every hold, resume, discard and expiry leaves an audit line.
 """
 import json
 from datetime import timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError

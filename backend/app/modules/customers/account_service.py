@@ -1,11 +1,11 @@
 """A customer's credit account: collecting debt payments and the statement of every movement on it."""
 from datetime import date, datetime, time
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
