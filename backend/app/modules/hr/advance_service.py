@@ -1,6 +1,9 @@
 """Advances and loans: the payroll figures, and the rules and queries behind the owner routes. No HTTP here: `api/advances.py`
 keeps the paths and the per-process WRITE_LOCK around each writer (tests/test_race_advances.py patches it there)."""
+from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
+from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
@@ -201,6 +204,98 @@ def check_settle_period(payload) -> None:
         raise ApiError(400, "advance_settle_future_month", "A month that has not started yet cannot be settled.")
 
 
+@dataclass
+class _SettleTally:
+    """What one settle run changed: the installments it marked paid, and the parts it carried to the end."""
+    paid_total: Decimal = D(0)
+    paid_count: int = 0
+    carried_total: Decimal = D(0)
+    carried_count: int = 0
+
+
+def _settle_budget(snap: Optional[list[dict]]) -> Optional[dict[int, Decimal]]:
+    """What payroll could withhold from each employee in a locked month: pay + bonus, less the insurance and the
+    income tax that come off the pay first, never below zero. None when the month has no frozen sheet."""
+    if snap is None:
+        return None
+    return {e["user_id"]: max(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0)))
+                                       - D(str(e.get("insurance_employee", 0))) - D(str(e.get("income_tax", 0)))), D(0))
+            for e in snap}
+
+
+def _carry_installment(db: Session, advance: EmployeeAdvance, inst: AdvanceInstallment, period: str,
+                       next_free: str, amt: Decimal, tally: _SettleTally, notes: list[str]) -> str:
+    """Nothing was withheld for this employee: skip the month and move the whole installment to `next_free`."""
+    inst.status = "skipped"
+    inst.skip_reason = f"Payroll {period} had nothing left to withhold from; moved to the end."[:255]
+    assert_months_open(db, [next_free])
+    db.add(AdvanceInstallment(advance_id=advance.id, period=next_free, amount=money_float(amt)))
+    notes.append(f"Advance #{advance.id}: {period} installment {money_float(amt)} carried to {next_free}.")
+    tally.carried_total += amt
+    tally.carried_count += 1
+    return _next_period(next_free)
+
+
+def _split_installment(db: Session, advance: EmployeeAdvance, inst: AdvanceInstallment, period: str,
+                       next_free: str, amt: Decimal, left: Decimal, tally: _SettleTally, notes: list[str]) -> str:
+    """Part of the installment fits what payroll withheld: pay that part, carry the rest to `next_free`."""
+    rest = money_round(amt - left)
+    notes.append(f"Advance #{advance.id}: {period} installment {money_float(amt)} split: {money_float(left)} paid, "
+                 f"{money_float(rest)} carried to {next_free}.")
+    inst.amount = money_float(left)
+    inst.status = "paid"
+    tally.paid_total += left
+    tally.paid_count += 1
+    assert_months_open(db, [next_free])
+    db.add(AdvanceInstallment(advance_id=advance.id, period=next_free, amount=money_float(rest)))
+    tally.carried_total += rest
+    tally.carried_count += 1
+    return _next_period(next_free)
+
+
+def _settle_advance(db: Session, advance: EmployeeAdvance, period: str, budget: Optional[dict[int, Decimal]],
+                    tally: _SettleTally, notes: list[str]) -> int:
+    """Settle one advance for `period`, and return how many installments it moved to the end of the schedule.
+    `budget` is what each employee could still be withheld this month, or None when the month has no frozen
+    sheet: then everything due is marked paid, as it was before the sheet existed."""
+    due = [i for i in advance.schedule if i.period == period and i.status == "due"]
+    if budget is None:
+        for i in due:
+            i.status = "paid"
+            tally.paid_total += D(i.amount)
+            tally.paid_count += 1
+        return 0
+    left = budget.get(advance.user_id, D(0))  # not on the locked sheet: payroll withheld nothing from them
+    next_free = _next_period(max(i.period for i in advance.schedule)) if due else None
+    moved = 0  # installments appended below are pending, so advance.schedule does not see them yet
+    for i in due:
+        amt = money_round(D(i.amount))
+        if left <= 0:
+            next_free = _carry_installment(db, advance, i, period, next_free, amt, tally, notes)
+            moved += 1
+        elif amt <= left:
+            i.status = "paid"
+            tally.paid_total += amt
+            tally.paid_count += 1
+            left = money_round(left - amt)
+        else:
+            next_free = _split_installment(db, advance, i, period, next_free, amt, left, tally, notes)
+            moved += 1
+            left = D(0)
+    if due:
+        budget[advance.user_id] = left
+    return moved
+
+
+def _settle_audit_detail(period: str, tally: _SettleTally, notes: list[str]) -> str:
+    """The audit line for a settle run: what it marked paid, and every part it carried with where it went."""
+    detail = f"Marked {tally.paid_count} installment(s) paid for {period}, total {money_float(tally.paid_total)}."
+    if tally.carried_count:
+        detail += (f" Carried {tally.carried_count} unrecovered part(s), total {money_float(tally.carried_total)}: "
+                   + " ".join(notes))
+    return detail[:1000]
+
+
 def settle_month(db: Session, payload, request, current_user) -> dict:
     pg_serialize(db, "advances-write", "advances")
     # Settling is the record of what payroll actually withheld. An open month withheld nothing yet, so settling
@@ -208,7 +303,6 @@ def settle_month(db: Session, payload, request, current_user) -> dict:
     if not db.get(PayrollMonthLock, payload.period):
         raise ApiError(409, "advance_settle_month_not_locked",
                        "Payroll for this month is not finalized yet. Lock the month, then settle the advance.")
-    snap = locked_snapshot(db, payload.period)
     # A locked month's frozen sheet is the truth about what payroll could withhold. The run never pays an
     # employee whose installments pass pay + bonus (net <= 0), so nothing above that was really withheld from
     # them; marking the whole installment paid would make the unrecovered money vanish (issue 447, owner
@@ -217,68 +311,18 @@ def settle_month(db: Session, payload, request, current_user) -> dict:
     # month. Reverse by deleting the appended installment and restoring the split installment's amount.
     # Employee insurance and income tax come off the pay first (net = pay + bonus - installments - insurance - tax),
     # so what is left to recover installments from is pay + bonus - those two, never below zero.
-    budget = ({e["user_id"]: max(money_round(D(str(e.get("total_pay", 0))) + D(str(e.get("bonus_amount", 0)))
-                                             - D(str(e.get("insurance_employee", 0))) - D(str(e.get("income_tax", 0)))), D(0))
-               for e in snap} if snap is not None else None)
-    total = D(0)
-    count = 0
-    carried = D(0)
-    carried_count = 0
+    budget = _settle_budget(locked_snapshot(db, payload.period))
+    tally = _SettleTally()
     notes: list[str] = []
     advs = (db.query(EmployeeAdvance).options(joinedload(EmployeeAdvance.schedule))
             .filter(EmployeeAdvance.status == "active").order_by(EmployeeAdvance.id).all())
     for a in advs:
-        moved = 0  # installments appended below are pending, so a.schedule does not see them yet
-        due = [i for i in a.schedule if i.period == payload.period and i.status == "due"]
-        if budget is None:  # month not locked (or locked before snapshots): mark everything paid, as before
-            for i in due:
-                i.status = "paid"
-                total += D(i.amount)
-                count += 1
-        else:
-            left = budget.get(a.user_id, D(0))  # not on the locked sheet: payroll withheld nothing from them
-            next_free = _next_period(max(i.period for i in a.schedule)) if due else None
-            for i in due:
-                amt = money_round(D(i.amount))
-                if left <= 0:
-                    i.status = "skipped"
-                    i.skip_reason = f"Payroll {payload.period} had nothing left to withhold from; moved to the end."[:255]
-                    assert_months_open(db, [next_free])
-                    db.add(AdvanceInstallment(advance_id=a.id, period=next_free, amount=money_float(amt)))
-                    notes.append(f"Advance #{a.id}: {payload.period} installment {money_float(amt)} carried to {next_free}.")
-                    carried += amt
-                    carried_count += 1
-                    moved += 1
-                    next_free = _next_period(next_free)
-                elif amt <= left:
-                    i.status = "paid"
-                    total += amt
-                    count += 1
-                    left = money_round(left - amt)
-                else:
-                    rest = money_round(amt - left)
-                    notes.append(f"Advance #{a.id}: {payload.period} installment {money_float(amt)} split: {money_float(left)} paid, "
-                                 f"{money_float(rest)} carried to {next_free}.")
-                    i.amount = money_float(left)
-                    i.status = "paid"
-                    total += left
-                    count += 1
-                    assert_months_open(db, [next_free])
-                    db.add(AdvanceInstallment(advance_id=a.id, period=next_free, amount=money_float(rest)))
-                    carried += rest
-                    carried_count += 1
-                    moved += 1
-                    next_free = _next_period(next_free)
-                    left = D(0)
-            if due:
-                budget[a.user_id] = left
+        moved = _settle_advance(db, a, payload.period, budget, tally, notes)
         if not moved and not any(i.status == "due" for i in a.schedule):
             a.status = "settled"
-    if count or carried_count:
+    if tally.paid_count or tally.carried_count:
         log_audit(db, "ADVANCE_MONTH_SETTLED", "employee_advance", payload.period,
-                  (f"Marked {count} installment(s) paid for {payload.period}, total {money_float(total)}."
-                   + (f" Carried {carried_count} unrecovered part(s), total {money_float(carried)}: " + " ".join(notes) if carried_count else ""))[:1000],
-                  user=current_user, request=request)
+                  _settle_audit_detail(payload.period, tally, notes), user=current_user, request=request)
     db.commit()
-    return {"period": payload.period, "settled_installments": count, "total": money_float(total),
-            "carried_installments": carried_count, "carried_total": money_float(carried)}
+    return {"period": payload.period, "settled_installments": tally.paid_count, "total": money_float(tally.paid_total),
+            "carried_installments": tally.carried_count, "carried_total": money_float(tally.carried_total)}
