@@ -12,33 +12,43 @@ from app.core.database import Base, SessionLocal, engine
 from app.models import Customer, PartyOpeningBalance, Sale, SaleReturn, Supplier
 from app.modules.customers.customers_service import _phone_taken
 from app.modules.finance.opening_parties import party_list
-from app.modules.platform.seed import seed_database
 from app.modules.pos.shift_read_model import credit_return_cash_part
 
 
 def setup_module(module):
-    """One seeded shop: every case here reads a real row rather than a stub."""
+    """The schema this module writes to.
+
+    Every case makes the row it needs and deletes it again. Nothing here borrows a customer or a supplier from the demo
+    seed: the suite shares one database, so a row another module happened to leave behind is not something this file
+    can rely on.
+    """
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        if db.query(Customer).count() == 0:
-            seed_database(db)
-    finally:
-        db.close()
 
 
 def _db():
     return SessionLocal()
 
 
+def _a_customer(db, phone, name_en="Gap Test Customer"):
+    customer = Customer(name_en=name_en, phone=phone)
+    db.add(customer)
+    db.commit()
+    return customer
+
+
+def _drop_customer(db, phone):
+    db.query(Customer).filter(Customer.phone == phone).delete()
+    db.commit()
+
+
 def test_phone_taken_sees_the_number_already_on_file():
     """The guard that stops two customer cards sharing one phone number."""
     db = _db()
     try:
-        customer = db.query(Customer).filter(Customer.phone.isnot(None), Customer.phone != "").first()
-        assert customer is not None, "the seed has no customer with a phone; this test needs one"
+        customer = _a_customer(db, "010000009101")
         assert _phone_taken(db, customer.phone) is True
     finally:
+        _drop_customer(db, "010000009101")
         db.close()
 
 
@@ -55,10 +65,10 @@ def test_phone_taken_excludes_the_customer_being_edited():
     """Editing a card without changing its number is not a duplicate of itself."""
     db = _db()
     try:
-        customer = db.query(Customer).filter(Customer.phone.isnot(None), Customer.phone != "").first()
-        assert customer is not None
+        customer = _a_customer(db, "010000009102")
         assert _phone_taken(db, customer.phone, own_id=customer.id) is False
     finally:
+        _drop_customer(db, "010000009102")
         db.close()
 
 
@@ -92,8 +102,9 @@ def test_party_list_shows_an_opening_balance_with_the_party_name():
     """The first-day list: the party's opening amount appears with its name, and the supplier total carries it."""
     db = _db()
     try:
-        supplier = db.query(Supplier).first()
-        assert supplier is not None, "the seed has no supplier"
+        supplier = Supplier(name_en="Opening Balance Co", name_ar="شركة الرصيد الافتتاحي")
+        db.add(supplier)
+        db.commit()
         before = party_list(db)
         db.query(PartyOpeningBalance).filter_by(kind="supplier", party_id=supplier.id).delete()
         db.add(PartyOpeningBalance(kind="supplier", party_id=supplier.id, as_of=date(2026, 1, 1),
@@ -110,5 +121,6 @@ def test_party_list_shows_an_opening_balance_with_the_party_name():
                     if p["kind"] == "supplier" and p["party_id"] == supplier.id))))
     finally:
         db.query(PartyOpeningBalance).filter_by(kind="supplier", party_id=supplier.id).delete()
+        db.delete(supplier)
         db.commit()
         db.close()
