@@ -739,7 +739,8 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         threshold = _limit_for_owner(db, current_user, approved_by, cash_out)
         if threshold is not None:
             request = ReturnApprovalRequest(
-                branch_id=sale.branch_id, sale_id=sale.id, refund_method=sale.payment_method or "cash",
+                branch_id=sale.branch_id, shift_id=refund_shift.id if refund_shift is not None else None,
+                sale_id=sale.id, refund_method=sale.payment_method or "cash",
                 reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
                 total=money_for_column(ReturnApprovalRequest.total, cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
@@ -1440,7 +1441,8 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
         approval_threshold = _limit_for_owner(db, current_user, approved_by, cash_out)
         if approval_threshold is not None:
             request = ReturnApprovalRequest(
-                branch_id=branch_id, sale_id=linked_sale_id,
+                branch_id=branch_id, shift_id=refund_shift.id if refund_shift is not None else None,
+                sale_id=linked_sale_id,
                 customer_id=customer.id if customer is not None else None,
                 refund_method=method, reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
