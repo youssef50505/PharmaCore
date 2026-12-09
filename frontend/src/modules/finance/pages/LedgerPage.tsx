@@ -13,7 +13,7 @@ import { StatutoryDuesPanel } from '@/modules/finance/components/StatutoryDuesPa
 
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'dues' | 'accounts';
 
-interface TbRow { code: string; name_en: string; name_ar: string; type: string; opening_balance?: number; debit: number; credit: number; period_balance?: number; balance: number }
+interface TbRow { code: string; name_en: string; name_ar: string; type: string; opening_balance: number; debit: number; credit: number; period_balance: number; balance: number }
 interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean; carried_forward?: boolean; carried_forward_from?: string | null }
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
@@ -288,7 +288,7 @@ export const LedgerPage: React.FC = () => {
                         <tr key={a.code}>
                           <td className={td}>{a.code}</td><td className="px-4 py-2.5 text-xs font-medium">{pick(a.name_en, a.name_ar)}</td>
                           <td className="px-4 py-2.5 text-xs">{pick(...(TYPES[a.type] || [a.type, a.type]))}</td>
-                          {tb.carried_forward && <td className={td}>{money(a.opening_balance ?? 0)}</td>}
+                          {tb.carried_forward && <td className={td}>{money(a.opening_balance)}</td>}
                           <td className={td}>{money(a.debit)}</td><td className={td}>{money(a.credit)}</td><td className={`${td} font-bold`}>{money(a.balance)}</td>
                         </tr>
                       ))}
