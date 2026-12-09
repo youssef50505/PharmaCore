@@ -182,32 +182,45 @@ def open_invoices(db: Session, customer_id: int, user: User) -> dict:
             "aging": {k: money_float(v) for k, v in buckets.items()}}
 
 
-def customer_aging(db: Session, user: User) -> list:
-    """Receivables by age, in the same buckets as the supplier payables aging (#1723).
+def customer_aging(db: Session, user: User) -> dict:
+    """Receivables by age, in the same shape as the supplier payables aging (#2082).
 
-    The supplier side buckets by due date; a customer carries no payment terms, so the bucket is the age of the
-    invoice. Same keys, same edges, so the two reports read side by side.
+    Same buckets, same summary keys: `customers`, `total_outstanding`. The supplier side buckets by due date; a customer
+    carries no payment terms, so the bucket is the age of the invoice.
+
+    A customer who owes but has no open invoice rows stays on the report: their balance came from a per-party opening or a
+    manual edit, it is inside account 1100, and dropping the row left the receivables report short by exactly those
+    customers while the total still looked authoritative. Their debt sits in the current bucket, because an undated
+    balance is not overdue.
+
+    `debt_balance` is the stored figure and `net_balance` is the derived position beside it, as `balance_due` and
+    `net_balance` sit together on a supplier.
     """
     _require_staff(user)
     today = clock.today()
     out = []
     for c in db.query(Customer).all():
-        if D(c.debt_balance) <= Decimal("0"):
+        debt = D(c.debt_balance)
+        if debt == Decimal("0"):
             continue
         rows, buckets = _open_invoice_rows(db, c, today)
-        if not rows:
-            continue
         open_total = sum((D(r["open"]) for r in rows), Decimal("0"))
+        overdue = sum((D(r["open"]) for r in rows if r["days_overdue"] > 0), Decimal("0"))
         dates = [r["date"] for r in rows if r["date"]]
+        unexplained = debt - open_total
+        if unexplained:
+            buckets["current"] = buckets.get("current", Decimal("0")) + unexplained
         out.append({"customer_id": c.id, "name_en": c.name_en, "name_ar": c.name_ar or "",
-                    "debt_balance": money_float(D(c.debt_balance)),
+                    "debt_balance": money_float(debt),
+                    "net_balance": money_float(debt),
                     "open_total": money_float(open_total),
                     "buckets": {k: money_float(v) for k, v in buckets.items()},
-                    "overdue_total": money_float(open_total - buckets["current"]),
+                    "overdue_total": money_float(overdue),
                     "max_days_overdue": max([r["days_overdue"] for r in rows] or [0]),
                     "oldest_invoice": min(dates) if dates else None})
     out.sort(key=lambda e: e["open_total"], reverse=True)
-    return out
+    return {"customers": out,
+            "total_outstanding": money_float(sum((D(e["net_balance"]) for e in out), Decimal("0")))}
 
 
 def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
