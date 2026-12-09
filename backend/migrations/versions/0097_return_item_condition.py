@@ -14,8 +14,8 @@ Rollback: dropping the column loses the recorded condition. It does not move mon
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0096_return_item_condition"
-down_revision = "0095_return_request_shift"
+revision = "0097_return_item_condition"
+down_revision = "0096_eta_outbox_identity_frozen"
 branch_labels = None
 depends_on = None
 
