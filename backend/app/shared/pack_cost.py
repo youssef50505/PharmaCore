@@ -58,3 +58,22 @@ def unit_cost_share(line_cost, line_unit: str, med, unit: str, line=None):
     if not line_size or line_size == unit_s:
         return D(line_cost)
     return D(line_cost) * D(unit_s) / D(line_size)
+
+
+PACK_REFUSAL_AR = {
+    "This medicine is not sold by strip.": "الدواء ده بيتباع بالعلبة بس، مش بالشريط",
+    "This medicine is not sold by tablet.": "الدواء ده بيتباع بالعلبة بس، مش بالحبة",
+}
+
+
+def pack_refusal(med, exc) -> str:
+    """The refusal a person reads when a movement asks for a unit this medicine's pack numbers do not support.
+
+    One sentence, one shape, wherever the movement comes from - the till, a transfer, a return, a recall: the Arabic
+    sentence naming the medicine, then the server's own English sentence in brackets. A medicine with no pack size
+    configured stores 1/1, so "one tablet" would otherwise mean one box and a tablet transfer would move a box
+    (#2567). Blocking the movement is recoverable; a stock value thirty times wrong is found months later."""
+    ar = PACK_REFUSAL_AR.get(str(exc))
+    if ar is None:
+        return f"{med.name_en}: {exc}"
+    return f"{med.name_ar or med.name_en}: {ar}. ({med.name_en}: {exc})"

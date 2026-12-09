@@ -17,9 +17,10 @@ from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineB
 from app.models.base import local_now
 from app.modules.inventory.recall_service import is_recalled
 from app.schemas import StockTransferCreate
+from app.shared.pack_cost import pack_refusal
 from app.shared.services import (
     D, allocate_fefo_batches, allocate_fefo_tablets, atomic_deduct_batch, deduct_tablets, ledger_row, ledger_tablets,
-    money_float, movement_cost, next_sequence_number, tablets_per_box,
+    money_float, movement_cost, next_sequence_number, tablets_per_box, unit_size,
 )
 
 
@@ -163,7 +164,9 @@ def _serialize(t: StockTransfer, user=None) -> dict:
         "unit": t.unit or "box",
         # what the row is worth and how many boxes it comes to: the screen listed the transfer with no quantity and
         # no value, so nothing told a pharmacist what the missing stock valuation was made of (#2516)
-        "quantity_boxes": money_float(transit_boxes(t)),
+        # three decimals, the same as the valuation's in_transit_units: a ten-tablet transfer of a thirty-tablet box
+        # is a third of a box, and 0.33 next to the valuation's 0.333 is two answers for one number
+        "quantity_boxes": round(float(transit_boxes(t)), 3),
         # cost, so it is the owner's to see: the valuation guards its cost figures the same way, and a transfer row
         # is not a back door to what the stock was bought for
         "value": money_float(transit_value(t)) if (user is None or can_see_profit(user)) else None,
@@ -200,6 +203,14 @@ def ship(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
         med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
         pack = tablets_per_box(med)
         tablets = payload.unit == "tablet"
+        if tablets:
+            # One tablet is only a tablet if the medicine says how many go in a box (#2567). A row saved with no
+            # pack size stores 1/1, and shipping "one tablet" then takes a whole box off the shelf - so the movement
+            # is refused with the same sentence the till uses, rather than converting at 1:1 in silence.
+            try:
+                unit_size(med, payload.unit)
+            except ValueError as exc:
+                raise ApiError(400, "quantity_invalid", pack_refusal(med, exc))
         try:
             if tablets:  # a lot's opened box goes first, then whole boxes are broken as needed
                 allocs = allocate_fefo_tablets(db, med, payload.from_branch_id, payload.quantity)
