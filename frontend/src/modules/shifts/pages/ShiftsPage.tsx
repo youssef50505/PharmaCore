@@ -571,6 +571,10 @@ export const ShiftsPage: React.FC = () => {
                 {(slip.returns?.insurance ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600" data-testid="slip-returns-insurance"><span>{ar ? 'منها حصة التأمين (مش من الدرج)' : 'of it, the insurer share (not from the drawer)'}</span><span><span className="amount">{money(slip.returns.insurance)}</span></span></div>
                 )}
+                {(slip.returns?.not_sellable_count ?? 0) > 0 && (
+                  // the money went back and the stock did not: a slip that stayed silent read as an ordinary return (#2014)
+                  <div className="flex justify-between text-amber-700" data-testid="slip-returns-not-sellable"><span>{ar ? `منها ${slip.returns.not_sellable_count} صنف رجع تالف/مفتوح/منتهي (مش على الرف)` : `of it, ${slip.returns.not_sellable_count} unit(s) came back damaged, opened or expired (not on the shelf)`}</span><span><span className="amount">{money(slip.returns.not_sellable_amount)}</span></span></div>
+                )}
               </div>
             )}
             {(slip.pending_returns?.count ?? 0) > 0 && (
