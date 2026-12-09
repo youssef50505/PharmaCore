@@ -1,5 +1,6 @@
 """Server-side limits on owner-owned forms: lengths match the columns, money is bounded and finite,
-text is trimmed, Arabic-Indic digits in numbers are rejected with an Arabic 422 (never a 500)."""
+text is trimmed, Arabic-Indic digits in numbers are read as the number typed, and anything that is not a
+number is refused with an Arabic 422 (never a 500)."""
 import os
 import sys
 import tempfile
@@ -15,7 +16,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import security as sec  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from app.shared.services import D  # noqa: E402
 
 
 class FormValidationTests(unittest.TestCase):
@@ -64,7 +67,17 @@ class FormValidationTests(unittest.TestCase):
             self.assert_422(self.c.put("/api/users/2", headers=self.h, json=kw))
 
     def test_arabic_digits_and_infinity(self):
-        self.assert_422(self.c.put("/api/users/2", headers=self.h, json={"salary": "٥٠٠٠"}))
+        # the counter is Arabic RTL: ٥٠٠٠ in a salary box is a clerk typing, and it is read as 5000, not refused
+        r = self.c.put("/api/users/2", headers=self.h, json={"salary": "٥٠٠٠"})
+        self.assertEqual(r.status_code, 200, r.text)
+        db = SessionLocal()
+        try:
+            self.assertEqual(D(str(db.get(User, 2).salary)), D("5000"))
+        finally:
+            db.close()
+        # a number with anything else in it is still refused, in Arabic, whether its digits are Arabic or Latin
+        self.assert_422(self.c.put("/api/users/2", headers=self.h, json={"salary": "٥٠٠٠ ريال"}))
+        self.assert_422(self.c.put("/api/users/2", headers=self.h, json={"salary": "5000 ريال"}))
         r = self.c.post("/api/advances", headers=self.h, content='{"user_id":2,"amount":1e999,"advance_date":"2026-01-01"}')
         self.assert_422(r)
 
