@@ -16,6 +16,7 @@ from app.modules.finance.einvoice import ReceiptBuildError, build_return_receipt
 from app.models import EtaOutbox
 from app.modules.finance.einvoice_config import load_config
 from app.modules.finance.einvoice_queue import (
+    issued_identity,
     previous_uuid_for,
     queue_summary,
     reissue,
@@ -92,6 +93,7 @@ def list_queue(db: Session, status: Optional[str], limit: int, branch_id: Option
             {
                 "id": r.id, "kind": r.doc_kind, "sale_id": r.sale_id, "return_id": r.return_id,
                 "receipt_number": r.receipt_number, "uuid": r.uuid, "status": r.status,
+                "identity_frozen": bool(r.identity_frozen),
                 "attempts": r.attempts, "next_attempt_at": r.next_attempt_at.isoformat() if r.next_attempt_at else None,
                 "last_error": r.last_error, "created_at": r.created_at.isoformat() if r.created_at else None,
             }
@@ -320,16 +322,22 @@ def sale_payload(db: Session, sale_id: int, request: Request, current_user: User
         return {**base, "state": "missing", "state_detail": ", ".join(missing), "ready": False,
                 "problems": [f"missing setting: {m}" for m in missing],
                 "eta_uuid": "", "payload": None, "qr_content": "", "qr_tlv": ""}
+    # the screen answers with the seller the paper prints (#2593): the identity frozen when the sale was made, not
+    # whatever Settings says while the preview is open
+    issued, _frozen = issued_identity(db, kind="sale", sale_id=sale.id, return_id=None, settings=settings,
+                                      branch=sale.branch)
+    issued_cfg = load_config(issued, sale.branch)
     try:
-        doc = build_sale_receipt(sale, cfg, settings, previous_uuid=previous_uuid_for(db, sale, cfg))
+        doc = build_sale_receipt(sale, issued_cfg, issued, previous_uuid=previous_uuid_for(db, sale, issued_cfg))
     except ReceiptBuildError as exc:
         return {**base, "state": "missing", "state_detail": ", ".join(exc.problems) or "settings",
                 "ready": False, "problems": exc.problems, "eta_uuid": (sale.eta_uuid or "").strip(),
                 "payload": None, "qr_content": "", "qr_tlv": ""}
-    qr = qr_content(cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    qr = qr_content(issued_cfg, doc["header"]["uuid"], doc["header"]["dateTimeIssued"],
+                    Decimal(str(doc["totalAmount"])))
     # A receipt that is not in the outbox yet has no UUID ETA will ever know: the paper prints the notice instead of
     # a QR for a document nobody sent (#1772). Only a queued or accepted row may put a code on the paper.
-    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), cfg)
+    stored = _stored_eta(stored_receipt(db, sale_id=sale.id), issued_cfg)
     if stored is None:
         return {**base, "state": "pending", "state_detail": "", "ready": True,
                 "problems": validate_receipt(doc), "eta_uuid": "",
