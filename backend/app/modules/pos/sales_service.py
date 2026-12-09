@@ -38,6 +38,7 @@ from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
 from app.shared.document_identity import SALE_RECEIPT, freeze_identity, paper_identity
+from app.shared.pack_cost import pack_refusal
 from app.shared.services import (
     D,
     allocate_money,
@@ -307,22 +308,8 @@ def _line_gross(allocs, med, pricing_policy: str) -> Decimal:
     return line_gross
 
 
-_PACK_REFUSAL_AR = {
-    "This medicine is not sold by strip.": "الدواء ده بيتباع بالعلبة بس، مش بالشريط",
-    "This medicine is not sold by tablet.": "الدواء ده بيتباع بالعلبة بس، مش بالحبة",
-}
-
-
-def _pack_refusal(med, exc: ValueError) -> str:
-    """The counter's refusal when the pack cannot be sold in the unit the till asked for.
-
-    The pharmacist reads Arabic and the till shows this detail verbatim, so the sentence is Arabic and names the
-    medicine; the server's own English sentence follows in brackets for an English client. The code stays
-    quantity_invalid, which is what the till branches on."""
-    ar = _PACK_REFUSAL_AR.get(str(exc))
-    if ar is None:
-        return f"{med.name_en}: {exc}"
-    return f"{med.name_ar or med.name_en}: {ar}. ({med.name_en}: {exc})"
+# the refusal lives in one place now, shared with every other path that moves stock in a unit (#2567)
+_pack_refusal = pack_refusal
 
 
 def preview_line_price(db: Session, current_user: User, medicine_id: int, branch_id: int, quantity: int, unit: str = "box") -> dict:
