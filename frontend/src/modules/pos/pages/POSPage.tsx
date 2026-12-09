@@ -620,12 +620,24 @@ export const POSPage: React.FC = () => {
   const STOCK_REFUSAL_MS = 6500;
   const later = (msg: string, ttl = 3800) => queueMicrotask(() => notify(msg, 'error', ttl));
 
+  // A quote is only a price for the branch it was read at (#2640). When the cashier's branch changes, every line's
+  // quote stops answering and the effect below asks again - and the cashier is told the figures are being re-read
+  // rather than watching them change under their hands.
+  const branchSeenRef = useRef<number | null>(null);
+  useEffect(() => {
+    const seen = branchSeenRef.current;
+    branchSeenRef.current = activeBranchId;
+    if (seen === null || seen === activeBranchId) return;
+    if (cart.length) notify(L('تم تغيير الفرع: بنقرأ أسعار السلة من الفرع الجديد.', 'Branch changed: re-reading the cart prices for this branch.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBranchId]);
+
   // The price of a line is the server's to say: under batch_price the shop charges the batch's own price and a line
   // can span batches, so the till asks for the line it actually has, and asks again whenever that line changes.
   useEffect(() => {
     let cancelled = false;
     cart.forEach((l) => {
-      if (quoteFor(quotesRef.current, l)) return;
+      if (quoteFor(quotesRef.current, l, activeBranchId)) return;
       quoteLine(l.medicine, activeBranchId, l)
         .then((q) => {
           if (!cancelled) setQuotes((prev) => ({ ...prev, [l.lid]: q }));
@@ -956,11 +968,11 @@ export const POSPage: React.FC = () => {
   const cartPriced = useMemo(
     // the line carries the server's answer itself, not a bare number: lineGross re-checks that the answer still
     // describes this line (units, quantities, and its parts adding up) before the till shows its total
-    () => cart.map((l) => { const q = quoteFor(quotes, l); return q ? { ...l, quote: q } : l; }),
-    [cart, quotes]
+    () => cart.map((l) => { const q = quoteFor(quotes, l, activeBranchId); return q ? { ...l, quote: q } : l; }),
+    [cart, quotes, activeBranchId]
   );
   // a line whose price is still in flight has no confirmed total: the sale waits for it rather than ring up a guess
-  const priceUpdating = cart.some((l) => !quoteFor(quotes, l));
+  const priceUpdating = cart.some((l) => !quoteFor(quotes, l, activeBranchId));
   const splitOn = legs.length >= 2;
   const creditOn = paymentMethod === 'credit' && !splitOn; // credit is a whole-sale method; the server refuses a credit leg
   // '' means "paid exactly what is due" for every other method; on a credit sale it means nothing paid yet
@@ -1053,7 +1065,7 @@ export const POSPage: React.FC = () => {
           // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
           // policy list was still loading, and the server refuses a policy that is not this customer's
           ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-          items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
+          items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l, activeBranchId)?.parts)),
           discount_amount: invoiceDiscount,
           // the shop's own rate, stated: a sale that leaves the rate out is charged the shop's rate, and a zero
           // now means a line priced at zero (#2281). An unknown rate is left out rather than sent as a zero.
@@ -1148,7 +1160,7 @@ export const POSPage: React.FC = () => {
     branch_id: activeBranchId,
     customer_id: customerId ? Number(customerId) : null,
     ...(policyId ? { insurance_policy_id: Number(policyId) } : {}),
-    items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l)?.parts)),
+    items: cartPriced.flatMap((l) => splitLineDiscount(l, quoteFor(quotes, l, activeBranchId)?.parts)),
     discount_amount: invoiceDiscount,
     // the same rate the sale will state: a held cart priced at one rate and sold at another is a cart that changes
     // its mind on the way to the drawer (#2281). Unknown rate: left out, so the server charges the shop's.

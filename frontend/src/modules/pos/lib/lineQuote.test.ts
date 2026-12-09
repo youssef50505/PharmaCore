@@ -4,10 +4,11 @@ const calls: string[] = [];
 vi.mock('@/shared/api/api', () => ({
   apiRequest: vi.fn(async (path: string) => {
     calls.push(path);
-    // the server charges the batch price: 30 a box, 10 a strip, 1 a tablet
-    if (path.includes('unit=box')) return { unit_price: 30, line_total: 30 };
-    if (path.includes('unit=strip')) return { unit_price: 10, line_total: 20 };
-    return { unit_price: 1, line_total: 3 };
+    // the server charges the batch price: 30 a box, 10 a strip, 1 a tablet, and names the branch it priced for
+    const branch_id = Number(new URL(path, 'http://till.local').searchParams.get('branch_id'));
+    if (path.includes('unit=box')) return { unit_price: 30, line_total: 30, branch_id };
+    if (path.includes('unit=strip')) return { unit_price: 10, line_total: 20, branch_id };
+    return { unit_price: 1, line_total: 3, branch_id };
   }),
 }));
 
@@ -48,6 +49,17 @@ describe('lineQuote', () => {
     // 68.00 for one box, 680.00 for the line, in the same part: the till must not read a price out of it
     const lying = { signature: 'box:1', total: 680, parts: [{ unit: 'box' as const, quantity: 1, unit_price: 68, line_total: 680 }] };
     expect(quoteFor({ 'l-1': lying }, { lid: 'l-1', medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0 })).toBeUndefined();
+  });
+
+  it('an answer for another branch is not this till\'s price, however well it adds up (#2640)', async () => {
+    const q = await quoteLine(med, 1, line());
+    expect(q.branch_id).toBe(1);
+    // the same quote is a price at branch 1 and not a price at branch 2
+    expect(quoteFor({ 'l-1': q }, { lid: 'l-1', ...line() }, 1)?.total).toBe(53);
+    expect(quoteFor({ 'l-1': q }, { lid: 'l-1', ...line() }, 2)).toBeUndefined();
+    // a quote that does not name a branch cannot prove it belongs to the till asking
+    const anonymous = { signature: 'box:1', total: 30, parts: [{ unit: 'box' as const, quantity: 1, unit_price: 30, line_total: 30 }] };
+    expect(quoteFor({ 'l-1': anonymous }, { lid: 'l-1', medicine: med, boxes: 1, strips: 0, tabs: 0, discount: 0 }, 1)).toBeUndefined();
   });
 
   it('quoteFor only answers for the exact line it was asked about', async () => {

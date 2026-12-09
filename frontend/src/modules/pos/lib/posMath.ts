@@ -18,6 +18,8 @@ export interface LineQuoteLike {
   signature: string;
   total: number;
   parts: QuotedPart[];
+  /** the branch the server priced this line for: a quote from another counter is not a price here (#2640) */
+  branch_id?: number;
 }
 
 /** One cart line: how many boxes, strips and tablets of one medicine, and an EGP discount on the whole line. */
@@ -112,8 +114,10 @@ export const lineSignature = (l: { boxes: number; strips: number; tabs: number }
  * The part check allows half a piastre per unit of rounding. The server rounds the unit price to the piastre and
  * keeps the line total exact, so a 12-box line quoted at 61.33 carries a total of 736.00, not 735.96 - and a part
  * that says 68.00 x 1 = 680.00 is nine piastres a unit outside anything rounding can explain. */
-export const quoteAnswersLine = (q: LineQuoteLike | undefined, l: { boxes: number; strips: number; tabs: number }): boolean => {
+export const quoteAnswersLine = (q: LineQuoteLike | undefined, l: { boxes: number; strips: number; tabs: number }, branchId?: number): boolean => {
   if (!q || q.signature !== lineSignature(l)) return false;
+  // a price read from another branch's shelf is not this till's price, whatever it adds up to (#2640)
+  if (branchId !== undefined && q.branch_id !== branchId) return false;
   const own = quotePartsOf(l);
   if (own.length !== q.parts.length) return false;
   let sum = 0;
