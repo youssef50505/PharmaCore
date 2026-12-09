@@ -11,7 +11,7 @@ def _ret(**over):
         refund_method="cash", refund_amount=100.0, debt_part=None, company_part=None,
         reason="", created_at=NS(isoformat=lambda: "2026-12-02T10:00:00"),
         items=[NS(sale_item_id=1, medicine_id=9, medicine=NS(name_en="Panadol", name_ar="بانادول"),
-                  unit="box", unit_price=50.0, quantity=2, amount=100.0)],
+                  unit="box", unit_price=50.0, quantity=2, amount=100.0, condition="sellable")],
     )
     for k, v in over.items():
         setattr(r, k, v)
@@ -27,3 +27,10 @@ def test_serializer_exposes_the_insurer_share():
 
 def test_no_insurance_serializes_zero():
     assert _serialize_return(_ret())["company_part"] == 0
+
+
+def test_a_line_written_before_the_condition_column_reads_as_sellable():
+    """Rows written before #2014 have no condition, and every one of them was restocked."""
+    r = _ret()
+    r.items[0].condition = None
+    assert _serialize_return(r)["items"][0]["condition"] == "sellable"
