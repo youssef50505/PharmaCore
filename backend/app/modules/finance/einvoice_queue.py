@@ -41,7 +41,7 @@ from app.modules.finance.einvoice_serialization import batch_hash, from_wire_jso
 from app.modules.finance.einvoice_signing import Signer, SigningError
 from app.modules.finance.einvoice_validation import validate_receipt
 from app.shared.document_identity import (
-    SALE_RECEIPT, SALE_RETURN, document_identity, identity_settings,
+    SALE_RECEIPT, SALE_RETURN, document_identity, identity_recorded, identity_settings,
 )
 from app.shared.services import D, money_round
 from app.shared.values import paid_by_line
@@ -115,7 +115,7 @@ def issued_identity(db: Session, *, kind: str, sale_id: Optional[int], return_id
         # a credit note for a whole-invoice refund is keyed by its sale and has no row of its own: the identity the
         # invoice it credits was issued under is the one it names
         row = document_identity(db, SALE_RECEIPT, sale_id)
-    if row is None:
+    if not identity_recorded(row):
         return identity_settings(settings, None, branch), False
     issued = identity_settings(settings, row, branch)
     try:
