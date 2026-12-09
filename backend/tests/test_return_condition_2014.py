@@ -180,6 +180,24 @@ class ReturnCondition2014(unittest.TestCase):
         self.assertEqual(damaged_rows[0][2], "box (damaged)")
         self.assertEqual(good_rows[0][2], "box")
 
+    def test_the_closing_slip_counts_what_did_not_go_back_on_the_shelf(self):
+        """The drawer's slip says it refunded for goods that did not return to the shelf: the cash is in the drawer and
+        the stock is not on its shelf, and a slip that stayed silent read as an ordinary return (#2014)."""
+        from app.modules.pos.shift_read_model import returns_not_sellable
+        with SessionLocal() as db:
+            shift = db.query(Shift).filter(Shift.branch_id == 1, Shift.status == "open").first()
+            before = returns_not_sellable(db, shift)
+        sale = self.sell(qty=1)
+        refund = D(str(sale["total_amount"]))
+        r = self.give_back(sale, 1, condition="damaged")
+        self.assertEqual(r.status_code, 200, r.text)
+        with SessionLocal() as db:
+            shift = db.query(Shift).filter(Shift.branch_id == 1, Shift.status == "open").first()
+            after = returns_not_sellable(db, shift)
+        self.assertEqual(after["not_sellable_count"], before["not_sellable_count"] + 1)
+        self.assertEqual(D(str(after["not_sellable_amount"])),
+                         D(str(before["not_sellable_amount"])) + refund)
+
     def test_a_line_written_before_the_column_reads_as_sellable(self):
         """Rows written before the column were restocked, so a reader must not invent a condition for them."""
         sale = self.sell(qty=1)
