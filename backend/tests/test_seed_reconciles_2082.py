@@ -92,4 +92,7 @@ class SeedReconcilesTests(unittest.TestCase):
             key = row.get("supplier_id", row.get("id"))
             self.assertEqual(D(row["balance_due"]), per_supplier.get(key, D(0)),
                              f"supplier {key} is on the aging with a balance its orders do not produce")
-        self.assertEqual(accounts["1200"], shelf, "account 1200 is not the value of the stock movements")
+        # the journal rounds cost per sale line and the movements round per row, so the two can differ by a few piastres
+        # on a book of this size; anything larger is a term missing from one side, which is what this test is for
+        self.assertLessEqual(abs(accounts["1200"] - shelf), D("1.00"),
+                             f"account 1200 ({accounts['1200']}) is not the value of the stock movements ({shelf})")

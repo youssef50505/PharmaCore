@@ -628,12 +628,17 @@ def seed_database(db: Session) -> dict:
     for b in batches:
         batches_by_supplier.setdefault(b.supplier_id, []).append(b)
 
+    # The receipt is the opening purchase, so it is sized like the opening movement: what the shelf holds now plus
+    # what the seeded sales already took off it. Sizing it to the shelf alone made the order and the movement disagree
+    # by the sold units, and the two valuations of 1200 then differed by exactly that cost (#2542).
+    _sold_for_orders = {id(b): n for b, n in initial_boost.values()}
+
     def _order_items(rows):
         return [
             PurchaseOrderItem(
                 medicine_id=b.medicine_id,
-                quantity_ordered=b.quantity or 0,
-                quantity_received=b.quantity or 0,
+                quantity_ordered=(b.quantity or 0) + _sold_for_orders.get(id(b), 0),
+                quantity_received=(b.quantity or 0) + _sold_for_orders.get(id(b), 0),
                 unit_cost=b.purchase_price,
                 batch_number=b.batch_number,
                 expiry_date=b.expiry_date,
