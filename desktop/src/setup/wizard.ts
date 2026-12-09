@@ -148,8 +148,24 @@ export function createSetupRunner(deps: WizardDeps): (input: SetupCompleteInput)
           });
           if (!made.ok) return { ok: false, step: 'account', code: made.code, error: made.error };
           if (made.code === 'backup_setting_failed') deps.log?.warn(`Setup: ${made.error ?? 'engine backup setting was not saved'}`);
-        } else if (await needsOwnerAccount(status.apiUrl, deps.requestState)) {
-          return { ok: false, step: 'account', code: 'admin_required', error: 'An owner account is required for a new pharmacy.' };
+        } else {
+          const owner = await ownerAccountCheck(status.apiUrl, deps.requestState);
+          if (owner.state === 'unreadable') {
+            // Fail closed: finishing setup with no owner account leaves the pharmacy with nobody who can
+            // approve discounts or change settings, and nothing would say so.
+            deps.log?.warn(`Setup: could not read the engine setup state: ${owner.reason}`);
+            return {
+              ok: false,
+              step: 'account',
+              code: 'owner_check_failed',
+              error:
+                `تعذر التأكد من وجود حساب مالك على المحرك (${owner.reason}). لم يتم إنهاء الإعداد؛ اضغط "إنهاء" للمحاولة مرة أخرى. / ` +
+                `Could not confirm whether this pharmacy already has an owner account (${owner.reason}). Setup was not finished; press Finish to retry.`,
+            };
+          }
+          if (owner.state === 'required') {
+            return { ok: false, step: 'account', code: 'admin_required', error: 'An owner account is required for a new pharmacy.' };
+          }
         }
       }
 
@@ -171,11 +187,18 @@ function parsed(url: string): string {
   return p.ok ? p.origin : url;
 }
 
-async function needsOwnerAccount(apiUrl: string, requestState?: WizardDeps['requestState']): Promise<boolean> {
+/** Whether this database still needs its first owner account, or that the engine could not say. */
+type OwnerAccountCheck = { state: 'required' | 'not_required' } | { state: 'unreadable'; reason: string };
+
+async function ownerAccountCheck(apiUrl: string, requestState?: WizardDeps['requestState']): Promise<OwnerAccountCheck> {
+  let res: { status: number; json: unknown };
   try {
-    const res = await (requestState ?? ((url) => requestEngineJson(url, 'GET', '/api/setup/state')))(apiUrl);
-    return res.status === 200 && (res.json as { needs_setup?: boolean } | null)?.needs_setup === true;
-  } catch {
-    return false;
+    res = await (requestState ?? ((url) => requestEngineJson(url, 'GET', '/api/setup/state')))(apiUrl);
+  } catch (err: unknown) {
+    return { state: 'unreadable', reason: err instanceof Error ? err.message : String(err) };
   }
+  if (res.status !== 200) return { state: 'unreadable', reason: `engine answered ${res.status}` };
+  const needs = (res.json as { needs_setup?: unknown } | null)?.needs_setup;
+  if (typeof needs !== 'boolean') return { state: 'unreadable', reason: 'the engine state had no needs_setup flag' };
+  return { state: needs ? 'required' : 'not_required' };
 }
