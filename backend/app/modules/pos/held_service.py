@@ -292,6 +292,54 @@ def _estimate_stale(payload: dict, parked_total: Decimal, tax_rate_now: Decimal)
     return now_total != money_round(parked_total)
 
 
+def _stored_line(item: dict) -> dict:
+    """One stored cart line as the till showed it: the price the customer was quoted, no catalogue read."""
+    unit_price = D(item.get("unit_price") or 0)
+    quantity = D(item.get("quantity") or 0)
+    discount = D(item.get("discount_amount") or 0)
+    return {"medicine_id": item.get("medicine_id"), "unit": item.get("unit") or "box",
+            "quantity": item.get("quantity") or 0, "unit_price": money_float(unit_price),
+            "discount_amount": money_float(discount),
+            "line_total": money_float(money_round(unit_price * quantity - discount))}
+
+
+def _customer_names(customer: Optional[Customer], row: HeldInvoice) -> tuple:
+    """The name the till shows and the name the Arabic screen shows, each falling back to the other. A cart parked
+    for no customer keeps the name the till typed, and has no Arabic one."""
+    if not customer:
+        return (row.customer_name or ""), ""
+    return (customer.name_en or customer.name_ar), (customer.name_ar or customer.name_en)
+
+
+def _estimate_figures(payload: dict, row: HeldInvoice, cart: Optional[dict],
+                      tax_rate_now: Decimal) -> dict:
+    """What the slip said when the cart was parked, and what the same cart costs today once it has been priced. The
+    list does not price the cart: it only asks whether the stored figure still holds at today's rate."""
+    parked_total = money_round(D(row.estimated_total or 0))
+    current_total = money_round(D(cart["total"])) if cart is not None else None
+    return {"estimated_total": money_float(parked_total),
+            "current_total": money_float(current_total) if current_total is not None else None,
+            "estimate_changed": current_total is not None and current_total != parked_total,
+            "estimate_stale": cart is None and _estimate_stale(payload, parked_total, tax_rate_now)}
+
+
+def _parked_money(payload: dict) -> dict:
+    """The money the cart was parked with, so a resumed cart comes back on the method the customer was told instead
+    of on the till's default. `sale_payload` is not the place for it: the server rewrites that payload's amount_paid
+    to the customer's share for everything but a credit sale."""
+    return {"payment_method": (payload.get("payment_method") or "cash"),
+            "amount_paid": money_float(D(payload.get("amount_paid") or 0)),
+            "payments": payload.get("payments") or []}
+
+
+def _row_stamps(row: HeldInvoice) -> dict:
+    """When the cart was parked, when it stops being offered, when it came back, and why it was thrown away."""
+    return {"created_at": row.created_at.isoformat() if row.created_at else None,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            "resumed_at": row.resumed_at.isoformat() if row.resumed_at else None,
+            "discard_reason": row.discard_reason or ""}
+
+
 def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None,
              tax_rate_now: Optional[Decimal] = None) -> dict:
     """One held invoice as the till and the owner see it. `cart` prices it from today's catalogue; without it the
@@ -300,49 +348,31 @@ def held_out(db: Session, row: HeldInvoice, cart: Optional[dict] = None,
         payload = json.loads(row.payload or "{}")
     except ValueError:
         payload = {}
-    items = payload.get("items") or []
+    stored = payload.get("items") or []
     if cart is None:
-        items_out = [{"medicine_id": i.get("medicine_id"), "unit": i.get("unit") or "box",
-                      "quantity": i.get("quantity") or 0, "unit_price": money_float(D(i.get("unit_price") or 0)),
-                      "discount_amount": money_float(D(i.get("discount_amount") or 0)),
-                      "line_total": money_float(money_round(D(i.get("unit_price") or 0) * D(i.get("quantity") or 0)
-                                                            - D(i.get("discount_amount") or 0)))} for i in items]
+        items_out = [_stored_line(i) for i in stored]
         cart_out = None
     else:
         items_out = cart["lines"]
         cart_out = cart
     customer = db.get(Customer, row.customer_id) if row.customer_id else None
-    parked_total = money_round(D(row.estimated_total or 0))
-    current_total = money_round(D(cart["total"])) if cart is not None else None
+    name, name_ar = _customer_names(customer, row)
     if tax_rate_now is None:
         tax_rate_now = _settings_tax_rate(db)
     return {
         "id": row.id, "status": row.status, "branch_id": row.branch_id,
         "shift_id": row.shift_id, "register_id": row.register_id,
         "customer_id": row.customer_id,
-        "customer_name": (customer.name_en or customer.name_ar) if customer else (row.customer_name or ""),
-        "customer_name_ar": (customer.name_ar or customer.name_en) if customer else "",
+        "customer_name": name,
+        "customer_name_ar": name_ar,
         "note": row.note or "",
         "item_count": int(row.item_count or 0),
-        # what the slip said when the cart was parked, and what the same cart costs today when it has been priced
-        "estimated_total": money_float(parked_total),
-        "current_total": money_float(current_total) if current_total is not None else None,
-        "estimate_changed": current_total is not None and current_total != parked_total,
-        # the list does not price the cart: it asks only whether the stored figure still holds at today's rate
-        "estimate_stale": cart is None and _estimate_stale(payload, parked_total, tax_rate_now),
-        # the money the cart was parked with, so a resumed cart comes back on the method the customer was told
-        # instead of on the till's default. `sale_payload` is not the place for it: the server rewrites that
-        # payload's amount_paid to the customer's share for everything but a credit sale.
-        "payment_method": (payload.get("payment_method") or "cash"),
-        "amount_paid": money_float(D(payload.get("amount_paid") or 0)),
-        "payments": payload.get("payments") or [],
+        **_estimate_figures(payload, row, cart, tax_rate_now),
+        **_parked_money(payload),
         "items": items_out,
         "estimate": cart_out,
         "created_by": _person(db.get(User, row.created_by) if row.created_by else None),
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
-        "resumed_at": row.resumed_at.isoformat() if row.resumed_at else None,
-        "discard_reason": row.discard_reason or "",
+        **_row_stamps(row),
     }
 
 
