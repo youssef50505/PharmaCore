@@ -35,7 +35,7 @@ def _sale(db, n):  # noqa: F811
     return _sale_for_receipt(db, sale.id)
 
 
-def _sale_row(db, sale_id):
+def _sale_row(db, sale_id):  # noqa: F811
     return db.query(EtaOutbox).filter(EtaOutbox.doc_kind == "sale", EtaOutbox.sale_id == sale_id).one()
 
 
@@ -51,13 +51,13 @@ def _return(db, sale, when=NOW):  # noqa: F811
     return ret
 
 
-def _return_rows(db, ret_id):
+def _return_rows(db, ret_id):  # noqa: F811
     return (db.query(EtaOutbox)
             .filter(EtaOutbox.doc_kind == "return", EtaOutbox.return_id == ret_id)
             .order_by(EtaOutbox.id).all())
 
 
-def _printed(db, ret_id):
+def _printed(db, ret_id):  # noqa: F811
     return return_receipt_eta(db, db.get(SaleReturn, ret_id), SETTINGS)
 
 
