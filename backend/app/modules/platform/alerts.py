@@ -9,11 +9,13 @@ import time
 from datetime import date, timedelta
 from typing import Optional
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, joinedload
 
 from decimal import Decimal
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
+from app.models.system_audit import local_now
 from app.core.permissions import effective_roles
 from app.shared.services import D, get_settings_dict, money_ar, money_float, money_round, stock_qty_label
 from app.core import clock
@@ -116,18 +118,36 @@ def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message
         if not once:
             existing.message_en, existing.message_ar, existing.severity = message_en, message_ar, severity
         return False
-    try:
-        with db.begin_nested():
-            db.add(Notification(title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
-                                category=category, severity=severity, branch_id=branch_id))
-    except IntegrityError:
+    created = _insert_alert(db, dict(
+        title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
+        category=category, severity=severity, branch_id=branch_id,
+    ))
+    if not created and not once:
         # the other worker won the race between our SELECT and our INSERT: its row is the alert, refresh it in place
-        if not once:
-            again = _find_alert(db, category=category, title_en=title_en, branch_id=branch_id, once=once).first()
-            if again:
-                again.message_en, again.message_ar, again.severity = message_en, message_ar, severity
-        return False
-    return True
+        again = _find_alert(db, category=category, title_en=title_en, branch_id=branch_id, once=once).first()
+        if again:
+            again.message_en, again.message_ar, again.severity = message_en, message_ar, severity
+    return created
+
+
+def _insert_alert(db: Session, values: dict) -> bool:
+    """INSERT ... ON CONFLICT DO NOTHING, one statement (SQLite: INSERT OR IGNORE). True when the row was written.
+
+    One statement rather than a savepoint around an insert: the payables report raises its own alert inside the
+    request that computes it, and the savepoint cost it two extra round trips on a path with a pinned query budget
+    (`tests/test_payables_aging_perf.py`). The conflict target is the whole row's unique index, so the losing worker
+    of a race gets a no-op instead of an error and reads the winner's row afterwards."""
+    values = dict(values, created_at=local_now())
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        stmt = pg_insert(Notification).values(**values).on_conflict_do_nothing()
+    elif dialect == "sqlite":
+        stmt = sqlite_insert(Notification).values(**values).on_conflict_do_nothing()
+    else:  # a dialect with neither: let the unique index raise, the caller has no row to keep
+        db.add(Notification(**values))
+        db.flush()
+        return True
+    return db.execute(stmt).rowcount == 1
 
 
 def _stock_rows(db: Session) -> list:
