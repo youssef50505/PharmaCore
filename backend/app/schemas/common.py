@@ -30,18 +30,19 @@ class _Base(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _numbers_are_latin_digits(cls, data):
-        """A number typed on an Arabic keyboard is refused, not silently read as 5000.
+        """A number typed on an Arabic keyboard is read as the number it is.
 
-        `float()` parsing refuses a non-ASCII digit, but `Decimal()` accepts any Unicode decimal digit, so the money
-        fields would have started taking "٥٠٠٠" as 5000 once they became `Decimal` (#2543). Text fields are left
-        alone: a phone number is allowed to carry Arabic-Indic digits, a salary is not.
+        The counter is Arabic RTL, so ٥٠٠٠ in a salary box is a clerk typing, not a mistake. A numeric field's digits
+        are translated to Latin before validation and everything else is left exactly as typed, so "٥٠٠٠" reads as
+        5000 and "٥٠٠٠ ريال" is still refused because it is not a number. Text fields are untouched: a phone number
+        keeps its Arabic-Indic digits, because it is a phone number and not a quantity.
         """
         if isinstance(data, dict):
             for name, info in cls.model_fields.items():
                 value = data.get(name)
                 if isinstance(value, str) and _is_number(info.annotation) and any(
                         ch.isdigit() and not ch.isascii() for ch in value):
-                    raise ValueError("use Latin digits")
+                    data = {**data, name: value.translate(_ID_DIGITS)}
         return data
 
 

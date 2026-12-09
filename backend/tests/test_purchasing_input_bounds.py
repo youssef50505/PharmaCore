@@ -54,6 +54,19 @@ class PurchasingInputBoundsTests(_Base):
         self.assertEqual(dec(po["total_amount"]), lines)
         self.assertEqual(dec(po["total_amount"]), dec(28.03))
 
+    def test_arabic_digits_in_a_quantity_and_a_cost_are_read_as_numbers(self):
+        """A clerk on an Arabic keyboard types ٢ and ١.٥٠: the order is two boxes at 1.50, and it adds up to 3.00."""
+        from support import dec
+        sid = self.supplier(name_en="Arabic Keys Co").json()["id"]
+        r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id,
+                     "items": [{"medicine_id": self.med_id, "quantity_ordered": "٢", "unit_cost": "١.٥٠"}]})
+        self.assertEqual(r.status_code, 200, r.text)
+        po = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == r.json()["id"])
+        line = po["items"][0]
+        self.assertEqual(line["quantity_ordered"], 2)
+        self.assertEqual(dec(line["unit_cost"]), dec(1.50))
+        self.assertEqual(dec(po["total_amount"]), dec(3.00))
+
     def test_receive_and_return_quantities_are_bounded(self):
         sid = self.supplier(name_en="Recv Bounds").json()["id"]
         r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": [{"medicine_id": self.med_id, "quantity_ordered": 5, "unit_cost": 2}]})
