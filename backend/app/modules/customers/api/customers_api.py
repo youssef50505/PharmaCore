@@ -121,8 +121,8 @@ def customer_write_offs(customer_id: int, db: Session = Depends(get_db), current
 @router.get("/api/customers/aging")
 def customers_aging(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Receivables by age, in the same shape and buckets as the supplier payables aging: `customers`,
-    `total_outstanding`, `customers_in_credit`, `credit_total`, and per row `debt_balance` (stored) with `net_balance`
-    derived beside it. A customer who has paid more than they owe appears with `in_credit` set rather than disappearing."""
+    `total_outstanding`, and per row `debt_balance` (stored) with `net_balance` derived beside it. A customer who owes with
+    no open invoice behind the balance appears with that balance in the current bucket rather than disappearing."""
     return account_service.customer_aging(db, current_user)
 
 
