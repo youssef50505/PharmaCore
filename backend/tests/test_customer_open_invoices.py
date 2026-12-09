@@ -146,7 +146,7 @@ class CustomerOpenInvoiceTests(unittest.TestCase):
     def test_the_aging_report_totals_match_the_open_invoices(self):
         r = self.c.get("/api/customers/aging", headers=self.h)
         self.assertEqual(r.status_code, 200, r.text)
-        rows = r.json()
+        rows = r.json()["customers"]
         mine = next((e for e in rows if e["customer_id"] == self.customer), None)
         self.assertIsNotNone(mine, f"a customer who owes has to appear in the aging report: {rows}")
         open_total = sum(Decimal(str(i["open"])) for i in self._open()["invoices"])
