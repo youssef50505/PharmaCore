@@ -690,7 +690,9 @@ def seed_database(db: Session) -> dict:
             supplier_id=_sup.id,
             purchase_order_id=_order.id,
             amount=_order.total_amount,
-            payment_method="cash",
+            # settled by transfer rather than out of the drawer: a cash payment outside a shift unbalances the day's
+            # slip, and the demo's drawer has to add up
+            payment_method="bank_transfer",
             reference_no=f"COD-{_order.po_number}",
             notes=f"Paid on delivery for {_order.po_number}",
             paid_by=u_admin.id,
