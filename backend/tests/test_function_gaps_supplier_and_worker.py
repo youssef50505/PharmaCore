@@ -12,26 +12,30 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.clock import now as clock_now
 from app.models import Customer, Sale, Supplier, SupplierPayment
 from app.modules.finance import einvoice_queue, einvoice_worker
-from app.modules.platform.seed import seed_database
 from app.modules.purchasing.suppliers_service import balance_gap
 
 
 def setup_module(module):
+    """The schema this module writes to.
+
+    Each case makes the supplier it works on and deletes it again. The suite shares one database, so a supplier left by
+    another module, or by the demo seed, is not something this file can count on being there.
+    """
     Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
-    try:
-        if db.query(Customer).count() == 0:
-            seed_database(db)
-    finally:
-        db.close()
+
+
+def _a_supplier(db, balance_due=Decimal("500.00")):
+    supplier = Supplier(name_en="Balance Gap Co", name_ar="شركة فرق الرصيد", balance_due=balance_due)
+    db.add(supplier)
+    db.commit()
+    return supplier
 
 
 def test_balance_gap_is_what_the_documents_do_not_explain():
     """A balance typed lower than the documents add up to leaves exactly that much unexplained."""
     db = SessionLocal()
     try:
-        supplier = db.query(Supplier).first()
-        assert supplier is not None, "the seed has no supplier"
+        supplier = _a_supplier(db)
         original = Decimal(str(supplier.balance_due or 0))
         before = balance_gap(db, supplier)
         supplier.balance_due = original - Decimal("50.00")
@@ -41,6 +45,8 @@ def test_balance_gap_is_what_the_documents_do_not_explain():
         db.commit()
         assert balance_gap(db, supplier) == before
     finally:
+        db.delete(supplier)
+        db.commit()
         db.close()
 
 
@@ -48,8 +54,7 @@ def test_balance_gap_treats_a_payment_as_a_document_that_explains_the_balance():
     """A payment and the matching drop in the balance cancel out: what the documents explain stays explained."""
     db = SessionLocal()
     try:
-        supplier = db.query(Supplier).first()
-        assert supplier is not None
+        supplier = _a_supplier(db)
         original = Decimal(str(supplier.balance_due or 0))
         before = balance_gap(db, supplier)
         payment = SupplierPayment(supplier_id=supplier.id, amount=Decimal("50.00"),
@@ -62,6 +67,8 @@ def test_balance_gap_treats_a_payment_as_a_document_that_explains_the_balance():
         supplier.balance_due = original
         db.commit()
     finally:
+        db.delete(supplier)
+        db.commit()
         db.close()
 
 
