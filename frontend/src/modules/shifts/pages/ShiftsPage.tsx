@@ -573,6 +573,25 @@ export const ShiftsPage: React.FC = () => {
                 )}
               </div>
             )}
+            {(slip.pending_returns?.count ?? 0) > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-pending-returns">
+                <div className="flex justify-between font-bold text-amber-700"><span>{ar ? 'مرتجعات لسه مستنية موافقة المالك' : 'Returns still waiting for the owner'}</span><span><span className="amount">{money(slip.pending_returns.total)}</span></span></div>
+                {/* The drawer closes holding this money and owing it. A slip that stayed silent let a shift read
+                    "balanced" while the customer's refund was still inside the till (#2013). */}
+                <div className="text-[10px] text-amber-700">{ar ? `${slip.pending_returns.count} طلب: الفلوس لسه في الدرج ومستحقة للعميل. مامشيش ولا اترد، والصنف ما رجعش.` : `${slip.pending_returns.count} request(s): the money is still in the drawer and owed to the customer. Nothing was paid back and nothing came in.`}</div>
+                {(slip.pending_returns.items || []).map((r: any) => (
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-600"><span>#{localizeDigits(String(r.id), lang)}{r.invoice_number ? ` • ${r.invoice_number}` : ''}{r.requested_by ? ` • ${pick(r.requested_by.en, r.requested_by.ar)}` : ''}</span><span className="tabular-nums"><span className="amount">{money(r.amount)}</span></span></div>
+                ))}
+              </div>
+            )}
+            {(slip.returns_from_earlier_shifts?.length ?? 0) > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-returns-from-earlier">
+                <div className="font-bold">{ar ? 'مرتجعات اتدفعت من الدرج ده وطلبتها وردية تانية' : 'Returns paid from this drawer that an earlier shift asked for'}</div>
+                {slip.returns_from_earlier_shifts.map((r: any) => (
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-600"><span>{ar ? `من وردية #${r.from_shift_id ?? '—'}` : `from shift #${r.from_shift_id ?? '—'}`}</span><span className="tabular-nums"><span className="amount">{money(r.amount)}</span></span></div>
+                ))}
+              </div>
+            )}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
               <div className="flex justify-between font-bold" data-testid="slip-sales-total"><span>{ar ? 'صافي المبيعات بعد المرتجعات' : 'Net sales after returns'}</span><span><span className="amount">{money(slip.sales_total)}</span></span></div>
               <div className="text-[10px] text-slate-500">{ar ? 'إجمالي المبيعات ناقص المرتجعات اللي على فواتير الشفت. مرتجع على فاتورة شفت أقدم بيتخصم في شفته هو.' : 'gross sales minus the returns on this shift invoices; a return on an earlier shift invoice is netted in that shift.'}</div>

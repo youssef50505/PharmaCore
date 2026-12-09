@@ -20,7 +20,7 @@ from app.core.permissions import (
 )
 from app.core.security import log_audit
 from app.models import (
-    CashOutRequest, Register, Shift, ShiftCorrection, ShiftHandover,
+    CashOutRequest, Register, ReturnApprovalRequest, Shift, ShiftCorrection, ShiftHandover,
     ShiftMember, User, WorkSession,
 )
 from app.modules.auth.sessions import close_session, shared_mode_on
@@ -341,6 +341,18 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             pend.decided_at = clock.now()
             log_audit(db, "SHIFT_CASH_OUT_REQUEST_EXPIRED", "cash_out_request", str(pend.id),
                       f"Shift {shift.id} closed while {pend.amount:.2f} EGP ({pend.description}) was still waiting. It was not counted as paid out.",
+                      user=current_user, severity="warning")
+        # A pending return is not a pending cash-out: the cash-out simply does not happen, while a return the counter
+        # already promised leaves the customer owed money. So it is not expired here - it is carried, and the audit
+        # trail says the shift closed holding it (#2013).
+        waiting_returns = db.query(ReturnApprovalRequest).filter(
+            ReturnApprovalRequest.shift_id == shift.id, ReturnApprovalRequest.status == "pending").all()
+        if waiting_returns:
+            owed = sum((D(r.total) for r in waiting_returns), D("0"))
+            log_audit(db, "SHIFT_CLOSED_WITH_PENDING_RETURNS", "shift", str(shift.id),
+                      f"Shift {shift.id} closed while {len(waiting_returns)} return request(s) worth "
+                      f"{money_float(owed):.2f} EGP were still waiting for the owner. The money stayed in the drawer "
+                      f"and is owed to the customer.",
                       user=current_user, severity="warning")
         ended: list = []
         if shared_mode_on(db):
