@@ -2,6 +2,12 @@
 
 Each test file still builds its own isolated database, because the database file is chosen
 at import time. Only the repeated login boilerplate lives here.
+
+A test database is never empty: `seed_database` fills it with a demo shop whose suppliers,
+customers, stock and ledger already carry numbers. So assert what a change is worth, not the total
+it lands on - the delta of the row, the account or the report the change touches - and check that
+your row is in the answer rather than that it is the only row. Three reds on #2541 came from
+breaking this rule inside the tests, not from the product, and each one cost a CI run.
 """
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
