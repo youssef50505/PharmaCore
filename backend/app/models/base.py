@@ -29,7 +29,7 @@ from app.core import db_constraints
 Money = Numeric(14, 2, asdecimal=False)
 
 
-Price = Numeric(14, 4, asdecimal=False)
+Price = Numeric(14, 4, asdecimal=True)
 
 
 def local_now() -> datetime:
