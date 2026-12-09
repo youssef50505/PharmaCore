@@ -1,0 +1,37 @@
+name: covmap
+
+# Throwaway measurement lane: how many backend functions does the suite actually
+# execute? Reports, never enforces. Not part of the required checks.
+
+on:
+  push:
+    branches: ['covmap/**']
+
+permissions:
+  contents: read
+
+jobs:
+  covmap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: install
+        run: pip install -q -r backend/requirements.txt -r backend/requirements-dev.txt pytest-xdist
+      - name: suite with coverage
+        working-directory: backend
+        run: python -m pytest tests -q -n 4 --timeout=600 --cov=app --cov-report=json:cov.json -p no:cacheprovider
+      - name: function map
+        run: |
+          python backend/scripts/function_coverage.py backend/app backend/cov.json --json > covmap.json
+          python backend/scripts/function_coverage.py backend/app backend/cov.json --list | head -200 > covmap.txt || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: covmap
+          path: |
+            covmap.json
+            covmap.txt
+            backend/cov.json
