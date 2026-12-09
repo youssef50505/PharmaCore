@@ -20,6 +20,7 @@ from app.models import (Branch, ClaimSettlement, ClaimSettlementAllocation, Cust
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.core import clock
 from app.modules.finance.accounting import ZERO, sale_effects
+from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
 from app.shared.pack_cost import tablets_per_box
@@ -198,12 +199,11 @@ def _split_rail_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     entries = [_rail_move(day, "sales", "Split-tender sales: cash and non-cash legs", amt) for day, amt in sorted(by_day.items())]
 
     # a refunded split invoice sends each leg back on its own rail, so the refund entry is corrected the opposite way
-    first_refund = (db.query(StockMovement.reference_id.label("sale_id"), func.min(StockMovement.created_at).label("at"))
-                    .filter(StockMovement.reference_type == "REFUND").group_by(StockMovement.reference_id).subquery())
-    day_col = func.coalesce(first_refund.c.at, Sale.created_at)
+    first_refund = first_refund_subquery(db)
+    day_col = refund_day(first_refund)
     rq = (db.query(Sale, day_col).options(joinedload(Sale.payments)).outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
           .filter(Sale.status == "refunded", day_col >= lo, day_col < hi)
-          .filter(~db.query(SaleReturn.id).filter(SaleReturn.sale_id == Sale.id).exists()))
+          .filter(not_settled_by_returns(db)))
     if branch_id:
         rq = rq.filter(Sale.branch_id == branch_id)
     back: dict[date, Decimal] = {}
