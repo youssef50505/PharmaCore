@@ -25,7 +25,7 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import PurchaseOrder, StockMovement, SupplierPayment  # noqa: E402
-from app.modules.finance.ledger import po_received_value, po_tax_share  # noqa: E402
+from app.modules.finance.ledger import po_received_value, po_tax_share, stock_value_at  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 D = lambda v: Decimal(str(v or 0))  # noqa: E731
@@ -64,8 +64,8 @@ class SeedReconcilesTests(unittest.TestCase):
                 per_supplier[pay.supplier_id] = per_supplier.get(pay.supplier_id, D(0)) - D(pay.amount)
             expected_2000 = sum(per_supplier.values(), D(0))
             # what the shelf is worth, read off the movements that put it there
-            shelf = sum((D(m.quantity_change) * D(m.unit_cost_per_tablet)
-                         for m in db.query(StockMovement).all()), D(0))
+            # the shelf's value as the stock records state it, which is the figure 1200 has to carry
+            shelf = D(stock_value_at(db, clock.today()))
         finally:
             db.close()
 
@@ -78,9 +78,10 @@ class SeedReconcilesTests(unittest.TestCase):
               f"3000={accounts.get('3000')} shelf={shelf} payables_expected={expected_2000}")
 
         self.assertTrue(tb["balanced"])
-        self.assertEqual(accounts["2000"], expected_2000,
+        # a liability sits on the credit side, so the trial balance carries 2000 negative
+        self.assertEqual(accounts["2000"], -expected_2000,
                          "account 2000 is not what the received orders load minus the payments")
-        self.assertEqual(sum((D(s["balance_due"]) for s in aging["suppliers"]), D(0)), accounts["2000"],
+        self.assertEqual(sum((D(s["balance_due"]) for s in aging["suppliers"]), D(0)), -accounts["2000"],
                          "the payables aging total is not the control account")
         for row in aging["suppliers"]:
             key = row.get("supplier_id", row.get("id"))

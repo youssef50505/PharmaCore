@@ -654,6 +654,10 @@ def seed_database(db: Session) -> dict:
         if sup is not s_ibn:
             po_seq += 1
         items = _order_items(rows)
+        # the cash-on-delivery supplier is paid when the goods arrive, so its delivery is dated today: an order dated
+        # ten days back would read as overdue on the day the shop opens and raise an alert nobody earned
+        _cod = (sup.payment_terms or "").lower().startswith("cash")
+        _ordered, _received = (today, today) if _cod else (today - timedelta(days=10), today - timedelta(days=7))
         received_orders[sup.id] = PurchaseOrder(
             po_number=f"PO-{today.year}-{number:04d}",
             supplier_id=sup.id,
@@ -661,9 +665,9 @@ def seed_database(db: Session) -> dict:
             status="received",
             total_amount=_order_total(items),
             paid_amount=8000.0 if sup is s_ibn else 0.0,
-            order_date=today - timedelta(days=10),
-            expected_date=today - timedelta(days=7),
-            received_date=today - timedelta(days=7),
+            order_date=_ordered,
+            expected_date=_received,
+            received_date=_received,
             notes=f"Restock supplied by {sup.name_en}",
             created_by=u_admin.id,
             items=items,
