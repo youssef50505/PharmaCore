@@ -102,9 +102,9 @@ def issued_identity(db: Session, *, kind: str, sale_id: Optional[int], return_id
 
     The document sent to ETA has to name the seller the paper in the customer's hand names (#2593): the row
     `freeze_identity` wrote inside the sale's or the return's own transaction, laid over today's settings. A document
-    written before that table existed has no row; it is built from today's settings and the second value is False, so
-    a submission that took the fallback is visible in the queue instead of passing itself off as issued under an
-    identity it never had.
+    written before that table existed has no row, and one written while the shop had no ETA identity holds nothing
+    usable; both are built from today's settings with the second value False, so a submission that took the fallback
+    is visible in the queue instead of passing itself off as issued under an identity it never had.
     """
     row = None
     if kind == "sale":
@@ -115,7 +115,19 @@ def issued_identity(db: Session, *, kind: str, sale_id: Optional[int], return_id
         # a credit note for a whole-invoice refund is keyed by its sale and has no row of its own: the identity the
         # invoice it credits was issued under is the one it names
         row = document_identity(db, SALE_RECEIPT, sale_id)
-    return identity_settings(settings, row, branch), row is not None
+    if row is None:
+        return identity_settings(settings, None, branch), False
+    issued = identity_settings(settings, row, branch)
+    try:
+        incomplete = load_config(issued, branch).missing_for_building()
+    except ValueError:
+        incomplete = []
+    if incomplete:
+        # the row exists but holds no usable identity - a sale rung before the shop configured ETA, when nothing was
+        # known about the issuer. There is nothing to honour: the document is built from today's settings and the
+        # flag says so, rather than stranding a real invoice on an identity that was never recorded.
+        return identity_settings(settings, None, branch), False
+    return issued, True
 
 
 def _store(

@@ -225,3 +225,21 @@ def test_the_queue_shows_which_submissions_cannot_prove_their_identity(db):  # n
     by_receipt = {i["receipt_number"]: i["identity_frozen"] for i in items}
     assert by_receipt[unfrozen.invoice_number] is False
     assert by_receipt[frozen_sale.invoice_number] is True
+
+
+def test_a_sale_rung_before_the_shop_had_an_identity_goes_out_from_settings_and_is_flagged(db):  # noqa: F811
+    """A sale made while ETA was unconfigured froze a row of empty fields: nothing was recorded at issue, so there is
+    no identity to honour. It goes out under today's settings once they exist, and says so."""
+    _settings(db, {key: "" for key in ISSUED})  # the shop has configured nothing yet
+    sale = _sale(db, 1)
+    _freeze(db, SALE_RECEIPT, sale.id)  # the row exists, and it holds nothing
+    _settings(db, ISSUED)  # the owner configures ETA afterwards
+
+    q.ingest(db, NOW)
+    row = db.query(EtaOutbox).one()
+    assert row.status == "queued", row.last_error
+    assert row.identity_frozen is False, "a document issued with no identity cannot claim one"
+
+    client = FakeClient()
+    assert run(db, client)["sent"] == 1
+    assert _seller(client)["rin"] == "774552901", "sent from the settings the shop has now"
