@@ -81,15 +81,27 @@ function preprocess(src: CanvasImageSource, w: number, h: number): HTMLCanvasEle
   return c;
 }
 
+/** The comparison key for "the same line": letters and digits only, case-folded, Arabic kept. */
+const scanKey = (t: string) => t.toLowerCase().replace(/[^a-z0-9\u0621-\u064A]/g, '');
+
 export async function scanBox(src: CanvasImageSource, w: number, h: number): Promise<ScanResult & { raw: string }> {
   const worker = await getWorker();
   const lines: ScanLine[] = [];
   const canvas = preprocess(src, w, h);
+  // `minConf` is only the floor a pass has to clear to be heard; the score stored on the line is the
+  // confidence Tesseract reported for that line in that pass, so the two passes are comparable.
   const collect = (r: any, minConf: number) => (r.data.blocks || []).forEach((b: any) => b.paragraphs.forEach((p: any) => p.lines.forEach((l: any) => {
     const t = String(l.text).replace(/\n/g, ' ').trim();
-    const key = t.toLowerCase().replace(/[^a-z0-9\u0621-\u064A]/g, '');
-    if (l.confidence < minConf || key.length < 4 || lines.some((o) => o.text.toLowerCase().replace(/[^a-z0-9\u0621-\u064A]/g, '') === key)) return;
-    lines.push({ text: t, conf: l.confidence, h: l.bbox.y1 - l.bbox.y0 });
+    const key = scanKey(t);
+    if (l.confidence < minConf || key.length < 4) return;
+    const seen = lines.findIndex((o) => scanKey(o.text) === key);
+    if (seen === -1) {
+      lines.push({ text: t, conf: l.confidence, h: l.bbox.y1 - l.bbox.y0 });
+      return;
+    }
+    // The same line read by both passes: a confident reading must never lose to a weaker one, because
+    // wrong text off a box becomes wrong stock. Equal confidence keeps the pass that read it first.
+    if (l.confidence > lines[seen].conf) lines[seen] = { text: t, conf: l.confidence, h: l.bbox.y1 - l.bbox.y0 };
   })));
   collect(await worker.recognize(canvas, {}, { blocks: true }), 0);
   // Light text on a coloured band can vanish after grayscale and contrast stretch, so also read the plain colour image.
