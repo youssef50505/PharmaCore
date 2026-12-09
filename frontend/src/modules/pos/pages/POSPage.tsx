@@ -100,6 +100,8 @@ const newSalt = () => {
  * refused for an old one. The salt is kept in the draft and rotated after a sale, so a basket rung again after a
  * completed sale is a new sale.
  */
+type Part = 'boxes' | 'strips' | 'tabs';
+
 export const basketKey = (salt: string, body: unknown): string => {
   const text = JSON.stringify(body);
   let h = 0x811c9dc5;
@@ -272,7 +274,9 @@ export const POSPage: React.FC = () => {
       const fresh = medicines.find((m) => m.id === l.medicine.id);
       if (!fresh || fresh === l.medicine) return l;
       if (Number(fresh.selling_price) !== Number(l.medicine.selling_price)) moved = true;
-      return { ...l, medicine: fresh };
+      const swapped = { ...l, medicine: fresh } as CartLine;
+      // the shelf that came with the fresh object is the one the quantity has to meet (#2577)
+      return l.asked ? clampPart(swapped, l.asked.part, l.asked.value).line : swapped;
     });
     return { lines: out, moved };
   };
@@ -344,10 +348,46 @@ export const POSPage: React.FC = () => {
           `Held in another tab: ${N(heldBoxes)} box(es) in ${N(hold.tabs)} tab(s). Nothing is left for this tab.`,
         );
   };
-  // refresh stock numbers of restored lines once the medicine list is loaded
+  const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
+
+  // The shelf can move under an open cart: a branch switch after the login answers, a re-login, the reload after a
+  // price refusal. The line's medicine object is swapped for the fresh one, and the quantity the cashier typed has to
+  // meet the new shelf instead of the one it was clamped against - otherwise a line clamped to zero stays at zero
+  // while the row shows stock, and the till refuses a sale it is displaying (#2577).
+  const clampPart = (l: CartLine, part: Part, raw: number) => {
+    let v = Math.max(0, Math.floor(raw || 0));
+    // Per-line limits: strips up to one box, tablets up to one strip
+    const lim = part === 'strips' ? Math.max(1, l.medicine.strips_per_box || 1) : part === 'tabs' ? Math.max(1, l.medicine.tablets_per_strip || 1) : Infinity;
+    let overLim = false;
+    if (v > lim) {
+      v = lim;
+      overLim = true;
+    }
+    let next = { ...l, [part]: v } as CartLine;
+    let room: number | undefined;
+    if (overStock(next)) {
+      const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
+      const others = lineTabs(l) - l[part] * unit;
+      room = Math.max(0, poolFor(l.medicine) - others);
+      v = Math.max(0, Math.floor(room / unit));
+      next = { ...l, [part]: v } as CartLine;
+    }
+    const maxDisc = lineGross(next);
+    // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
+    return { line: { ...next, discount: Math.min(next.discount, maxDisc), short: undefined } as CartLine, overLim, lim, room };
+  };
+
+  // refresh stock numbers of restored lines once the medicine list is loaded, and put the cashier's last typed
+  // quantity through the clamp again when the shelf it lands on is not the one it was clamped against (#2577)
   useEffect(() => {
     if (!medicines.length) return;
-    setCart((c) => (c.length ? c.map((l) => ({ ...l, medicine: medicines.find((m) => m.id === l.medicine.id) || l.medicine })) : c));
+    setCart((c) => (c.length ? c.map((l) => {
+      const fresh = medicines.find((m) => m.id === l.medicine.id) || l.medicine;
+      if (fresh === l.medicine) return l;
+      const swapped = { ...l, medicine: fresh } as CartLine;
+      // eslint-disable-next-line no-console
+      return l.asked ? clampPart(swapped, l.asked.part, l.asked.value).line : swapped;
+    }) : c));
   }, [medicines]);
   useEffect(() => {
     // a sale that went through, or a cart the cashier cleared: the acknowledgement belonged to that cart
@@ -572,8 +612,6 @@ export const POSPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showHeld, held]);
 
-  const overStock = (l: CartLine) => lineTabs(l) > poolFor(l.medicine);
-
   // toasts raised inside a setCart updater must not set the provider's state while React renders POSPage
   // a stock refusal is something the cashier has to read and act on: 3.8s is gone while they are still typing, and a
   // warning nobody saw is not a warning. The default stays 3.8s for every other toast.
@@ -632,38 +670,29 @@ export const POSPage: React.FC = () => {
     });
   };
 
-  const setPart = (lid: string, part: 'boxes' | 'strips' | 'tabs', raw: number) => {
+  const setPart = (lid: string, part: Part, raw: number) => {
     if (Number.isNaN(raw)) return;
     let emptied = false;
     setCart((prev) => {
       const next = prev.map((l) => {
         if (l.lid !== lid) return l;
-        let v = Math.max(0, Math.floor(raw || 0));
-        // Per-line limits: strips up to one box, tablets up to one strip
-        const lim = part === 'strips' ? Math.max(1, l.medicine.strips_per_box || 1) : part === 'tabs' ? Math.max(1, l.medicine.tablets_per_strip || 1) : Infinity;
-        if (v > lim) {
+        const typed = Math.max(0, Math.floor(raw || 0));
+        const r = clampPart(l, part, typed);
+        if (r.overLim) {
           later(
             part === 'strips'
-              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${N(lim)}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${lim}). Use the Box column instead.`)
-              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${N(lim)}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${lim}). Use the Strip column instead.`),
+              ? L(`الأشرطة لا تزيد عن عدد أشرطة العلبة (${N(r.lim)}). اكتب علبة بدل كده.`, `Strips cannot exceed the strips in one box (${N(r.lim)}). Use the Box column instead.`)
+              : L(`الأقراص لا تزيد عن عدد أقراص الشريط (${N(r.lim)}). اكتب شريط بدل كده.`, `Tablets cannot exceed the tablets in one strip (${N(r.lim)}). Use the Strip column instead.`),
           );
-          v = lim;
         }
-        let next = { ...l, [part]: v } as CartLine;
-        if (overStock(next)) {
-          const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
-          const others = lineTabs(l) - l[part] * unit;
-          const room = Math.max(0, poolFor(l.medicine) - others);
+        if (r.room !== undefined) {
           // the clamp is never silent: the cashier sees the number it landed on and the reason for it (#2538)
-          later(shortStockWords(l.medicine, room), STOCK_REFUSAL_MS);
-          v = Math.max(0, Math.floor(room / unit));
-          next = { ...l, [part]: v } as CartLine;
+          later(shortStockWords(l.medicine, r.room), STOCK_REFUSAL_MS);
           // a line this tab cannot sell at all is not left on screen as a row of zeros
-          if (lineTabs(next) <= 0) emptied = true;
+          if (lineTabs(r.line) <= 0) emptied = true;
         }
-        const maxDisc = lineGross(next);
-        // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
-        return { ...next, discount: Math.min(next.discount, maxDisc), short: undefined };
+        // what the cashier typed is kept, so a catalogue refresh can put it through the clamp again
+        return { ...r.line, asked: { part, value: typed } } as CartLine;
       });
       return emptied ? next.filter((l) => l.lid !== lid || lineTabs(l) > 0) : next;
     });
