@@ -22,6 +22,7 @@ from app.core import clock
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
+from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, allocate_money, money_ar, money_float, money_round
 
 # What counts as the stock line and the stock records disagreeing (#2078). Money is booked to the piaster, and a loose
@@ -656,6 +657,16 @@ def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) ->
     records at 2,000.00 - and every movement from the opening date on adds to it or takes from it. Stock that moved
     before the opening date is already inside the figure and is not added again, which is what keeps a purchase or a
     catalog import after the opening from being counted twice (#1516). This is the number 1200 carries."""
+    return stock_value_detail(db, as_of, branch_id)["value"]
+
+
+def stock_value_detail(db: Session, as_of: date, branch_id: Optional[int] = None) -> dict:
+    """`stock_value_at`'s figure, and what that figure could not price (#2542).
+
+    Every movement is valued from the best record that exists - its own cost stamp, then the batch it points at. A row
+    with neither cannot be valued at all, and reading it as nothing leaves the total quietly short with no name on it.
+    Those rows are counted here with their tablets, so a report can say what it left out instead of printing a figure
+    that is missing a term."""
     op = current_opening(db)
     hi = datetime.combine(as_of + timedelta(days=1), datetime.min.time())
     q = db.query(StockMovement).filter(StockMovement.created_at < hi)
@@ -665,20 +676,51 @@ def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) ->
         q = q.filter(StockMovement.created_at >= datetime.combine(op["as_of"], datetime.min.time()))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
+    unpriced_rows, unpriced_quantity = 0, 0
     for m in q.all():
-        total += _movement_value(m)
-    return money_round(total)
+        per_tablet = movement_unit_cost(m)
+        if per_tablet is None:
+            unpriced_rows += 1
+            unpriced_quantity += abs(int(m.quantity_change or 0))
+            continue
+        total += money_round(D(m.quantity_change) * per_tablet)
+    return {"as_of": as_of.isoformat(), "value": money_round(total),
+            "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
+
+
+def movement_unit_cost(m) -> Optional[Decimal]:
+    """What one tablet of this movement cost, from the best record that exists (#2542).
+
+    The movement's own stamp first - `unit_cost_per_tablet`, or `unit_cost` over the pack the row was posted under -
+    because that is the price it was written with and a later pack edit must not reinterpret it. Then the batch it
+    points at: `purchase_price` is what the shop actually paid for that unit, divided by the pack. Only when neither
+    exists is the row unpriceable, and then the caller says so rather than reading it as nothing.
+
+    `cost_basis` is the mark that says `unit_cost` means something: the column defaults to 0.0000, so a row written
+    without a price stores a zero rather than NULL, and a check for NULL alone never fires. A NULL basis with a zero
+    cost is the row that has no price at all - the reason a valuation used to come out short with nothing to show
+    for it."""
+    if m.unit_cost_per_tablet is not None:
+        return D(m.unit_cost_per_tablet)
+    if m.cost_basis and m.unit_cost is not None and m.units_per_box:
+        return D(m.unit_cost) / D(m.units_per_box)
+    batch = getattr(m, "batch", None)
+    if batch is not None and batch.purchase_price is not None:
+        pack = int(m.units_per_box or 0)
+        if pack <= 0:
+            pack = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
+        return D(batch.purchase_price) / D(max(1, pack))
+    return None
 
 
 def _movement_value(m) -> Decimal:
-    """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
-    stamp: a guessed value in the ledger is worse than a visible zero, and those rows are old."""
-    per_tablet = m.unit_cost_per_tablet
-    if per_tablet is None and m.unit_cost is not None and m.units_per_box:
-        per_tablet = D(m.unit_cost) / D(m.units_per_box)
+    """What one stock movement was worth: its quantity at `movement_unit_cost`, and zero when the row cannot be
+    priced at all. The zero is never the whole story - `stock_value_detail` counts those rows and their tablets - and
+    a row whose batch is priced is valued from that batch instead of falling out of the total."""
+    per_tablet = movement_unit_cost(m)
     if per_tablet is None:
         return ZERO
-    return money_round(D(m.quantity_change) * D(per_tablet))
+    return money_round(D(m.quantity_change) * per_tablet)
 
 
 def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:

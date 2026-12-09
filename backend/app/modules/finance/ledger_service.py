@@ -271,10 +271,13 @@ def _stock_figures(db: Session, as_of: date, sheet: dict) -> dict:
     ledger_value = next((D(str(r["amount"])) for r in sheet.get("assets") or [] if r.get("code") == "1200"), D("0"))
     shelf = ledger.shelf_cost_value(db)
     gap = money_round(shelf - ledger_value)
+    movements = ledger.stock_value_detail(db, as_of)  # the movement records, and what they could not price (#2542)
     return {"as_of": as_of.isoformat(), "account": "1200", "ledger_value": money_float(ledger_value),
             "shelf_value": money_float(shelf), "difference": money_float(gap),
             "tolerance": money_float(ledger.STOCK_GAP_TOLERANCE),
-            "agrees": abs(gap) <= ledger.STOCK_GAP_TOLERANCE}
+            "agrees": abs(gap) <= ledger.STOCK_GAP_TOLERANCE,
+            "movements_value": money_float(movements["value"]),
+            "unpriced_rows": movements["unpriced_rows"], "unpriced_quantity": movements["unpriced_quantity"]}
 
 
 def _stock_warnings(db: Session, as_of: date, sheet: dict) -> list[dict]:
@@ -286,28 +289,37 @@ def _stock_warnings(db: Session, as_of: date, sheet: dict) -> list[dict]:
     figures = _stock_figures(db, as_of, sheet)
     ledger_value, shelf, gap = D(str(figures["ledger_value"])), D(str(figures["shelf_value"])), D(str(figures["difference"]))
     zero, tolerance = D("0"), ledger.STOCK_GAP_TOLERANCE
+    # a movement with no stamp and no priced batch cannot be valued at all, and every figure on this page is short by
+    # it: say how many rows and how many tablets, even when the two sides agree (#2542)
+    unpriced = [{"code": "inventory_unpriced", "severity": "warning", **figures,
+                 "message_en": (f"{figures['unpriced_rows']} stock movement(s), {figures['unpriced_quantity']} "
+                                "tablet(s), carry no cost stamp and point at no priced batch, so the stock records "
+                                "cannot value them and the figures above leave them out."),
+                 "message_ar": (f"{figures['unpriced_rows']} حركة مخزون، {figures['unpriced_quantity']} حبة، ملهاش "
+                                "سعر تكلفة ومش مربوطة بدفعة مسعّرة، فالسجلات مش قادرة تحسبهم والأرقام فوق مش "
+                                "حاسباهم.")}] if figures["unpriced_rows"] else []
     if figures["agrees"] and ledger_value >= -tolerance:
-        return []  # the two agree to the piaster: arithmetic, not missing stock
+        return unpriced  # the two agree to the piaster: arithmetic, not missing stock
     if ledger_value < -tolerance:
-        return [{"code": "inventory_negative", "severity": "error", **figures,
-                 "message_en": (f"The stock line reads {money_float(ledger_value):,.2f} EGP, which is less than "
-                                f"nothing, while the stock records say the shelf is worth "
-                                f"{money_float(shelf):,.2f} EGP: {money_float(gap):,.2f} EGP of goods are on the "
-                                "shelf with no purchase behind them. Negative stock is not a figure a pharmacy can "
-                                "hold, so this sheet's assets are understated by at least that difference."),
-                 "message_ar": (f"سطر المخزون بيقول {money_ar(ledger_value)} ج.م، وده أقل من صفر، والسجلات بتقول إن "
-                                f"الرف بيساوي {money_ar(shelf)} ج.م: يعني فيه {money_ar(gap)} ج.م بضاعة على الرف من "
-                                "غير قيد شراء. مخزون بالسالب مش رقم ممكن يكون موجود، فأصول الميزانية دي ناقصة بمقدار "
-                                "الفرق على الأقل.")}]
+        return unpriced + [{"code": "inventory_negative", "severity": "error", **figures,
+                     "message_en": (f"The stock line reads {money_float(ledger_value):,.2f} EGP, which is less than "
+                                    f"nothing, while the stock records say the shelf is worth "
+                                    f"{money_float(shelf):,.2f} EGP: {money_float(gap):,.2f} EGP of goods are on the "
+                                    "shelf with no purchase behind them. Negative stock is not a figure a pharmacy can "
+                                    "hold, so this sheet's assets are understated by at least that difference."),
+                     "message_ar": (f"سطر المخزون بيقول {money_ar(ledger_value)} ج.م، وده أقل من صفر، والسجلات بتقول إن "
+                                    f"الرف بيساوي {money_ar(shelf)} ج.م: يعني فيه {money_ar(gap)} ج.م بضاعة على الرف من "
+                                    "غير قيد شراء. مخزون بالسالب مش رقم ممكن يكون موجود، فأصول الميزانية دي ناقصة بمقدار "
+                                    "الفرق على الأقل.")}]
     if gap > zero:
-        return [{"code": "inventory_off_the_books", "severity": "error", **figures,
-                 "message_en": (f"The stock records say the shelf is worth {money_float(shelf):,.2f} EGP and the "
-                                f"stock line carries {money_float(ledger_value):,.2f} EGP: {money_float(gap):,.2f} "
-                                "EGP of goods are on the shelf with no purchase behind them."),
-                 "message_ar": (f"السجلات بتقول إن الرف بيساوي {money_ar(shelf)} ج.م، وسطر المخزون فيه "
-                                f"{money_ar(ledger_value)} ج.م: يعني فيه {money_ar(gap)} ج.م بضاعة على الرف من غير "
-                                "قيد شراء.")}]
-    return [{"code": "inventory_ahead_of_the_shelf", "severity": "warning", **figures,
+        return unpriced + [{"code": "inventory_off_the_books", "severity": "error", **figures,
+                     "message_en": (f"The stock records say the shelf is worth {money_float(shelf):,.2f} EGP and the "
+                                    f"stock line carries {money_float(ledger_value):,.2f} EGP: {money_float(gap):,.2f} "
+                                    "EGP of goods are on the shelf with no purchase behind them."),
+                     "message_ar": (f"السجلات بتقول إن الرف بيساوي {money_ar(shelf)} ج.م، وسطر المخزون فيه "
+                                    f"{money_ar(ledger_value)} ج.م: يعني فيه {money_ar(gap)} ج.م بضاعة على الرف من غير "
+                                    "قيد شراء.")}]
+    return unpriced + [{"code": "inventory_ahead_of_the_shelf", "severity": "warning", **figures,
              "message_en": (f"The stock line carries {money_float(ledger_value):,.2f} EGP and the stock records say "
                             f"the shelf is worth {money_float(shelf):,.2f} EGP: the books hold "
                             f"{money_float(-gap):,.2f} EGP of stock the records no longer show on the shelf."),
