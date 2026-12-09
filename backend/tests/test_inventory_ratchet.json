@@ -135,6 +135,7 @@
   "tests/test_csv_sanitize.py": 3,
   "tests/test_customer_account.py": 10,
   "tests/test_customer_account_integrity.py": 8,
+  "tests/test_customer_aging_after_partial_return.py": 1,
   "tests/test_customer_arabic_search.py": 3,
   "tests/test_customer_create_credit_limit.py": 6,
   "tests/test_customer_credit_limit.py": 6,
