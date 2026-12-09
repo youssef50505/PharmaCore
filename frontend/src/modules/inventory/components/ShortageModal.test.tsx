@@ -83,8 +83,11 @@ describe('ShortageModal', () => {
   it('loads the open shortages for the branch it was opened from', async () => {
     const { calls } = setup();
     expect(await screen.findByText('Augmentin 1g')).toBeInTheDocument();
-    // the modal opens before the session's user has resolved, so the first load is unscoped and the
-    // scoped one follows as soon as the branch is known; the scoped request is the one that must be right
+    // This test opens the modal before /api/auth/me has answered, so the very first load goes out
+    // without a branch and is immediately repeated with one. That is not a leak and not a second
+    // source of rows: the app loads the session long before any screen can open this modal, the
+    // server still scopes an unscoped request to the caller's own branch, and the list rendered is
+    // always the answer to the last request. Only the scoped request is asserted here.
     await waitFor(() => expect(calls.some((c) => c.method === 'GET' && c.url.includes('branch_id=1'))).toBe(true));
     const scoped = calls.filter((c) => c.method === 'GET' && c.url.includes('branch_id=1')).pop()!;
     expect(scoped.url).toBe('/api/shortages?status=open&branch_id=1&limit=50');
