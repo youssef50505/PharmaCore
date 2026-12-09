@@ -3,11 +3,11 @@ import re
 import zlib
 from typing import Optional
 
-from decimal import Decimal
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.core.concurrency import PRECONDITION_DETAIL, advisory_write_lock, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError

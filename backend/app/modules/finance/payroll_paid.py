@@ -5,11 +5,11 @@ installments), which can be far below the base salary. Once an employee is paid 
 estimate for him is dropped, and the run's expense is not allowed to cover the estimate of employees still unpaid."""
 import calendar
 from datetime import date
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import Expense, PayrollPayment, User
 from app.shared.services import D
 

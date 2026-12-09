@@ -12,6 +12,7 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'phunt.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
+from support import ExactTestClient  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -37,7 +38,7 @@ class PurchaseHuntTests(unittest.TestCase):
             cls.branch_id = db.query(MedicineBatch.branch_id).first()[0]
         finally:
             db.close()
-        cls.c = TestClient(app)
+        cls.c = ExactTestClient(app)
         cls.h = {}
         for role, (u, p) in LOGINS.items():
             r = cls.c.post("/api/auth/login", json={"username": u, "password": p})

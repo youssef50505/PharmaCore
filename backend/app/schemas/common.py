@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 
@@ -26,6 +26,28 @@ class _Base(BaseModel):
     """Every request model refuses NaN and Infinity: JSON `Infinity` passes a plain `ge=0` check and then
     breaks Decimal money maths (500) or lands in a money column."""
     model_config = ConfigDict(allow_inf_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _numbers_are_latin_digits(cls, data):
+        """A number typed on an Arabic keyboard is refused, not silently read as 5000.
+
+        `float()` parsing refuses a non-ASCII digit, but `Decimal()` accepts any Unicode decimal digit, so the money
+        fields would have started taking "٥٠٠٠" as 5000 once they became `Decimal` (#2543). Text fields are left
+        alone: a phone number is allowed to carry Arabic-Indic digits, a salary is not.
+        """
+        if isinstance(data, dict):
+            for name, info in cls.model_fields.items():
+                value = data.get(name)
+                if isinstance(value, str) and _is_number(info.annotation) and any(
+                        ch.isdigit() and not ch.isascii() for ch in value):
+                    raise ValueError("use Latin digits")
+        return data
+
+
+def _is_number(annotation) -> bool:
+    """Whether a field's annotation is a number, so the digit rule applies to it and not to text."""
+    return any(t in str(annotation) for t in ("Decimal", "float", "int"))
 
 
 def _strip_required(cls, v):

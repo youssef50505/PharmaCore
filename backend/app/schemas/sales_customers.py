@@ -2,18 +2,19 @@ import re
 from datetime import date, datetime
 from typing import Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from decimal import Decimal
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required, _ascii_digits_id
 
 
 class SaleItemIn(_Base):
     medicine_id: int
     quantity: int = Field(gt=0, le=100_000)
-    discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    discount_amount: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_MONEY, allow_inf_nan=False)
     unit: str = "box"  # box, strip or tablet
     # the unit price the till showed the cashier when the line was scanned. The server still prices the
     # line itself; this is only compared against that price so a catalogue change between scan and F9
     # cannot silently bill a price the customer never agreed to (price_changed).
-    unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    unit_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class ControlledCaptureIn(_Base):
@@ -30,19 +31,19 @@ class ControlledCaptureIn(_Base):
 class PaymentIn(_Base):
     """One tender leg of a split payment, e.g. 60 cash + 40 card."""
     method: str
-    amount: float = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
+    amount: Decimal = Field(gt=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class SaleCreate(_Base):
     branch_id: int
     customer_id: Optional[int] = None
     items: List[SaleItemIn]
-    discount_amount: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    discount_amount: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_MONEY, allow_inf_nan=False)
     # left out is not the same as zero: a shop with a rate set refuses a sale that does not state its rate, and a
     # shop without one records the line with no rate at all (#2281)
-    tax_rate: Optional[float] = Field(default=None, ge=0, le=100)
+    tax_rate: Optional[Decimal] = Field(default=None, ge=0, le=100)
     payment_method: str = "cash"
-    amount_paid: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    amount_paid: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     payments: Optional[List[PaymentIn]] = None  # split tender; when set it replaces payment_method/amount_paid
     # prescription capture for controlled medicines on this invoice, keyed by medicine_id; required for every controlled line
     controlled_dispensing: Optional[Dict[int, ControlledCaptureIn]] = None
@@ -100,7 +101,7 @@ class CustomerUpdate(_Base):
     allergies: Optional[str] = Field(default=None, max_length=255)
     chronic_conditions: Optional[str] = Field(default=None, max_length=255)
     notes: Optional[str] = None
-    debt_balance: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    debt_balance: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     credit_limit: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # null clears the limit (owner only)
     next_refill_date: Optional[date] = None
 
@@ -108,7 +109,7 @@ class CustomerUpdate(_Base):
 class ShiftOpen(_Base):
     branch_id: Optional[int] = None
     register_id: Optional[int] = None  # which drawer; a branch with one drawer can leave it out
-    opening_cash: float = Field(default=0.0, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    opening_cash: Decimal = Field(default=Decimal("0"), ge=0, le=MAX_MONEY, allow_inf_nan=False)
     member_ids: list[int] = Field(default_factory=list)
 
 
@@ -121,11 +122,11 @@ class ShiftReopen(_Base):
     reason: str = Field(min_length=5, max_length=255)
     # the cash left in the drawer at the moment of reopening. No default on purpose: null is "not stated", and a
     # zero nobody counted would look on the page exactly like a zero somebody counted (#2028)
-    counted_cash: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    counted_cash: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
 
 
 class ShiftClose(_Base):
-    counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    counted_cash: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     notes: str = Field(default="", max_length=255)
     difference_reason: str = Field(default="", max_length=255)
     # an owner counting somebody else's drawer closed writes why; it is audited with the close
@@ -134,7 +135,7 @@ class ShiftClose(_Base):
 
 class ShiftHandoverIn(_Base):
     to_user_id: int
-    counted_cash: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    counted_cash: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     difference_reason: str = Field(default="", max_length=255)
     notes: str = Field(default="", max_length=255)
 
@@ -160,7 +161,7 @@ class ReturnInvoiceLine(_Base):
     medicine_id: int
     quantity: int = Field(gt=0, le=100000)
     unit: str = "box"  # box or tablet
-    unit_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # empty = current price
+    unit_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)  # empty = current price
     batch_id: Optional[int] = None  # put it back in this batch
     batch_number: Optional[str] = Field(default=None, max_length=80)  # or open a new batch with these two (the column is 80 wide)
     expiry_date: Optional[date] = None

@@ -26,10 +26,10 @@ from app.core import db_constraints
 # Money is stored as exact NUMERIC (no binary float drift in SQL SUM/compare). asdecimal=False keeps the
 # Python side a float, so routers, schemas and the JSON API are unchanged. Totals use 2 decimals, per-unit
 # prices and costs 4. Money maths still goes through the Decimal helpers in services.py.
-Money = Numeric(14, 2, asdecimal=False)
+Money = Numeric(14, 2, asdecimal=True)
 
 
-Price = Numeric(14, 4, asdecimal=False)
+Price = Numeric(14, 4, asdecimal=True)
 
 
 def local_now() -> datetime:

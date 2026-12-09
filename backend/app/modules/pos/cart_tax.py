@@ -4,8 +4,8 @@ A parked cart is quoted a total on the till, and `POST /api/sales` collects one 
 from `cart_tax` here, so they cannot drift apart: a line carries the rate only when its own `tax_treatment` says so,
 and the invoice discount is spread over the lines before tax so each line's tax stands on its own (#1683).
 """
-from decimal import Decimal
 
+from decimal import Decimal
 from app.shared.services import D, allocate_money, money_round
 
 

@@ -1,10 +1,10 @@
 """Owner KPI dashboard numbers (read only, owner only). Refunds count negative on the day they were made."""
 from datetime import datetime, time, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.models import User
 from app.modules.finance.accounting import cashier_effects, sale_effects

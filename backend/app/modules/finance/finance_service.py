@@ -1,10 +1,10 @@
 """Finance: summary and expenses (rules and queries; HTTP routes are in `api/finance_api.py`)."""
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.modules.pos.shift_lifecycle import open_drawer_or_none, user_holds_drawer
 from app.modules.finance.period_close import assert_expense_day_open
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
@@ -36,7 +36,7 @@ from app.core.permissions import is_owner
 from app.modules.analytics.report_export import report_period
 from app.schemas import ExpenseCreate
 from app.core.security import in_own_branch, log_audit, log_denied
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 
 # "purchase" is not here on purpose: buying stock is recorded by receiving its purchase order, which creates the batch
 # and moves the inventory. An expense row for it counted the goods as a cost and left the shelf empty.
@@ -387,7 +387,7 @@ def create_expense(db: Session, current_user: User, payload: ExpenseCreate) -> d
             shift_id=drawer.id if drawer else None,
             category=payload.category,
             description=payload.description.strip(),
-            amount=money_float(D(payload.amount)),
+            amount=money_for_column(Expense.amount, D(payload.amount)),
             payment_method=payload.payment_method,
             expense_date=payload.expense_date or clock.today(),
             reference_no=payload.reference_no,

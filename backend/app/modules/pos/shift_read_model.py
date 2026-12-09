@@ -5,12 +5,12 @@ report and the finance summary. Expected cash = opening cash + cash sales (and t
 cash supplier payments in the shift window; handovers restart the window at the last counted amount.
 """
 import json
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import (

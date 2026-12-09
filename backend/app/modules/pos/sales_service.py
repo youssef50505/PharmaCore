@@ -2,7 +2,6 @@
 
 import logging
 from datetime import datetime, time
-from decimal import Decimal
 from typing import Optional
 from fastapi import Response
 from sqlalchemy import func, or_, update
@@ -10,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 import json
 
+from decimal import Decimal
 from app.core import clock
 from app.modules.platform import seed as seed_mod
 from app.modules.pos.shift_lifecycle import open_shift_for
@@ -54,6 +54,7 @@ from app.shared.services import (
     get_settings_dict,
     is_low_stock,
     money_float,
+    money_for_column,
     money_round,
     next_sequence_number,
     restore_tablets,
@@ -683,7 +684,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         sale = Sale(
             invoice_number=invoice_number,
             idempotency_key=idem_key,
-            wallet_fee=money_float(wallet_fee),
+            wallet_fee=money_for_column(Sale.wallet_fee, wallet_fee),
             branch_id=payload.branch_id,
             shift_id=open_shift.id,
             customer_id=customer.id if customer else None,
@@ -694,13 +695,13 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             # `Sale.discount_amount` - and whoever wants the total of them adds the two up explicitly. Net was the
             # subtotal and a line discount was nobody's figure: the till discounts per line, so the shop's own reports
             # counted none of it and the receipt printed a net subtotal with no discount row (#2088)
-            subtotal=money_float(gross_subtotal),
-            discount_amount=money_float(total_invoice_discount),
-            tax_amount=money_float(tax_amount),
-            total_amount=money_float(total_amount),
+            subtotal=money_for_column(Sale.subtotal, gross_subtotal),
+            discount_amount=money_for_column(Sale.discount_amount, total_invoice_discount),
+            tax_amount=money_for_column(Sale.tax_amount, tax_amount),
+            total_amount=money_for_column(Sale.total_amount, total_amount),
             total_cost=0.0,
-            amount_paid=money_float(paid_dec),
-            change_amount=money_float(change_amount),
+            amount_paid=money_for_column(Sale.amount_paid, paid_dec),
+            change_amount=money_for_column(Sale.change_amount, change_amount),
             payment_method=eff_method,
             status="completed",
             # one point per 20 EGP actually paid: a credit sale earns on what was paid so far, not on the debt
@@ -807,11 +808,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             tablets_per_strip=int(med.tablets_per_strip or 1),
                             sold_unit=unit,
                             sold_quantity=D(take_tabs) / D(unit_tabs),
-                            sold_unit_price=money_float(unit_sell),
-                            unit_price=float(round(per_tab_sell, 4)),
-                            unit_cost=float(round(unit_cost, 4)),
-                            discount_amount=money_float(portion_disc),
-                            line_total=money_float(max(Decimal("0"), portion_total)),
+                            sold_unit_price=money_for_column(SaleItem.sold_unit_price, unit_sell),
+                            unit_price=money_for_column(SaleItem.unit_price, per_tab_sell),
+                            unit_cost=money_for_column(SaleItem.unit_cost, unit_cost),
+                            discount_amount=money_for_column(SaleItem.discount_amount, portion_disc),
+                            line_total=money_for_column(SaleItem.line_total, max(Decimal("0"), portion_total)),
                     )
                     db.add(row)
                     line_rows.append(row)
@@ -867,11 +868,11 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                         tablets_per_strip=int(med.tablets_per_strip or 1),
                         sold_unit="box",
                         sold_quantity=take_qty,
-                        sold_unit_price=money_float(unit_sell),
-                        unit_price=money_float(unit_sell),
-                        unit_cost=money_float(unit_cost),
-                        discount_amount=money_float(portion_discount),
-                        line_total=money_float(line_total),
+                        sold_unit_price=money_for_column(SaleItem.sold_unit_price, unit_sell),
+                        unit_price=money_for_column(SaleItem.unit_price, unit_sell),
+                        unit_cost=money_for_column(SaleItem.unit_cost, unit_cost),
+                        discount_amount=money_for_column(SaleItem.discount_amount, portion_discount),
+                        line_total=money_for_column(SaleItem.line_total, line_total),
                 )
                 db.add(row)
                 line_rows.append(row)

@@ -3,13 +3,13 @@
 Moved verbatim from finance/api/ledger_api.py; the router keeps the routes and their docstrings.
 """
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import can_see_profit, is_owner

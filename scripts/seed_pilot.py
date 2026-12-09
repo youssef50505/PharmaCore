@@ -21,9 +21,22 @@ import os
 import random
 import sys
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# Money in this script is Decimal, like the columns it lands in (#2543). The random figures below are
+# generated as floats because that is what random.uniform returns; _money takes the two decimals that are
+# meant and makes them exact, and every running total is Decimal so no total is ever a binary approximation
+# of the sum it claims to be.
+CENT = Decimal("0.01")
+ZERO = Decimal("0.00")
+
+
+def _money(value) -> Decimal:
+    """The two decimals of a generated figure, as an exact Decimal."""
+    return Decimal(str(value)).quantize(CENT, ROUND_HALF_UP)
 sys.path.insert(0, str(ROOT / "backend"))
 
 
@@ -136,7 +149,7 @@ def main():
         for i in range(6):
             staff.append(User(username=f"pharm{i + 1}", full_name_en=f"Pharmacist {i + 1}", full_name_ar=f"صيدلي {i + 1}",
                               role="pharmacist" if i < 4 else "assistant", branch_id=branch.id,
-                              password_hash=hash_password("pharm12345"), salary=6000.0, is_active=True, token_version=0))
+                              password_hash=hash_password("pharm12345"), salary=_money(6000), is_active=True, token_version=0))
         db.add_all(staff)
         db.commit()
         branch_id, owner_id = branch.id, owner.id
@@ -150,7 +163,7 @@ def main():
                                  contact_person=random.choice(FIRST) + " " + random.choice(FAMILY),
                                  phone="010" + f"{random.randint(0, 99999999):08d}", email="", address=random.choice(DISTRICTS),
                                  tax_id=f"{random.randint(100, 999)}-{random.randint(100, 999)}", payment_terms="30 days",
-                                 balance_due=round(random.uniform(0, 40000), 2), is_active=True, created_at=now - timedelta(days=400)))
+                                 balance_due=_money(random.uniform(0, 40000)), is_active=True, created_at=now - timedelta(days=400)))
         db.execute(insert(Supplier), sup_rows)
         db.commit()
         supplier_ids = [r[0] for r in db.query(Supplier.id).all()]
@@ -162,8 +175,8 @@ def main():
             batch_no = i // len(DRUGS) + 1
             name_ar = f"{DRUGS[j]} {STRENGTHS[j % len(STRENGTHS)]} {FORMS[i % len(FORMS)]} {batch_no}"
             name_en = f"{DRUGS_EN[j]} {STRENGTHS_EN[j % len(STRENGTHS_EN)]} {FORMS_EN[i % len(FORMS_EN)]} {batch_no}"
-            buy = round(random.uniform(5, 300), 2)
-            sell = round(buy * random.uniform(1.2, 1.7), 2)
+            buy = _money(random.uniform(5, 300))
+            sell = _money(float(buy) * random.uniform(1.2, 1.7))
             med_rows.append(dict(name_en=name_en, name_ar=name_ar, barcode=f"62{200000 + i}", purchase_price=buy,
                                  selling_price=sell, min_stock=5, strips_per_box=1, tablets_per_strip=1, is_active=True))
         db.execute(insert(Medicine), med_rows)
@@ -189,8 +202,8 @@ def main():
             phones.add(ph)
             cust_rows.append(dict(name_ar=f"{random.choice(FIRST)} {random.choice(FAMILY)}", name_en=f"Customer {i + 1}",
                                   phone=ph, email="", address=random.choice(DISTRICTS), allergies="", chronic_conditions="",
-                                  notes="", loyalty_points=random.choice((0, 0, 5, 20, 60)), debt_balance=0.0,
-                                  credit_limit=random.choice((None, None, 500.0, 1000.0, 3000.0)),
+                                  notes="", loyalty_points=random.choice((0, 0, 5, 20, 60)), debt_balance=ZERO,
+                                  credit_limit=random.choice((None, None, _money(500), _money(1000), _money(3000))),
                                   is_active=True))
         db.execute(insert(Customer), cust_rows)
         db.commit()
@@ -203,23 +216,23 @@ def main():
         for i in range(args.sales):
             when = window_start + timedelta(seconds=int(random.random() * (now - window_start).total_seconds()))
             picks = random.sample(meds, k=random.choice((1, 1, 2, 2, 3)))
-            gross = 0.0
+            gross = ZERO
             lines = []
             for mid, buy, sell in picks:
                 qty = random.choice((1, 1, 2, 3, 5))
-                gross += round(sell * qty, 2)
+                gross += (sell * qty).quantize(CENT, ROUND_HALF_UP)
                 lines.append((mid, qty, sell, buy))
-            discount = round(gross * random.choice((0, 0, 0, 0.05)), 2)
-            total = round(gross - discount, 2)
+            discount = (gross * Decimal(str(random.choice((0, 0, 0, 0.05))))).quantize(CENT, ROUND_HALF_UP)
+            total = (gross - discount).quantize(CENT, ROUND_HALF_UP)
             method = random.choice(methods)
             cust = random.choice(customers) if random.random() < 0.65 else None
             sale_rows.append(dict(invoice_number=f"INV-{window_start.year}-{i + 1:06d}", branch_id=branch_id,
                                   customer_id=cust, cashier_id=random.choice(staff_ids), subtotal=gross,
-                                  discount_amount=discount, tax_amount=0.0, total_amount=total,
-                                  total_cost=round(sum(b * q for _m, q, _s, b in lines), 2),
-                                  amount_paid=0.0 if method == "credit" else total, change_amount=0.0,
+                                  discount_amount=discount, tax_amount=ZERO, total_amount=total,
+                                  total_cost=sum((b * q for _m, q, _s, b in lines), ZERO).quantize(CENT, ROUND_HALF_UP),
+                                  amount_paid=ZERO if method == "credit" else total, change_amount=ZERO,
                                   payment_method=method, status="completed", delivery_status="none",
-                                  delivery_collected=0.0, cash_at_door=False, created_at=when))
+                                  delivery_collected=ZERO, cash_at_door=False, created_at=when))
             item_plan.append(lines)
         # a chronic patient buys every month for years: 20 of them carry hundreds of invoices, which is what
         # the statement has to stay fast on (and what the demo data never has)
@@ -228,20 +241,20 @@ def main():
             for j in range(300):
                 when = window_start + timedelta(seconds=int(random.random() * (now - window_start).total_seconds()))
                 picks = random.sample(meds, k=random.choice((1, 2)))
-                gross = 0.0
+                gross = ZERO
                 lines = []
                 for mid, buy, sell in picks:
                     qty = random.choice((1, 1, 2, 3))
-                    gross += round(sell * qty, 2)
+                    gross += (sell * qty).quantize(CENT, ROUND_HALF_UP)
                     lines.append((mid, qty, sell, buy))
-                total = round(gross, 2)
+                total = gross.quantize(CENT, ROUND_HALF_UP)
                 method = random.choice(("credit", "credit", "cash", "card"))
                 sale_rows.append(dict(invoice_number=f"INV-C{k + 1}-{j + 1:04d}", branch_id=branch_id, customer_id=chronic,
-                                      cashier_id=random.choice(staff_ids), subtotal=gross, discount_amount=0.0, tax_amount=0.0,
-                                      total_amount=total, total_cost=round(sum(b * q for _m, q, _s, b in lines), 2),
-                                      amount_paid=0.0 if method == "credit" else total, change_amount=0.0,
+                                      cashier_id=random.choice(staff_ids), subtotal=gross, discount_amount=ZERO, tax_amount=ZERO,
+                                      total_amount=total, total_cost=sum((b * q for _m, q, _s, b in lines), ZERO).quantize(CENT, ROUND_HALF_UP),
+                                      amount_paid=ZERO if method == "credit" else total, change_amount=ZERO,
                                       payment_method=method, status="completed", delivery_status="none",
-                                      delivery_collected=0.0, cash_at_door=False, created_at=when))
+                                      delivery_collected=ZERO, cash_at_door=False, created_at=when))
                 item_plan.append(lines)
 
         db.execute(insert(Sale), sale_rows)
@@ -256,7 +269,7 @@ def main():
             for mid, qty, sell, buy in lines:
                 item_rows.append(dict(sale_id=sale_id, medicine_id=mid, batch_id=batch_of.get(mid), medicine_name_en=med_names.get(mid, ("", ""))[0],
                                       medicine_name_ar=med_names.get(mid, ("", ""))[1], batch_number="", quantity=qty, unit="box", unit_price=sell,
-                                      unit_cost=buy, discount_amount=0.0, line_total=round(sell * qty, 2)))
+                                      unit_cost=buy, discount_amount=ZERO, line_total=(sell * qty).quantize(CENT, ROUND_HALF_UP)))
         db.execute(insert(SaleItem), item_rows)
         db.commit()
 
@@ -268,27 +281,29 @@ def main():
             if cid is None:
                 continue
             if method == "credit":
-                debt[cid] = debt.get(cid, 0.0) + float(total)
+                debt[cid] = debt.get(cid, ZERO) + total
             if random.random() < 0.08:
-                refund = round(float(total) * random.choice((1.0, 0.5)), 2)
+                refund = (total * Decimal(str(random.choice((1.0, 0.5))))).quantize(CENT, ROUND_HALF_UP)
                 ret_rows.append(dict(sale_id=sid, branch_id=branch_id, user_id=random.choice(staff_ids),
                                      refund_method="credit" if method == "credit" else random.choice(("cash", "card")),
-                                     refund_amount=refund, company_part=0.0, debt_part=0.0, reason="مرتجع",
+                                     refund_amount=refund, company_part=ZERO, debt_part=ZERO, reason="مرتجع",
                                      created_at=min(when + timedelta(days=random.randint(0, 20)), now)))
                 if method == "credit":
-                    debt[cid] = max(0.0, debt.get(cid, 0.0) - refund)
+                    debt[cid] = max(ZERO, debt.get(cid, ZERO) - refund)
         for _ in range(args.customers // 2):
             cid = random.choice(customers)
-            amount = round(random.uniform(20, 400), 2)
+            amount = _money(random.uniform(20, 400))
             pay_rows.append(dict(customer_id=cid, branch_id=branch_id, user_id=random.choice(staff_ids), amount=amount,
                                  method=random.choice(("cash", "cash", "card")), note="", created_at=now - timedelta(days=random.randint(0, 300))))
             if cid in debt:
-                debt[cid] = max(0.0, debt[cid] - amount)
+                debt[cid] = max(ZERO, debt[cid] - amount)
         db.execute(insert(SaleReturn), ret_rows)
         db.execute(insert(CustomerPayment), pay_rows)
         db.commit()
         for cid, amount in debt.items():
-            db.execute(text("UPDATE customers SET debt_balance = :a WHERE id = :i"), {"a": round(amount, 2), "i": cid})
+            # through the ORM so the Decimal binds as the column's own type; a raw text() parameter hands the
+            # driver a Decimal it refuses, and float() there would put a double back into the balance
+            db.query(Customer).filter(Customer.id == cid).update({Customer.debt_balance: amount})
         db.commit()
 
         # --- purchase orders ----------------------------------------------------------------
@@ -296,12 +311,12 @@ def main():
         for i in range(args.purchase_orders):
             when = min(window_start + timedelta(days=random.randint(0, 30 * args.months)), now)
             picks = random.sample(meds, k=random.randint(3, 10))
-            total = round(sum(buy * random.randint(10, 200) for _m, buy, _s in picks), 2)
+            total = sum((buy * random.randint(10, 200) for _m, buy, _s in picks), ZERO).quantize(CENT, ROUND_HALF_UP)
             status = random.choice(("received", "received", "partial", "pending", "pending"))
             po_rows.append(dict(po_number=f"PO-{window_start.year}-{i + 1:05d}", supplier_id=random.choice(supplier_ids),
                                 branch_id=branch_id, status=status, approval_status="approved", approved_by=owner_id,
-                                approved_at=when, total_amount=total, paid_amount=total if status == "received" else 0.0,
-                                tax_amount=0.0, order_date=when.date(),
+                                approved_at=when, total_amount=total, paid_amount=total if status == "received" else ZERO,
+                                tax_amount=ZERO, order_date=when.date(),
                                 expected_date=(when + timedelta(days=7)).date(),
                                 received_date=min(when + timedelta(days=6), now).date() if status == "received" else None,
                                 notes="", created_by=owner_id, created_at=when))

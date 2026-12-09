@@ -33,7 +33,7 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.values import refund_gross_for_net, refund_tax as refund_tax_of, gross_by_line, paid_by_line
+from app.shared.values import gross_by_line, money_for_column, paid_by_line, refund_gross_for_net, refund_tax as refund_tax_of
 from app.shared.services import (D, money_float, money_round, movement_cost, restore_tablets,
                                  tablets_per_box, unit_size)
 from app.modules.pos import insurance_service
@@ -742,7 +742,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
                 branch_id=sale.branch_id, sale_id=sale.id, refund_method=sale.payment_method or "cash",
                 reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
-                total=money_float(cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
+                total=money_for_column(ReturnApprovalRequest.total, cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
             )
             db.add(request)
             db.flush()
@@ -771,8 +771,8 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             shift_id=refund_shift.id,
             user_id=current_user.id,
             refund_method=sale.payment_method or "cash",
-            refund_amount=money_float(refund_total),
-            company_part=money_float(company_part),
+            refund_amount=money_for_column(SaleReturn.refund_amount, refund_total),
+            company_part=money_for_column(SaleReturn.company_part, company_part),
             reason=(payload.reason or "")[:255],
             idempotency_key=key,
         )
@@ -808,8 +808,8 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             # 36.50 against a refund of 18.25. The refund per returned unit is the money actually handed back.
             per_unit = (D(amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(amount)
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
-                                  unit=unit, unit_price=float(per_unit), quantity=qty, amount=money_float(amount),
-                                  paid_share=money_float(_paid_share_of_line(sale, it))))
+                                  unit=unit, unit_price=money_for_column(SaleReturnItem.unit_price, per_unit), quantity=qty, amount=money_for_column(SaleReturnItem.amount, amount),
+                                  paid_share=money_for_column(SaleReturnItem.paid_share, _paid_share_of_line(sale, it))))
             receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
             # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line was
             # sold with (the same size the money side uses)
@@ -1444,7 +1444,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                 customer_id=customer.id if customer is not None else None,
                 refund_method=method, reason=(payload.reason or "")[:255],
                 lines=json.dumps([line.model_dump(mode="json") for line in payload.items]),
-                total=money_float(cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
+                total=money_for_column(ReturnApprovalRequest.total, cash_out), requested_by=current_user.id, status="pending", created_at=clock.now(),
             )
             db.add(request)
             db.flush()
@@ -1465,7 +1465,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             sale_id=linked_sale_id, branch_id=branch_id, shift_id=refund_shift.id,
             customer_id=customer.id if customer is not None else None,
             user_id=current_user.id, refund_method=method,
-            refund_amount=money_float(total), company_part=money_float(company_total),
+            refund_amount=money_for_column(SaleReturn.refund_amount, total), company_part=money_for_column(SaleReturn.company_part, company_total),
             # a named customer's split is stored on the return, so later payments cannot move the drawer figures
             debt_part=(money_float(debt_settled) if customer is not None else None),
             reason=(payload.reason or "")[:255], idempotency_key=key,
@@ -1536,7 +1536,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             per_unit = net_unit if net_unit is not None else (
                 (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount))
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id, batch_id=batch.id, unit=unit,
-                                  unit_price=float(per_unit), quantity=qty, amount=money_float(line_amount),
+                                  unit_price=money_for_column(SaleReturnItem.unit_price, per_unit), quantity=qty, amount=money_float(line_amount),
                                   paid_share=src_shares.get(src_item_id)))
             db.add(
                 StockMovement(

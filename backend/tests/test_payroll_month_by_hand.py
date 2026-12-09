@@ -21,6 +21,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, PayrollPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
+from support import dec  # noqa: E402
 
 MONTH = "2026-03"
 ABSENT = date(2026, 3, 17)     # a Tuesday
@@ -85,7 +86,7 @@ class PayrollMonthByHand(unittest.TestCase):
 
     def pin(self, e, **want):
         for k, v in want.items():
-            self.assertEqual(e[k], v, f"{k}: got {e[k]}, hand-computed {v}")
+            self.assertEqual(dec(e[k]), dec(v), f"{k}: got {e[k]}, hand-computed {v}")
 
     def test_a_a_full_month_with_overtime_allowance_bonus_and_an_advance(self):
         self.put_user("full", allowance=500.0)
@@ -143,9 +144,9 @@ class PayrollMonthByHand(unittest.TestCase):
                 db.close()
 
         before_paid = paid()
-        self.assertEqual(before_paid[self.ids["full"]], 3869.08)
-        self.assertEqual(before_paid[self.ids["absent"]], 3432.16)
-        self.assertEqual(before_paid[self.ids["toggle"]], 3432.16)
+        self.assertEqual(dec(before_paid[self.ids["full"]]), dec(3869.08))
+        self.assertEqual(dec(before_paid[self.ids["absent"]]), dec(3432.16))
+        self.assertEqual(dec(before_paid[self.ids["toggle"]]), dec(3432.16))
 
         # every input to the payslip, changed after the lock
         self.put_user("full", salary=9999.0, allowance=7777.0)
@@ -172,10 +173,10 @@ class PayrollMonthByHand(unittest.TestCase):
         rows = list(load_workbook(io.BytesIO(x.content)).active.iter_rows(values_only=True))
         head = rows[0]
         mine = [r for r in rows[1:] if r[0] in ("عمر خالد", "Omar Khaled")][0]
-        self.assertEqual(mine[head.index("Net pay")], 3869.08)
-        self.assertEqual(mine[head.index("Allowance")], 500.0)
-        self.assertEqual(mine[head.index("Insurance")], 558.80)
-        self.assertEqual(mine[head.index("Income tax")], 352.12)
+        self.assertEqual(dec(mine[head.index("Net pay")]), dec(3869.08))
+        self.assertEqual(dec(mine[head.index("Allowance")]), dec(500.0))
+        self.assertEqual(dec(mine[head.index("Insurance")]), dec(558.80))
+        self.assertEqual(dec(mine[head.index("Income tax")]), dec(352.12))
 
 if __name__ == "__main__":
     unittest.main()

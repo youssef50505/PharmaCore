@@ -7,12 +7,12 @@
 3. Cost of goods follows the same days: a refund takes the cost back out on the refund day.
 Money is Decimal; floats only appear in the API output."""
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn
 from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D, money_round, unit_cost_share

@@ -20,6 +20,7 @@ from app.core.db_availability import DISK_FULL_BODY, RETRY_AFTER_SECONDS, UNAVAI
 from app.core.db_startup import wait_for_database
 from app.core.attribution import SessionAttributionMiddleware
 from app.core.idempotency import IdempotencyMiddleware
+from app.core.json_money import ExactJSONResponse
 from app.api.router_registry import register_routers
 from app.core.schema_guard import assert_schema_current
 from app.core.monitoring import capture_client_error, capture_exception, init_monitoring, is_enabled as error_reporting_on
@@ -163,6 +164,7 @@ app = FastAPI(
     docs_url="/docs" if _docs_on else None,
     redoc_url="/redoc" if _docs_on else None,
     openapi_url="/openapi.json" if _docs_on else None,
+    default_response_class=ExactJSONResponse,
 )
 init_monitoring(app.version)  # opt-in: does nothing unless PHARMACORE_SENTRY_DSN is set (docs/monitoring-sentry.md)
 

@@ -7,10 +7,10 @@ those unapplied parts, so no migration is needed and old notes count too.
 When a receipt adds to what we owe, the oldest unapplied credit is used first. If a received order is later
 cancelled and the balance would go below zero, the credit it had used is given back (newest use first).
 """
-from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import Supplier, SupplierCreditNote
 from app.shared.services import D, money_float, money_round
 

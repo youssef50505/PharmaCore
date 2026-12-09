@@ -4,13 +4,13 @@ from __future__ import annotations
 import logging
 
 import json
-from decimal import Decimal
 from typing import Optional
 
 from fastapi import Request
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.core.errors import ApiError
 from app.modules.finance.einvoice import ReceiptBuildError, build_return_receipt, build_sale_receipt, qr_content
 from app.models import EtaOutbox

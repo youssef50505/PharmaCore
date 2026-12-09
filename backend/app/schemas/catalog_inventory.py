@@ -2,6 +2,7 @@ import re
 from datetime import date, datetime
 from typing import List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from decimal import Decimal
 from app.schemas.common import MAX_MONEY, WEEKDAY_NAMES, _Base, _check_phone, _clean_weekly_off, _strip_required, _ascii_digits_id
 
 
@@ -43,8 +44,8 @@ class MedicineCreate(_Base):
     dosage_form: str = Field(default="Tablet", max_length=60)
     strength: str = Field(default="", max_length=60)
     package_size: str = Field(default="", max_length=80)
-    purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    selling_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    purchase_price: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
     min_stock: int = Field(default=15, ge=0, le=MAX_UNITS)
     storage_requirements: str = Field(default="Room temp (<25°C)", max_length=160)
     image_url: str = Field(default="", max_length=255)
@@ -74,8 +75,8 @@ class MedicineUpdate(_Base):
     dosage_form: Optional[str] = Field(default=None, max_length=60)
     strength: Optional[str] = Field(default=None, max_length=60)
     package_size: Optional[str] = Field(default=None, max_length=80)
-    purchase_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    purchase_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     min_stock: Optional[int] = Field(default=None, ge=0, le=MAX_UNITS)
     storage_requirements: Optional[str] = Field(default=None, max_length=160)
     image_url: Optional[str] = Field(default=None, max_length=255)
@@ -118,8 +119,8 @@ class BatchCreate(_Base):
     manufacture_date: Optional[date] = None
     expiry_date: date
     quantity: int = Field(gt=0, le=MAX_UNITS)
-    purchase_price: float = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
-    selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    purchase_price: Decimal = Field(ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     # the owner's answer to "may this lot's price move past the shop's limit" - the same switch the receipt takes
     approve_price_change: bool = False
 
@@ -136,7 +137,7 @@ class BatchExpiryCorrect(_Base):
 
     expiry_date: date
     manufacture_date: Optional[date] = None
-    selling_price: Optional[float] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
+    selling_price: Optional[Decimal] = Field(default=None, ge=0, le=MAX_MONEY, allow_inf_nan=False)
     approve_price_change: bool = False
 
 

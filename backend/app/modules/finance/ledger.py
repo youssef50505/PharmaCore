@@ -7,13 +7,13 @@ records moved and the report says so (`opening_balances_recorded`).
 Money is Decimal; floats appear only in the output. Sales and refunds come from accounting.sale_effects so the ledger
 agrees with the profit and loss and the VAT report."""
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
+from decimal import Decimal
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
 from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, Medicine, MedicineBatch,
                         OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,

@@ -296,7 +296,7 @@ class ExpirationsApiContractTests(unittest.TestCase):
             self.assertEqual(mvs[0].quantity_change, -2 * tpb, "two boxes leave as the tablets they hold")
             self.assertEqual(mvs[0].unit_cost, cost)
             self.assertEqual(mvs[1].quantity_change, -7)
-            self.assertAlmostEqual(mvs[1].unit_cost_per_tablet, round(cost / tpb, 4), places=4,
+            self.assertAlmostEqual(float(mvs[1].unit_cost_per_tablet), float(cost) / tpb, places=4,
                                    msg="the tablet row carries the box price over the pack, not the box price")
             self.assertIn("loose", mvs[1].reason)
         finally:

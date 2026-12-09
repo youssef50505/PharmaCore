@@ -30,6 +30,9 @@ from app.modules.hr.attendance_service import sweep_auto_checkout
 from app.core.errors import ApiError
 
 from app.modules.hr.attendance_report_schemas import PayrollLockIn
+from app.shared.services import D, money_round
+from app.core.json_money import dump_exact
+from decimal import Decimal
 
 
 DEFAULT_WEEKLY_OFF = {4}  # Python weekday(): Friday
@@ -131,16 +134,18 @@ def pay_block(db, u: User, hours: float, settings: Optional[dict] = None) -> dic
     night = bool(sched and sched[0].hour >= 12)  # shifts starting at noon or later count as night
     default_mult = settings["night" if night else "day"]
     mult = u.overtime_multiplier if u.overtime_multiplier else default_mult
-    hourly = (u.salary or 0.0) / divisor
+    # salary and allowance are Decimal columns now (#2543): the hourly rate is a division of money, so it is done in
+    # Decimal and rounded at the printed line, never through a float
+    hourly = D(u.salary or 0) / D(divisor)
     limit = u.overtime_limit_hours
     ot_hours = max(0.0, hours - limit) if limit else 0.0
     regular_hours = hours - ot_hours
-    regular_pay = round(hourly * regular_hours, 2)
-    overtime_pay = round(hourly * mult * ot_hours, 2)
-    allowance = round(float(getattr(u, "allowance", 0.0) or 0.0), 2)  # fixed monthly, part of gross, never deducted
+    regular_pay = money_round(hourly * D(regular_hours))
+    overtime_pay = money_round(hourly * D(mult) * D(ot_hours))
+    allowance = money_round(getattr(u, "allowance", 0) or 0)  # fixed monthly, part of gross, never deducted
     return {
-        "salary": round(u.salary or 0.0, 2),
-        "hourly_rate": round(hourly, 2),
+        "salary": money_round(u.salary or 0),
+        "hourly_rate": money_round(hourly),
         "overtime_limit_hours": limit,
         "overtime_multiplier": mult,
         "overtime_paid_hours": round(ot_hours, 2),
@@ -148,7 +153,7 @@ def pay_block(db, u: User, hours: float, settings: Optional[dict] = None) -> dic
         "overtime_pay": overtime_pay,
         "allowance_amount": allowance,
         # the total is the sum of the printed (rounded) lines, so a payslip always adds up
-        "total_pay": round(regular_pay + overtime_pay + allowance, 2),
+        "total_pay": money_round(regular_pay + overtime_pay + allowance),
     }
 
 
@@ -226,7 +231,7 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
                     e["regular_pay"] = e["pro_rata_amount"]
                     e["overtime_pay"] = e["overtime_paid_hours"] = 0.0
                     e["allowance_amount"] = e.get("pro_rata_allowance", e.get("allowance_amount", 0.0))
-                    e["total_pay"] = round(e["regular_pay"] + e["overtime_pay"] + e["allowance_amount"], 2)
+                    e["total_pay"] = money_round(D(e["regular_pay"]) + D(e["overtime_pay"]) + D(e["allowance_amount"]))
                 gross = D(str(e["total_pay"])) + D(str(e.get("bonus_amount", 0)))
                 st = statutory_deductions(stat, gross, insured_by_id.get(e["user_id"]), employer_pct_by_id.get(e["user_id"]))
                 e["insurance_employee"] = money_float(st["insurance_employee"])
@@ -239,7 +244,7 @@ def _apply_owner_totals(db: Session, out: list[dict], users: list[User], current
                 # what the absence cost, priced at the same hourly rate. Not subtracted again: an absent day carries
                 # no hours, so the pay already leaves it out (subtracting here would charge it twice).
                 e["absence_pay"] = money_float(money_round(D(str(e.get("hourly_rate", 0))) * D(str(e.get("absence_hours", 0)))))
-                e["pay_after_advances"] = round(e["total_pay"] - float(d["deduction"]), 2)
+                e["pay_after_advances"] = money_round(D(e["total_pay"]) - D(d["deduction"]))
                 e["net_pay"] = money_float(gross - D(str(d["deduction"])) - st["insurance_employee"] - st["income_tax"])
         from app.modules.hr.rota_service import compare_rows  # owner only: scheduled-vs-actual from the weekly rota
         rota = {r["user_id"]: r for r in compare_rows(db, month_key, grace)["employees"]}
@@ -497,7 +502,7 @@ def locked_snapshot(db: Session, month: str) -> Optional[list[dict]]:
         return None
     rows = (db.query(PayrollSnapshot).filter(PayrollSnapshot.month == month, PayrollSnapshot.version == top)
             .order_by(PayrollSnapshot.user_id).all())
-    return [json.loads(r.data) for r in rows]
+    return [json.loads(r.data, parse_float=Decimal) for r in rows]
 
 
 def month_report(db: Session, current_user: User, month: Optional[str], branch_id: Optional[int], grace: int, live: bool = False) -> dict:
@@ -574,7 +579,9 @@ def lock_payroll_month(payload: PayrollLockIn, db: Session, current_user: User):
         rows = build_report(db, current_user, payload.month, None, 10)["employees"]
         version = int(db.query(func.max(PayrollSnapshot.version)).filter(PayrollSnapshot.month == payload.month).scalar() or 0) + 1
         for e in rows:
-            db.add(PayrollSnapshot(month=payload.month, user_id=e["user_id"], version=version, data=json.dumps(e, ensure_ascii=False)))
+            # the frozen snapshot is money, so it is written with the exact-decimal renderer and read back as
+            # Decimal: json.dumps would refuse a Decimal, and json.loads would hand back a float (#2543)
+            db.add(PayrollSnapshot(month=payload.month, user_id=e["user_id"], version=version, data=dump_exact(e)))
         log_audit(db, "PAYROLL_MONTH_LOCKED", "payroll_month", payload.month, details=f"Payroll {payload.month} locked. {payload.note}".strip(), user=current_user)
         db.commit()
     return {"status": "locked", "month": payload.month}

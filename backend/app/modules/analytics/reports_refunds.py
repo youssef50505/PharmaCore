@@ -4,10 +4,10 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import datetime
-from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import Medicine, Sale, SaleItem, SaleReturn, SaleReturnItem
 from app.modules.analytics.reports_schemas import _Scope
 from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
