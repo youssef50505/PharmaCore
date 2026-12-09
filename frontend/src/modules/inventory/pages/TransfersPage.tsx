@@ -130,12 +130,16 @@ export const TransfersPage: React.FC = () => {
                 <tr key={t.id}>
                   <td className={`${td} font-mono font-bold text-teal-700`}>{t.transfer_number}</td>
                   <td className={`${td} font-medium`}>{pick(t.medicine_name_en, t.medicine_name_ar)}</td>
-                  <td className={`${td} tabular-nums`}>{formatNum(t.quantity, lang)} {t.unit === 'tablet' ? pick('tablets', 'أقراص') : pick('boxes', 'علب')}</td>
+                  <td className={`${td} tabular-nums whitespace-nowrap`}>
+                    {formatNum(t.quantity, lang)} {t.unit === 'tablet'
+                      ? (t.quantity === 1 ? pick('tablet', 'قرص') : pick('tablets', 'أقراص'))
+                      : (t.quantity === 1 ? pick('box', 'علبة') : pick('boxes', 'علب'))}
+                  </td>
                   <td className={`${td} tabular-nums whitespace-nowrap`} title={pick('What the goods on the road cost', 'تكلفة البضاعة اللي في الطريق')}>
                     {t.value == null ? '—' : money(t.value)}
                   </td>
-                  <td className={td}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
-                  <td className={td}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
+                  <td className={`${td} whitespace-nowrap`}>{pick(t.from_branch_en, t.from_branch_ar)}</td>
+                  <td className={`${td} whitespace-nowrap`}>{pick(t.to_branch_en, t.to_branch_ar)}</td>
                   <td className={`${td} tabular-nums whitespace-nowrap`}>{formatDate(t.created_at, lang, true)}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap space-x-2 rtl:space-x-reverse">
                     {canReceive(t) && (
