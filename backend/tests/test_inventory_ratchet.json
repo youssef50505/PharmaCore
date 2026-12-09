@@ -127,6 +127,8 @@
   "tests/test_credit_note_pdf.py": 11,
   "tests/test_credit_paid_then_returned.py": 14,
   "tests/test_credit_refund_split.py": 3,
+  "tests/test_credit_return_ledger_reconciles.py": 1,
+  "tests/test_credit_sale_return_split.py": 1,
   "tests/test_csv_import_lot_required.py": 11,
   "tests/test_csv_import_recalled_lot.py": 21,
   "tests/test_csv_opening_stock.py": 19,
