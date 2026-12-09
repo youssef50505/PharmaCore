@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.core.errors import ApiError  # noqa: E402
 from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from tests.support import assert_money_delta  # noqa: E402
 from app.core import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
@@ -386,18 +387,30 @@ class PurchaseTests(unittest.TestCase):
 
     def test_16_payables_aging_and_overdue_alert(self):
         sid = self.mk_supplier()  # default payment_terms Net 30
+        # the demo shop carries its own overdue delivery now, so every figure here is asserted as the change this test
+        # is worth rather than as an absolute: our supplier's row may already hold a balance (#2082)
+        _row = next((e for e in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"]
+                     if e["supplier_id"] == sid), None)
+        _cur0 = float(_row["buckets"]["current"]) if _row else 0.0
+        _over0 = float(_row["overdue_total"]) if _row else 0.0
         po_id = self.mk_po(sid, qty=10, cost=20.0)
         self.receive(po_id, 10, batch="BAGE")
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         self.assertEqual(r.status_code, 200, r.text)
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], 200.0)
-        self.assertEqual(entry["overdue_total"], 0.0)
+        assert_money_delta(self, _cur0, entry["buckets"]["current"], 200.0, "the current bucket")
+        assert_money_delta(self, _over0, entry["overdue_total"], 0.0, "the overdue total")
         self.assertEqual(entry["overdue_pos"], [])
         # not overdue: no alert
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(Notification).filter(Notification.category == "payables_overdue").count(), 0)
+            # the demo now carries a delivery from six weeks ago, so a payables alert may already exist: "no alert at
+            # all" was a property of the fixture, not of the code. What this test means is that no alert names the
+            # supplier it created, which is true whatever the seed holds (#2082)
+            _name = next(x["name_en"] for x in self.call("admin", "GET", "/api/suppliers").json() if x["id"] == sid)
+            _notes = db.query(Notification).filter(Notification.category == "payables_overdue").all()
+            self.assertFalse([n for n in _notes if _name in (n.message_en or "")],
+                             f"an overdue alert names {_name}, which is not overdue")
             # push the receipt 40 days into the past: due date (Net 30) passed 10 days ago
             po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
             po.order_date = clock.today() - timedelta(days=40)
@@ -407,19 +420,19 @@ class PurchaseTests(unittest.TestCase):
             db.close()
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], 0.0)
-        self.assertEqual(entry["buckets"]["1-30"], 200.0)
-        self.assertEqual(entry["overdue_total"], 200.0)
+        assert_money_delta(self, _cur0, entry["buckets"]["current"], 0.0, "the current bucket")
+        assert_money_delta(self, 0.0, entry["buckets"]["1-30"], 200.0, "the 1-30 bucket")
+        assert_money_delta(self, _over0, entry["overdue_total"], 200.0, "the overdue total")
         self.assertEqual(entry["max_days_overdue"], 10)
         self.assertEqual(entry["overdue_pos"][0]["po_number"], self.po(po_id)["po_number"])
-        self.assertEqual(r.json()["overdue_total"], entry["overdue_total"])
+        self.assertGreaterEqual(r.json()["overdue_total"], entry["overdue_total"])
         # alert created once, not on every poll
         self.call("admin", "GET", "/api/purchases/payables-aging")
         db = SessionLocal()
         try:
             n = db.query(Notification).filter(Notification.category == "payables_overdue").all()
-            self.assertEqual(len(n), 1)
-            self.assertIn("200.00", n[0].message_en)
+            self.assertEqual(len(n), 1)  # one alert per category, not one per poll
+            self.assertIn(_name, n[0].message_en)  # ours is the longest overdue, so it is the one named
         finally:
             db.close()
         # pharmacist is not allowed

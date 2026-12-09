@@ -664,6 +664,10 @@ def seed_database(db: Session) -> dict:
         # ten days back would read as overdue on the day the shop opens and raise an alert nobody earned
         _cod = (sup.payment_terms or "").lower().startswith("cash")
         _ordered, _received = (today, today) if _cod else (today - timedelta(days=10), today - timedelta(days=7))
+        # one delivery from six weeks ago, partly paid, so the payables aging has more than one bucket to show: a
+        # demo whose whole book is "current" cannot demonstrate the report a buyer will ask for
+        if sup is s_overseas:
+            _ordered, _received = today - timedelta(days=40), today - timedelta(days=38)
         received_orders[sup.id] = PurchaseOrder(
             po_number=f"PO-{today.year}-{number:04d}",
             supplier_id=sup.id,
@@ -672,7 +676,7 @@ def seed_database(db: Session) -> dict:
             total_amount=_total,
             # cash on delivery means paid at delivery: the goods arrived today and the money went with them
             paid_amount=_total if (sup.payment_terms or "").lower().startswith("cash")
-            else (8000.0 if sup is s_ibn else 0.0),
+            else (round(_total * 0.4, 2) if sup is s_overseas else (8000.0 if sup is s_ibn else 0.0)),
             order_date=_ordered,
             expected_date=_received,
             received_date=_received,
@@ -684,17 +688,21 @@ def seed_database(db: Session) -> dict:
     db.flush()
     for _sup in suppliers:
         _order = received_orders.get(_sup.id)
-        if _order is None or not (_sup.payment_terms or "").lower().startswith("cash"):
+        if _order is None:
+            continue
+        if not (_sup.payment_terms or "").lower().startswith("cash") and _sup is not s_overseas:
             continue
         db.add(SupplierPayment(
             supplier_id=_sup.id,
             purchase_order_id=_order.id,
-            amount=_order.total_amount,
+            amount=(_order.total_amount if (_sup.payment_terms or "").lower().startswith("cash")
+                    else _order.paid_amount),
             # settled by transfer rather than out of the drawer: a cash payment outside a shift unbalances the day's
             # slip, and the demo's drawer has to add up
             payment_method="bank_transfer",
             reference_no=f"COD-{_order.po_number}",
-            notes=f"Paid on delivery for {_order.po_number}",
+            notes=("Paid on delivery for " if (_sup.payment_terms or "").lower().startswith("cash")
+                   else "Part payment for ") + _order.po_number,
             paid_by=u_admin.id,
         ))
 

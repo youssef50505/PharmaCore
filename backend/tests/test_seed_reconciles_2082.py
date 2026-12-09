@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -74,7 +75,9 @@ class SeedReconcilesTests(unittest.TestCase):
             db.close()
 
         today = clock.today()
-        tb = self.call("GET", f"/api/ledger/trial-balance?date_from={(today.replace(day=1)).isoformat()}"
+        # the book carries six weeks of history now (a delivery dated forty days back), so the window has to hold it:
+        # a month-to-date window silently drops that receipt and the reconciliation reads short
+        tb = self.call("GET", f"/api/ledger/trial-balance?date_from={(today - timedelta(days=400)).isoformat()}"
                               f"&date_to={today.isoformat()}").json()
         accounts = {a["code"]: D(a["balance"]) for a in tb["accounts"]}
         aging = self.call("GET", "/api/purchases/payables-aging").json()
