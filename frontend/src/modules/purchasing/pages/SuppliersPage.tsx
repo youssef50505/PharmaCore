@@ -1288,7 +1288,7 @@ export const SuppliersPage: React.FC = () => {
                   <span className="font-mono font-bold text-teal-700">{p.po_number}</span>
                   <span className="text-slate-500">{formatDate(p.order_date, lang)}</span>
                   <span className="uppercase font-bold text-[11px]">{lang === 'ar' ? (PO_STATUS_AR[p.status] || p.status) : p.status}</span>
-                  <span className="font-bold">{money(p.total_amount)}</span>
+                  <span className="font-bold">{money(p.total_with_tax ?? p.total_amount)}</span>
                   <span className="text-slate-500">{lang === 'ar' ? 'مدفوع' : 'Paid'}: {money(p.paid_amount)}</span>
                 </div>
               ))}

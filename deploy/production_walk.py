@@ -211,8 +211,9 @@ def step_purchase_receipt(medicine_id, supplier_id, stock_before, balance_before
 
     The receipt's own total is compared with the sum of the lines it received, and the payable with that receipt
     plus the order's tax, because the tax is what the ledger books onto the supplier. The order's printed total is
-    deliberately not asserted here: it prints the goods without their tax today (#2515), and a gate that wrote that
-    number down as correct would hide the defect instead of guarding against it."""
+    then compared with its goods plus its tax (#2515): the order is the paper the supplier packs and bills against,
+    and a total that leaves the tax out disagrees with the receipt, the payable and the statement. The figures
+    asserted here are the ones the printed document is built from, not text parsed back out of the PDF."""
     qty, unit_cost, tax = 5, 5.0, 7.0
     order = call("POST", "/purchases", {
         "supplier_id": supplier_id,
@@ -232,6 +233,15 @@ def step_purchase_receipt(medicine_id, supplier_id, stock_before, balance_before
         fail(f"the order's lines add up to {goods:.2f}, wanted {qty * unit_cost:.2f}")
     if abs(float(row.get("tax_amount") or 0) - tax) > 0.001:
         fail(f"the order kept tax {row.get('tax_amount')}, wanted {tax:.2f}")
+    printed = row.get("printed_totals") or {}
+    if not printed:
+        fail(f"the order does not report the figures its document prints: {row}")
+    if abs(float(printed.get("goods") or 0) - goods) > 0.001:
+        fail(f"the printed order's goods are {printed.get('goods')}, its own lines add up to {goods:.2f}")
+    want_total = goods + tax
+    if abs(float(printed.get("total") or 0) - want_total) > 0.001:
+        fail(f"the printed order totals {printed.get('total')}, its goods {goods:.2f} plus {tax:.2f} of tax "
+             f"come to {want_total:.2f}")
     item = (items or [{}])[0]
     received = call("POST", f"/purchases/{po_id}/receive", {
         "items": [{

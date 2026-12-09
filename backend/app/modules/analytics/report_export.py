@@ -707,20 +707,21 @@ def _purchases_sheet(req: ExportRequest) -> Sheet:
             req.name(p.supplier),
             req.name(p.branch),
             req.value(p.status),
-            f"{p.total_amount:.2f}",
+            f"{D(p.total_amount) + D(p.tax_amount or 0):.2f}",
             f"{p.paid_amount:.2f}",
             _money(_po_remaining(p)),
         ]
         for p in query.limit(SALES_EXPORT_CAP).all()
     ]
-    count, total, paid = query.order_by(None).with_entities(
+    count, total, tax_total, paid = query.order_by(None).with_entities(
         func.count(PurchaseOrder.id), func.coalesce(func.sum(PurchaseOrder.total_amount), 0.0),
+        func.coalesce(func.sum(func.coalesce(PurchaseOrder.tax_amount, 0)), 0.0),
         func.coalesce(func.sum(PurchaseOrder.paid_amount), 0.0)).one()
     if count:
         owing = query.order_by(None).filter(PurchaseOrder.status.in_(["received", "partial"])).all()
         remaining = _sum(_po_remaining(p) for p in owing)
         rows.append([req.total_label(), f"{count} " + req.pick("orders", "أمر"), "", "", "",
-                     _money(total), _money(paid), _money(remaining)])
+                     _money(D(total) + D(tax_total)), _money(paid), _money(remaining)])
         if count > SALES_EXPORT_CAP:
             rows.append([req.limited_note(count, "orders", "أمر")] + [""] * 7)
     headers = ["PO Number", "Order Date", "Supplier", "Branch", "Status", "Total (EGP)", "Paid (EGP)", "Remaining (EGP)"]
