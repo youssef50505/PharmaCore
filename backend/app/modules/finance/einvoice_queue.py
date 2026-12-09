@@ -231,6 +231,58 @@ def enqueue_sale_receipt_quietly(db: Session, sale, now: Optional[datetime] = No
         log.warning("ETA: the receipt for sale %s was not queued at sale time", getattr(sale, "id", "?"), exc_info=True)
 
 
+def enqueue_return_receipt(db: Session, ret, now: Optional[datetime] = None) -> Optional[EtaOutbox]:
+    """Queue one return's receipt when the return is booked, so the voucher prints the UUID ETA will receive (#1837).
+
+    A return used to be queued only by the next ETA run, so the voucher printed a UUID built on the spot and the run
+    then minted and stored a different one: the customer's paper named a receipt that exists nowhere. A sale is queued
+    when it is rung (#1772); the return now is too, and every print reads the stored row.
+
+    Returns None when nothing can be queued yet (sending off, a return with no invoice, a sale with no ETA receipt).
+    The ETA run keeps handling those, and the paper says the return is not submitted.
+    """
+    from app.shared.services import get_settings_dict
+
+    now = now or clock.now()
+    settings = get_settings_dict(db)
+    start = parse_start(settings)
+    if start is None or not getattr(ret, "sale_id", None):
+        return None
+    sale = (
+        db.query(Sale)
+        .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
+        .filter(Sale.id == ret.sale_id).first()
+    )
+    if sale is None:
+        return None
+    cfg = load_config(settings, sale.branch)
+    if not cfg.enabled:
+        return None
+    if getattr(ret, "created_at", None) is not None and ret.created_at < start:
+        return None
+    existing = stored_receipt(db, return_id=ret.id)
+    if existing is not None:
+        return existing
+    ref = _sale_receipt_uuid(db, sale.id)
+    if not ref:
+        return None
+    return _store(
+        db, cfg=cfg, branch_id=ret.branch_id, kind="return", sale_id=sale.id, return_id=ret.id,
+        receipt_number=f"RET-{ret.id}",
+        build=lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u),
+        now=now,
+    )
+
+
+def enqueue_return_receipt_quietly(db: Session, ret, now: Optional[datetime] = None) -> None:
+    """The same, for the return path: a receipt that cannot be queued must never fail a return that is committed."""
+    try:
+        enqueue_return_receipt(db, ret, now)
+    except Exception:  # noqa: BLE001 - the return already happened; nothing here may undo or block it
+        db.rollback()
+        log.warning("ETA: the receipt for return %s was not queued at booking time", getattr(ret, "id", "?"), exc_info=True)
+
+
 def return_items_for(ret, sale) -> Optional[list]:
     """The lines the return receipt is built from: the return's own items, or every line for a whole-invoice refund."""
     items = list(getattr(ret, "items", None) or [])
