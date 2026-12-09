@@ -906,6 +906,9 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         )
         db.commit()
         db.refresh(ret)
+        # the return's e-receipt UUID is decided here, so the voucher prints the one ETA will receive (#1837)
+        from app.modules.finance.einvoice_queue import enqueue_return_receipt_quietly
+        enqueue_return_receipt_quietly(db, ret)
         return _serialize_return(ret, shop=_return_shop_blocks(db, [ret])[ret.id])
 
 def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
@@ -1630,6 +1633,9 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                       user=approved_by, severity="warning")
         db.commit()
         db.refresh(ret)
+        # the return's e-receipt UUID is decided here, so the voucher prints the one ETA will receive (#1837)
+        from app.modules.finance.einvoice_queue import enqueue_return_receipt_quietly
+        enqueue_return_receipt_quietly(db, ret)
         return _serialize_return(ret, shop=_return_shop_blocks(db, [ret])[ret.id])
 
 

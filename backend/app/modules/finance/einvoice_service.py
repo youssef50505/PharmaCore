@@ -272,21 +272,9 @@ def return_receipt_eta(db: Session, ret, settings: dict[str, str]) -> Optional[d
     if stored is not None:
         eta.update(stored)
         return eta
-    sale_row = stored_receipt(db, sale_id=sale.id)
-    try:
-        doc = build_return_receipt(
-            ret, sale, cfg, settings,
-            previous_uuid=previous_uuid_for(db, sale, cfg),
-            reference_uuid=(sale_row.uuid if sale_row is not None else "") or "",
-            reference_old_uuid=(getattr(sale_row, "reference_old_uuid", "") or "") if sale_row is not None else "",
-            return_items=return_items_for(ret, sale),
-            receipt_number=f"RET-{ret.id}",
-        )
-    except (ReceiptBuildError, ValueError, KeyError):
-        return eta  # the paper still prints; the identity block says the return is not submitted yet
-    uuid = doc["header"]["uuid"]
-    eta["uuid"] = uuid
-    eta["qr"] = qr_content(cfg, uuid, doc["header"]["dateTimeIssued"], Decimal(str(doc["totalAmount"])))
+    # No stored row: nothing has been queued for this return, so no UUID exists for it. The voucher used to build a
+    # document here and print its UUID, which the ETA run then replaced with one of its own - a printed identity that
+    # exists in no table (#1837). The paper says the return is not submitted instead.
     return eta
 
 
