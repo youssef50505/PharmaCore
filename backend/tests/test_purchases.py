@@ -397,7 +397,13 @@ class PurchaseTests(unittest.TestCase):
         # not overdue: no alert
         db = SessionLocal()
         try:
-            self.assertEqual(db.query(Notification).filter(Notification.category == "payables_overdue").count(), 0)
+            # the demo now carries a delivery from six weeks ago, so a payables alert may already exist: "no alert at
+            # all" was a property of the fixture, not of the code. What this test means is that no alert names the
+            # supplier it created, which is true whatever the seed holds (#2082)
+            _name = next(x["name_en"] for x in self.call("admin", "GET", "/api/suppliers").json() if x["id"] == sid)
+            _notes = db.query(Notification).filter(Notification.category == "payables_overdue").all()
+            self.assertFalse([n for n in _notes if _name in (n.message_en or "")],
+                             f"an overdue alert names {_name}, which is not overdue")
             # push the receipt 40 days into the past: due date (Net 30) passed 10 days ago
             po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
             po.order_date = clock.today() - timedelta(days=40)
