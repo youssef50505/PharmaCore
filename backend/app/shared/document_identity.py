@@ -16,6 +16,7 @@ from app.models.document_identity import DocumentIdentity
 from app.shared.eta_identity import branch_identity
 
 SALE_RECEIPT = "sale_receipt"
+SALE_RETURN = "sale_return"
 SUPPLIER_CREDIT_NOTE = "supplier_credit_note"
 
 # The sentence a document carries when its identity was never frozen. The owner's words, printed exactly on a PDF:
@@ -102,6 +103,45 @@ def identity_settings(settings: Mapping[str, str], row: Optional[DocumentIdentit
         out[setting_key] = value
         if branch_id is not None:
             out[f"{setting_key}_{branch_id}"] = value
+    return out
+
+
+def shop_block(settings: Mapping[str, str], frozen: bool) -> dict:
+    """The four fields a receipt or a voucher prints, and whether they came from a frozen row.
+
+    `frozen` is false on a document written before the identity table existed: that paper prints today's settings,
+    and a caller can say so rather than let a reprint pass itself off as the issue.
+    """
+    return {
+        "pharmacy_name_en": settings.get("pharmacy_name_en", "") or "",
+        "pharmacy_name_ar": settings.get("pharmacy_name_ar", "") or "",
+        "phone": settings.get("phone", "") or "",
+        "tax_number": settings.get("tax_number", "") or "",
+        "frozen": frozen,
+    }
+
+
+def shop_blocks(db: Session, document_type: str, documents: list, settings: Mapping[str, str]) -> dict:
+    """{document id: block} for a page of documents: one query for the frozen rows, settings read once by the caller.
+
+    A history screen asks for a page of documents at a time; a query per row would make the page cost one round trip
+    each. The caller reads the settings once and hands them in, so this module keeps no dependency on the services
+    layer.
+    """
+    ids = [doc.id for doc in documents if getattr(doc, "id", None) is not None]
+    rows = {}
+    if ids:
+        rows = {
+            row.document_id: row
+            for row in db.query(DocumentIdentity).filter(
+                DocumentIdentity.document_type == document_type,
+                DocumentIdentity.document_id.in_(ids),
+            )
+        }
+    out = {}
+    for doc in documents:
+        row = rows.get(doc.id)
+        out[doc.id] = shop_block(identity_settings(settings, row, getattr(doc, "branch", None)), row is not None)
     return out
 
 
