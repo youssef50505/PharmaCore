@@ -968,6 +968,36 @@ def _allowance_words(med, tablets: int) -> tuple[str, str]:
     return f"{tablets} علبة", f"{tablets} boxes"
 
 
+def _batch_from_the_sale_line(db: Session, branch_id: int, med: Medicine, linked_sale_id: Optional[int]):
+    """The lot the sold unit came off, for a return that names no lot of its own (#2054).
+
+    The line carries the lot number even when `batch_id` is empty (older lines and the ones the till picked by FEFO
+    never filled it), so the lot is found by number inside the branch. With an invoice, that invoice answers. Without
+    one, the app's own rule answers: the goods a customer brings back are the ones they bought last, so the newest
+    open sale line of this medicine names the lot. None means no line recorded a lot, and the caller keeps the old
+    fallback.
+    """
+    number = ""
+    if linked_sale_id is not None:
+        row = (db.query(SaleItem)
+               .filter(SaleItem.sale_id == linked_sale_id, SaleItem.medicine_id == med.id,
+                       SaleItem.batch_number.isnot(None), SaleItem.batch_number != "")
+               .order_by(SaleItem.id.desc()).first())
+        number = (row.batch_number or "").strip() if row is not None else ""
+    else:
+        for _sale, item, _left in _open_sale_lines(db, branch_id, med.id, None):
+            number = (item.batch_number or "").strip()
+            if number:
+                break
+    if not number:
+        return None
+    return (db.query(MedicineBatch)
+            .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
+                    MedicineBatch.batch_number == number)
+            .order_by(MedicineBatch.expiry_date.desc())
+            .with_for_update().populate_existing().first())
+
+
 def _open_sale_lines(db: Session, branch_id: int, medicine_id: int, sale_id: Optional[int] = None) -> list:
     """Every sale line of this medicine in this branch, newest first, with the tablets still returnable on it.
 
@@ -1286,18 +1316,25 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                         status="recalled" if lot_recall is not None else "active",
                     )
             else:
-                batch = (
-                    db.query(MedicineBatch)
-                    .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id, MedicineBatch.status == "active")
-                    .order_by(MedicineBatch.expiry_date.desc())
-                    .with_for_update()
-                    .populate_existing()  # the write below restores absolute quantity/loose_units from this read
-                    .first()
-                )
+                # The invoice knows which lot went out: its line carries the lot number even when it carries no id.
+                # A return that names no lot used to take the lot with the latest expiry, which is how a box off an
+                # expired lot came back onto a healthy one and sold as new (#2054).
+                batch = _batch_from_the_sale_line(db, branch_id, med, linked_sale_id)
+                if batch is None:
+                    batch = (
+                        db.query(MedicineBatch)
+                        .filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id, MedicineBatch.status == "active")
+                        .order_by(MedicineBatch.expiry_date.desc())
+                        .with_for_update()
+                        .populate_existing()  # the write below restores absolute quantity/loose_units from this read
+                        .first()
+                    )
                 if not batch:
                     raise ApiError(400, "return_batch_required", f"{med.name_en} has no batch here. Give a batch number and expiry date.")
-            if batch.expiry_date and batch.expiry_date <= clock.today():
-                raise ApiError(400, "batch_expired", f"Batch {batch.batch_number} of {med.name_en} is expired, choose another batch.")
+            # An expired lot is a lot the customer can bring a box back from, and refusing it was the defect: the
+            # pharmacist who names it gets a 400, drops the lot number, and the unit lands on a healthy lot where it
+            # sells as new (#2054). The truth is accepted and written where it belongs; the lot's own expiry keeps it
+            # off the shelf, because the till refuses to sell from an expired lot.
             # The refund the till computed stays as it is; what the sale line adds is the split - the customer paid
             # their share of that line and the insurer paid the rest, and only the line knows the two apart (#1979).
             tablets = _quantity_in_tablets(line.quantity, unit, med)
