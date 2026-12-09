@@ -85,17 +85,18 @@ class SupplierCreditInPayables2082(unittest.TestCase):
         pay = self.call("POST", "/api/suppliers/payments", {
             "supplier_id": sid, "amount": 5000.0, "payment_method": "cash"})
         self.assertEqual(pay.status_code, 200, pay.text)
+        before = self.call("GET", "/api/suppliers/payables-summary").json()
         ret = self.call("POST", f"/api/suppliers/{sid}/returns", {
             "batch_id": batch_id, "quantity": quantity_returned, "reason": "damaged"})
         self.assertEqual(ret.status_code, 200, ret.text)
-        return sid, ret.json()
+        return sid, ret.json(), before
 
     def test_a_credit_larger_than_the_payable_shows_in_both_payables_reports_and_the_statement(self):
         """1,000.00 in our favour: the supplier is in the aging with a negative balance, the buckets add up to it, the
         aging total ties to 2000, and the statement carries the unapplied note as a row instead of a bare number."""
-        sid, ret = self._paid_order_with_a_return(20)
-        self.assertEqual(Decimal(str(ret["unapplied_credit"])), Decimal("1000.00"))
+        sid, ret, before = self._paid_order_with_a_return(20)
         self.assertEqual(Decimal(str(ret["applied_to_balance"])), Decimal("0.00"))
+        self.assertEqual(Decimal(str(ret["unapplied_credit"])), Decimal("1000.00"))
 
         aging = self.call("GET", "/api/purchases/payables-aging").json()
         row = next((s for s in aging["suppliers"] if s["supplier_id"] == sid), None)
@@ -108,7 +109,9 @@ class SupplierCreditInPayables2082(unittest.TestCase):
         self.assertGreaterEqual(summary["suppliers_with_balance"], 1)
         self.assertGreaterEqual(summary["suppliers_in_credit"], 1)
         self.assertEqual(Decimal(str(summary["credit_total"])), Decimal("1000.00"))
-        self.assertLess(Decimal(str(summary["total_outstanding"])), Decimal("0"))
+        # the book's total moves by exactly the credit, whatever else the shop already owed
+        self.assertEqual(Decimal(str(summary["total_outstanding"])),
+                         Decimal(str(before["total_outstanding"])) - Decimal("1000.00"))
 
         # the reports and the ledger agree: the aging total is the 2000 balance, read the other way
         day = clock.today().isoformat()
@@ -133,7 +136,7 @@ class SupplierCreditInPayables2082(unittest.TestCase):
     def test_the_return_hands_back_the_note_it_created(self):
         """`id` and `credit_note_number` in the response: a caller that has to fetch the note to find out what it just
         made cannot print the document it is holding."""
-        sid, ret = self._paid_order_with_a_return(20)
+        sid, ret, _before = self._paid_order_with_a_return(20)
         self.assertIsNotNone(ret.get("id"), ret)
         self.assertTrue(ret.get("credit_note_number"), ret)
         notes = self.call("GET", f"/api/suppliers/{sid}/credit-notes").json()

@@ -100,7 +100,10 @@ class PayablesAgingPerfTests(unittest.TestCase):
         for _ in range(2):
             ms, queries, attached, body = self.fetch()
             best = ms if best is None else min(best, ms)
-            self.assertLessEqual(queries, 14, f"{queries} queries for one aging read")
+            # 15 since #2082: the report now reads the unapplied credit notes in one aggregate over the whole book,
+            # which is a constant, not one query per supplier. The number stays pinned so a per-row read cannot creep
+            # back in, and the object budget below is what catches the expensive shape.
+            self.assertLessEqual(queries, 15, f"{queries} queries for one aging read")
             # The count that actually catches the defect, and it does not depend on how loaded the machine
             # is: the page must not build an ORM object per purchase-order line. The orders and their
             # suppliers come to ~8,000 objects; loading the 18,000 lines as objects took it to 44,000.
