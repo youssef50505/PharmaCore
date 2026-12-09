@@ -168,9 +168,9 @@ describe('createSetupRunner: no admin supplied (needsOwnerAccount)', () => {
     const r = rig({ requestState: async () => ({ status: 200, json: { needs_setup: false } }) });
     expect(await r.run(baseInput({ admin: undefined }))).toEqual({ ok: true });
   });
-  it('finishes when the engine answers anything but 200, or cannot be asked', async () => {
-    expect(await rig({ requestState: async () => ({ status: 500, json: { needs_setup: true } }) }).run(baseInput({ admin: undefined }))).toEqual({ ok: true });
-    expect(await rig({ requestState: async () => { throw new Error('down'); } }).run(baseInput({ admin: undefined }))).toEqual({ ok: true });
+  it('refuses to finish when the engine answers anything but 200, or cannot be asked (#2604)', async () => {
+    expect(await rig({ requestState: async () => ({ status: 500, json: { needs_setup: true } }) }).run(baseInput({ admin: undefined }))).toMatchObject({ ok: false, step: 'account', code: 'owner_check_failed' });
+    expect(await rig({ requestState: async () => { throw new Error('down'); } }).run(baseInput({ admin: undefined }))).toMatchObject({ ok: false, step: 'account', code: 'owner_check_failed' });
   });
 });
 
