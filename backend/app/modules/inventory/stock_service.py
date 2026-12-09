@@ -275,12 +275,12 @@ def movement_row(mv: StockMovement) -> dict:
 
 
 def _per_tablet(mv) -> Optional[float]:
-    """What one tablet of this movement cost: the stored tablet cost, or the box price over the row's own pack."""
-    if mv.unit_cost_per_tablet is not None:
-        return float(mv.unit_cost_per_tablet)
-    if mv.unit_cost is not None and mv.units_per_box:
-        return float(round(D(mv.unit_cost) / D(mv.units_per_box), 4))
-    return None
+    """What one tablet of this movement cost: the stored tablet cost, then the box price over the row's own pack, then
+    the batch it came from. The same order the valuation prices the row with, so the screen and the total agree on what
+    a row is worth (#2542)."""
+    from app.modules.finance.ledger import movement_unit_cost  # local: finance.ledger imports this module
+    cost = movement_unit_cost(mv)
+    return None if cost is None else float(round(cost, 4))
 
 
 def _movement_value(mv) -> Optional[float]:
