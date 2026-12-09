@@ -541,6 +541,7 @@
   "tests/test_refund_cost_without_batch.py": 8,
   "tests/test_refund_door_cash.py": 19,
   "tests/test_refund_drawer.py": 4,
+  "tests/test_refund_gross_for_net.py": 5,
   "tests/test_refund_rail_tieout.py": 3,
   "tests/test_register_names.py": 4,
   "tests/test_registers.py": 8,
