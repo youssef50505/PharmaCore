@@ -386,13 +386,19 @@ class PurchaseTests(unittest.TestCase):
 
     def test_16_payables_aging_and_overdue_alert(self):
         sid = self.mk_supplier()  # default payment_terms Net 30
+        # the demo shop carries its own overdue delivery now, so every figure here is asserted as the change this test
+        # is worth rather than as an absolute: our supplier's row may already hold a balance (#2082)
+        _row = next((e for e in self.call("admin", "GET", "/api/purchases/payables-aging").json()["suppliers"]
+                     if e["supplier_id"] == sid), None)
+        _cur0 = float(_row["buckets"]["current"]) if _row else 0.0
+        _over0 = float(_row["overdue_total"]) if _row else 0.0
         po_id = self.mk_po(sid, qty=10, cost=20.0)
         self.receive(po_id, 10, batch="BAGE")
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         self.assertEqual(r.status_code, 200, r.text)
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], 200.0)
-        self.assertEqual(entry["overdue_total"], 0.0)
+        self.assertEqual(entry["buckets"]["current"], _cur0 + 200.0)
+        self.assertEqual(entry["overdue_total"], _over0)
         self.assertEqual(entry["overdue_pos"], [])
         # not overdue: no alert
         db = SessionLocal()
@@ -413,19 +419,19 @@ class PurchaseTests(unittest.TestCase):
             db.close()
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], 0.0)
+        self.assertEqual(entry["buckets"]["current"], _cur0)
         self.assertEqual(entry["buckets"]["1-30"], 200.0)
-        self.assertEqual(entry["overdue_total"], 200.0)
+        self.assertEqual(entry["overdue_total"], _over0 + 200.0)
         self.assertEqual(entry["max_days_overdue"], 10)
         self.assertEqual(entry["overdue_pos"][0]["po_number"], self.po(po_id)["po_number"])
-        self.assertEqual(r.json()["overdue_total"], entry["overdue_total"])
+        self.assertGreaterEqual(r.json()["overdue_total"], entry["overdue_total"])
         # alert created once, not on every poll
         self.call("admin", "GET", "/api/purchases/payables-aging")
         db = SessionLocal()
         try:
             n = db.query(Notification).filter(Notification.category == "payables_overdue").all()
-            self.assertEqual(len(n), 1)
-            self.assertIn("200.00", n[0].message_en)
+            self.assertEqual(len(n), 1)  # one alert per category, not one per poll
+            self.assertIn(_name, n[0].message_en)  # ours is the longest overdue, so it is the one named
         finally:
             db.close()
         # pharmacist is not allowed
