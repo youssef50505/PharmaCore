@@ -76,8 +76,9 @@ class InsuranceStatementCreditLineTests(unittest.TestCase):
 
         # the totals are the same numbers as before, and the ledger still ties to them
         signed = company - reversed_part - Decimal(str(line["settled"]))
-        self.assertEqual(stmt["totals"], {"claimed": float(company), "reversed": float(reversed_part),
-                                          "settled": float(company), "outstanding": float(signed)})
+        self.assertEqual(stmt["totals"], {"opening": 0.0, "claimed": float(company), "reversed": float(reversed_part),
+                                          "settled": float(company), "closing": float(signed),
+                                          "outstanding": float(signed)})
         led = self.c.get("/api/ledger/reconciliation", headers=self.admin,
                          params={"as_of": clock.today().isoformat()}).json()
         self.assertEqual(led["insurance"]["difference"], 0.0)
