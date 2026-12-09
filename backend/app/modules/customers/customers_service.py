@@ -416,6 +416,32 @@ def _driver_out(d: Driver) -> dict:
     return {"id": d.id, "name": d.name, "phone": d.phone or "", "is_active": bool(d.is_active)}
 
 
+def _staff_name(u: User) -> str:
+    """The name a driver row carries: Arabic first, then English, trimmed to the column."""
+    return ((u.full_name_ar or "").strip() or (u.full_name_en or "").strip())[:140]
+
+
+def _matching_driver(drivers: list, phone: str, u: User, name: str):
+    """The driver row this staff member already has: the same phone first, else any spelling of his name - both name
+    columns, trimmed and lowercased."""
+    keys = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
+    return next((d for d in drivers
+                 if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in keys), None)
+
+
+def _link_staff_to_driver(match: Driver, u: User) -> bool:
+    """Give the driver row the login it is missing so the driver sees his own queue - never stealing another user's
+    link - and take a deactivated staff member's driver down with him. Returns True when a row changed."""
+    changed = False
+    if match.user_id is None:
+        match.user_id = u.id
+        changed = True
+    if not u.is_active and match.is_active:
+        match.is_active = False
+        changed = True
+    return changed
+
+
 def _sync_delivery_staff(db: Session) -> None:
     """Delivery-role staff (Staff page) are also POS drivers: give each active one a driver row, matched by phone then name.
     A staff member who is deactivated also deactivates the matching driver. No schema change."""
@@ -425,17 +451,11 @@ def _sync_delivery_staff(db: Session) -> None:
     drivers = db.query(Driver).all()
     changed = False
     for u in staff:
-        name = ((u.full_name_ar or "").strip() or (u.full_name_en or "").strip())[:140]
+        name = _staff_name(u)
         phone = (u.phone or "").strip()[:40]
-        low = {(u.full_name_ar or "").strip().lower(), (u.full_name_en or "").strip().lower(), name.lower()} - {""}
-        match = next((d for d in drivers if (phone and (d.phone or "").strip() == phone) or (d.name or "").strip().lower() in low), None)
+        match = _matching_driver(drivers, phone, u, name)
         if match:
-            # link the login to the driver row so the driver sees his own queue; never steal another user's link
-            if match.user_id is None:
-                match.user_id = u.id
-                changed = True
-            if not u.is_active and match.is_active:
-                match.is_active = False
+            if _link_staff_to_driver(match, u):
                 changed = True
         elif u.is_active and len(name) >= 2:
             d = Driver(name=name, phone=phone, is_active=True, user_id=u.id)
