@@ -643,7 +643,9 @@ def main():
     ok(f"a 5.00 drawer payment moved expected cash {float_before:.2f} -> {float_after:.2f}")
 
     # 6c) a return against the sale the walk just made: the refund leaves the drawer and the unit comes back.
-    refund = call("POST", f"/sales/{sale_id}/returns", {"items": [{"sale_item_id": sale_item_id, "quantity": 1}]})
+    # a return line says what condition the goods came back in; the API refuses one that does not (#2014)
+    refund = call("POST", f"/sales/{sale_id}/returns",
+                  {"items": [{"sale_item_id": sale_item_id, "quantity": 1, "condition": "sellable"}]})
     refunded = float((refund or {}).get("refund_amount") or 0)
     if abs(refunded - 10.0) > 0.001:
         fail(f"the return refunded {refunded}, wanted 10.0 for the unit the sale charged")
@@ -721,7 +723,7 @@ def main():
         fail(f"a 10.00 card sale moved the drawer {cash_before_card:.2f} -> {cash_after_card_sale:.2f}, "
              f"wanted no movement: the card money never went in the till")
     card_return = call("POST", f"/sales/{card_sale_id}/returns",
-                       {"items": [{"sale_item_id": card_lines[0].get("id"), "quantity": 1}]})
+                       {"items": [{"sale_item_id": card_lines[0].get("id"), "quantity": 1, "condition": "sellable"}]})
     refund_rail = (card_return or {}).get("refund_method")
     if (refund_rail or "").lower() != "card":
         fail(f"the refund of a card sale names the rail {refund_rail!r}, wanted card")
