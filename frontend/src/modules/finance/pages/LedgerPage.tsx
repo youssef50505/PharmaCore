@@ -13,8 +13,8 @@ import { StatutoryDuesPanel } from '@/modules/finance/components/StatutoryDuesPa
 
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'dues' | 'accounts';
 
-interface TbRow { code: string; name_en: string; name_ar: string; type: string; debit: number; credit: number; balance: number }
-interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean }
+interface TbRow { code: string; name_en: string; name_ar: string; type: string; opening_balance: number; debit: number; credit: number; period_balance: number; balance: number }
+interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean; carried_forward?: boolean; carried_forward_from?: string | null }
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
@@ -262,7 +262,13 @@ export const LedgerPage: React.FC = () => {
                   {pick('Opening balances are not recorded: cash, bank and inventory show only what moved in this period.', 'الأرصدة الافتتاحية غير مسجلة: الخزنة والبنك والمخزون بتعرض حركة الفترة بس.')}
                 </p>
               )}
-              {tb.opening_balances_recorded && tb.opening_included === false && (
+              {tb.carried_forward && (
+                <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  {pick(`Brought forward from ${tb.carried_forward_from}: the opening column is what the account held then, and the balance column is where it ends.`,
+                        `مرحّل من ${tb.carried_forward_from}: عمود الافتتاحي هو رصيد الحساب ساعتها، وعمود الرصيد هو اللي بينتهي عليه.`)}
+                </p>
+              )}
+              {tb.opening_balances_recorded && tb.opening_included === false && !tb.carried_forward && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('Amounts show this period\'s movement only: the opening balances are not part of this view.', 'المبالغ بتعرض حركة الفترة بس: الأرصدة الافتتاحية مش داخلة في العرض ده.')}
                 </p>
@@ -274,6 +280,7 @@ export const LedgerPage: React.FC = () => {
                   <table className="w-full">
                     <thead className="bg-slate-50"><tr>
                       <th className={th}>{pick('Code', 'الكود')}</th><th className={th}>{pick('Account', 'الحساب')}</th><th className={th}>{pick('Type', 'النوع')}</th>
+                      {tb.carried_forward && <th className={th}>{pick('Opening', 'افتتاحي')}</th>}
                       <th className={th}>{pick('Debit', 'مدين')}</th><th className={th}>{pick('Credit', 'دائن')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th>
                     </tr></thead>
                     <tbody className="divide-y divide-slate-100">
@@ -281,12 +288,13 @@ export const LedgerPage: React.FC = () => {
                         <tr key={a.code}>
                           <td className={td}>{a.code}</td><td className="px-4 py-2.5 text-xs font-medium">{pick(a.name_en, a.name_ar)}</td>
                           <td className="px-4 py-2.5 text-xs">{pick(...(TYPES[a.type] || [a.type, a.type]))}</td>
+                          {tb.carried_forward && <td className={td}>{money(a.opening_balance)}</td>}
                           <td className={td}>{money(a.debit)}</td><td className={td}>{money(a.credit)}</td><td className={`${td} font-bold`}>{money(a.balance)}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot className="bg-slate-50 font-bold"><tr>
-                      <td className={td} colSpan={3}>{pick('Totals', 'الإجمالي')}</td>
+                      <td className={td} colSpan={tb.carried_forward ? 4 : 3}>{pick('Totals', 'الإجمالي')}</td>
                       <td className={td}>{money(tb.total_debit)}</td><td className={td}>{money(tb.total_credit)}</td>
                       <td className={td}>{tb.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</td>
                     </tr></tfoot>

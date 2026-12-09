@@ -73,6 +73,15 @@ describe('LedgerPage', () => {
     expect(screen.queryByText(/Opening balances are not recorded/)).toBeNull();
   });
 
+  it('shows the balance brought forward beside the period movement when the report carries one', async () => {
+    setup({ ...TB, opening_balances_recorded: true, carried_forward: true, carried_forward_from: '2026-10-31',
+      accounts: [{ code: '1000', name_en: 'Cash', name_ar: 'الخزنة', type: 'asset', opening_balance: 5000, debit: 0, credit: 300, period_balance: -300, balance: 4700 }] });
+    expect(await screen.findByText('Cash')).toBeInTheDocument();
+    expect(screen.getByText(/Brought forward from 2026-10-31/)).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Opening' })).toBeInTheDocument();
+    expect(screen.queryByText(/movement only/)).toBeNull();
+  });
+
   it('shows an empty state when the period has no entries', async () => {
     setup({ ...TB, accounts: [], total_debit: 0, total_credit: 0, net_income: 0 });
     expect(await screen.findByText('No entries in this period.')).toBeInTheDocument();

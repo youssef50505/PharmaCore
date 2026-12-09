@@ -983,19 +983,55 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     return entries
 
 
-def trial_balance(entries: list[dict]) -> dict:
+def _sum_lines(entries: list[dict]) -> dict[str, list[Decimal]]:
+    """Debit and credit per account, added up from the entry lines."""
     sums: dict[str, list[Decimal]] = {}
     for e in entries:
         for acct, d, c in e["lines"]:
             s = sums.setdefault(acct, [ZERO, ZERO])
             s[0] += d
             s[1] += c
+    return sums
+
+
+def opening_balances(db: Session, first: date, branch_id: Optional[int] = None) -> dict[str, list[Decimal]]:
+    """What every account already carried on the day before `first`, so a period report can start from a balance
+    instead of from zero (#2546).
+
+    Read from the same `journal` the report itself uses, over everything up to the day before the window, so the two
+    halves of the report cannot disagree about the same book. A window that begins at or before the start of the book
+    has nothing behind it and returns `{}`."""
+    before = first - timedelta(days=1)
+    op = current_opening(db) if not branch_id else None  # the snapshot speaks for the whole shop only
+    if op:
+        if op["as_of"] > before:
+            return {}  # the window starts at or before the opening: there is nothing behind it to carry
+        start = op["as_of"]  # the snapshot replaces the days before it, exactly as the balance sheet reads them
+    else:
+        start = date(2000, 1, 1)  # no snapshot: the book is whatever the records say, from the beginning
+    if first <= start:
+        return {}
+    return _sum_lines(journal(db, start, before, branch_id))
+
+
+def trial_balance(entries: list[dict], opening: Optional[dict[str, list[Decimal]]] = None) -> dict:
+    """Balanced trial balance for `entries`, each account carrying its brought-forward figure when `opening` is given.
+
+    `opening` is code -> [debit, credit] from before the window. With it, `balance` is the account's balance at the
+    end of the window and `period_balance` is what moved inside it; without it the two are the same number, which is
+    what a whole-book window means. `total_debit`/`total_credit`/`net_income` are always the window's own movement:
+    a closed month's figures must not change because of what happened before it."""
+    sums = _sum_lines(entries)
+    op = opening or {}
     rows = []
-    for code in sorted(sums):
+    for code in sorted(set(sums) | set(op)):
         name_en, name_ar, kind = ACCOUNTS[code]
-        d, c = sums[code]
+        d, c = sums.get(code, [ZERO, ZERO])
+        od, oc = op.get(code, [ZERO, ZERO])
         rows.append({"code": code, "name_en": name_en, "name_ar": name_ar, "type": kind,
-                     "debit": money_float(d), "credit": money_float(c), "balance": money_float(d - c)})
+                     "opening_balance": money_float(od - oc),
+                     "debit": money_float(d), "credit": money_float(c),
+                     "period_balance": money_float(d - c), "balance": money_float(od - oc + d - c)})
     td = sum((sums[k][0] for k in sums), ZERO)
     tc = sum((sums[k][1] for k in sums), ZERO)
     income = sum((sums[k][1] - sums[k][0] for k in sums if ACCOUNTS[k][2] == "income"), ZERO)

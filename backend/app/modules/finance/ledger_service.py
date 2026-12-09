@@ -165,12 +165,21 @@ def journal_view(date_from: date, date_to: date, branch_id: Optional[int], db: S
 
 
 def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int], db: Session, current_user: User) -> dict:
+    """The trial balance for a window, carried forward from the day before it (#2546).
+
+    A period report used to start every account at zero, so a month-end trial balance showed the month's movement
+    under the name of a balance and disagreed with the balance sheet for the same day. Each row now carries the
+    brought-forward figure (`opening_balance`) beside the window's own movement (`debit`, `credit`, `period_balance`)
+    and the balance it ends on (`balance`), and the report says which window it covers."""
     _check(db, current_user, date_from, date_to, branch_id)
-    tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id))
+    opening = ledger.opening_balances(db, date_from, branch_id)
+    tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id), opening)
     op = ledger.current_opening(db)
     return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
             "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
-            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
+            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to,
+            "carried_forward": bool(opening),
+            "carried_forward_from": (date_from - timedelta(days=1)).isoformat() if opening else None, **tb}
 
 
 def recognised_opening_stock_view(as_of: Optional[date], db: Session, current_user: User) -> dict:
