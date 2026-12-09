@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_purchases_"))
@@ -331,7 +332,10 @@ class PurchaseTests(unittest.TestCase):
         ibn = next(s for s in self.call("admin", "GET", "/api/suppliers").json() if "Ibnsina" in s["name_en"])
         st = self.call("admin", "GET", f"/api/suppliers/{ibn['id']}/statement").json()
         self.assertEqual(st["total_paid"], 8000.0)
-        self.assertEqual(st["balance_due"], 6836.0)
+        # the balance is what Ibnsina's own orders load minus what has been paid, so it is read off the statement's
+        # orders instead of a typed figure: the seeded orders now carry the batches they supplied (#2082)
+        expected = sum(Decimal(str(p["total_amount"])) for p in st["purchase_orders"]) - Decimal(str(st["total_paid"]))
+        self.assertEqual(Decimal(str(st["balance_due"])), expected)
         self.assertEqual(st["purchase_orders"][0]["paid_amount"], 8000.0)
         self.assertEqual(len(st["payments"]), 1)
 

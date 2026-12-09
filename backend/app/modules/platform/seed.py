@@ -25,7 +25,7 @@ from app.models import (
 )
 from app.core.security import hash_password
 from app.core import clock
-from app.shared.services import ledger_row, movement_cost
+from app.shared.services import ledger_row, money_float, movement_cost
 
 
 def _demo_enabled() -> bool:
@@ -211,7 +211,6 @@ def seed_database(db: Session) -> dict:
             address="Smart Village, Giza, Egypt",
             tax_id="EG-204-889-110",
             payment_terms="Net 30",
-            balance_due=6836.0,
         ),
         Supplier(
             name_en="United Company of Pharmacists (UCP)",
@@ -222,7 +221,6 @@ def seed_database(db: Session) -> dict:
             address="10th of Ramadan Industrial Zone",
             tax_id="EG-309-441-225",
             payment_terms="Net 45",
-            balance_due=8200.0,
         ),
         Supplier(
             name_en="PharmaOverseas",
@@ -233,7 +231,6 @@ def seed_database(db: Session) -> dict:
             address="Obour City, Cairo, Egypt",
             tax_id="EG-512-667-890",
             payment_terms="Net 30",
-            balance_due=4300.0,
         ),
         Supplier(
             name_en="Ramco Medical Distributors",
@@ -615,43 +612,65 @@ def seed_database(db: Session) -> dict:
     db.add_all(
         [
             SequenceCounter(name="invoice", current_value=inv_counter),
-            SequenceCounter(name="po", current_value=102),
+            SequenceCounter(name="po", current_value=105),
             SequenceCounter(name="transfer", current_value=100),
         ]
     )
 
     # 8. Purchase Orders
-    po1 = PurchaseOrder(
-        po_number=f"PO-{today.year}-0101",
-        supplier_id=s_ibn.id,
-        branch_id=b_main.id,
-        status="received",
-        total_amount=14836.0,
-        paid_amount=8000.0,
-        order_date=today - timedelta(days=10),
-        expected_date=today - timedelta(days=7),
-        received_date=today - timedelta(days=7),
-        notes="Monthly antibiotics & analgesics restock",
-        created_by=u_admin.id,
-        items=[
+    # Each supplier's payable is what its own orders load, never a typed figure (#2082). Every seeded batch already
+    # names the supplier that supplied it, so each supplier gets one received order whose lines are exactly those
+    # batches: same products, same quantities, at the batch's own cost. The purchases rule books the receipt from the
+    # movements those batches produced, so a fresh install's payables aging, account 2000 and account 1200 all come
+    # from one set of rows. Typed balances could not do that: the ledger said the shop held two products' worth of
+    # stock while it physically held twenty-one, and owed three numbers nothing had ever produced.
+    batches_by_supplier: dict = {}
+    for b in batches:
+        batches_by_supplier.setdefault(b.supplier_id, []).append(b)
+
+    def _order_items(rows):
+        return [
             PurchaseOrderItem(
-                medicine_id=medicines[0].id,
-                quantity_ordered=100,
-                quantity_received=100,
-                unit_cost=52.0,
-                batch_number="B2610-M1",
-                expiry_date=today + timedelta(days=400),
-            ),
-            PurchaseOrderItem(
-                medicine_id=medicines[1].id,
-                quantity_ordered=73,
-                quantity_received=73,
-                unit_cost=132.0,
-                batch_number="B2611-M1",
-                expiry_date=today + timedelta(days=360),
-            ),
-        ],
-    )
+                medicine_id=b.medicine_id,
+                quantity_ordered=b.quantity or 0,
+                quantity_received=b.quantity or 0,
+                unit_cost=b.purchase_price,
+                batch_number=b.batch_number,
+                expiry_date=b.expiry_date,
+            )
+            for b in rows
+        ]
+
+    def _order_total(items):
+        return sum(float(i.quantity_ordered) * float(i.unit_cost) for i in items)
+
+    received_orders: dict = {}
+    po_seq = 103
+    for sup in suppliers:
+        rows = batches_by_supplier.get(sup.id) or []
+        if not rows:
+            continue
+        number = 101 if sup is s_ibn else po_seq
+        if sup is not s_ibn:
+            po_seq += 1
+        items = _order_items(rows)
+        received_orders[sup.id] = PurchaseOrder(
+            po_number=f"PO-{today.year}-{number:04d}",
+            supplier_id=sup.id,
+            branch_id=b_main.id,
+            status="received",
+            total_amount=_order_total(items),
+            paid_amount=8000.0 if sup is s_ibn else 0.0,
+            order_date=today - timedelta(days=10),
+            expected_date=today - timedelta(days=7),
+            received_date=today - timedelta(days=7),
+            notes=f"Restock supplied by {sup.name_en}",
+            created_by=u_admin.id,
+            items=items,
+        )
+    db.add_all(list(received_orders.values()))
+
+    # The pending order stays on purpose: a demo that shows only received orders hides half the purchase workflow.
     po2 = PurchaseOrder(
         po_number=f"PO-{today.year}-0102",
         supplier_id=s_ucp.id,
@@ -669,12 +688,12 @@ def seed_database(db: Session) -> dict:
             PurchaseOrderItem(medicine_id=medicines[16].id, quantity_ordered=8, quantity_received=0, unit_cost=760.0),
         ],
     )
-    db.add_all([po1, po2])
+    db.add(po2)
     db.flush()
     db.add(
         SupplierPayment(
             supplier_id=s_ibn.id,
-            purchase_order_id=po1.id,
+            purchase_order_id=received_orders[s_ibn.id].id,
             amount=8000.0,
             payment_method="bank_transfer",
             reference_no="TRF-IBN-0101",
@@ -682,6 +701,15 @@ def seed_database(db: Session) -> dict:
             paid_by=u_admin.id,
         )
     )
+    # Every supplier's balance is what its received orders load minus what has been paid on them, read off the orders
+    # themselves so the statement, the aging and account 2000 cannot disagree.
+    from app.modules.finance.ledger import po_received_value, po_tax_share
+    for sup in suppliers:
+        order = received_orders.get(sup.id)
+        if order is None:
+            continue
+        load = float(po_received_value(order)) + float(po_tax_share(order))
+        sup.balance_due = money_float(load - float(order.paid_amount or 0))
 
     # 9. Operating Expenses
     expenses = [
