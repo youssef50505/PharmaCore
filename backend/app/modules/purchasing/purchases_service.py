@@ -519,7 +519,9 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
                     medicine_id=i.medicine_id,
                     quantity_ordered=i.quantity_ordered,
                     unit="box",
-                    unit_cost=money_for_column(PurchaseOrderItem.unit_cost, D(i.unit_cost)),
+                    # a unit cost is entered to the piaster: rounding it to the column's four decimals would store 1.005
+                    # where the line total was computed from 1.01, and receiving would then owe a different number
+                    unit_cost=money_round(D(i.unit_cost)),
                 )
                 for i in payload.items
             ],
