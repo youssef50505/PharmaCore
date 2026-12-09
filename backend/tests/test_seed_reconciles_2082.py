@@ -66,6 +66,10 @@ class SeedReconcilesTests(unittest.TestCase):
             # what the shelf is worth, read off the movements that put it there
             # the shelf's value as the stock records state it, which is the figure 1200 has to carry
             shelf = D(stock_value_at(db, clock.today()))
+            from app.modules.finance.ledger import _movement_value
+            by_type: dict = {}
+            for m in db.query(StockMovement).all():
+                by_type[m.movement_type] = by_type.get(m.movement_type, D(0)) + D(_movement_value(m))
         finally:
             db.close()
 
@@ -73,9 +77,10 @@ class SeedReconcilesTests(unittest.TestCase):
         tb = self.call("GET", f"/api/ledger/trial-balance?date_from={(today.replace(day=1)).isoformat()}"
                               f"&date_to={today.isoformat()}").json()
         accounts = {a["code"]: D(a["balance"]) for a in tb["accounts"]}
-        aging = self.call("GET", "/api/suppliers/payables-aging").json()
+        aging = self.call("GET", "/api/purchases/payables-aging").json()
         print(f"seed reconciliation: 1200={accounts.get('1200')} 2000={accounts.get('2000')} "
-              f"3000={accounts.get('3000')} shelf={shelf} payables_expected={expected_2000}")
+              f"3000={accounts.get('3000')} shelf={shelf} payables_expected={expected_2000} "
+              f"movements={ {k: str(v) for k, v in by_type.items()} }")
 
         self.assertTrue(tb["balanced"])
         # a liability sits on the credit side, so the trial balance carries 2000 negative
