@@ -21,6 +21,19 @@ The manual flow, for the record:
 
 Running the workflow by hand (Actions, Run workflow) does the build and the install check but never publishes.
 
+## The pre-tag gate
+
+A green CI run on a pull request is a statement about that pull request, and a green CI run on `main` is not a verdict on `main` either: `ci.yml` cancels its push runs through the tip guard, so a head can lose its verdict to a newer push. `Main validation` is the run that answers "is this head green", and it has no tip guard.
+
+So a release is tagged only from a commit whose `Main validation` run concluded success. `scripts/release_gate.sh` checks that and refuses to tag otherwise:
+
+```bash
+TOKEN_FILE=/path/to/token scripts/release_gate.sh          # check only; exit 0 only when every gate passes
+TOKEN_FILE=/path/to/token scripts/release_gate.sh --tag    # check, then create and push the annotated tag
+```
+
+It refuses when the five version files disagree or are not `X.Y.Z`; when `Main validation` on that exact sha is missing, cancelled (a newer push took its place) or not success; when `CI` on that sha is not success; or when the version already has a tag. A cancelled or missing verdict means that head has no verdict: wait for the newest head to conclude and tag that one, never the head you happen to have.
+
 ## Version numbers
 
 Main keeps one product version (2.0.0). Tagging `v2.0.0-rc1` builds the installer as `2.0.0-rc1`: the workflow stamps the tag's version into `desktop/package.json` at build time only (nothing is committed). So the installer is `PharmaCore-ERP-Setup-2.0.0-rc1.exe`, and `latest.yml` says `2.0.0-rc1`. The app orders versions as `2.0.0-rc1` < `2.0.0-rc2` < `2.0.0`, so a pharmacy on a candidate is offered the final release.
