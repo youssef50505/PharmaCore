@@ -50,6 +50,20 @@ _BRANCH_FIELDS = (
 )
 
 
+# A payslip has no row of its own: the payroll month is the document, one per month, so its identity is keyed to the
+# month (#2613).
+PAYSLIP = "payslip"
+
+
+def payslip_month_id(month: str) -> int:
+    """The id a payroll month's frozen identity is stored under: the month itself, as an integer.
+
+    "2026-11" is written as 202611, so the payslip of a month reads the same identity whether it is printed the week
+    the month closes or two years later.
+    """
+    return int(str(month).replace("-", ""))
+
+
 def freeze_identity(db: Session, document_type: str, document_id: int, settings: Mapping[str, str],
                     branch: Any = None) -> DocumentIdentity:
     """Write the identity this document is issued under, inside the transaction that creates it.

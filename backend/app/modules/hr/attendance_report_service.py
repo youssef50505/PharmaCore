@@ -28,6 +28,10 @@ from app.modules.hr.session_hours import _union_seconds
 from app.core import clock
 from app.modules.hr.attendance_service import sweep_auto_checkout
 from app.core.errors import ApiError
+from app.shared.document_identity import (
+    IDENTITY_NOT_FROZEN_NOTE, IDENTITY_NOT_FROZEN_NOTE_AR, PAYSLIP, freeze_identity, paper_identity,
+    payslip_month_id,
+)
 
 from app.modules.hr.attendance_report_schemas import PayrollLockIn
 from app.shared.services import D, money_round
@@ -575,6 +579,11 @@ def lock_payroll_month(payload: PayrollLockIn, db: Session, current_user: User):
         if db.get(PayrollMonthLock, payload.month):
             raise ApiError(409, "payroll_month_locked", "payroll_month_locked")
         db.add(PayrollMonthLock(month=payload.month, locked_by=current_user.id, note=payload.note))
+        # The payslip prints the seller that stood when the month was closed, not the one standing when it is
+        # reprinted (#2613): the row is written in the lock's own transaction, so a locked month cannot exist without
+        # the identity it was closed under.
+        from app.shared.services import get_settings_dict
+        freeze_identity(db, PAYSLIP, payslip_month_id(payload.month), get_settings_dict(db))
         # freeze every employee's figures in the same transaction as the lock
         rows = build_report(db, current_user, payload.month, None, 10)["employees"]
         version = int(db.query(func.max(PayrollSnapshot.version)).filter(PayrollSnapshot.month == payload.month).scalar() or 0) + 1
@@ -615,6 +624,15 @@ def payslips(month: Optional[str], user_id: Optional[int], lang: str, fmt: str, 
         return Response(content=build_payslips_xlsx(emps, rep["month"], lang),
                         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": f'attachment; filename="payroll-{rep["month"]}.xlsx"'})
-    pdf = build_payslips_pdf(emps, rep["month"], get_settings_dict(db), lang)
+    # A locked month reads the identity frozen when it closed. A month that is not locked has none and is not given
+    # one: the slip prints today's settings and says so on its own line, so a draft payslip is never mistaken for the
+    # paper an employee was handed.
+    settings = get_settings_dict(db)
+    if db.get(PayrollMonthLock, rep["month"]) is not None:
+        paper_settings, identity_note = paper_identity(db, PAYSLIP, payslip_month_id(rep["month"]), settings, None, lang)
+    else:
+        paper_settings = settings
+        identity_note = IDENTITY_NOT_FROZEN_NOTE_AR if lang == "ar" else IDENTITY_NOT_FROZEN_NOTE
+    pdf = build_payslips_pdf(emps, rep["month"], paper_settings, lang, identity_note)
     name = f"payslip-{rep['month']}" + (f"-{user_id}" if user_id else "") + ".pdf"
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
