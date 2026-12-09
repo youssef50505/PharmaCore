@@ -61,10 +61,16 @@ async function refundWholeSale(page: Page) {
   for (let i = 0; i < n; i++) {
     await qtyInputs.nth(i).fill('99999');
   }
+  // every line has to say what condition the goods came back in before the return can be confirmed (#2014)
+  const conditions = page.getByRole('dialog', { name: /Return items/ }).locator('select');
+  const c = await conditions.count();
+  for (let i = 0; i < c; i++) {
+    await conditions.nth(i).selectOption('sellable');
+  }
   await page.screenshot({ path: '/tmp/e2e-shots/return-dialog.png' });
   await page.getByRole('button', { name: 'Confirm return' }).click();
 
-  await expect(page.getByText('Return saved and stock restored')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Return saved', { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Refunded', { exact: true }).first()).toBeVisible();
 }
 

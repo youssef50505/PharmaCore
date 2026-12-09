@@ -590,14 +590,17 @@ def _conditions(payload, key) -> dict:
         raw = (getattr(line, "condition", "") or "").strip().lower()
         if not raw:
             raise ApiError(400, "return_condition_required",
-                           "Say what condition the goods came back in: sellable, damaged, expired or opened.")
+                           "Say what condition the goods came back in: sellable, damaged, expired or opened. "
+                           "قول حالة الصنف الراجع: سليم، مفتوح، تالف، منتهي.")
         if raw not in RETURN_CONDITIONS:
             raise ApiError(400, "return_condition_invalid",
-                           "A return line's condition is sellable, damaged, expired or opened.")
+                           "A return line's condition is sellable, damaged, expired or opened. "
+                           "حالة الصنف الراجع لازم تكون: سليم، مفتوح، تالف، منتهي.")
         ident = key(line)
         if out.get(ident, raw) != raw:
             raise ApiError(400, "return_condition_conflict",
-                           "One returned line cannot come back in two conditions; split it into two returns.")
+                           "One returned line cannot come back in two conditions; split it into two returns. "
+                           "السطر الواحد مينفعش يرجع بحالتين؛ اعملهم مرتجعين.")
         out[ident] = raw
     return out
 
