@@ -38,7 +38,7 @@ from app.modules.pos.cart_tax import allocate_by_weight as _allocate_by_weight, 
 from app.modules.pos.counter_refusals import enforce_discount_caps, refuse_over_credit_limit
 from app.schemas import SaleCreate
 from app.core.security import in_own_branch, log_audit
-from app.shared.document_identity import SALE_RECEIPT, freeze_identity, identity_settings, paper_identity
+from app.shared.document_identity import (SALE_RECEIPT, freeze_identity, paper_identity, shop_blocks)
 from app.shared.pack_cost import pack_refusal
 from app.shared.services import (
     D,
@@ -88,19 +88,6 @@ def hide_cost(data: dict) -> dict:
     return data
 
 
-def _shop_block(settings: Mapping[str, str], frozen: bool) -> dict:
-    """The four fields a receipt prints, plus whether they came from a frozen row."""
-    return {
-        "pharmacy_name_en": settings.get("pharmacy_name_en", "") or "",
-        "pharmacy_name_ar": settings.get("pharmacy_name_ar", "") or "",
-        "phone": settings.get("phone", "") or "",
-        "tax_number": settings.get("tax_number", "") or "",
-        # false on a sale written before the identity table existed: that paper prints today's settings and says so,
-        # the same sentence the PDF carries (#2245)
-        "frozen": frozen,
-    }
-
-
 def receipt_identities(db: Session, sales: Sequence[Sale]) -> dict:
     """The shop identity each of these sales was issued under, read from the row frozen when the sale was written.
 
@@ -112,22 +99,7 @@ def receipt_identities(db: Session, sales: Sequence[Sale]) -> dict:
     A sale written before the identity table existed has no row. It prints the settings as they are now, which is the
     only identity left to print, and the block says `frozen: False` so the paper can say which identity it is showing.
     """
-    ids = [s.id for s in sales if getattr(s, "id", None) is not None]
-    rows = {}
-    if ids:
-        rows = {
-            row.document_id: row
-            for row in db.query(DocumentIdentity).filter(
-                DocumentIdentity.document_type == SALE_RECEIPT,
-                DocumentIdentity.document_id.in_(ids),
-            )
-        }
-    settings = get_settings_dict(db)
-    out = {}
-    for sale in sales:
-        row = rows.get(sale.id)
-        out[sale.id] = _shop_block(identity_settings(settings, row, getattr(sale, "branch", None)), row is not None)
-    return out
+    return shop_blocks(db, SALE_RECEIPT, sales, get_settings_dict(db))
 
 
 def sale_identity(db: Session, sale: Sale) -> dict:

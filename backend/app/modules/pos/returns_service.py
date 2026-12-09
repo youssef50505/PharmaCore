@@ -17,6 +17,7 @@ from app.core.database import WRITE_LOCK
 from app.models import (
     BatchRecall,
     BatchRecallItem,
+    Branch,
     Customer,
     Medicine,
     MedicineBatch,
@@ -33,6 +34,7 @@ from app.models import (
 from app.core.permissions import has_role, is_owner
 from app.schemas import ReturnInvoiceCreate, SaleReturnCreate
 from app.core.security import in_own_branch, log_audit
+from app.shared.document_identity import SALE_RETURN, freeze_identity, paper_identity, shop_blocks
 from app.shared.values import gross_by_line, money_for_column, paid_by_line, refund_gross_for_net, refund_tax as refund_tax_of
 from app.shared.services import (D, money_float, money_round, movement_cost, restore_tablets,
                                  tablets_per_box, unit_size)
@@ -226,7 +228,24 @@ def returned_so_far(db: Session, sale_item_id: int) -> tuple:
     return qty, amount
 
 
-def _serialize_return(r: SaleReturn) -> dict:
+def _freeze_return_identity(db: Session, ret: SaleReturn) -> None:
+    """Freeze the identity this voucher prints, inside the transaction that books the return (#2109).
+
+    A return receipt is a paper the customer keeps, and it printed live settings: a March return reprinted in July
+    showed July's tax number on it. The row is written the way the sale receipt's row is (#2245), so the voucher and
+    the sale it reverses are both read from what was stored rather than from today's Settings.
+    """
+    from app.shared.services import get_settings_dict  # local import: shared services imports pos
+    freeze_identity(db, SALE_RETURN, ret.id, get_settings_dict(db), db.get(Branch, ret.branch_id))
+
+
+def _return_shop_blocks(db: Session, rets: list) -> dict:
+    """{return id: block} for these returns, one identity query and one settings read."""
+    from app.shared.services import get_settings_dict  # local import: shared services imports pos
+    return shop_blocks(db, SALE_RETURN, rets, get_settings_dict(db))
+
+
+def _serialize_return(r: SaleReturn, shop: Optional[dict] = None) -> dict:
     # the tax the return hands back: the returned lines' own tax, the same figure accounting.refund_effects books.
     # An exempt line carries none, so returning it hands back no VAT even when the rest of the bill carried 14%
     # (a sale from before the per-line columns has no line tax and keeps the pro-rated rule inside refund_tax_of).
@@ -237,6 +256,8 @@ def _serialize_return(r: SaleReturn) -> dict:
         "customer_id": getattr(r, "customer_id", None),
         "invoice_number": r.sale.invoice_number if r.sale else "",
         "return_number": f"RET-{r.id:05d}",
+        # the identity the voucher prints: the row frozen when this return was booked (#2109)
+        "shop": shop,
         "branch_id": r.branch_id,
         "user_id": r.user_id,
         "user_name_en": r.user.full_name_en if r.user else "",
@@ -591,7 +612,7 @@ def _replay(db: Session, key: Optional[str], sale_id: Optional[int], wanted: Opt
         raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
     if requested_sale_lines is not None and not _same_sale_lines(prior.items, requested_sale_lines):
         raise ApiError(422, "idempotency_key_reused", "This idempotency key was used for a different return.")
-    return _serialize_return(prior)
+    return _serialize_return(prior, shop=_return_shop_blocks(db, [prior])[prior.id])
 
 
 def _wanted_lines(payload: SaleReturnCreate) -> dict:
@@ -791,6 +812,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             if replay is None:
                 raise
             return replay
+        _freeze_return_identity(db, ret)
 
         meds: dict = {}
 
@@ -884,7 +906,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
         )
         db.commit()
         db.refresh(ret)
-        return _serialize_return(ret)
+        return _serialize_return(ret, shop=_return_shop_blocks(db, [ret])[ret.id])
 
 def preview_return(db: Session, current_user: User, sale_id: int, payload: SaleReturnCreate) -> dict:
     """What a return would hand back, before it is recorded: the same plan and the same split create_return stores,
@@ -1518,6 +1540,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             if replay is None:
                 raise
             return replay
+        _freeze_return_identity(db, ret)
         # what the customer paid for each invoice line this return names, read once: the return line stores its own
         # share so its VAT never moves when the split rule does (#1939 follow-up)
         src_shares = {}
@@ -1607,7 +1630,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
                       user=approved_by, severity="warning")
         db.commit()
         db.refresh(ret)
-        return _serialize_return(ret)
+        return _serialize_return(ret, shop=_return_shop_blocks(db, [ret])[ret.id])
 
 
 def download_return_receipt_pdf(return_id: int, db: Session, current_user: User):
@@ -1621,10 +1644,13 @@ def download_return_receipt_pdf(return_id: int, db: Session, current_user: User)
     from app.modules.finance.einvoice_service import return_receipt_eta
     from app.shared.services import build_return_receipt_pdf, get_settings_dict
     settings = get_settings_dict(db)
+    # The voucher prints the identity frozen when the return was booked, not today's settings (#2109): a March return
+    # reprinted in July prints March's tax number, the same rule the sale receipt follows (#2245).
+    paper_settings, _note = paper_identity(db, SALE_RETURN, ret.id, settings, db.get(Branch, ret.branch_id))
     # A return receipt names the original sale (Executive Regulations art. 42) and carries its own UUID and QR: the
     # return is a document of its own, submitted with referenceUUID pointing at the sale (#1774).
-    eta = return_receipt_eta(db, ret, settings)
-    pdf_bytes = build_return_receipt_pdf(ret, settings, eta=eta)
+    eta = return_receipt_eta(db, ret, paper_settings)
+    pdf_bytes = build_return_receipt_pdf(ret, paper_settings, eta=eta)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -1639,7 +1665,8 @@ def list_returns(db: Session, current_user: User, sale_id: Optional[int], limit:
     if not is_owner(current_user) and current_user.branch_id:
         q = q.filter(SaleReturn.branch_id == current_user.branch_id)
     rows = q.order_by(SaleReturn.created_at.desc()).limit(limit).all()
-    return [_serialize_return(r) for r in rows]
+    blocks = _return_shop_blocks(db, rows)
+    return [_serialize_return(r, shop=blocks[r.id]) for r in rows]
 
 
 def _return_request_out(req: ReturnApprovalRequest, db: Session) -> dict:

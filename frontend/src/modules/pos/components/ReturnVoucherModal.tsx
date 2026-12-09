@@ -26,6 +26,16 @@ export interface ReturnVoucherData {
   company_part?: number;
   reason?: string;
   items: ReturnVoucherItem[];
+  /** the shop identity frozen on this return when it was booked (#2109), so a reprint prints the company the
+   *  customer was handed and not the settings of the day */
+  shop?: {
+    pharmacy_name_en?: string;
+    pharmacy_name_ar?: string;
+    phone?: string;
+    tax_number?: string;
+    /** false on a return booked before the identity was frozen: the numbers above are today's settings */
+    frozen?: boolean;
+  } | null;
 }
 
 const REFUND_LABELS: Record<string, { ar: string; en: string }> = {
@@ -52,6 +62,13 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
     return () => window.removeEventListener('keydown', k);
   }, [ret, onClose]);
   const [printing, setPrinting] = useState(false);
+  // The voucher prints the identity frozen on the return when it was booked, and the server sends it with the
+  // return. The settings snapshot the till took when the page opened can be newer than the return it is reprinting,
+  // and a printed tax number is the ETA identity of the document (#2109). `frozen: false` is the one case the
+  // return has no identity of its own, and the numbers fall back to that snapshot. The logo always comes from the
+  // snapshot: it is not sent with a return.
+  const { frozen: _identityFrozen, ...issuedIdentity } = (ret && ret.shop) || {};
+  const shopPrint: Record<string, string | undefined> = { ...shop, ...issuedIdentity };
   const voucherRef = useRef<HTMLDivElement>(null);
 
   if (!ret) return null;
@@ -107,23 +124,23 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
         <div ref={voucherRef} className="print-area">
           <div className="p-4 rounded-2xl border border-dashed border-slate-300 space-y-3 text-xs">
             <div className="text-center border-b border-dashed border-slate-300 pb-3">
-              {shop.pharmacy_logo && (
-                <img src={shop.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
+              {shopPrint.pharmacy_logo && (
+                <img src={shopPrint.pharmacy_logo} alt="" className="mx-auto mb-1.5 max-h-16 max-w-[160px] object-contain" />
               )}
               <div className="font-extrabold text-base text-slate-900">
-                {shop.pharmacy_name_en || 'PharmaCore Pharmacy'}
-                {shop.pharmacy_name_ar ? ` • ${shop.pharmacy_name_ar}` : ''}
+                {shopPrint.pharmacy_name_en || 'PharmaCore Pharmacy'}
+                {shopPrint.pharmacy_name_ar ? ` • ${shopPrint.pharmacy_name_ar}` : ''}
               </div>
               {/* The pharmacy's tax number and phone, printed only when the settings hold them: the backend's own
                   return receipt prints them, and the paper the customer leaves with has to say the same thing. A
                   slip with an empty "Tax No.:" line is worse than a slip without one (#2109). */}
-              {(shop.tax_number || shop.phone) && (
+              {(shopPrint.tax_number || shopPrint.phone) && (
                 <div data-testid="voucher-shop-tax" className="flex flex-wrap items-center justify-center gap-x-3 text-[11px] text-slate-500 mt-0.5">
-                  {shop.tax_number ? (
-                    <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shop.tax_number}</span></span>
+                  {shopPrint.tax_number ? (
+                    <span>{L('الرقم الضريبي', 'Tax No.')}: <span dir="ltr">{shopPrint.tax_number}</span></span>
                   ) : null}
-                  {shop.phone ? (
-                    <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shop.phone}</span></span>
+                  {shopPrint.phone ? (
+                    <span>{L('تليفون', 'Phone')}: <span dir="ltr">{shopPrint.phone}</span></span>
                   ) : null}
                 </div>
               )}
