@@ -1,7 +1,8 @@
 name: covmap
 
-# Throwaway measurement lane: how many backend functions does the suite actually
-# execute? Reports, never enforces. Not part of the required checks.
+# Throwaway measurement lane: how many backend functions does the suite actually execute?
+# Reports, never enforces, and is not part of the required checks. Shards the files the same
+# way ci.yml does (cksum of the file name % 4) and keeps one coverage JSON per shard.
 
 on:
   push:
@@ -13,25 +14,33 @@ permissions:
 jobs:
   covmap:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: install
-        run: pip install -q -r backend/requirements.txt -r backend/requirements-dev.txt pytest-xdist
-      - name: suite with coverage
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Read the text back out of the PDF (poppler)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+      - run: pip install -r backend/requirements-dev.txt
+      - name: shard ${{ matrix.shard }} of 4
         working-directory: backend
-        run: python -m pytest tests -q -n 4 --timeout=600 --cov=app --cov-report=json:cov.json -p no:cacheprovider
-      - name: function map
         run: |
-          python backend/scripts/function_coverage.py backend/app backend/cov.json --json > covmap.json
-          python backend/scripts/function_coverage.py backend/app backend/cov.json --list | head -200 > covmap.txt || true
+          files=$(for f in tests/test_*.py; do h=$(printf '%s' "$f" | cksum | cut -d' ' -f1); if [ $((h % 4)) -eq $(( ${{ matrix.shard }} % 4 )) ]; then echo "$f"; fi; done | sort | tr '\n' ' ')
+          echo "files in this shard: $(echo "$files" | wc -w)"
+          python -m pytest $files -q --timeout=600 --cov=app --cov-report=json:cov-${{ matrix.shard }}.json > shard.log 2>&1 || true
+          tail -5 shard.log | tee summary-${{ matrix.shard }}.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: covmap
+          name: covmap-${{ matrix.shard }}
           path: |
-            covmap.json
-            covmap.txt
-            backend/cov.json
+            backend/cov-${{ matrix.shard }}.json
+            backend/summary-${{ matrix.shard }}.txt

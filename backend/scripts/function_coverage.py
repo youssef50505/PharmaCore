@@ -58,15 +58,17 @@ def _walk(node, cls, rel):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("app_root")
-    ap.add_argument("coverage_json")
+    ap.add_argument("coverage_json", nargs="+")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.add_argument("--list", action="store_true", help="print every uncovered function")
     args = ap.parse_args()
 
-    cov = json.load(open(args.coverage_json, encoding="utf-8"))
     executed = {}
-    for path, data in cov.get("files", {}).items():
-        executed[os.path.normpath(path)] = set(data.get("executed_lines", []))
+    for cov_path in args.coverage_json:
+        cov = json.load(open(cov_path, encoding="utf-8"))
+        for path, data in cov.get("files", {}).items():
+            key = os.path.normpath(path)
+            executed.setdefault(key, set()).update(data.get("executed_lines", []))
 
     # Coverage records paths relative to the directory pytest ran in; match on suffix.
     def executed_for(rel_under_app: str):
