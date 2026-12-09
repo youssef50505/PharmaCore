@@ -33,6 +33,26 @@ class PurchasingInputBoundsTests(_Base):
             r = self.call("admin", "POST", "/api/purchases", body)
             self.assertEqual(r.status_code, 422, (body.get("notes", "")[:5], r.status_code, r.text[:150]))
 
+    def test_a_multi_line_order_total_is_the_sum_of_its_rounded_lines(self):
+        """An order's stored total is its rounded lines added up, not the raw entry rounded once at the end.
+
+        Three costs that each carry a fraction of a piaster: rounding at the end would price the order at 27.99 while
+        the three lines add up to 28.03, and the receipt would not tie to the order.
+        """
+        from decimal import Decimal
+        from support import dec
+        sid = self.supplier(name_en="Piaster Co").json()["id"]
+        items = [{"medicine_id": self.med_id, "quantity_ordered": 3, "unit_cost": 1.005},
+                 {"medicine_id": self.med_id, "quantity_ordered": 7, "unit_cost": 2.004},
+                 {"medicine_id": self.med_id, "quantity_ordered": 11, "unit_cost": 0.995}]
+        r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": items})
+        self.assertEqual(r.status_code, 200, r.text)
+        po = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == r.json()["id"])
+        self.assertEqual([dec(i["unit_cost"]) for i in po["items"]], [dec(1.01), dec(2.00), dec(1.00)])
+        lines = sum((dec(i["quantity_ordered"]) * dec(i["unit_cost"]) for i in po["items"]), Decimal("0"))
+        self.assertEqual(dec(po["total_amount"]), lines)
+        self.assertEqual(dec(po["total_amount"]), dec(28.03))
+
     def test_receive_and_return_quantities_are_bounded(self):
         sid = self.supplier(name_en="Recv Bounds").json()["id"]
         r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": [{"medicine_id": self.med_id, "quantity_ordered": 5, "unit_cost": 2}]})
