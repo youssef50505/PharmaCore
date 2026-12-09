@@ -12,6 +12,7 @@ from app.core.security import log_audit
 from app.core.errors import ApiError
 from app.core.permissions import is_owner, permissions_for
 from app.modules.hr.payroll_lock import assert_range_open
+from app.modules.platform.notification_write import insert_notification_once
 
 
 UNCLOSED_CAP_HOURS = 12  # same cap the payroll report uses for a forgotten check-out on a past day
@@ -117,17 +118,16 @@ def sweep_auto_checkout(db: Session) -> int:
             details=f"Auto-closed forgotten check-in at shift end {end_dt.isoformat()}.",
             username="system",
         )
-        db.add(
-            Notification(
-                title_en="Automatic check-out",
-                title_ar="انصراف تلقائي",
-                message_en=f"{a.user.full_name_en if a.user else 'A staff member'} forgot to check out on {a.work_date.isoformat()}; the day was closed automatically at shift end.",
-                message_ar=f"{a.user.full_name_ar if a.user else 'موظف'} نسي يسجل الانصراف يوم {a.work_date.isoformat()}؛ اليوم اتقفل تلقائيًا في نهاية الشفت.",
-                category="attendance",
-                severity="warning",
-                branch_id=a.branch_id,
-            )
+        insert_notification_once(db, dict(
+            title_en="Automatic check-out",
+            title_ar="انصراف تلقائي",
+            message_en=f"{a.user.full_name_en if a.user else 'A staff member'} forgot to check out on {a.work_date.isoformat()}; the day was closed automatically at shift end.",
+            message_ar=f"{a.user.full_name_ar if a.user else 'موظف'} نسي يسجل الانصراف يوم {a.work_date.isoformat()}؛ اليوم اتقفل تلقائيًا في نهاية الشفت.",
+            category="attendance",
+            severity="warning",
+            branch_id=a.branch_id,
         )
+    )
         closed += 1
     if closed:
         db.commit()

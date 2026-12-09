@@ -9,15 +9,13 @@ import time
 from datetime import date, timedelta
 from typing import Optional
 
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, joinedload
 
 from decimal import Decimal
 from app.models import Branch, Medicine, MedicineBatch, Notification, Shift, SystemSetting, User
-from app.models.system_audit import local_now
 from app.core.permissions import effective_roles
 from app.shared.services import D, get_settings_dict, money_ar, money_float, money_round, stock_qty_label
+from app.modules.platform.notification_write import insert_notification_once
 from app.core import clock
 
 RULE_KEYS = {
@@ -133,21 +131,9 @@ def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message
 def _insert_alert(db: Session, values: dict) -> bool:
     """INSERT ... ON CONFLICT DO NOTHING, one statement (SQLite: INSERT OR IGNORE). True when the row was written.
 
-    One statement rather than a savepoint around an insert: the payables report raises its own alert inside the
-    request that computes it, and the savepoint cost it two extra round trips on a path with a pinned query budget
-    (`tests/test_payables_aging_perf.py`). The conflict target is the whole row's unique index, so the losing worker
-    of a race gets a no-op instead of an error and reads the winner's row afterwards."""
-    values = dict(values, created_at=local_now())
-    dialect = db.get_bind().dialect.name
-    if dialect == "postgresql":
-        stmt = pg_insert(Notification).values(**values).on_conflict_do_nothing()
-    elif dialect == "sqlite":
-        stmt = sqlite_insert(Notification).values(**values).on_conflict_do_nothing()
-    else:  # a dialect with neither: let the unique index raise, the caller has no row to keep
-        db.add(Notification(**values))
-        db.flush()
-        return True
-    return db.execute(stmt).rowcount == 1
+    The insert itself lives in `notification_write.insert_notification_once`, because every writer of an unread
+    rule alert needs the same statement - not only the scan (#2423)."""
+    return insert_notification_once(db, values)
 
 
 def _stock_rows(db: Session) -> list:

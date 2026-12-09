@@ -44,6 +44,7 @@ from app.core.errors import ApiError
 from app.modules.catalog import price_change_guard
 from app.modules.purchasing.supplier_credit import give_back_credit, unapplied_credit_by_supplier, use_credit_for_balance
 from app.shared.print_format import document_date, document_digits, document_money
+from app.modules.platform.notification_write import insert_notification_once
 
 
 _PO_UNIT_WORD_AR = {"box": "علبة", "strip": "شريط", "tablet": "قرص"}
@@ -555,17 +556,16 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
         )
         db.add(po)
         db.flush()
-        db.add(
-            Notification(
-                title_en=f"New Purchase Order {po_number}",
-                title_ar=f"أمر شراء جديد {po_number}",
-                message_en=f"Created purchase order worth {total:,.2f} EGP.",
-                message_ar=f"تم إنشاء أمر شراء بقيمة {total:,.2f} ج.م.",
-                category="purchase",
-                severity="info",
-                branch_id=payload.branch_id,
-            )
+        insert_notification_once(db, dict(
+            title_en=f"New Purchase Order {po_number}",
+            title_ar=f"أمر شراء جديد {po_number}",
+            message_en=f"Created purchase order worth {total:,.2f} EGP.",
+            message_ar=f"تم إنشاء أمر شراء بقيمة {total:,.2f} ج.م.",
+            category="purchase",
+            severity="info",
+            branch_id=payload.branch_id,
         )
+    )
         log_audit(db, "PO_CREATED", "purchase_order", str(po.id), f"{po_number} total {total:.2f} EGP", user=current_user)
         db.commit()
         return {"id": po.id, "po_number": po.po_number, "total_amount": po.total_amount, "approval_status": po.approval_status}

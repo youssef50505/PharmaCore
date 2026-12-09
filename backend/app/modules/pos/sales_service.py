@@ -68,6 +68,7 @@ from app.core.errors import ApiError, clean_idempotency_key
 from app.modules.platform.alerts import rule_enabled
 from app.modules.eptts import service as eptts_service
 from app.modules.pos import insurance_service, returns_service
+from app.modules.platform.notification_write import insert_notification_once
 
 
 SALE_PAYMENT_METHODS = ("cash", "card", "instapay", "wallet", "credit")
@@ -951,25 +952,24 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                     .first()
                 )
                 if not existing_unread:
-                    db.add(
-                        Notification(
-                            title_en=alert_title_en,
-                            title_ar=f"نقص مخزون: {med.name_ar}",
-                            message_en=(
-                                f"Remaining stock is {count_en(rem_tablets // pack, 'box', 'boxes')} and "
-                                f"{count_en(rem_tablets % pack, 'tablet', 'tablets')} "
-                                f"(minimum: {count_en(med.min_stock, 'box', 'boxes')})."
-                            ),
-                            message_ar=(
-                                f"الرصيد المتبقي {count_ar(rem_tablets // pack, 'علبة', 'علبتين', 'علب', 'علبة')} و"
-                                f"{count_ar(rem_tablets % pack, 'قرص', 'قرصين', 'أقراص', 'قرص')} "
-                                f"(الحد الأدنى: {count_ar(med.min_stock, 'علبة', 'علبتين', 'علب', 'علبة')})."
-                            ),
-                            category="low_stock",
-                            severity="warning",
-                            branch_id=payload.branch_id,
-                        )
+                    insert_notification_once(db, dict(
+                        title_en=alert_title_en,
+                        title_ar=f"نقص مخزون: {med.name_ar}",
+                        message_en=(
+                            f"Remaining stock is {count_en(rem_tablets // pack, 'box', 'boxes')} and "
+                            f"{count_en(rem_tablets % pack, 'tablet', 'tablets')} "
+                            f"(minimum: {count_en(med.min_stock, 'box', 'boxes')})."
+                        ),
+                        message_ar=(
+                            f"الرصيد المتبقي {count_ar(rem_tablets // pack, 'علبة', 'علبتين', 'علب', 'علبة')} و"
+                            f"{count_ar(rem_tablets % pack, 'قرص', 'قرصين', 'أقراص', 'قرص')} "
+                            f"(الحد الأدنى: {count_ar(med.min_stock, 'علبة', 'علبتين', 'علب', 'علبة')})."
+                        ),
+                        category="low_stock",
+                        severity="warning",
+                        branch_id=payload.branch_id,
                     )
+                )
 
         sale.total_cost = money_float(total_cost)
 

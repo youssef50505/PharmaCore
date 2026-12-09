@@ -7,7 +7,11 @@ already duplicated, so the duplicates are collapsed first - keeping the newest r
 message the last scan wrote.
 
 Read-only rows are untouched: the predicate covers unread alerts only, because a read alert may legitimately be
-raised again by a later scan.
+raised again by a later scan. It covers the alert-rule categories only (low stock, expiry, payables, shift
+difference, opening stock): those are the rows the scan writes, and the rows that were stored once per worker. An
+event notification - a failed login naming the username, an automatic check-out naming the person - repeats by
+design and its own writer already dedupes it, so folding those into one row per branch would hide the second
+person from the owner.
 
 Rollback: dropping the index leaves the rows as they are. It does not delete an alert and does not move money.
 """
@@ -26,16 +30,18 @@ def upgrade() -> None:
     # a NULL is_read is an unread alert everywhere else in the code, so it is normalised before the index is built -
     # a partial index does not cover NULLs and those rows would stay outside the guarantee
     op.execute(sa.text(f"UPDATE notifications SET is_read = {false_lit} WHERE is_read IS NULL"))
+    cats = "'low_stock','expiry','payables_overdue','shift_difference','opening_stock'"
     op.execute(sa.text(
         "DELETE FROM notifications WHERE is_read = "
-        f"{false_lit} AND id NOT IN (SELECT MAX(id) FROM notifications WHERE is_read = {false_lit} "
-        "GROUP BY category, title_en, coalesce(branch_id, 0))"
+        f"{false_lit} AND category IN ({cats}) AND id NOT IN (SELECT MAX(id) FROM notifications WHERE is_read = "
+        f"{false_lit} AND category IN ({cats}) GROUP BY category, title_en, coalesce(branch_id, 0))"
     ))
     op.execute(
         # a shop-wide alert has no branch and a unique index treats two NULLs as different, so the branch column is
         # folded to 0 (branch ids start at 1) or the alert the owner sees most would still be stored once per worker
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_notifications_unread_alert "
-        f"ON notifications (category, title_en, coalesce(branch_id, 0)) WHERE is_read = {false_lit}"
+        f"ON notifications (category, title_en, coalesce(branch_id, 0)) "
+        f"WHERE is_read = {false_lit} AND category IN ({cats})"
     )
 
 

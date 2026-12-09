@@ -30,6 +30,7 @@ from app.models import Notification, User
 from app.modules.auth.sessions import device_id_of, login_session, shared_mode_on
 from app.schemas import ChangePasswordRequest, LoginRequest
 from app.shared.services import get_settings_dict
+from app.modules.platform.notification_write import insert_notification_once
 
 
 FAILED_LOGIN_NOTE_WINDOW = timedelta(minutes=15)
@@ -50,16 +51,15 @@ def _notify_failed_login(db: Session, uname: str) -> None:
         return
     if base.count() >= FAILED_LOGIN_NOTE_CAP:
         return
-    db.add(
-        Notification(
-            title_en="Failed Login Attempt",
-            title_ar="محاولة تسجيل دخول فاشلة",
-            message_en=msg,
-            message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
-            category="security",
-            severity="warning",
-        )
+    insert_notification_once(db, dict(
+        title_en="Failed Login Attempt",
+        title_ar="محاولة تسجيل دخول فاشلة",
+        message_en=msg,
+        message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
+        category="security",
+        severity="warning",
     )
+)
 
 
 

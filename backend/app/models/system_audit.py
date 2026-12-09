@@ -45,8 +45,14 @@ class Notification(Base):
         # `coalesce(branch_id, 0)` because a shop-wide alert has no branch, and a unique index treats two NULLs as
         # two different values: without it the alert the owner sees most (payables, opening stock) would still be
         # stored once per worker. Branch ids start at 1, so 0 is the "no branch" slot and never collides with one.
+        # The predicate covers the alert-rule categories only: an event notification repeats by design (a failed
+        # login names the username, an automatic check-out names the person) and its writer dedupes it itself, so
+        # folding those into one row per branch would hide the second person from the owner.
         Index("uq_notifications_unread_alert", "category", "title_en", text("coalesce(branch_id, 0)"), unique=True,
-              sqlite_where=text("is_read = 0"), postgresql_where=text("is_read = false")),
+              sqlite_where=text("is_read = 0 AND category IN ('low_stock','expiry','payables_overdue',"
+                                "'shift_difference','opening_stock')"),
+              postgresql_where=text("is_read = false AND category IN ('low_stock','expiry','payables_overdue',"
+                                    "'shift_difference','opening_stock')")),
     )
 
 
