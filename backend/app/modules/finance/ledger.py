@@ -15,8 +15,8 @@ from sqlalchemy import func
 
 from decimal import Decimal
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, Medicine, MedicineBatch,
-                        OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
+from app.models import (Branch, ClaimSettlement, ClaimSettlementAllocation, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, Medicine, MedicineBatch,
+                        OpeningBalance, PurchaseOrder, Sale, SaleClaim, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.core import clock
 from app.modules.finance.accounting import ZERO, sale_effects
@@ -414,19 +414,52 @@ def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
 
 
 def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Insurance company settlements, in the account the money arrived in."""
-    out: list[dict] = []
-    sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
-    if branch_id:
-        # a settlement names a branch only when the cash went into that branch's drawer: that branch's cash account has
-        # to see it, because the drawer's expected cash counts it. Everything else (a transfer, a cheque, the safe, or
-        # a row recorded before drawers were recorded) has no branch and belongs to the shop's books only.
-        sq_ = sq_.filter(ClaimSettlement.branch_id == branch_id)
-    for st in sq_.all():
-        a = _dec(st.amount)
-        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
-                          [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
+    """Insurance company settlements: the money in the account it arrived in, the receivable down in the branch whose
+    claim it settled (#1724).
 
+    The shop's books stay one entry per settlement: money in, the company's receivable down. A branch's books need two,
+    for the same reason a customer payment needs two (#2006): the drawer that took the money and the claim that carried
+    the receivable can be different branches. Before this, the whole 1110 credit landed in the collecting branch, so a
+    settlement taken at branch 2 for a branch-1 claim left branch 2 with a negative receivable and branch 1 still
+    showing the claim as owed - the debt paid and both branches wrong about it."""
+    out: list[dict] = []
+    window = (ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
+    if branch_id is None:
+        for st in db.query(ClaimSettlement).filter(*window).all():
+            a = _dec(st.amount)
+            out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
+                              [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
+        return out
+    for st in db.query(ClaimSettlement).filter(*window, ClaimSettlement.branch_id == branch_id).all():
+        own = foreign = ZERO
+        for al in db.query(ClaimSettlementAllocation).filter(ClaimSettlementAllocation.settlement_id == st.id).all():
+            claim_branch = (db.query(Sale.branch_id).join(SaleClaim, SaleClaim.sale_id == Sale.id)
+                            .filter(SaleClaim.id == al.claim_id).scalar())
+            if claim_branch == branch_id:
+                own += _dec(al.amount)
+            else:
+                foreign += _dec(al.amount)
+        total = _dec(st.amount)
+        unnamed = total - own - foreign  # a settlement with no allocations: the rows written before this revision
+        lines = [(money_account(st.method), total, ZERO)]
+        if own + unnamed:
+            lines.append(("1110", ZERO, own + unnamed))
+        if foreign:
+            lines.append(("1150", ZERO, foreign))
+        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}", lines))
+    rows = (db.query(ClaimSettlementAllocation, ClaimSettlement, Sale)
+            .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+            .join(SaleClaim, SaleClaim.id == ClaimSettlementAllocation.claim_id)
+            .join(Sale, Sale.id == SaleClaim.sale_id)
+            .filter(*window, Sale.branch_id == branch_id, ClaimSettlement.branch_id != branch_id).all())
+    per_settlement: dict = {}
+    for al, st, _sale in rows:
+        prev = per_settlement.get(st.id)
+        per_settlement[st.id] = (st, (prev[1] if prev else ZERO) + _dec(al.amount))
+    for sid, (st, amount) in per_settlement.items():
+        out.append(_entry(st.created_at.date(), "claim_settlements",
+                          f"Company settlement #{st.id} collected in branch {st.branch_id}",
+                          [("1150", amount, ZERO), ("1110", ZERO, amount)]))
     return out
 
 
