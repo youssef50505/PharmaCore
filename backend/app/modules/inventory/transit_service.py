@@ -18,8 +18,8 @@ from app.models.base import local_now
 from app.modules.inventory.recall_service import is_recalled
 from app.schemas import StockTransferCreate
 from app.shared.services import (
-    allocate_fefo_batches, allocate_fefo_tablets, atomic_deduct_batch, deduct_tablets, ledger_row, ledger_tablets,
-    movement_cost, next_sequence_number, tablets_per_box,
+    D, allocate_fefo_batches, allocate_fefo_tablets, atomic_deduct_batch, deduct_tablets, ledger_row, ledger_tablets,
+    money_float, movement_cost, next_sequence_number, tablets_per_box,
 )
 
 
@@ -132,6 +132,19 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
     return dest
 
 
+def transit_boxes(t: StockTransfer):
+    """The transfer's own quantity as a box equivalent: a tablet transfer is that share of its medicine's box."""
+    pack = tablets_per_box(t.medicine) if t.medicine is not None else 1
+    return sum((D(ln.quantity) if (t.unit or "box") == "box" else D(ln.quantity) / D(pack or 1) for ln in t.lines), D(0))
+
+
+def transit_value(t: StockTransfer):
+    """What the goods on this transfer cost: each line at the purchase price it was shipped at."""
+    pack = tablets_per_box(t.medicine) if t.medicine is not None else 1
+    return sum(((D(ln.quantity) if (t.unit or "box") == "box" else D(ln.quantity) / D(pack or 1)) * D(ln.purchase_price or 0)
+                for ln in t.lines), D(0))
+
+
 def _serialize(t: StockTransfer) -> dict:
     return {
         "id": t.id,
@@ -148,6 +161,10 @@ def _serialize(t: StockTransfer) -> dict:
         "medicine_name_ar": t.medicine.name_ar if t.medicine else "",
         "quantity": t.quantity,
         "unit": t.unit or "box",
+        # what the row is worth and how many boxes it comes to: the screen listed the transfer with no quantity and
+        # no value, so nothing told a pharmacist what the missing stock valuation was made of (#2516)
+        "quantity_boxes": money_float(transit_boxes(t)),
+        "value": money_float(transit_value(t)),
         "notes": t.notes,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "closed_at": t.closed_at.isoformat() if t.closed_at else None,
