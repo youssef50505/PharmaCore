@@ -272,7 +272,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and a green run then says nothing at all about the Arabic paper.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -342,7 +348,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and a green run then says nothing at all about the Arabic paper.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -734,7 +746,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and a green run then says nothing at all about the Arabic paper.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
