@@ -108,6 +108,30 @@ describe('InsurancePage', () => {
     expect(screen.getAllByText(/34\.00/).length).toBeGreaterThan(0);
   });
 
+  it('shows the balance carried into the statement and hides it when there is none', async () => {
+    const carried = { ...STMT, lines: [{ ...STMT.lines[0], claim_id: 3, invoice_number: 'INV-9' }],
+      totals: { opening: 480, claimed: 160, reversed: 0, settled: 0, closing: 640, outstanding: 640 } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/statement')) return Promise.resolve(json(200, carried));
+      if (url.includes('/api/insurance/companies')) return Promise.resolve(json(200, [CO]));
+      return Promise.resolve(json(200, []));
+    }));
+    const first = render(<AppProvider><InsurancePage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));
+    await screen.findByText('INV-9');
+    expect(screen.getByTestId('insurer-opening')).toHaveTextContent('Brought forward');
+    expect(screen.getByTestId('insurer-opening')).toHaveTextContent('480.00');
+    first.unmount();
+    // a statement that opens at zero (the first one ever sent) does not print an empty opening line
+    vi.unstubAllGlobals();
+    localStorage.setItem('pharmacore_token', 'tok');
+    setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Statement' }));
+    await screen.findByText('INV-7');
+    expect(screen.queryByTestId('insurer-opening')).toBeNull();
+  });
+
   it('keeps the safe as the default for company cash and names the drawer when the money went into one', async () => {
     const writes: { body: any }[] = [];
     vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
