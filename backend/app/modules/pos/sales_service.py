@@ -822,8 +822,8 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
                             sold_unit=unit,
                             sold_quantity=D(take_tabs) / D(unit_tabs),
                             sold_unit_price=money_for_column(SaleItem.sold_unit_price, unit_sell),
-                            unit_price=float(round(per_tab_sell, 4)),
-                            unit_cost=float(round(unit_cost, 4)),
+                            unit_price=money_for_column(SaleItem.unit_price, per_tab_sell),
+                            unit_cost=money_for_column(SaleItem.unit_cost, unit_cost),
                             discount_amount=money_for_column(SaleItem.discount_amount, portion_disc),
                             line_total=money_for_column(SaleItem.line_total, max(Decimal("0"), portion_total)),
                     )

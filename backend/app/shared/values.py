@@ -40,7 +40,10 @@ def money_for_column(column, value) -> Decimal:
     """
     scale = getattr(getattr(column, "type", None), "scale", None)
     if scale is None:
-        scale = 2
+        # loud, not quiet: a column whose scale cannot be read would keep whatever precision the value arrived with,
+        # which is the same defect wearing a helper. Every money column declares Numeric(_, _), so this is a bug in
+        # the call, not a case to guess at.
+        raise ValueError(f"money_for_column needs a Numeric column with a scale, got {column!r}")
     return D(value).quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_HALF_UP)
 
 

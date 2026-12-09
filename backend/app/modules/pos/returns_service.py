@@ -808,7 +808,7 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             # 36.50 against a refund of 18.25. The refund per returned unit is the money actually handed back.
             per_unit = (D(amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(amount)
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=it.id, medicine_id=it.medicine_id, batch_id=it.batch_id,
-                                  unit=unit, unit_price=float(per_unit), quantity=qty, amount=money_for_column(SaleReturnItem.amount, amount),
+                                  unit=unit, unit_price=money_for_column(SaleReturnItem.unit_price, per_unit), quantity=qty, amount=money_for_column(SaleReturnItem.amount, amount),
                                   paid_share=money_for_column(SaleReturnItem.paid_share, _paid_share_of_line(sale, it))))
             receiving_batch_id = _put_sale_item_back(db, it, qty, unit)
             # the ledger counts tablets: whatever came back is converted by its unit's size under the pack the line was
@@ -1536,7 +1536,7 @@ def create_return_invoice(db: Session, current_user: User, payload: ReturnInvoic
             per_unit = net_unit if net_unit is not None else (
                 (D(line_amount) / D(qty)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if qty else D(line_amount))
             db.add(SaleReturnItem(return_id=ret.id, sale_item_id=src_item_id, medicine_id=med.id, batch_id=batch.id, unit=unit,
-                                  unit_price=float(per_unit), quantity=qty, amount=money_float(line_amount),
+                                  unit_price=money_for_column(SaleReturnItem.unit_price, per_unit), quantity=qty, amount=money_float(line_amount),
                                   paid_share=src_shares.get(src_item_id)))
             db.add(
                 StockMovement(
