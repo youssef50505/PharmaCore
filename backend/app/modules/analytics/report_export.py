@@ -19,6 +19,7 @@ from app.models import (Expense, Medicine, MedicineBatch, Notification, Purchase
 from app.core.permissions import can_see_profit
 from app.modules.finance.accounting import return_profit_effects, returned_profit_by_sale, sale_effects, totals as acct_totals
 from app.modules.analytics.reports_figures import margin_pct
+from app.modules.inventory.transit_value import in_transit_lines
 from app.shared.print_format import (
     document_date,
     document_datetime,
@@ -545,6 +546,20 @@ def _inventory_sheet(req: ExportRequest) -> Sheet:
         ]
 
     rows = [row(b) for b in query.all() if b.quantity > 0 or (b.loose_units or 0) > 0]
+    # Stock on a transfer that is still on the road is in no batch row, so the report read low by its value while
+    # 1200 carried it (#2516). Each line gets a row of its own, marked in the batch column, so the report's total
+    # ties to the ledger mid-transfer instead of quietly losing the goods until someone at the other branch
+    # confirms receipt.
+    for item in in_transit_lines(req.db, req.branch_id):
+        t, ln = item["transfer"], item["line"]
+        rows.append([
+            req.name(t.medicine),
+            f"{req.name(t.from_branch)} → {req.name(t.to_branch)}",
+            f"{ln.batch_number} ({req.pick('in transit', 'في الطريق')})",
+            ln.expiry_date.isoformat() if ln.expiry_date else "",
+            str(int(item["boxes"])),
+            "", f"{D(ln.purchase_price or 0):.2f}", _money(item["cost_value"]),
+        ])
     if not can_see_profit(req.user):
         return Sheet(headers[:6], [r[:6] for r in rows], text_cols=[2, 3])
     return Sheet(headers, rows, money_cols=[6, 7], text_cols=[2, 3])
