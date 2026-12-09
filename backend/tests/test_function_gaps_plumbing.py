@@ -13,8 +13,23 @@ from app.modules.auth import session_hooks
 from app.modules.platform import backups, go_live
 
 
+# The three hook lists are process-wide and app/modules/auth/sessions.py registers the real attendance
+# handler in them at import. Clearing them for these tests without putting them back left every later
+# module in the one-process Main validation run switching users with no handler (#2608), so the file
+# saves the registry and restores it.
+_SAVED: dict[str, list] = {}
+
+
 def setup_function(_fn):
+    for name in ("switch", "login", "logout"):
+        _SAVED[name] = list(getattr(session_hooks, f"_{name}"))
     session_hooks.reset()
+
+
+def teardown_function(_fn):
+    session_hooks.reset()
+    for name in ("switch", "login", "logout"):
+        getattr(session_hooks, f"_{name}").extend(_SAVED[name])
 
 
 def test_login_and_logout_hooks_fire_what_was_registered():
