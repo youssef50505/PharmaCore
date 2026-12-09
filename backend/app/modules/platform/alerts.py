@@ -9,6 +9,7 @@ import time
 from datetime import date, timedelta
 from typing import Optional
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from decimal import Decimal
@@ -89,22 +90,43 @@ def _int(settings: dict, key: str, default: int) -> int:
         return default
 
 
-def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message_en: str, message_ar: str,
-            severity: str, branch_id: Optional[int], once: bool = False) -> bool:
-    """One notification per (category, title, branch). Unread ones are refreshed in place.
-    once=True never repeats an event, even after it was read. Returns True when something new was added."""
+def _find_alert(db: Session, *, category: str, title_en: str, branch_id: Optional[int], once: bool):
+    """The alert this one would be: the unread row with the same category, title and branch, or any row at all when
+    `once` says the event may never repeat. A query, not a result, so the conflict path can read it again."""
     q = db.query(Notification).filter(
         Notification.category == category, Notification.title_en == title_en, Notification.branch_id == branch_id
     )
     if not once:
         q = q.filter(Notification.is_read == False)  # noqa: E712
-    existing = q.first()
+    return q
+
+
+def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message_en: str, message_ar: str,
+            severity: str, branch_id: Optional[int], once: bool = False) -> bool:
+    """One notification per (category, title, branch). Unread ones are refreshed in place.
+    once=True never repeats an event, even after it was read. Returns True when something new was added.
+
+    The unread row is unique in the database (`uq_notifications_unread_alert`, #2423): two workers used to both pass
+    the SELECT and both INSERT, so every alert was stored once per worker and the dashboard counter and the exported
+    report printed it twice. The insert now runs inside a savepoint and a conflict is read back as "the alert is
+    already there" - the same answer the single-worker path gives - so the row count matches the number of real
+    alerts no matter how many processes scan at once."""
+    existing = _find_alert(db, category=category, title_en=title_en, branch_id=branch_id, once=once).first()
     if existing:
         if not once:
             existing.message_en, existing.message_ar, existing.severity = message_en, message_ar, severity
         return False
-    db.add(Notification(title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
-                        category=category, severity=severity, branch_id=branch_id))
+    try:
+        with db.begin_nested():
+            db.add(Notification(title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
+                                category=category, severity=severity, branch_id=branch_id))
+    except IntegrityError:
+        # the other worker won the race between our SELECT and our INSERT: its row is the alert, refresh it in place
+        if not once:
+            again = _find_alert(db, category=category, title_en=title_en, branch_id=branch_id, once=once).first()
+            if again:
+                again.message_en, again.message_ar, again.severity = message_en, message_ar, severity
+        return False
     return True
 
 

@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from app.modules.platform.alerts import SCAN_EVERY_SECONDS
 from app.modules.platform.backups import run_scheduled_backup_if_due
 from app.modules.platform.license_guard import LicenseGuardMiddleware
 from app.core.errors import AUTH_ERROR_RESPONSES, error_body, register_error_handlers
@@ -88,6 +89,33 @@ async def _housekeeping():
             logger.exception("housekeeping tick failed")  # never kills the loop
 
 
+ALERT_SCAN_SECONDS = env_int("PHARMACORE_ALERT_SCAN_SECONDS", SCAN_EVERY_SECONDS, minimum=0)
+
+
+async def _alert_scan():
+    """The alert rules on their own tick (#2423).
+
+    They used to run inside `GET /api/notifications`, which made the bell a write: a retried or prefetched GET created
+    alerts, a read replica could not serve it, and two workers reading the same bell stored every alert once each. The
+    scan is a job now, and the GET is a read. `scan_if_due` still throttles inside the process, so this tick is cheap
+    when the previous scan was recent."""
+    from app.modules.platform.alerts import scan_if_due
+
+    def run() -> int:
+        db = SessionLocal()
+        try:
+            return scan_if_due(db)
+        finally:
+            db.close()
+
+    while True:
+        await asyncio.sleep(ALERT_SCAN_SECONDS)
+        try:
+            await run_in_threadpool(run)
+        except Exception:
+            logger.exception("alert scan tick failed")  # never kills the loop
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     problems = blocking_config_errors(
@@ -139,13 +167,14 @@ async def lifespan(app: FastAPI):
     sweeper = asyncio.create_task(_session_sweeper()) if SESSION_SWEEP_SECONDS > 0 else None
     eta_worker = asyncio.create_task(_eta_worker()) if ETA_WORKER_SECONDS > 0 else None
     housekeeper = asyncio.create_task(_housekeeping()) if HOUSEKEEPING_SECONDS > 0 else None
+    alert_scanner = asyncio.create_task(_alert_scan()) if ALERT_SCAN_SECONDS > 0 else None
     try:
         yield
     finally:
         # Graceful shutdown: stop the background loops, wait for them to actually finish (a backup
         # tick running in a worker thread is not abandoned half way by the cancel), then release
         # every pooled database connection.
-        background = [t for t in (scheduler, sweeper, eta_worker, housekeeper) if t]
+        background = [t for t in (scheduler, sweeper, eta_worker, housekeeper, alert_scanner) if t]
         for task in background:
             task.cancel()
         if background:
