@@ -100,33 +100,59 @@ def _check_employment_edit(u: User, data: dict, current_user: User) -> None:
         raise ApiError(403, "owner_only", "فقط المالك يقدر يغيّر شروط الأوفرتايم.")
 
 
-def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
-    """Write the pay/privilege audit rows for this edit (before the values change) and return the change list."""
+def _change_list(u: User, data: dict) -> list[str]:
+    """Every watched field this edit changes, as "field: before -> after" lines."""
     watched = ("role", "branch_id", "is_active", "salary", "allowance") + EMPLOYMENT_FIELDS
-    changes = [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
-    # Pay and privilege changes get their own audit entries (warning level) so they can be found
-    # and filtered without reading every USER_UPDATED line.
+    return [f"{k}: {getattr(u, k)} -> {data[k]}" for k in watched if k in data and getattr(u, k) != data[k]]
+
+
+def _role_audit(db: Session, u: User, data: dict, current_user: User) -> None:
+    """A role change is a privilege change: its own warning-level entry."""
     if "role" in data and data["role"] != u.role:
         log_audit(db, "USER_ROLE_CHANGED", "user", str(u.id),
                   f"{current_user.username} changed the role of {u.username}: {u.role} -> {data['role']}",
                   user=current_user, severity="warning")
-    if "salary" in data and data["salary"] is not None and float(data["salary"]) != float(u.salary or 0):
-        log_audit(db, "USER_SALARY_CHANGED", "user", str(u.id),
-                  f"{current_user.username} changed the salary of {u.username}: {u.salary or 0} -> {data['salary']}"
-                  + (f" ({salary_reason})" if salary_reason else ""),
-                  user=current_user, severity="warning")
-    if "allowance" in data and data["allowance"] is not None and float(data["allowance"]) != float(u.allowance or 0):
-        log_audit(db, "USER_ALLOWANCE_CHANGED", "user", str(u.id),
-                  f"{current_user.username} changed the allowance of {u.username}: {u.allowance or 0} -> {data['allowance']}",
-                  user=current_user, severity="warning")
-    if data.get("is_active") is not None and bool(data["is_active"]) != bool(u.is_active):
-        log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
-                  f"{current_user.username} {'reactivated' if data['is_active'] else 'deactivated'} {u.username} (branch {u.branch_id}): active {bool(u.is_active)} -> {bool(data['is_active'])}",
-                  user=current_user, severity="warning")
+
+
+def _pay_audit(db: Session, u: User, data: dict, current_user: User, field: str, action: str, label: str,
+               reason: str = "") -> None:
+    """One pay field - salary or allowance - as its own warning-level entry, with the reason when there is one."""
+    value = data.get(field)
+    if value is None or float(value) == float(getattr(u, field) or 0):
+        return
+    log_audit(db, action, "user", str(u.id),
+              f"{current_user.username} changed the {label} of {u.username}: {getattr(u, field) or 0} -> {value}"
+              + (f" ({reason})" if reason else ""),
+              user=current_user, severity="warning")
+
+
+def _active_audit(db: Session, u: User, data: dict, current_user: User) -> None:
+    """Taking a login down and bringing it back are different entries."""
+    if data.get("is_active") is None or bool(data["is_active"]) == bool(u.is_active):
+        return
+    log_audit(db, "USER_REACTIVATED" if data["is_active"] else "USER_DEACTIVATED", "user", str(u.id),
+              f"{current_user.username} {'reactivated' if data['is_active'] else 'deactivated'} {u.username} (branch {u.branch_id}): active {bool(u.is_active)} -> {bool(data['is_active'])}",
+              user=current_user, severity="warning")
+
+
+def _branch_audit(db: Session, u: User, data: dict, current_user: User) -> None:
+    """Moving someone to another branch is a privilege change: its own warning-level entry."""
     if data.get("branch_id") is not None and data["branch_id"] != u.branch_id:
         log_audit(db, "USER_BRANCH_CHANGED", "user", str(u.id),
                   f"{current_user.username} moved {u.username}: branch {u.branch_id} -> {data['branch_id']}",
                   user=current_user, severity="warning")
+
+
+def _audit_user_changes(db: Session, u: User, data: dict, current_user: User, salary_reason: str) -> list[str]:
+    """Write the pay/privilege audit rows for this edit (before the values change) and return the change list."""
+    changes = _change_list(u, data)
+    # Pay and privilege changes get their own audit entries (warning level) so they can be found
+    # and filtered without reading every USER_UPDATED line.
+    _role_audit(db, u, data, current_user)
+    _pay_audit(db, u, data, current_user, "salary", "USER_SALARY_CHANGED", "salary", salary_reason)
+    _pay_audit(db, u, data, current_user, "allowance", "USER_ALLOWANCE_CHANGED", "allowance")
+    _active_audit(db, u, data, current_user)
+    _branch_audit(db, u, data, current_user)
     return changes
 
 
