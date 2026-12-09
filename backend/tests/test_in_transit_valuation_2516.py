@@ -21,8 +21,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Branch, Medicine, Supplier, User  # noqa: E402
+from app.models import Branch, Medicine, StockTransfer, Supplier, User  # noqa: E402
 from app.modules.analytics.report_export import ExportRequest, _inventory_sheet  # noqa: E402
+from app.modules.inventory.transit_service import _serialize  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
@@ -138,4 +139,17 @@ class InTransitValuation(unittest.TestCase):
         self.assertEqual(on_road["in_transit_units"], 0.333, "ten of a thirty-tablet box is a third of a box")
         self.assertEqual(on_road["in_transit_cost_value"], 13.33)
         self.assertEqual(round(on_road["cost_value_with_in_transit"] - self.inventory_1200(), 2), gap)
+        self.c.post(f"/api/transfers/{transfer['id']}/receive", headers=self.h)
+
+    def test_the_transfer_value_is_cost_so_only_the_owner_sees_it(self):
+        # the valuation hides its cost figures from everyone but the owner; a transfer row must not be the way round
+        transfer = self.ship(1)
+        db = SessionLocal()
+        try:
+            row = db.get(StockTransfer, transfer["id"])
+            pharmacist = User(username="pharmacist-probe", role="pharmacist")
+            self.assertIsNone(_serialize(row, pharmacist)["value"])
+            self.assertEqual(_serialize(row, None)["value"], 40.0)
+        finally:
+            db.close()
         self.c.post(f"/api/transfers/{transfer['id']}/receive", headers=self.h)

@@ -11,7 +11,7 @@ from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.core.permissions import has_role
+from app.core.permissions import can_see_profit, has_role
 from app.core.security import log_audit
 from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
 from app.models.base import local_now
@@ -145,7 +145,7 @@ def transit_value(t: StockTransfer):
                 for ln in t.lines), D(0))
 
 
-def _serialize(t: StockTransfer) -> dict:
+def _serialize(t: StockTransfer, user=None) -> dict:
     return {
         "id": t.id,
         "transfer_number": t.transfer_number,
@@ -164,7 +164,9 @@ def _serialize(t: StockTransfer) -> dict:
         # what the row is worth and how many boxes it comes to: the screen listed the transfer with no quantity and
         # no value, so nothing told a pharmacist what the missing stock valuation was made of (#2516)
         "quantity_boxes": money_float(transit_boxes(t)),
-        "value": money_float(transit_value(t)),
+        # cost, so it is the owner's to see: the valuation guards its cost figures the same way, and a transfer row
+        # is not a back door to what the stock was bought for
+        "value": money_float(transit_value(t)) if (user is None or can_see_profit(user)) else None,
         "notes": t.notes,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "closed_at": t.closed_at.isoformat() if t.closed_at else None,
@@ -292,4 +294,4 @@ def in_transit(db: Session, current_user: User, limit: int, offset: int) -> list
     if not has_role(current_user, "admin") and current_user.branch_id:
         q = q.filter((StockTransfer.from_branch_id == current_user.branch_id) | (StockTransfer.to_branch_id == current_user.branch_id))
     rows = q.order_by(StockTransfer.created_at.desc(), StockTransfer.id.desc()).offset(offset).limit(limit).all()
-    return [_serialize(t) for t in rows]
+    return [_serialize(t, current_user) for t in rows]
