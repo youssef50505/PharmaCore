@@ -48,7 +48,8 @@ class PurchasingInputBoundsTests(_Base):
         r = self.call("admin", "POST", "/api/purchases", {"supplier_id": sid, "branch_id": self.branch_id, "items": items})
         self.assertEqual(r.status_code, 200, r.text)
         po = next(p for p in self.call("admin", "GET", "/api/purchases").json() if p["id"] == r.json()["id"])
-        self.assertEqual([dec(i["unit_cost"]) for i in po["items"]], [dec(1.01), dec(2.00), dec(1.00)])
+        # the lines come back in whatever order the database returns them, so compare the set of costs
+        self.assertEqual(sorted(dec(i["unit_cost"]) for i in po["items"]), sorted([dec(1.01), dec(2.00), dec(1.00)]))
         lines = sum((dec(i["quantity_ordered"]) * dec(i["unit_cost"]) for i in po["items"]), Decimal("0"))
         self.assertEqual(dec(po["total_amount"]), lines)
         self.assertEqual(dec(po["total_amount"]), dec(28.03))
