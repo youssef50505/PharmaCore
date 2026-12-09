@@ -291,6 +291,7 @@
   "tests/test_financial_export_total.py": 2,
   "tests/test_first_day.py": 2,
   "tests/test_fk_registration_migration.py": 10,
+  "tests/test_function_gaps_money_logic.py": 13,
   "tests/test_go_live.py": 6,
   "tests/test_graceful_shutdown.py": 1,
   "tests/test_gs1_arabic_digits.py": 3,
