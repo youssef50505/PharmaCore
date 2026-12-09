@@ -33,6 +33,9 @@ STOCK_GAP_TOLERANCE = D("1.00")
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
+    # the change float's own home: the money sits here while it is outside the drawer, so the drawer account holds
+    # exactly what is in the till at any moment (#1882)
+    "1005": ("Change float safe", "خزنة الفكة", "asset"),
     "1010": ("Bank and cards", "البنك والبطاقات", "asset"),
     "1050": ("Cash with delivery drivers", "عهدة المناديب (كاش عند الباب)", "asset"),
     "1100": ("Accounts receivable (customers)", "العملاء (مدينون)", "asset"),
@@ -888,6 +891,31 @@ def _statutory_settlement_entries(db: Session, lo: datetime, hi: datetime, branc
     return out
 
 
+def _shift_float_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
+    """The change float a shift opens with moves from the safe into the drawer, and back when the shift closes.
+
+    It is a transfer between two asset accounts: no income and no expense, because the pharmacy is neither richer nor
+    poorer for moving its own cash between its own boxes. Without it the drawer account counted the float as money the
+    day earned, and the till never matched the ledger (#1882).
+    """
+    out: list[dict] = []
+    q = db.query(Shift).filter(Shift.opening_cash.isnot(None), Shift.opening_cash != 0)
+    if branch_id:
+        q = q.filter(Shift.branch_id == branch_id)
+    for sh in q.all():
+        amount = _dec(sh.opening_cash)
+        if amount <= ZERO:
+            continue
+        if sh.opened_at and lo <= sh.opened_at < hi:
+            out.append(_entry(sh.opened_at.date(), "shift_float", f"Change float into drawer, shift #{sh.id}",
+                              [("1000", amount, ZERO), ("1005", ZERO, amount)]))
+        # only a shift that is closed has given the float back: a reopened one is open again and still holds it
+        if sh.closed_at and lo <= sh.closed_at < hi and sh.status == "closed":
+            out.append(_entry(sh.closed_at.date(), "shift_float", f"Change float back to the safe, shift #{sh.id}",
+                              [("1005", amount, ZERO), ("1000", ZERO, amount)]))
+    return out
+
+
 def _shift_variance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
     """A closed shift's drawer shortage or overage against cash."""
     out: list[dict] = []
@@ -1018,6 +1046,7 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     out.extend(_advance_entries(db, first, last, branch_id))
     out.extend(_employer_insurance_entries(db, first, last, branch_id))
     out.extend(_statutory_settlement_entries(db, lo, hi, branch_id))
+    out.extend(_shift_float_entries(db, lo, hi, branch_id))
     out.extend(_shift_variance_entries(db, lo, hi, branch_id))
     out.extend(_handover_variance_entries(db, lo, hi, branch_id))
     entries = [e for e in out if e]
