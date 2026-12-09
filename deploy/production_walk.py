@@ -213,8 +213,13 @@ def step_purchase_receipt(medicine_id, supplier_id, stock_before, balance_before
     plus the order's tax, because the tax is what the ledger books onto the supplier. The order's printed total is
     then compared with its goods plus its tax (#2515): the order is the paper the supplier packs and bills against,
     and a total that leaves the tax out disagrees with the receipt, the payable and the statement. The figures
-    asserted here are the ones the printed document is built from, not text parsed back out of the PDF."""
-    qty, unit_cost, tax = 5, 5.0, 7.0
+    asserted here are the ones the printed document is built from, not text parsed back out of the PDF. The
+    order's tax is derived from its goods at 7% in this step rather than written down, so the figures the gate
+    checks are arithmetic on the order, not a number someone typed."""
+    qty, unit_cost = 5, 5.0
+    # The tax is derived, never written down: 7.00 on 25.00 of goods is 28%, a rate no order produces, and a gate
+    # built on a hand-set number proves the fixture's coincidence instead of the arithmetic it is meant to guard.
+    tax = round(qty * unit_cost * 0.07, 2)
     order = call("POST", "/purchases", {
         "supplier_id": supplier_id,
         "branch_id": 1,
