@@ -165,6 +165,21 @@ class ReturnCondition2014(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertGreater(self.refund_cost(r.json()["id"]), D("0"))
 
+    def test_the_voucher_says_which_unit_did_not_come_back(self):
+        """The customer's copy is where the condition shows: a damaged line prints its unit as `box (damaged)` and a
+        sellable one prints the unit alone, so the paper cannot read as "everything went back on the shelf"."""
+        from app.models import SaleReturn
+        from app.shared.pdf import _return_receipt_rows
+        damaged = self.give_back(self.sell(qty=1), 1, condition="damaged")
+        self.assertEqual(damaged.status_code, 200, damaged.text)
+        good = self.give_back(self.sell(qty=1), 1, condition="sellable")
+        self.assertEqual(good.status_code, 200, good.text)
+        with SessionLocal() as db:
+            damaged_rows = _return_receipt_rows(db.get(SaleReturn, damaged.json()["id"]))
+            good_rows = _return_receipt_rows(db.get(SaleReturn, good.json()["id"]))
+        self.assertEqual(damaged_rows[0][2], "box (damaged)")
+        self.assertEqual(good_rows[0][2], "box")
+
     def test_a_line_written_before_the_column_reads_as_sellable(self):
         """Rows written before the column were restocked, so a reader must not invent a condition for them."""
         sale = self.sell(qty=1)

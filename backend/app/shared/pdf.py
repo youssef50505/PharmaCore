@@ -571,13 +571,26 @@ def return_batch_number(i) -> str:
     return (getattr(batch, "batch_number", "") or "") if batch is not None else ""
 
 
+CONDITION_LABELS = {"sellable": "", "opened": "opened", "damaged": "damaged", "expired": "expired"}
+
+
+def unit_with_condition(item) -> str:
+    """The unit column of a return line: the unit, and the condition it came back in when that is not sellable."""
+    unit = item.unit or "box"
+    label = CONDITION_LABELS.get((getattr(item, "condition", None) or "sellable"), "")
+    return f"{unit} ({label})" if label else unit
+
+
 def _return_receipt_rows(ret) -> List[List[str]]:
     """The return receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             i.medicine.name_en if i.medicine else "",
             return_batch_number(i),
-            i.unit or "box",
+            # what condition the goods came back in, on the paper: a damaged or opened unit is refunded and stays off
+            # the sellable shelf, and the voucher is the customer's copy of that (#2014). A sellable line, and every
+            # row written before the column existed, prints the unit alone.
+            unit_with_condition(i),
             str(i.quantity),
             refund_unit_price_text(i.amount, i.quantity),
             f"{i.amount:.2f}",
