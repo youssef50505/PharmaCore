@@ -29,6 +29,7 @@ import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList'
 import { ScanBox } from '../components/ScanBox';
 import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { hasAnyRole } from '@/shared/lib/roles';
+import { internalEan13 } from '../lib/barcode';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -160,7 +161,9 @@ export const MedicinesPage: React.FC = () => {
       name_ar: '',
       brand_name: '',
       active_ingredient: '',
-      barcode: `6221001${Math.floor(100000 + Math.random() * 899999)}`,
+      // empty, not invented: the barcode is the number printed on the pack, and a made-up one is a number no
+      // scanner at the till and no recall lookup will ever find (#1737)
+      barcode: '',
       category: 'General',
       manufacturer: '',
       dosage_form: 'Tablet',
@@ -767,7 +770,17 @@ export const MedicinesPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Barcode *', 'الباركود *')}</label>
-                <input required value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                <div className="flex items-start gap-2">
+                  <input required data-testid="medicine-barcode" value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono" />
+                  <button type="button" data-testid="mint-in-store-barcode" onClick={() => setForm({ ...form, barcode: internalEan13() })}
+                    className="mt-1 shrink-0 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700">
+                    {pick('In-store code', 'كود داخلي')}
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  {pick("Scan the barcode printed on the pack. Only a product with none takes a shop code from the button, and that code is not the pack's number: no supplier and no recall will know it.",
+                    'امسح الباركود اللي على العلبة. الزرار بيدي كود المتجر للمنتج اللي ملوش باركود، والكود ده مش رقم العلبة: لا المورد ولا أي استدعاء هيعرفه.')}
+                </p>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Brand Name', 'الاسم التجاري')}</label>
