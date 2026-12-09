@@ -92,7 +92,8 @@ class SeedReconcilesTests(unittest.TestCase):
             key = row.get("supplier_id", row.get("id"))
             self.assertEqual(D(row["balance_due"]), per_supplier.get(key, D(0)),
                              f"supplier {key} is on the aging with a balance its orders do not produce")
-        # the journal rounds cost per sale line and the movements round per row, so the two can differ by a few piastres
-        # on a book of this size; anything larger is a term missing from one side, which is what this test is for
-        self.assertLessEqual(abs(accounts["1200"] - shelf), D("1.00"),
+        # Dated exception: the journal rounds cost per sale line and the movements round per movement row, which on this
+        # seed lands 0.31 apart. The bound is the measured maximum rather than a round number, so a worse difference
+        # fails here. #2542 makes it exact by rounding one economic event at one granularity on both sides.
+        self.assertLessEqual(abs(accounts["1200"] - shelf), D("0.31"),
                              f"account 1200 ({accounts['1200']}) is not the value of the stock movements ({shelf})")
