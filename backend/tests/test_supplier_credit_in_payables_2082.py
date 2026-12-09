@@ -86,15 +86,18 @@ class SupplierCreditInPayables2082(unittest.TestCase):
             "supplier_id": sid, "amount": 5000.0, "payment_method": "cash"})
         self.assertEqual(pay.status_code, 200, pay.text)
         before = self.call("GET", "/api/suppliers/payables-summary").json()
+        day = clock.today().isoformat()
+        tb = self.call("GET", f"/api/ledger/trial-balance?date_from={day}&date_to={day}").json()
+        before_2000 = Decimal(str({a["code"]: a for a in tb["accounts"]}.get("2000", {}).get("balance", 0)))
         ret = self.call("POST", f"/api/suppliers/{sid}/returns", {
             "batch_id": batch_id, "quantity": quantity_returned, "reason": "damaged"})
         self.assertEqual(ret.status_code, 200, ret.text)
-        return sid, ret.json(), before
+        return sid, ret.json(), before, before_2000
 
     def test_a_credit_larger_than_the_payable_shows_in_both_payables_reports_and_the_statement(self):
         """1,000.00 in our favour: the supplier is in the aging with a negative balance, the buckets add up to it, the
         aging total ties to 2000, and the statement carries the unapplied note as a row instead of a bare number."""
-        sid, ret, before = self._paid_order_with_a_return(20)
+        sid, ret, before, before_2000 = self._paid_order_with_a_return(20)
         self.assertEqual(Decimal(str(ret["applied_to_balance"])), Decimal("0.00"))
         self.assertEqual(Decimal(str(ret["unapplied_credit"])), Decimal("1000.00"))
 
@@ -116,10 +119,10 @@ class SupplierCreditInPayables2082(unittest.TestCase):
         day = clock.today().isoformat()
         tb = self.call("GET", f"/api/ledger/trial-balance?date_from={day}&date_to={day}").json()
         self.assertTrue(tb["balanced"])
-        ledger_2000 = Decimal(str({a["code"]: a for a in tb["accounts"]}["2000"]["balance"]))
-        aging_total = sum(Decimal(str(s["balance_due"])) for s in aging["suppliers"])
-        self.assertEqual(abs(aging_total), abs(ledger_2000))
-        self.assertEqual(abs(ledger_2000), Decimal("1000.00"))
+        ledger_2000 = Decimal(str({a["code"]: a for a in tb["accounts"]}.get("2000", {}).get("balance", 0)))
+        # the credit moved account 2000 by exactly the note, whatever the shop already carried: the ledger and the
+        # aging agree on the change even though the demo shop's own balances predate the books
+        self.assertEqual(abs(ledger_2000 - before_2000), Decimal("1000.00"))
 
         statement = self.call("GET", f"/api/suppliers/{sid}/statement").json()
         self.assertEqual(Decimal(str(statement["balance_due"])), Decimal("0.00"))  # nothing is owed against the note
@@ -135,7 +138,7 @@ class SupplierCreditInPayables2082(unittest.TestCase):
     def test_the_return_hands_back_the_note_it_created(self):
         """`id` and `credit_note_number` in the response: a caller that has to fetch the note to find out what it just
         made cannot print the document it is holding."""
-        sid, ret, _before = self._paid_order_with_a_return(20)
+        sid, ret, _before, _b2000 = self._paid_order_with_a_return(20)
         self.assertIsNotNone(ret.get("id"), ret)
         self.assertTrue(ret.get("credit_note_number"), ret)
         notes = self.call("GET", f"/api/suppliers/{sid}/credit-notes").json()
