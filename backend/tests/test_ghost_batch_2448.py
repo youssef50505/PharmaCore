@@ -33,6 +33,17 @@ from app.models import Customer, Medicine, MedicineBatch, Shift, ShiftMember, Sy
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+_SEQ = [0]
+
+
+def _next_id() -> int:
+    """A counter, not `hash(name)`: Python randomises string hashing per process, so two names could share a number
+    and the test would fail for a reason nobody can reproduce (#2586)."""
+    _SEQ[0] += 1
+    return _SEQ[0]
+
+
+
 class GhostBatch2448(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -74,7 +85,7 @@ class GhostBatch2448(unittest.TestCase):
     def new_customer(self, name):
         r = self.c.post("/api/customers", headers=self.h,
                         json={"name_en": name, "name_ar": name, "address": "شارع 1",
-                              "phone": "01000000" + str(abs(hash(name)) % 1000).zfill(3)})
+                              "phone": "01000000" + str(_next_id()).zfill(3)})
         self.assertEqual(200, r.status_code, r.text)
         return r.json()["id"]
 

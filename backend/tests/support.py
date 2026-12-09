@@ -13,6 +13,10 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, Mapping
 
+from fastapi.testclient import TestClient
+
+from app.core.json_money import dump_exact
+
 
 def login_headers(client, accounts: Mapping[str, tuple]) -> Dict[str, Dict[str, str]]:
     """Log in every (username, password) pair and return {key: {"Authorization": "Bearer ..."}}.
@@ -111,3 +115,37 @@ def assert_money_delta(case, before, after, change, what="the figure"):
     """
     got = Decimal(str(after or 0)) - Decimal(str(before or 0))
     case.assertEqual(got, Decimal(str(change)), f"{what} moved by {got}, expected {change}")
+
+
+class ExactTestClient(TestClient):
+    """A test client whose `json=` bodies carry a Decimal as a JSON number with its exact digits.
+
+    Money columns are read as Decimal (#2543), so a test that reads a figure from the database and posts it back
+    holds a Decimal, and the client's own `json.dumps` refuses it. Sending `str(amount)` instead would turn the field
+    into a JSON string and stop testing the numeric path a real client uses. This renders the body as JSON text with
+    the Decimal's own digits, so the request still carries a number, exactly the one the test meant.
+    """
+
+    def request(self, method, url, *, json=None, content=None, headers=None, **kwargs):
+        if json is not None:
+            content = dump_exact(json)
+            headers = dict(headers or {})
+            headers.setdefault("Content-Type", "application/json")
+        return super().request(method, url, content=content, headers=headers, **kwargs)
+
+
+def dec(value):
+    """The same number as a `Decimal`.
+
+    Money columns read as `Decimal` now (#2543), so an expectation written as a float literal compares a binary
+    double against exact digits and fails on a figure that never moved: `Decimal('3869.08') != 3869.08`. Passing both
+    sides through here keeps the hand-written number and compares its digits.
+    """
+    if isinstance(value, (Decimal, bool)) or not isinstance(value, (int, float)):
+        return value
+    return Decimal(str(value))
+
+
+def dec_map(values):
+    """`dec` over a dict's values, for a whole row compared at once."""
+    return {k: dec(v) for k, v in values.items()}

@@ -3,20 +3,20 @@
 Coverage base: the invoice total (after discounts and tax). The company pays pct% of it, capped by the policy's
 per-invoice limit; the customer pays the rest. The split is frozen on the sale (SaleClaim), so a later change to a
 policy never moves an old invoice."""
-from datetime import date, datetime, time
-from decimal import Decimal
+from datetime import date, datetime, time, timedelta
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.core import clock
 from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.permissions import has_role, is_owner
 from app.core.security import log_audit
-from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, Shift, User
-from app.shared.services import D, money_float, money_round
+from app.models import ClaimSettlement, ClaimSettlementAllocation, Customer, CustomerPolicy, InsuranceCompany, Sale, SaleClaim, SaleReturn, Shift, User
+from app.shared.services import D, money_float, money_for_column, money_round
 
 KINDS = ("insurer", "company")
 SETTLEMENT_METHODS = ("bank", "cash", "cheque")  # what the page offers; the ledger books cash to 1000 and the rest to 1010
@@ -229,8 +229,8 @@ def plan_claim(db: Session, customer_id: Optional[int], policy_id: int, total_am
 
 def record_claim(db: Session, sale: Sale, plan: dict) -> None:
     db.add(SaleClaim(sale_id=sale.id, company_id=plan["company"].id, policy_id=plan["policy"].id, member_no=plan["policy"].member_no or "",
-                     coverage_pct=money_float(plan["pct"]), company_share=money_float(plan["company_share"]),
-                     customer_share=money_float(plan["customer_share"])))
+                     coverage_pct=money_for_column(SaleClaim.coverage_pct, plan["pct"]), company_share=money_for_column(SaleClaim.company_share, plan["company_share"]),
+                     customer_share=money_for_column(SaleClaim.customer_share, plan["customer_share"])))
 
 
 def claim_outstanding(c: SaleClaim) -> Decimal:
@@ -270,7 +270,59 @@ def reverse_for_return(sale: Sale, refund_total: Decimal, refunded_before: Decim
     return part
 
 
+def _insurer_movements(db: Session, company_id: int, start: Optional[datetime], end: Optional[datetime]) -> dict:
+    """What moved on this company's claims between `start` and `end` (either may be open), each figure on its own date:
+    a claim on the day it was made, a return's insurer part on the day of the return, and money from the company on the
+    day the settlement was banked. The same dates the ledger posts 1110 on, so the sums tie to it (#1985)."""
+    def window(col):
+        out = []
+        if start is not None:
+            out.append(col >= start)
+        if end is not None:
+            out.append(col <= end)
+        return out
+
+    claims = sum((D(v) for (v,) in db.query(SaleClaim.company_share).filter(
+        SaleClaim.company_id == company_id, *window(SaleClaim.created_at))), Decimal("0"))
+    reversed_ = sum((D(v) for (v,) in db.query(SaleReturn.company_part).join(SaleClaim, SaleClaim.sale_id == SaleReturn.sale_id)
+                     .filter(SaleClaim.company_id == company_id, *window(SaleReturn.created_at))), Decimal("0"))
+    settled = sum((D(v) for (v,) in db.query(ClaimSettlementAllocation.amount)
+                   .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+                   .filter(ClaimSettlement.company_id == company_id, *window(ClaimSettlement.created_at))), Decimal("0"))
+    return {"claimed": claims, "reversed": reversed_, "settled": settled}
+
+
+def _claims_at(db: Session, claim_ids: list, end: Optional[datetime]) -> dict:
+    """Per claim, what had been reversed and settled by the end of the statement: the same clock as the totals, so a
+    line's outstanding is what the company owed on that claim on the closing date, not what it owes today."""
+    if not claim_ids:
+        return {}
+    rev = {cid: Decimal("0") for cid in claim_ids}
+    sett = {cid: Decimal("0") for cid in claim_ids}
+    rq = (db.query(SaleClaim.id, SaleReturn.company_part).join(SaleReturn, SaleReturn.sale_id == SaleClaim.sale_id)
+          .filter(SaleClaim.id.in_(claim_ids)))
+    if end is not None:
+        rq = rq.filter(SaleReturn.created_at <= end)
+    for cid, v in rq:
+        rev[cid] += D(v)
+    sq = (db.query(ClaimSettlementAllocation.claim_id, ClaimSettlementAllocation.amount)
+          .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+          .filter(ClaimSettlementAllocation.claim_id.in_(claim_ids)))
+    if end is not None:
+        sq = sq.filter(ClaimSettlement.created_at <= end)
+    for cid, v in sq:
+        sett[cid] += D(v)
+    return {cid: (rev[cid], sett[cid]) for cid in claim_ids}
+
+
 def statement(db: Session, company_id: int, date_from: Optional[str], date_to: Optional[str], user: User) -> dict:
+    """What the company owes, as of the statement's last day, in one clock (#1985).
+
+    `opening` is everything claimed, less returned, less settled, before the first day; the period's own claims,
+    returns and settlements follow; `closing` = opening + claimed - reversed - settled, and it is the figure the ledger
+    carries on 1110 on that day. Every line's reversed, settled and outstanding is read at the same closing date, so no
+    column measures one period beside another that measures today. With no dates the statement is the whole book: the
+    opening is 0.00 and the closing is what the company owes now."""
     _require_owner(user)
     company = db.get(InsuranceCompany, company_id)
     if not company:
@@ -278,44 +330,51 @@ def statement(db: Session, company_id: int, date_from: Optional[str], date_to: O
     df, dt = _date(date_from, "from"), _date(date_to, "to")
     if df and dt and df > dt:
         raise ApiError(400, "date_range_invalid", "date_from must be before date_to")
+    start = datetime.combine(df, time.min) if df else None
+    end = datetime.combine(dt, time.max) if dt else None
     q = db.query(SaleClaim).filter(SaleClaim.company_id == company_id)
-    if df:
-        q = q.filter(SaleClaim.created_at >= datetime.combine(df, time.min))
-    if dt:
-        q = q.filter(SaleClaim.created_at <= datetime.combine(dt, time.max))
+    if start:
+        q = q.filter(SaleClaim.created_at >= start)
+    if end:
+        q = q.filter(SaleClaim.created_at <= end)
     # the invoice and the customer of every claim come with the claims query: one join each, not two reads per line
     claims = q.options(joinedload(SaleClaim.sale).joinedload(Sale.customer)).order_by(SaleClaim.id).all()
-    lines, tot = [], {"claimed": Decimal("0"), "reversed": Decimal("0"), "settled": Decimal("0"), "outstanding": Decimal("0")}
+    dated = bool(df or dt)
+    at = _claims_at(db, [c.id for c in claims], end) if dated else {}
+    lines = []
     for c in claims:
         sale = c.sale
         cust = sale.customer if sale else None
-        out = claim_outstanding(c)
+        rev, sett = at[c.id] if dated else (D(c.reversed_amount), D(c.settled_amount))
+        out = D(c.company_share) - rev - sett
         lines.append({"claim_id": c.id, "sale_id": c.sale_id, "invoice_number": sale.invoice_number if sale else "",
                       "date": c.created_at.isoformat() if c.created_at else None, "customer": cust.name_en if cust else "",
                       "member_no": c.member_no or "", "invoice_total": money_float(D(sale.total_amount)) if sale else 0.0,
                       "coverage_pct": money_float(D(c.coverage_pct)), "company_share": money_float(D(c.company_share)),
-                      "reversed": money_float(D(c.reversed_amount)), "settled": money_float(D(c.settled_amount)),
+                      "reversed": money_float(rev), "settled": money_float(sett),
                       # the signed figure stays for every consumer that nets the line; a claim the company has
                       # already paid for and then reversed by a return is a credit, and the statement prints it as one
                       "outstanding": money_float(out), "credit": money_float(-out if out < 0 else Decimal("0"))})
-        tot["claimed"] += D(c.company_share)
-        tot["reversed"] += D(c.reversed_amount)
-        # a dated statement's Received card is filled from its own settlements below, so it can never report money the
-        # page does not list; the undated statement (what the screen opens with) keeps the lifetime figures
-        if not (df or dt):
-            tot["settled"] += D(c.settled_amount)
-        tot["outstanding"] += out
-    # the statement covers its own dates: money banked in another period belongs to that period's statement, and the
-    # header totals already count only the claims inside the range.
     sq = db.query(ClaimSettlement).options(selectinload(ClaimSettlement.allocations)).filter(ClaimSettlement.company_id == company_id)
-    if df:
-        sq = sq.filter(ClaimSettlement.created_at >= datetime.combine(df, time.min))
-    if dt:
-        sq = sq.filter(ClaimSettlement.created_at <= datetime.combine(dt, time.max))
+    if start:
+        sq = sq.filter(ClaimSettlement.created_at >= start)
+    if end:
+        sq = sq.filter(ClaimSettlement.created_at <= end)
     sq = sq.order_by(ClaimSettlement.id).all()
-    if df or dt:
-        # what the settlements inside this window allocated: the card and the list under it are the same money
-        tot["settled"] = sum((D(a.amount) for s in sq for a in s.allocations), Decimal("0"))
+    if dated:
+        move = _insurer_movements(db, company_id, start, end)
+        before = (_insurer_movements(db, company_id, None, start - timedelta(microseconds=1))
+                  if start else {"claimed": Decimal("0"), "reversed": Decimal("0"), "settled": Decimal("0")})
+        opening = before["claimed"] - before["reversed"] - before["settled"]
+        tot = {"opening": opening, **move}
+        tot["closing"] = opening + move["claimed"] - move["reversed"] - move["settled"]
+    else:
+        whole = {"claimed": sum((D(c.company_share) for c in claims), Decimal("0")),
+                 "reversed": sum((D(c.reversed_amount) for c in claims), Decimal("0")),
+                 "settled": sum((D(c.settled_amount) for c in claims), Decimal("0"))}
+        tot = {"opening": Decimal("0"), **whole}
+        tot["closing"] = whole["claimed"] - whole["reversed"] - whole["settled"]
+    tot["outstanding"] = tot["closing"]  # one clock: what the company owes at the end of the statement
     return {"company": company_out(company), "from": df.isoformat() if df else None, "to": dt.isoformat() if dt else None,
             "lines": lines, "totals": {k: money_float(v) for k, v in tot.items()},
             "settlements": [settlement_out(s) for s in sq]}

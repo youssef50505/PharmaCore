@@ -11,15 +11,16 @@ from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
-from app.core.permissions import has_role
+from app.core.permissions import can_see_profit, has_role
 from app.core.security import log_audit
 from app.models import BatchRecall, BatchRecallItem, Branch, Medicine, MedicineBatch, StockMovement, StockTransfer, StockTransferLine, User
 from app.models.base import local_now
 from app.modules.inventory.recall_service import is_recalled
 from app.schemas import StockTransferCreate
+from app.shared.pack_cost import pack_refusal
 from app.shared.services import (
-    allocate_fefo_batches, allocate_fefo_tablets, atomic_deduct_batch, deduct_tablets, ledger_row, ledger_tablets,
-    movement_cost, next_sequence_number, tablets_per_box,
+    D, allocate_fefo_batches, allocate_fefo_tablets, atomic_deduct_batch, deduct_tablets, ledger_row, ledger_tablets,
+    money_float, movement_cost, next_sequence_number, tablets_per_box, unit_size,
 )
 
 
@@ -132,7 +133,20 @@ def _pour(db: Session, branch_id: int, medicine_id: int, line: StockTransferLine
     return dest
 
 
-def _serialize(t: StockTransfer) -> dict:
+def transit_boxes(t: StockTransfer):
+    """The transfer's own quantity as a box equivalent: a tablet transfer is that share of its medicine's box."""
+    pack = tablets_per_box(t.medicine) if t.medicine is not None else 1
+    return sum((D(ln.quantity) if (t.unit or "box") == "box" else D(ln.quantity) / D(pack or 1) for ln in t.lines), D(0))
+
+
+def transit_value(t: StockTransfer):
+    """What the goods on this transfer cost: each line at the purchase price it was shipped at."""
+    pack = tablets_per_box(t.medicine) if t.medicine is not None else 1
+    return sum(((D(ln.quantity) if (t.unit or "box") == "box" else D(ln.quantity) / D(pack or 1)) * D(ln.purchase_price or 0)
+                for ln in t.lines), D(0))
+
+
+def _serialize(t: StockTransfer, user=None) -> dict:
     return {
         "id": t.id,
         "transfer_number": t.transfer_number,
@@ -148,6 +162,14 @@ def _serialize(t: StockTransfer) -> dict:
         "medicine_name_ar": t.medicine.name_ar if t.medicine else "",
         "quantity": t.quantity,
         "unit": t.unit or "box",
+        # what the row is worth and how many boxes it comes to: the screen listed the transfer with no quantity and
+        # no value, so nothing told a pharmacist what the missing stock valuation was made of (#2516)
+        # three decimals, the same as the valuation's in_transit_units: a ten-tablet transfer of a thirty-tablet box
+        # is a third of a box, and 0.33 next to the valuation's 0.333 is two answers for one number
+        "quantity_boxes": round(float(transit_boxes(t)), 3),
+        # cost, so it is the owner's to see: the valuation guards its cost figures the same way, and a transfer row
+        # is not a back door to what the stock was bought for
+        "value": money_float(transit_value(t)) if (user is None or can_see_profit(user)) else None,
         "notes": t.notes,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "closed_at": t.closed_at.isoformat() if t.closed_at else None,
@@ -181,6 +203,14 @@ def ship(db: Session, current_user: User, payload: StockTransferCreate) -> dict:
         med = db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
         pack = tablets_per_box(med)
         tablets = payload.unit == "tablet"
+        if tablets:
+            # One tablet is only a tablet if the medicine says how many go in a box (#2567). A row saved with no
+            # pack size stores 1/1, and shipping "one tablet" then takes a whole box off the shelf - so the movement
+            # is refused with the same sentence the till uses, rather than converting at 1:1 in silence.
+            try:
+                unit_size(med, payload.unit)
+            except ValueError as exc:
+                raise ApiError(400, "quantity_invalid", pack_refusal(med, exc))
         try:
             if tablets:  # a lot's opened box goes first, then whole boxes are broken as needed
                 allocs = allocate_fefo_tablets(db, med, payload.from_branch_id, payload.quantity)
@@ -275,4 +305,4 @@ def in_transit(db: Session, current_user: User, limit: int, offset: int) -> list
     if not has_role(current_user, "admin") and current_user.branch_id:
         q = q.filter((StockTransfer.from_branch_id == current_user.branch_id) | (StockTransfer.to_branch_id == current_user.branch_id))
     rows = q.order_by(StockTransfer.created_at.desc(), StockTransfer.id.desc()).offset(offset).limit(limit).all()
-    return [_serialize(t) for t in rows]
+    return [_serialize(t, current_user) for t in rows]

@@ -384,4 +384,84 @@ describe('ShiftsPage staff close summary', () => {
     expect(cashRow.endsWith('—')).toBe(true);
     expect(cashRow).not.toMatch(/0\.00/);
   });
+
+  it('prints a return that is still waiting for the owner, so the drawer does not close "balanced" holding it', async () => {
+    // The pharmacist asked for the return, the owner has not answered, and the customer has gone home. The money is
+    // still in the drawer and owed: a slip that says nothing reads as a clean shift (#2013).
+    const closed = { id: 6, status: 'closed', opened_at: '2026-11-26T08:00:00', closed_at: '2026-11-26T16:00:00', opened_by: { en: 'A', ar: 'أ' }, closed_by: { en: 'A', ar: 'أ' }, cash_outs: [], can_reopen: false };
+    const slip = {
+      shift_id: 6, branch_name_en: 'Main', branch_name_ar: 'ر', opened_at: closed.opened_at, closed_at: closed.closed_at, opened_by: closed.opened_by, closed_by: closed.closed_by,
+      invoices: 1, sales_total: 268, by_method: [{ method: 'cash', amount: 268 }], counted_cash: 368, cash_outs: [], returns_total: 0,
+      pending_returns: { count: 1, total: 268, items: [{ id: 3, amount: 268, invoice_number: 'INV-2026-1062', refund_method: 'cash', requested_by: { en: 'Sara', ar: 'سارة' }, reason: 'swapped' }] },
+      returns_from_earlier_shifts: [],
+    };
+    const user = { id: 2, username: 'pharmacist', full_name_en: 'T', full_name_ar: 'ت', role: 'pharmacist', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/summary')) return Promise.resolve(json(200, slip));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift: null, can_open: true }));
+      if (url.includes('/api/shifts')) return Promise.resolve(json(200, [closed]));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    fireEvent.click(await screen.findByTestId('print-slip'));
+    await waitFor(() => expect(screen.getByTestId('closing-slip')).toBeTruthy());
+    const block = screen.getByTestId('slip-pending-returns').textContent || '';
+    expect(block).toMatch(/268/);
+    expect(block).toMatch(/INV-2026-1062/);
+    expect(block).toMatch(/waiting for the owner/i);
+  });
+
+  it('counts the returned units that did not go back on the shelf', async () => {
+    const closed = { id: 8, status: 'closed', opened_at: '2026-11-26T08:00:00', closed_at: '2026-11-26T16:00:00', opened_by: { en: 'A', ar: 'أ' }, closed_by: { en: 'A', ar: 'أ' }, cash_outs: [], can_reopen: false };
+    const slip = {
+      shift_id: 8, branch_name_en: 'Main', branch_name_ar: 'ر', opened_at: closed.opened_at, closed_at: closed.closed_at, opened_by: closed.opened_by, closed_by: closed.closed_by,
+      invoices: 0, sales_total: 0, by_method: [], counted_cash: 232, cash_outs: [], returns_total: 268,
+      returns: { total: 268, cash: 268, insurance: 0, debt_cancelled: 0, not_sellable_count: 2, not_sellable_amount: 75 },
+      pending_returns: { count: 0, total: 0, items: [] },
+    };
+    const user = { id: 1, username: 'admin', full_name_en: 'T', full_name_ar: 'ت', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/summary')) return Promise.resolve(json(200, slip));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift: null, can_open: true }));
+      if (url.includes('/api/shifts')) return Promise.resolve(json(200, [closed]));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    fireEvent.click(await screen.findByTestId('print-a4'));
+    await waitFor(() => expect(screen.getByTestId('slip-returns-not-sellable')).toBeTruthy());
+    const block = screen.getByTestId('slip-returns-not-sellable').textContent || '';
+    expect(block).toMatch(/2 unit/);
+    expect(block).toMatch(/75/);
+    expect(block).toMatch(/damaged, opened or expired/);
+  });
+
+  it('says which shift asked for a return this drawer paid', async () => {
+    const closed = { id: 7, status: 'closed', opened_at: '2026-11-26T08:00:00', closed_at: '2026-11-26T16:00:00', opened_by: { en: 'A', ar: 'أ' }, closed_by: { en: 'A', ar: 'أ' }, cash_outs: [], can_reopen: false };
+    const slip = {
+      shift_id: 7, branch_name_en: 'Main', branch_name_ar: 'ر', opened_at: closed.opened_at, closed_at: closed.closed_at, opened_by: closed.opened_by, closed_by: closed.closed_by,
+      invoices: 0, sales_total: 0, by_method: [], counted_cash: 232, cash_outs: [], returns_total: 268, returns: { total: 268, cash: 268, insurance: 0, debt_cancelled: 0 },
+      pending_returns: { count: 0, total: 0, items: [] },
+      returns_from_earlier_shifts: [{ id: 1, from_shift_id: 6, amount: 268, sale_return_id: 9 }],
+    };
+    const user = { id: 1, username: 'admin', full_name_en: 'T', full_name_ar: 'ت', role: 'admin', branch_id: 1, branch_name_en: 'M', branch_name_ar: 'م', email: '', permissions: { pages: ['shifts'], close_shift: true, see_expected_cash: true } };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/summary')) return Promise.resolve(json(200, slip));
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { branch_id: 1, shift: null, can_open: true }));
+      if (url.includes('/api/shifts')) return Promise.resolve(json(200, [closed]));
+      return Promise.resolve(json(200, []));
+    }));
+    localStorage.setItem('pharmacore_token', 'tok');
+    render(<AppProvider><ShiftsPage /></AppProvider>);
+    fireEvent.click(await screen.findByTestId('print-a4'));
+    await waitFor(() => expect(screen.getByTestId('slip-returns-from-earlier')).toBeTruthy());
+    const block = screen.getByTestId('slip-returns-from-earlier').textContent || '';
+    expect(block).toMatch(/#6/);
+    expect(block).toMatch(/268/);
+    expect(screen.queryByTestId('slip-pending-returns')).toBeNull();
+  });
 });

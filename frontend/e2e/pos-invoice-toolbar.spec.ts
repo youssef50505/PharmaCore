@@ -1,5 +1,6 @@
 import { test, expect, Page, APIRequestContext } from './fixtures';
 import { cashierMedicineNames } from './helpers';
+import { addItem } from './posSearch';
 
 // #1748: the invoice card's toolbar (أصناف الفاتورة, F2 بحث, F6 تعليق, F8 تفريغ) must stay on screen while the
 // cashier adds lines. Measured on main at bf8d0f92: at 1024x768 the column is 332px tall with 759px of content and
@@ -14,11 +15,15 @@ let ownerHeaders: Record<string, string> = {};
 let distinctNames: string[] = [];
 
 async function ensureShift(request: APIRequestContext) {
-  const adm = await (await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } })).json();
+  // Asserted before anything is read from the body: under a saturated runner the login body can arrive without
+  // `user`, and `adm.user.branch_id` then throws a TypeError that has nothing to do with this test (#2618).
+  const login = await request.post('/api/auth/login', { data: { username: 'admin', password: 'admin123' } });
+  expect(login.ok(), 'the admin login must succeed before the spec reads the user from it').toBeTruthy();
+  const adm = await login.json();
   const owner = { Authorization: `Bearer ${adm.access_token}` };
   const cur = await (await request.get('/api/shifts/current', { headers: owner })).json();
   if (!cur.shift) {
-    const r = await request.post('/api/shifts/open', { headers: owner, data: { branch_id: adm.user.branch_id, opening_cash: 500 } });
+    const r = await request.post('/api/shifts/open', { headers: owner, data: { branch_id: adm.user?.branch_id, opening_cash: 500 } });
     expect(r.ok()).toBeTruthy();
     openedShiftId = (await r.json()).id;
   }
@@ -50,23 +55,16 @@ async function openPos(page: Page, width: number, height: number) {
   await expect(page.getByText(/أصناف الفاتورة/)).toBeVisible();
 }
 
-async function addItem(page: Page, q: string) {
-  await page.keyboard.press('F2');
-  await page.locator('div.fixed input[type=text]').fill(q);
-  const first = page.locator('div.divide-y > div > button.flex-1').first();
-  try {
-    await expect(first).toBeVisible();
-  } catch (err) {
-    // "element not found" sent whoever read the log looking for a rendering bug. The dialog says it plainly when the
-    // name has no match, so say that instead: the medicine is not in the till's list (#2333).
-    const noResults = page.getByText(/مفيش نتائج|No results/).first();
-    if (await noResults.isVisible().catch(() => false)) {
-      throw new Error(`الدوا "${q}" مش موجود في قائمة الكاشير: الدايلوج قال «مفيش نتائج». الأسماء في التست لازم تيجي من نفس قايمة الفرع (/api/medicines?branch_id=...) مش من /api/medicines?limit=20.`);
-    }
-    throw err;
-  }
-  await first.click();
-  await page.keyboard.press('Escape');
+// The shared helper is dialog-scoped and waits for the overlay to close (posSearch.ts, #2333). The local copy this
+// spec used to carry typed into `div.fixed input[type=text]` and clicked the first `div.divide-y > div > button.flex-1`
+// on the page, then measured the toolbar immediately: a measurement taken before the new row renders reads the
+// previous line's geometry, which is a flake in the toolbar assertions rather than in the toolbar (#2618).
+async function addLine(page: Page, q: string) {
+  // The shared helper scopes every step to the search dialog, asserts the query landed in it, and waits for the
+  // overlay to close, which is what the local copy this spec used to carry never did (#2333, #2618). A wait on the
+  // cart row itself is not here: the cart exposes no stable per-row locator, and inventing one would make the spec
+  // depend on markup that is not part of what it measures.
+  await addItem(page, q);
 }
 
 /** The toolbar, the card that holds it, and the column that scrolls - the three boxes the ticket measured. */
@@ -112,7 +110,7 @@ test.describe('the invoice toolbar stays in view (#1748)', () => {
     test(`the toolbar is fully visible after ${vp.lines} lines at ${vp.width}x${vp.height}`, async ({ page }) => {
       await openPos(page, vp.width, vp.height);
       for (let i = 0; i < vp.lines; i += 1) {
-        await addItem(page, distinctNames[i]);
+        await addLine(page, distinctNames[i]);
         const m = await boxes(page);
         expect(m, 'the invoice toolbar is not on the page').not.toBeNull();
         expect(m!.toolbarHeight, 'the toolbar lost its height').toBeGreaterThan(20);

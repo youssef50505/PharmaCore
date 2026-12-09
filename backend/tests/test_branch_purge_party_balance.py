@@ -25,6 +25,17 @@ from app.models import Branch, Customer, CustomerPayment, MedicineBatch, Purchas
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+_SEQ = [0]
+
+
+def _next_id() -> int:
+    """A counter, not `hash(name)`: Python randomises string hashing per process, so two names could share a number
+    and the test would fail for a reason nobody can reproduce (#2586)."""
+    _SEQ[0] += 1
+    return _SEQ[0]
+
+
+
 class BranchPurgePartyBalanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -66,7 +77,7 @@ class BranchPurgePartyBalanceTests(unittest.TestCase):
             return Decimal(str(db.query(Customer).filter(Customer.id == customer_id).first().debt_balance))
 
     def new_customer(self, name):
-        r = self.call("POST", "/api/customers", {"name_en": name, "name_ar": name, "address": "1 Test Street", "phone": "0100" + str(abs(hash(name)) % 10000000)})
+        r = self.call("POST", "/api/customers", {"name_en": name, "name_ar": name, "address": "1 Test Street", "phone": "0100" + str(_next_id()).zfill(7)})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["id"]
 

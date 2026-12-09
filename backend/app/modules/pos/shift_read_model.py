@@ -5,12 +5,12 @@ report and the finance summary. Expected cash = opening cash + cash sales (and t
 cash supplier payments in the shift window; handovers restart the window at the last counted amount.
 """
 import json
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import (
@@ -22,7 +22,7 @@ from app.core.permissions import (
 from app.models import (
     AuditLog, Branch, CashOutRequest, ClaimSettlement, CustomerPayment, DeliveryRemittance, Expense, Sale, SaleItem,
     StatutorySettlement,
-    SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
+    ReturnApprovalRequest, SaleReturn, Shift, ShiftHandover, SupplierPayment, SystemSetting, User,
 )
 from app.shared.services import D, money_float, money_round
 
@@ -785,6 +785,46 @@ def all_cash_out_requests(db: Session, shift: Shift) -> list:
              "decision_note": r.decision_note or ""} for r in rows]
 
 
+def pending_return_requests(db: Session, shift: Shift) -> list:
+    """Returns asked for at this drawer and still waiting for the owner (#2013).
+
+    The money is still in the drawer and the customer has already gone home: a slip that does not print this line
+    closes the shift looking balanced while the shop owes it. Nothing here moves money - it is what the drawer owes.
+    """
+    rows = (db.query(ReturnApprovalRequest)
+            .filter(ReturnApprovalRequest.shift_id == shift.id, ReturnApprovalRequest.status == "pending")
+            .order_by(ReturnApprovalRequest.id).all())
+    out = []
+    for r in rows:
+        sale = db.get(Sale, r.sale_id) if r.sale_id else None
+        out.append({
+            "id": r.id,
+            "at": r.created_at.isoformat() if r.created_at else None,
+            "requested_by": person_name(db.get(User, r.requested_by)),
+            "amount": money_float(D(r.total)),
+            "refund_method": r.refund_method or "cash",
+            "invoice_number": (getattr(sale, "invoice_number", "") or "") if sale is not None else "",
+            "reason": r.reason or "",
+        })
+    return out
+
+
+def returns_paid_here_from_another_shift(db: Session, shift: Shift) -> list:
+    """Returns this drawer paid for a request an earlier drawer took (#2013).
+
+    The refund comes out of this shift's cash, but the customer was asked for it at another till. Without the origin
+    line the slip reads as if this shift sold and refunded it itself, and the earlier drawer closes owing nothing.
+    """
+    rows = (db.query(ReturnApprovalRequest, SaleReturn)
+            .join(SaleReturn, SaleReturn.id == ReturnApprovalRequest.sale_return_id)
+            .filter(ReturnApprovalRequest.status == "approved", SaleReturn.shift_id == shift.id,
+                    or_(ReturnApprovalRequest.shift_id.is_(None), ReturnApprovalRequest.shift_id != shift.id))
+            .order_by(ReturnApprovalRequest.id).all())
+    return [{"id": r.id, "from_shift_id": r.shift_id, "amount": money_float(D(r.total)),
+             "sale_return_id": r.sale_return_id,
+             "decided_at": r.decided_at.isoformat() if r.decided_at else None} for r, _ret in rows]
+
+
 def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     """Best-selling medicines of the drawer segment, by kept revenue (completed sales only; refunded invoices
     are what the returns_total line is for). Names only: the slip is printed and forwarded."""
@@ -802,7 +842,19 @@ def slip_top_items(db: Session, shift: Shift, limit: int = 5) -> list:
     return [{"name_en": r[0], "name_ar": r[1] or "", "total": money_float(D(r[2]))} for r in rows]
 
 
+def returns_not_sellable(db: Session, shift: Shift) -> dict:
+    """What this drawer refunded for goods that came back damaged, opened or expired (#2014)."""
+    from app.models import SaleReturnItem
+    count, amount = (db.query(func.count(SaleReturnItem.id), func.coalesce(func.sum(SaleReturnItem.amount), 0))
+                     .join(SaleReturn, SaleReturn.id == SaleReturnItem.return_id)
+                     .filter(SaleReturn.shift_id == shift.id, SaleReturnItem.condition.isnot(None),
+                             SaleReturnItem.condition != "sellable").one())
+    return {"not_sellable_count": int(count or 0), "not_sellable_amount": money_float(D(str(amount or 0)))}
+
+
 def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: bool) -> dict:
+    pending = pending_return_requests(db, shift)
+    earlier = returns_paid_here_from_another_shift(db, shift)
     slip = {
         "shift_id": shift.id, "branch_name_en": shift.branch.name_en if shift.branch else "", "branch_name_ar": shift.branch.name_ar if shift.branch else "",
         "register_name": shift.register.name if shift.register else "",
@@ -817,7 +869,19 @@ def close_slip(db: Session, shift: Shift, fig: dict, closed_by: dict, owner: boo
         "returns_total": fig["returns_total"], "top_items": slip_top_items(db, shift),
         "invoices_rung": fig["invoices_rung"], "gross_sales": fig["gross_sales"],
         "returns": {"total": fig["returns_total"], "cash": fig["returns_cash"],
-                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"]},
+                    "insurance": fig["returns_insurance"], "debt_cancelled": fig["returns_debt_cancelled"],
+                    # the units this drawer took back that did not go onto the sellable shelf (#2014): the slip says
+                    # so, because the refund is in the drawer's cash and the stock is not on its shelf
+                    **returns_not_sellable(db, shift)},
+        # a return still waiting for the owner is money the drawer is holding and owes the customer. The slip prints
+        # it, so a shift cannot close "balanced" with the customer's money inside it (#2013). It is on both copies:
+        # the person who asked for the return needs to see it did not go through.
+        "pending_returns": {"count": len(pending),
+                            "total": money_float(sum((D(r["amount"]) for r in pending), Decimal("0"))),
+                            "items": pending},
+        # a return this drawer paid for that an earlier drawer asked for: the refund is in this shift's cash, and the
+        # slip says where it came from instead of reading as this shift's own return (#2013)
+        "returns_from_earlier_shifts": earlier,
     }
     if owner:
         slip.update(opening_cash=shift.opening_cash, expected_cash=shift.expected_cash, difference=shift.difference,

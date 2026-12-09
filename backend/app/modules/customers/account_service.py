@@ -1,11 +1,11 @@
 """A customer's credit account: collecting debt payments and the statement of every movement on it."""
 from datetime import date, datetime, time
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
@@ -15,7 +15,8 @@ from app.models import (AuditLog, Branch, Customer, CustomerPayment, CustomerPay
                         Expense, PartyOpeningBalance, Sale, SaleReturn, Shift, User)
 from app.modules.pos.shift_lifecycle import open_shift_for
 from app.modules.pos.shift_read_model import credit_debt_part
-from app.shared.services import D, build_pdf_report, money_float, money_round
+from app.shared.document_identity import CUSTOMER_STATEMENT, paper_identity
+from app.shared.services import D, build_pdf_report, get_settings_dict, money_float, money_for_column, money_round, seller_block
 from app.shared.print_format import document_date, document_money
 
 _CHUNK = 500
@@ -327,7 +328,7 @@ def write_off_debt(db: Session, customer_id: int, payload, user: User) -> dict:
         if amount > debt:
             raise ApiError(400, "write_off_exceeds_debt", f"The customer owes {money_float(debt):.2f}; cannot write off more.")
         c.debt_balance = money_float(debt - amount)
-        w = CustomerWriteOff(customer_id=c.id, amount=money_float(amount), reason=reason, written_off_by=user.id)
+        w = CustomerWriteOff(customer_id=c.id, amount=money_for_column(CustomerWriteOff.amount, amount), reason=reason, written_off_by=user.id)
         db.add(w)
         # The same event as an expense row, because the profit and loss reads expenses: one transaction, so the
         # document, the card and the loss cannot part company. The ledger books this category against the receivable
@@ -335,7 +336,7 @@ def write_off_debt(db: Session, customer_id: int, payload, user: User) -> dict:
         branch_id = user.branch_id or db.query(Branch).filter(Branch.is_main == True).first().id  # noqa: E712
         db.add(Expense(branch_id=branch_id, category="bad_debt",
                        description=f"Customer #{c.id} debt written off: {reason}"[:255],
-                       amount=money_float(amount), payment_method="internal",
+                       amount=money_for_column(Expense.amount, amount), payment_method="internal",
                        expense_date=clock.today(), recorded_by=user.id))
         db.flush()
         log_audit(db, "CUSTOMER_DEBT_WRITTEN_OFF", "customer", str(c.id),
@@ -633,5 +634,11 @@ def statement_pdf(db: Session, customer_id: int, date_from: Optional[str], date_
     data = statement(db, customer_id, date_from, date_to, user)
     lang = "en" if str(lang).lower().startswith("en") else "ar"
     lab = _STATEMENT_LABELS[lang]
+    # The customer holding this paper has to be able to tell which registered shop issued it (#2594). A statement is
+    # a view of a balance, not a document issued once, so there is no frozen row to read and none is invented: the
+    # seller block is the settings as of the print date, and the paper says so on its own line.
+    settings = get_settings_dict(db)
+    paper_settings, identity_note = paper_identity(db, CUSTOMER_STATEMENT, 0, settings, None, lang)
     return build_pdf_report(lab["title"], statement_document_subtitle(data, lang), lab["headers"],
-                            statement_document_rows(data, lang), lang=lang)
+                            statement_document_rows(data, lang), lang=lang,
+                            extra=seller_block(paper_settings, identity_note, lang))

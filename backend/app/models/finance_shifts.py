@@ -242,10 +242,13 @@ class AccountingPeriodClose(Base):
 class PeriodJournalEntry(Base):
     """One journal entry of a month, stored as the ledger computed it when the month was frozen.
 
-    A closed month must print the figures it was closed with, whatever happens to the rows underneath it. The entries
-    are written once, in the same transaction that freezes the month, and the reports of that month read them instead
-    of recomputing. `basis` says how they got there: `closed` when the owner closed the month, `backfilled` when a month
-    that was already closed before the freeze existed was frozen on the figures of the day it was written.
+    A closed month must print the figures it was closed with, whatever happens to the rows underneath it. These entries
+    are written by `scripts/backfill_period_journal.py`, for a month that was already closed when the script ran, and
+    `basis` says how they got there: `backfilled` for every row written so far, `closed` reserved for the entries a
+    close would write itself. `close_month` does not write them today - it stores `AccountingPeriodClose.summary`, and
+    that is what the reports of a closed month compare against - so a month closed normally has no rows here. Whether
+    a close should write the whole journal is the open decision in #1889, and until it is taken the VAT report says
+    which figures it cannot compare rather than printing a difference against nothing.
 
     `lines` is JSON text - `[[account, debit, credit], ...]` - for the same reason `AccountingPeriodClose.summary` is:
     one row per entry, read whole, never queried inside."""

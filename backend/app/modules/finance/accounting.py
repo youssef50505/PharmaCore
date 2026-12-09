@@ -7,12 +7,12 @@
 3. Cost of goods follows the same days: a refund takes the cost back out on the refund day.
 Money is Decimal; floats only appear in the API output."""
 from datetime import date, datetime
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn
 from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D, money_round, unit_cost_share
@@ -188,9 +188,15 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
 
 def _return_cost(ret: SaleReturn, sale_items: dict, meds: dict) -> Decimal:
     """What the items of one return cost: a strip or tablet handed back off a box line is a share of the box,
-    priced against the pack the line was sold under (unit_cost_share)."""
+    priced against the pack the line was sold under (unit_cost_share).
+
+    Only goods that came back sellable reverse their cost. A damaged, expired or opened unit did not return to
+    inventory, so the refund entry must not credit 1200 for it: its cost stays where the sale put it, which is what
+    the loss is (#2014). A row written before the condition column was restocked, so NULL reads as sellable."""
     cost = ZERO
     for ri in ret.items:
+        if (ri.condition or "sellable") != "sellable":
+            continue
         if ri.sale_item_id:
             it = sale_items.get(ri.sale_item_id)
             med = meds.get(ri.medicine_id or (it.medicine_id if it else None))

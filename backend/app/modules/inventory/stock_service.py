@@ -2,11 +2,11 @@
 
 import math
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import List, Optional
 from fastapi import Response
 from sqlalchemy import and_, case, func, or_, update
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.core import clock
 from app.core.access import require_own_branch
 from app.core.database import WRITE_LOCK
@@ -18,10 +18,12 @@ from app.shared.search import escape_like, fold_match, normalize_query
 from app.shared.services import (
     D, has_batch_rows_expr, is_low_stock, ledger_row, low_stock_expr, money_float, money_round, movement_cost,
     next_sequence_number, sellable_tablets, tablets_per_box, tablets_per_box_expr,
+    money_for_column,
 )
 from app.shared.supplier_returns import tax_share_of_return
 from app.core.errors import ApiError
 from app.modules.inventory import stocktake_approval
+from app.modules.inventory.transit_value import in_transit_stock
 
 
 def batch_sell_price(b: MedicineBatch):
@@ -69,6 +71,20 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
     if can_see_profit(user):
         valuation["cost_value"] = money_float(D(cost or 0))
         valuation["potential_profit"] = money_float(D(valuation["retail_value"]) - D(valuation["cost_value"]))
+    # Goods on a transfer that has been shipped and not yet received exist in no batch row, so everything above
+    # reads low by their value while 1200 still carries it (#2516). They are reported as their own figures, never
+    # folded into cost_value: a caller that wants the figure tying to the ledger adds them, and one that wants the
+    # shelf alone does not.
+    transit = in_transit_stock(db, branch_id)
+    valuation["in_transit_transfers"] = transit["transfers"]
+    # a box equivalent to three decimals, not floored: a ten-tablet transfer of a thirty-tablet box is a third
+    # of a box, and reporting 0 while 13.33 is on the road is the same silence this figure exists to end
+    valuation["in_transit_units"] = round(float(transit["units"]), 3)
+    valuation["in_transit_units_unit"] = "box_equivalent"
+    if can_see_profit(user):
+        valuation["in_transit_cost_value"] = money_float(transit["cost_value"])
+        valuation["cost_value_with_in_transit"] = money_float(
+            D(valuation["cost_value"]) + transit["cost_value"])
     return valuation
 
 
@@ -259,12 +275,12 @@ def movement_row(mv: StockMovement) -> dict:
 
 
 def _per_tablet(mv) -> Optional[float]:
-    """What one tablet of this movement cost: the stored tablet cost, or the box price over the row's own pack."""
-    if mv.unit_cost_per_tablet is not None:
-        return float(mv.unit_cost_per_tablet)
-    if mv.unit_cost is not None and mv.units_per_box:
-        return float(round(D(mv.unit_cost) / D(mv.units_per_box), 4))
-    return None
+    """What one tablet of this movement cost: the stored tablet cost, then the box price over the row's own pack, then
+    the batch it came from. The same order the valuation prices the row with, so the screen and the total agree on what
+    a row is worth (#2542)."""
+    from app.modules.finance.ledger import movement_unit_cost  # local: finance.ledger imports this module
+    cost = movement_unit_cost(mv)
+    return None if cost is None else float(round(cost, 4))
 
 
 def _movement_value(mv) -> Optional[float]:
@@ -458,7 +474,7 @@ def adjust_inventory(payload: StockAdjustmentIn, db: Session, current_user: User
                     branch_id=batch.branch_id,
                     category="damage_loss",
                     description=f"Damaged stock write-off ({payload.quantity} units, batch {batch.batch_number})",
-                    amount=money_float(D(payload.quantity) * D(batch.purchase_price)),
+                    amount=money_for_column(Expense.amount, D(payload.quantity) * D(batch.purchase_price)),
                     payment_method="internal",
                     expense_date=today,
                     recorded_by=current_user.id,
@@ -829,7 +845,7 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     branch_id=batch.branch_id,
                     category="damage_loss",
                     description=f"Expired batch disposal ({batch.batch_number}, {qty} units{loose_note})",
-                    amount=money_float(loss_val),
+                    amount=money_for_column(Expense.amount, loss_val),
                     payment_method="internal",
                     expense_date=clock.today(),
                     recorded_by=current_user.id,
@@ -853,9 +869,9 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
                     purchase_order_id=batch.purchase_order_id,
                     medicine_id=batch.medicine_id,
                     quantity=qty,
-                    amount=money_float(loss_val),
-                    tax_amount=money_float(tax_share),
-                    applied_amount=money_float(applied),
+                    amount=money_for_column(SupplierCreditNote.amount, loss_val),
+                    tax_amount=money_for_column(SupplierCreditNote.tax_amount, tax_share),
+                    applied_amount=money_for_column(SupplierCreditNote.applied_amount, applied),
                     reason=(reason or f"Expired batch {action}") + loose_note,
                     created_by=current_user.id,
                 )

@@ -19,6 +19,7 @@ from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Customer, Medicine, MedicineBatch, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from support import dec  # noqa: E402
 
 
 class PosUnitsCreditReturns(unittest.TestCase):
@@ -113,9 +114,9 @@ class PosUnitsCreditReturns(unittest.TestCase):
         d0 = debt()
         r = self.sale([{"medicine_id": self.m, "quantity": 1, "unit": "box"}], payment_method="credit", amount_paid=10, customer_id=self.cust)
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(debt(), d0 + 50.0)
+        self.assertEqual(dec(debt()), dec(d0) + dec(50.0))
         self.assertEqual(self.c.post(f"/api/sales/{r.json()['id']}/refund", headers=self.h).status_code, 200)
-        self.assertEqual(debt(), d0)
+        self.assertEqual(dec(debt()), dec(d0))
 
     # TC-POS-24 partial return then full refund is blocked; return more than sold refused
     def test_tc_pos_24_return_then_refund(self):

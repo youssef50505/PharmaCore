@@ -72,8 +72,24 @@ type Vat = {
   lines_without_rate?: number;
   lines_without_rate_net?: number | null;
   refund_gap?: number;
+  // what the close froze for this month beside what it computes to today; `null` (or absent on an older server) when
+  // the month is not closed (#1889)
+  closed?: VatClosed | null;
   days: VatDay[];
 };
+
+// One figure of a closed month, frozen beside today's (#1889). `comparable` is false for a figure the close never
+// stored - `frozen` is then null, and the sheet prints that it cannot compare rather than a difference of 0.00.
+type VatClosedFigure = {
+  key: string;
+  frozen: number | null;
+  today: number | null;
+  difference: number | null;
+  comparable: boolean;
+  reason: string | null;
+};
+
+type VatClosed = { month: string; closed_on: string | null; figures: VatClosedFigure[] };
 
 type PeriodClose = { month: string; closed_at: string | null };
 
@@ -91,6 +107,11 @@ const sentNumber = (v: number | null | undefined): number | null =>
 /** Monthly VAT return for the owner: pick a month, read the return, print it on A4. */
 export const VatReturnPanel: React.FC = () => {
   const { user, lang, money, pick, branches, selectedBranchId } = useApp();
+  const closedFigureLabel = (key: string) => (key === 'output_vat'
+    ? pick('Output VAT', 'ضريبة المخرجات')
+    : key === 'input_vat'
+      ? pick('Input VAT', 'ضريبة المدخلات')
+      : pick('Net VAT payable', 'صافي الضريبة المستحقة'));
   const ar = lang === 'ar';
   const owner = isOwnerRole(user?.role);
   const [month, setMonth] = useState(() => localIsoMonth());
@@ -300,6 +321,37 @@ export const VatReturnPanel: React.FC = () => {
             <div className="text-slate-600" data-testid="vat-sheet-closed">
               {pick('This accounting month is closed in the books', 'هذا الشهر مقفول في الدفاتر')}
               {` — ${formatDate(closed.closed_at as string, lang)}`}
+            </div>
+          )}
+
+          {shown?.closed && (
+            <div className="space-y-1 border-t border-dashed border-slate-300 pt-2" data-testid="vat-closed-compare">
+              <div className="font-bold text-slate-700">
+                {pick(
+                  "Closed month: what it was closed with, against today's calculation",
+                  'شهر مقفول: الأرقام اللي اتقفل بيها مقابل حساب النهارده',
+                )}
+                {shown.closed.closed_on ? ` — ${formatDate(shown.closed.closed_on, lang)}` : ''}
+              </div>
+              {shown.closed.figures.map((f) => (
+                <div
+                  key={f.key}
+                  className={f.comparable && f.difference !== null && f.difference !== 0 ? 'text-rose-900 font-bold' : 'text-slate-700'}
+                  data-testid={`vat-closed-${f.key}`}
+                >
+                  <b>{closedFigureLabel(f.key)}</b>
+                  {f.comparable && f.frozen !== null && f.today !== null && f.difference !== null ? (
+                    ` — ${pick('closed with', 'اتقفل بـ')} ${money(f.frozen)} · ${pick('today', 'النهارده')} ${money(f.today)} · ${pick('difference', 'الفرق')} ${money(f.difference)}`
+                  ) : (
+                    <>
+                      {f.reason === 'branch_view'
+                        ? ` — ${pick('the close is for the whole shop, so a branch view cannot be compared to it', 'الإقفال على مستوى الصيدلية كلها، فمينفعش نقارن بيه أرقام فرع')}`
+                        : ` — ${pick('Not frozen at close, cannot be compared', 'مش مجمّد وقت الإقفال، مينفعش نقارنه')}`}
+                      {f.today !== null ? ` (${pick('today it computes to', 'النهارده بيطلع')} ${money(f.today)})` : ''}
+                    </>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 

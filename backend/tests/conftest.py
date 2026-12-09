@@ -399,6 +399,31 @@ _STALL_DUMP_SECONDS = int(os.environ.get("PHARMACORE_TEST_STALL_DUMP_SECONDS", "
 _STALL_STREAM = sys.__stderr__ or sys.stderr
 
 
+@pytest.fixture(autouse=True)
+def _returns_written_before_the_condition_field(monkeypatch, request):
+    """Every return a test posts without saying what condition the goods came back in is read as `sellable` (#2014).
+
+    The API refuses a return line that does not answer that question - that refusal is the point of the change, and
+    the POS screen always sends one. But hundreds of existing tests post the older payload, the shape a client wrote
+    before the field existed, and every return written before the field existed was restocked. The default belongs
+    there, in the tests, and never in the app: the gate itself is covered by tests/test_return_condition_2014.py,
+    which sets REAL_RETURN_CONDITION in its module so this fixture leaves it untouched.
+    """
+    if getattr(request.module, "REAL_RETURN_CONDITION", False):
+        return
+    from app.modules.pos import returns_service as _returns
+
+    real = _returns._conditions
+
+    def _with_the_old_default(payload, key):
+        for line in payload.items:
+            if not (getattr(line, "condition", "") or "").strip():
+                line.condition = "sellable"
+        return real(payload, key)
+
+    monkeypatch.setattr(_returns, "_conditions", _with_the_old_default)
+
+
 def pytest_configure(config):
     if _STALL_DUMP_SECONDS > 0:
         faulthandler.enable(file=_STALL_STREAM)

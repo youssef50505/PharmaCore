@@ -1,9 +1,9 @@
 """Decides what a file would do. Reads snapshots, never the database, never writes."""
 import datetime as dt
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import Optional
 
+from decimal import Decimal
 from app.modules.catalog.importing import normalize as N
 from app.modules.catalog.importing.dedupe import Candidate, merge_rows
 from app.modules.catalog.importing.matching import MedicineIndex, MedSnap

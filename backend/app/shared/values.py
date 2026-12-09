@@ -2,7 +2,8 @@
 payment terms, and the CSV cell guard. Kept apart from the ORM helpers in services.py so modules that only need
 these values (the PDF and Excel builders) can import them without the database side."""
 import re
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+from decimal import ROUND_HALF_UP
 
 
 TWOPLACES = Decimal("0.01")
@@ -27,6 +28,23 @@ def D(val) -> Decimal:
 
 def money_round(val: Decimal) -> Decimal:
     return D(val).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+
+def money_for_column(column, value) -> Decimal:
+    """`value` as the exact Decimal the column it is going into can hold.
+
+    A money value written through a float loses the digits the column was chosen to keep (#2543), and the columns do
+    not all keep the same number: Money is two decimals and Price is four. The precision is read from the column's
+    own SQLAlchemy type rather than chosen at each call site, so a caller cannot round a price to the cent by
+    accident and a new column cannot be written at the wrong precision without changing this one function.
+    """
+    scale = getattr(getattr(column, "type", None), "scale", None)
+    if scale is None:
+        # loud, not quiet: a column whose scale cannot be read would keep whatever precision the value arrived with,
+        # which is the same defect wearing a helper. Every money column declares Numeric(_, _), so this is a bug in
+        # the call, not a case to guess at.
+        raise ValueError(f"money_for_column needs a Numeric column with a scale, got {column!r}")
+    return D(value).quantize(Decimal(1).scaleb(-int(scale)), rounding=ROUND_HALF_UP)
 
 
 def allocate_money(total, weights) -> list[Decimal]:

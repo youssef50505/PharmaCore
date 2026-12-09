@@ -4,12 +4,12 @@ Moved out of reports_service.py without a change of behaviour. The service impor
 anything that imported or patched them on the service still resolves.
 """
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import effective_roles

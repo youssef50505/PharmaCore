@@ -3,11 +3,11 @@ consider. Suggestions only: nothing here changes a price. A batch is at risk whe
 than it, plus the batch itself, is more than the recent sales rate can clear before its expiry date. The suggested
 price never goes below the batch's purchase price."""
 from datetime import timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.permissions import can_see_cost
 from app.core.security import in_own_branch

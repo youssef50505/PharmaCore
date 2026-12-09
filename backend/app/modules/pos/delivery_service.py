@@ -12,18 +12,18 @@ is a separate step and not part of this module yet.
 Repeating the transition that is already in effect returns the current state without a new event,
 so a retried submit after a network drop is safe.
 """
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import has_role
 from app.core.security import in_own_branch, log_audit
 from app.models import DeliveryEvent, DeliveryRemittance, Driver, Sale, SaleItem, SaleReturn, User
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 
 STAFF_ROLES = ("admin", "pharmacist")          # assign, reassign, cancel
 QUEUE_ROLES = ("admin", "pharmacist", "assistant")  # branch queue view
@@ -322,7 +322,7 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
             raise ApiError(409, "remittance_exceeds_collected",
                            f"The driver still owes {money_float(remaining):.2f} EGP of this delivery; cannot take {money_float(value):.2f}.")
         db.add(DeliveryRemittance(sale_id=sale.id, branch_id=sale.branch_id, shift_id=drawer.id, user_id=current_user.id,
-                                  amount=money_float(value), note=(note or "")[:255], idempotency_key=key))
+                                  amount=money_for_column(DeliveryRemittance.amount, value), note=(note or "")[:255], idempotency_key=key))
         # points follow money actually paid, like a debt payment
         if sale.customer_id:
             from app.models import Customer

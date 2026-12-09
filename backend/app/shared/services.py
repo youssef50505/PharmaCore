@@ -13,6 +13,8 @@ from app.core.database import IS_SQLITE
 from app.models import Medicine, MedicineBatch, SequenceCounter, SystemSetting
 
 from app.shared.pdf import (  # noqa: F401  re-exported: existing imports keep using app.shared.services
+    seller_block,
+    seller_identity_rows,
     _resolve_font_dir,
     _register_fonts,
     shape_ar,
@@ -45,6 +47,7 @@ from app.shared.values import (  # noqa: F401  re-exported: every module imports
     digits_ar,
     money_ar,
     money_float,
+    money_for_column,
     money_round,
     payment_terms_days,
     refund_tax_share_amount,

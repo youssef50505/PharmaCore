@@ -1,8 +1,8 @@
 """Which existing medicine is this row? Identifiers first (GTIN, barcode, EGS code), product key last."""
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Optional
 
+from decimal import Decimal
 from app.modules.catalog.importing import normalize as N
 
 

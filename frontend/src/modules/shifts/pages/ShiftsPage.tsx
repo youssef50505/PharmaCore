@@ -571,6 +571,29 @@ export const ShiftsPage: React.FC = () => {
                 {(slip.returns?.insurance ?? 0) > 0 && (
                   <div className="flex justify-between text-slate-600" data-testid="slip-returns-insurance"><span>{ar ? 'منها حصة التأمين (مش من الدرج)' : 'of it, the insurer share (not from the drawer)'}</span><span><span className="amount">{money(slip.returns.insurance)}</span></span></div>
                 )}
+                {(slip.returns?.not_sellable_count ?? 0) > 0 && (
+                  // the money went back and the stock did not: a slip that stayed silent read as an ordinary return (#2014)
+                  <div className="flex justify-between text-amber-700" data-testid="slip-returns-not-sellable"><span>{ar ? `منها ${slip.returns.not_sellable_count} صنف رجع تالف/مفتوح/منتهي (مش على الرف)` : `of it, ${slip.returns.not_sellable_count} unit(s) came back damaged, opened or expired (not on the shelf)`}</span><span><span className="amount">{money(slip.returns.not_sellable_amount)}</span></span></div>
+                )}
+              </div>
+            )}
+            {(slip.pending_returns?.count ?? 0) > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-pending-returns">
+                <div className="flex justify-between font-bold text-amber-700"><span>{ar ? 'مرتجعات لسه مستنية موافقة المالك' : 'Returns still waiting for the owner'}</span><span><span className="amount">{money(slip.pending_returns.total)}</span></span></div>
+                {/* The drawer closes holding this money and owing it. A slip that stayed silent let a shift read
+                    "balanced" while the customer's refund was still inside the till (#2013). */}
+                <div className="text-[10px] text-amber-700">{ar ? `${slip.pending_returns.count} طلب: الفلوس لسه في الدرج ومستحقة للعميل. مامشيش ولا اترد، والصنف ما رجعش.` : `${slip.pending_returns.count} request(s): the money is still in the drawer and owed to the customer. Nothing was paid back and nothing came in.`}</div>
+                {(slip.pending_returns.items || []).map((r: any) => (
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-600"><span>#{localizeDigits(String(r.id), lang)}{r.invoice_number ? ` • ${r.invoice_number}` : ''}{r.requested_by ? ` • ${pick(r.requested_by.en, r.requested_by.ar)}` : ''}</span><span className="tabular-nums"><span className="amount">{money(r.amount)}</span></span></div>
+                ))}
+              </div>
+            )}
+            {(slip.returns_from_earlier_shifts?.length ?? 0) > 0 && (
+              <div className="border-t border-dashed border-slate-300 pt-2 space-y-1" data-testid="slip-returns-from-earlier">
+                <div className="font-bold">{ar ? 'مرتجعات اتدفعت من الدرج ده وطلبتها وردية تانية' : 'Returns paid from this drawer that an earlier shift asked for'}</div>
+                {slip.returns_from_earlier_shifts.map((r: any) => (
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-600"><span>{ar ? `من وردية #${r.from_shift_id ?? '—'}` : `from shift #${r.from_shift_id ?? '—'}`}</span><span className="tabular-nums"><span className="amount">{money(r.amount)}</span></span></div>
+                ))}
               </div>
             )}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">

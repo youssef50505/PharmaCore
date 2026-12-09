@@ -3,13 +3,13 @@
 Moved verbatim from finance/api/ledger_api.py; the router keeps the routes and their docstrings.
 """
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import can_see_profit, is_owner
@@ -165,12 +165,21 @@ def journal_view(date_from: date, date_to: date, branch_id: Optional[int], db: S
 
 
 def trial_balance_view(date_from: date, date_to: date, branch_id: Optional[int], db: Session, current_user: User) -> dict:
+    """The trial balance for a window, carried forward from the day before it (#2546).
+
+    A period report used to start every account at zero, so a month-end trial balance showed the month's movement
+    under the name of a balance and disagreed with the balance sheet for the same day. Each row now carries the
+    brought-forward figure (`opening_balance`) beside the window's own movement (`debit`, `credit`, `period_balance`)
+    and the balance it ends on (`balance`), and the report says which window it covers."""
     _check(db, current_user, date_from, date_to, branch_id)
-    tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id))
+    opening = ledger.opening_balances(db, date_from, branch_id)
+    tb = ledger.trial_balance(ledger.journal(db, date_from, date_to, branch_id), opening)
     op = ledger.current_opening(db)
     return {"date_from": date_from.isoformat(), "date_to": date_to.isoformat(), "branch_id": branch_id,
             "opening_balances_recorded": bool(op), "opening_as_of": op["as_of"].isoformat() if op else None,
-            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to, **tb}
+            "opening_included": bool(op) and not branch_id and date_from <= op["as_of"] <= date_to,
+            "carried_forward": bool(opening),
+            "carried_forward_from": (date_from - timedelta(days=1)).isoformat() if opening else None, **tb}
 
 
 def recognised_opening_stock_view(as_of: Optional[date], db: Session, current_user: User) -> dict:
@@ -252,10 +261,78 @@ def _sheet_warnings(db: Session, as_of: date) -> list[dict]:
              "opening_as_of": opening["as_of"].isoformat()}]
 
 
+def _stock_figures(db: Session, as_of: date, sheet: dict) -> dict:
+    """The stock line against the stock records, always stated, agreeing or not (#2078).
+
+    `1200` is the ledger's copy of what the goods on the shelf cost - `shelf_cost_value` counts the batch rows, every
+    status included - so the two figures carry one meaning and have to be equal. The page shows all three numbers every time:
+    a difference under the tolerance is arithmetic, but a tolerance that hides the number is how 0.31 becomes 300
+    over a year without anyone noticing, so `agrees` decides the colour and the figures are printed either way."""
+    ledger_value = next((D(str(r["amount"])) for r in sheet.get("assets") or [] if r.get("code") == "1200"), D("0"))
+    shelf = ledger.shelf_cost_value(db)
+    gap = money_round(shelf - ledger_value)
+    movements = ledger.stock_value_detail(db, as_of)  # the movement records, and what they could not price (#2542)
+    return {"as_of": as_of.isoformat(), "account": "1200", "ledger_value": money_float(ledger_value),
+            "shelf_value": money_float(shelf), "difference": money_float(gap),
+            "tolerance": money_float(ledger.STOCK_GAP_TOLERANCE),
+            "agrees": abs(gap) <= ledger.STOCK_GAP_TOLERANCE,
+            "movements_value": money_float(movements["value"]),
+            "unpriced_rows": movements["unpriced_rows"], "unpriced_quantity": movements["unpriced_quantity"]}
+
+
+def _stock_warnings(db: Session, as_of: date, sheet: dict) -> list[dict]:
+    """What the stock line cannot say about itself, when the difference is too large to be arithmetic (#2078).
+
+    Severity follows the direction. A negative stock line, or more goods on the shelf than the books carry, is stock
+    with no purchase behind it: an error, because it cannot be right. Books holding more than the shelf is a warning -
+    the stock records may legitimately be ahead of a disposal that has not been booked yet."""
+    figures = _stock_figures(db, as_of, sheet)
+    ledger_value, shelf, gap = D(str(figures["ledger_value"])), D(str(figures["shelf_value"])), D(str(figures["difference"]))
+    zero, tolerance = D("0"), ledger.STOCK_GAP_TOLERANCE
+    # a movement with no stamp and no priced batch cannot be valued at all, and every figure on this page is short by
+    # it: say how many rows and how many tablets, even when the two sides agree (#2542)
+    unpriced = [{"code": "inventory_unpriced", "severity": "warning", **figures,
+                 "message_en": (f"{figures['unpriced_rows']} stock movement(s), {figures['unpriced_quantity']} "
+                                "tablet(s), carry no cost stamp and point at no priced batch, so the stock records "
+                                "cannot value them and the figures above leave them out."),
+                 "message_ar": (f"{figures['unpriced_rows']} حركة مخزون، {figures['unpriced_quantity']} حبة، ملهاش "
+                                "سعر تكلفة ومش مربوطة بدفعة مسعّرة، فالسجلات مش قادرة تحسبهم والأرقام فوق مش "
+                                "حاسباهم.")}] if figures["unpriced_rows"] else []
+    if figures["agrees"] and ledger_value >= -tolerance:
+        return unpriced  # the two agree to the piaster: arithmetic, not missing stock
+    if ledger_value < -tolerance:
+        return unpriced + [{"code": "inventory_negative", "severity": "error", **figures,
+                     "message_en": (f"The stock line reads {money_float(ledger_value):,.2f} EGP, which is less than "
+                                    f"nothing, while the stock records say the shelf is worth "
+                                    f"{money_float(shelf):,.2f} EGP: {money_float(gap):,.2f} EGP of goods are on the "
+                                    "shelf with no purchase behind them. Negative stock is not a figure a pharmacy can "
+                                    "hold, so this sheet's assets are understated by at least that difference."),
+                     "message_ar": (f"سطر المخزون بيقول {money_ar(ledger_value)} ج.م، وده أقل من صفر، والسجلات بتقول إن "
+                                    f"الرف بيساوي {money_ar(shelf)} ج.م: يعني فيه {money_ar(gap)} ج.م بضاعة على الرف من "
+                                    "غير قيد شراء. مخزون بالسالب مش رقم ممكن يكون موجود، فأصول الميزانية دي ناقصة بمقدار "
+                                    "الفرق على الأقل.")}]
+    if gap > zero:
+        return unpriced + [{"code": "inventory_off_the_books", "severity": "error", **figures,
+                     "message_en": (f"The stock records say the shelf is worth {money_float(shelf):,.2f} EGP and the "
+                                    f"stock line carries {money_float(ledger_value):,.2f} EGP: {money_float(gap):,.2f} "
+                                    "EGP of goods are on the shelf with no purchase behind them."),
+                     "message_ar": (f"السجلات بتقول إن الرف بيساوي {money_ar(shelf)} ج.م، وسطر المخزون فيه "
+                                    f"{money_ar(ledger_value)} ج.م: يعني فيه {money_ar(gap)} ج.م بضاعة على الرف من غير "
+                                    "قيد شراء.")}]
+    return unpriced + [{"code": "inventory_ahead_of_the_shelf", "severity": "warning", **figures,
+             "message_en": (f"The stock line carries {money_float(ledger_value):,.2f} EGP and the stock records say "
+                            f"the shelf is worth {money_float(shelf):,.2f} EGP: the books hold "
+                            f"{money_float(-gap):,.2f} EGP of stock the records no longer show on the shelf."),
+             "message_ar": (f"سطر المخزون فيه {money_ar(ledger_value)} ج.م، والسجلات بتقول إن الرف بيساوي "
+                            f"{money_ar(shelf)} ج.م: الدفاتر فيها {money_ar(-gap)} ج.م بضاعة مش موجودة على الرف.")}]
+
+
 def balance_sheet_view(as_of: Optional[date], db: Session, current_user: User) -> dict:
     _owner(current_user)
-    sheet = ledger.balance_sheet(db, as_of or clock.today())
-    sheet["warnings"] = _sheet_warnings(db, as_of or clock.today())
+    day = as_of or clock.today()
+    sheet = ledger.balance_sheet(db, day)
+    sheet["stock_reconciliation"] = _stock_figures(db, day, sheet)
+    sheet["warnings"] = _sheet_warnings(db, day) + _stock_warnings(db, day, sheet)
     return sheet
 
 

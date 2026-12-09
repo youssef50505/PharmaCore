@@ -20,13 +20,13 @@ from app.core.permissions import (
 )
 from app.core.security import log_audit
 from app.models import (
-    CashOutRequest, Register, Shift, ShiftCorrection, ShiftHandover,
+    CashOutRequest, Register, ReturnApprovalRequest, Shift, ShiftCorrection, ShiftHandover,
     ShiftMember, User, WorkSession,
 )
 from app.modules.auth.sessions import close_session, shared_mode_on
 from app.modules.finance.period_close import assert_expense_day_open
 from app.shared.dedupe import pg_serialize, window_start
-from app.shared.services import D, money_float, money_round
+from app.shared.services import D, money_float, money_for_column, money_round
 from app.modules.pos.shift_read_model import (
     CORRECTION_TYPES, prefetch_shift_lists, resolve_branch, shift_figures, person_name,
     close_slip, shift_out,
@@ -268,7 +268,7 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
             raise ApiError(400, "staff_in_open_shift", f"{who.username} is already in an open shift.")
         shift = Shift(branch_id=bid, register_id=register.id, opened_by=current_user.id,
                       opened_session_id=current_session_id(), opened_at=clock.now(),
-                      opening_cash=money_float(D(payload.opening_cash)), status="open")
+                      opening_cash=money_for_column(Shift.opening_cash, D(payload.opening_cash)), status="open")
         shift.members = [ShiftMember(user_id=u.id, is_responsible=(u.id == current_user.id)) for u in staff]
         db.add(shift)
         db.flush()
@@ -341,6 +341,18 @@ def close_shift(db: Session, current_user: User, shift_id: int, payload: ShiftCl
             pend.decided_at = clock.now()
             log_audit(db, "SHIFT_CASH_OUT_REQUEST_EXPIRED", "cash_out_request", str(pend.id),
                       f"Shift {shift.id} closed while {pend.amount:.2f} EGP ({pend.description}) was still waiting. It was not counted as paid out.",
+                      user=current_user, severity="warning")
+        # A pending return is not a pending cash-out: the cash-out simply does not happen, while a return the counter
+        # already promised leaves the customer owed money. So it is not expired here - it is carried, and the audit
+        # trail says the shift closed holding it (#2013).
+        waiting_returns = db.query(ReturnApprovalRequest).filter(
+            ReturnApprovalRequest.shift_id == shift.id, ReturnApprovalRequest.status == "pending").all()
+        if waiting_returns:
+            owed = sum((D(r.total) for r in waiting_returns), D("0"))
+            log_audit(db, "SHIFT_CLOSED_WITH_PENDING_RETURNS", "shift", str(shift.id),
+                      f"Shift {shift.id} closed while {len(waiting_returns)} return request(s) worth "
+                      f"{money_float(owed):.2f} EGP were still waiting for the owner. The money stayed in the drawer "
+                      f"and is owed to the customer.",
                       user=current_user, severity="warning")
         ended: list = []
         if shared_mode_on(db):
@@ -569,7 +581,7 @@ def handover_shift(db: Session, current_user: User, shift_id: int, payload: Shif
             raise ApiError(409, "reason_required", "reason_required: the drawer does not match, write the reason.")
         who = current_user.id
         row = ShiftHandover(shift_id=shift.id, from_user_id=who, to_user_id=nxt.id,
-                            counted_cash=money_float(counted), expected_cash=money_float(expected),
+                            counted_cash=money_for_column(ShiftHandover.counted_cash, counted), expected_cash=money_for_column(ShiftHandover.expected_cash, expected),
                             difference=diff, reason=reason, notes=payload.notes.strip(), created_at=clock.now())
         db.add(row)
         for m in shift.members:

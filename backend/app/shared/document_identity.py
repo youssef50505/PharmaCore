@@ -6,7 +6,10 @@ there is one list of frozen fields: a second list is how the paper and the e-inv
 which is the defect the row exists to prevent.
 
 The row wins over live settings even where it is empty. A document issued with no phone number has no phone number;
-printing today's phone in that gap is the same defect wearing a smaller field.
+printing today's phone in that gap is the same defect wearing a smaller field. The one row that is not a record is a
+row that names no seller at all, which is a sale rung before the shop had configured itself: the paper prints today's
+settings for it and carries the sentence that says so, which is what the submission already does (#2593). One sale
+must not name one seller on the paper and another to ETA.
 """
 from typing import Any, Mapping, Optional
 
@@ -16,7 +19,14 @@ from app.models.document_identity import DocumentIdentity
 from app.shared.eta_identity import branch_identity
 
 SALE_RECEIPT = "sale_receipt"
+SALE_RETURN = "sale_return"
 SUPPLIER_CREDIT_NOTE = "supplier_credit_note"
+# Neither of these is ever written by `freeze_identity`: a purchase order is an order, not a tax document, and
+# a customer statement is a view of a balance rather than a document issued once (#2594). They read through
+# `paper_identity` so the paper prints the settings it was handed and says, in the same sentence as every other
+# unfrozen paper, that the identity is the one current at the print date.
+PURCHASE_ORDER = "purchase_order"
+CUSTOMER_STATEMENT = "customer_statement"
 
 # The sentence a document carries when its identity was never frozen. The owner's words, printed exactly on a PDF:
 # a reprint that silently shows today's identity is the defect this table removes, so the paper says which identity
@@ -38,6 +48,20 @@ _BRANCH_FIELDS = (
     ("branch_building", "building_number", "eta_branch_building"),
     ("branch_postal_code", "postal_code", "eta_branch_postal_code"),
 )
+
+
+# A payslip has no row of its own: the payroll month is the document, one per month, so its identity is keyed to the
+# month (#2613).
+PAYSLIP = "payslip"
+
+
+def payslip_month_id(month: str) -> int:
+    """The id a payroll month's frozen identity is stored under: the month itself, as an integer.
+
+    "2026-11" is written as 202611, so the payslip of a month reads the same identity whether it is printed the week
+    the month closes or two years later.
+    """
+    return int(str(month).replace("-", ""))
 
 
 def freeze_identity(db: Session, document_type: str, document_id: int, settings: Mapping[str, str],
@@ -81,6 +105,21 @@ def document_identity(db: Session, document_type: str, document_id: int) -> Opti
     )
 
 
+def identity_recorded(row: Optional[DocumentIdentity]) -> bool:
+    """Does this row name a seller at all?
+
+    A sale rung before the shop configured itself freezes a row with no name, no registration number and no phone;
+    the address fields can still be filled, because `branch_identity` falls back to the branch's own address, and an
+    address on its own names nobody. Such a row is not a record: the reader falls back to today's settings and says
+    so. A row that carries any of the fields that identify the seller wins, its empty fields included - that is what
+    keeps a March document printing March's identity.
+    """
+    if row is None:
+        return False
+    values = [row.shop_name_ar, row.shop_name_en, row.tax_number, row.phone, row.eta_rin]
+    return any((value or "").strip() for value in values)
+
+
 def identity_settings(settings: Mapping[str, str], row: Optional[DocumentIdentity],
                       branch: Any = None) -> dict[str, str]:
     """Live settings with every field the frozen row holds laid over them, empty fields included.
@@ -105,11 +144,52 @@ def identity_settings(settings: Mapping[str, str], row: Optional[DocumentIdentit
     return out
 
 
+def shop_block(settings: Mapping[str, str], frozen: bool) -> dict:
+    """The four fields a receipt or a voucher prints, and whether they came from a frozen row.
+
+    `frozen` is false on a document written before the identity table existed: that paper prints today's settings,
+    and a caller can say so rather than let a reprint pass itself off as the issue.
+    """
+    return {
+        "pharmacy_name_en": settings.get("pharmacy_name_en", "") or "",
+        "pharmacy_name_ar": settings.get("pharmacy_name_ar", "") or "",
+        "phone": settings.get("phone", "") or "",
+        "tax_number": settings.get("tax_number", "") or "",
+        "frozen": frozen,
+    }
+
+
+def shop_blocks(db: Session, document_type: str, documents: list, settings: Mapping[str, str]) -> dict:
+    """{document id: block} for a page of documents: one query for the frozen rows, settings read once by the caller.
+
+    A history screen asks for a page of documents at a time; a query per row would make the page cost one round trip
+    each. The caller reads the settings once and hands them in, so this module keeps no dependency on the services
+    layer.
+    """
+    ids = [doc.id for doc in documents if getattr(doc, "id", None) is not None]
+    rows = {}
+    if ids:
+        rows = {
+            row.document_id: row
+            for row in db.query(DocumentIdentity).filter(
+                DocumentIdentity.document_type == document_type,
+                DocumentIdentity.document_id.in_(ids),
+            )
+        }
+    out = {}
+    for doc in documents:
+        row = rows.get(doc.id)
+        recorded = identity_recorded(row)
+        out[doc.id] = shop_block(identity_settings(settings, row if recorded else None, getattr(doc, "branch", None)),
+                                 recorded)
+    return out
+
+
 def paper_identity(db: Session, document_type: str, document_id: int, settings: Mapping[str, str],
                    branch: Any = None, lang: str = "en") -> tuple[dict[str, str], str]:
     """(the settings this document's paper prints from, the line it carries when nothing was frozen at issue)."""
     row = document_identity(db, document_type, document_id)
-    if row is not None:
+    if identity_recorded(row):
         return identity_settings(settings, row, branch), ""
     note = IDENTITY_NOT_FROZEN_NOTE_AR if str(lang).lower() == "ar" else IDENTITY_NOT_FROZEN_NOTE
     return identity_settings(settings, None, branch), note

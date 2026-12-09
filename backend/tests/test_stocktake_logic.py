@@ -44,10 +44,14 @@ class StocktakeLogicTests(_Base):
 
     def test_bad_numbers_are_refused_and_stock_is_untouched(self):
         _, b = self.make("SK1", 40)
-        for bad in (-5, 2.5, "abc", None, "٥"):
+        for bad in (-5, 2.5, "abc", None, "٥ boxes"):
             r = self.take([{"batch_id": b, "physical_quantity": bad}])
             self.assertEqual(r.status_code, 422, (bad, r.status_code, r.text[:100]))
         self.assertEqual(self.qty(b), 40)
+        # ٥ is not a bad number: it is a clerk counting on an Arabic keyboard, and it counts as five
+        r = self.take([{"batch_id": b, "physical_quantity": "٥"}])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.qty(b), 5)
 
     def test_empty_and_duplicate_lists_are_refused(self):
         _, b = self.make("SK2", 40)

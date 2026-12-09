@@ -11,7 +11,7 @@ import { digitsToAscii } from '@/shared/lib/countInput';
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
 interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number; credit?: number }
 interface Drawer { id: number; branch_id: number; name: string; open_shift_id: number | null }
-interface Statement { company: Company; lines: Line[]; totals: { claimed: number; reversed: number; settled: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
+interface Statement { company: Company; lines: Line[]; totals: { opening: number; closing: number; claimed: number; reversed: number; settled: number; outstanding: number; credit?: number }; settlements: { id: number; amount: number; method: string; reference: string; note: string; created_at: string | null }[] }
 
 const EMPTY = { name_en: '', name_ar: '', kind: 'insurer' as 'insurer' | 'company', phone: '', contact_person: '', default_coverage_pct: '80', notes: '' };
 const EMPTY_PAY = { amount: '', method: 'bank', reference: '', note: '', drawer: '' };
@@ -184,6 +184,9 @@ export const InsurancePage: React.FC = () => {
             <button type="button" onClick={closeStatement} aria-label={pick('Close statement', 'إغلاق كشف الحساب')} className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{pick('Close', 'إغلاق')}</button>
           </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+            {Math.abs(stmt.totals.opening) > 0.005 && (
+              <div className="rounded-xl bg-slate-50 p-3 col-span-2 md:col-span-4" data-testid="insurer-opening">{pick('Brought forward', 'رصيد مرحّل')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.opening)}</div></div>
+            )}
             <div className="rounded-xl bg-slate-50 p-3">{pick('Claimed', 'المطالبات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.claimed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Reversed by returns', 'مرتجعات')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.reversed)}</div></div>
             <div className="rounded-xl bg-slate-50 p-3">{pick('Received', 'المستلم')}<div className="font-extrabold tabular-nums text-sm">{money(stmt.totals.settled)}</div></div>

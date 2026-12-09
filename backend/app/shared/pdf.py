@@ -23,6 +23,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from app.models import Sale
+from app.shared.eta_identity import branch_identity
 from app.shared.values import D, money_round, refund_tax as refund_tax_of
 
 
@@ -570,13 +571,26 @@ def return_batch_number(i) -> str:
     return (getattr(batch, "batch_number", "") or "") if batch is not None else ""
 
 
+CONDITION_LABELS = {"sellable": "", "opened": "opened", "damaged": "damaged", "expired": "expired"}
+
+
+def unit_with_condition(item) -> str:
+    """The unit column of a return line: the unit, and the condition it came back in when that is not sellable."""
+    unit = item.unit or "box"
+    label = CONDITION_LABELS.get((getattr(item, "condition", None) or "sellable"), "")
+    return f"{unit} ({label})" if label else unit
+
+
 def _return_receipt_rows(ret) -> List[List[str]]:
     """The return receipt's table rows (the PDF builder and the tests share them)."""
     rows = [
         [
             i.medicine.name_en if i.medicine else "",
             return_batch_number(i),
-            i.unit or "box",
+            # what condition the goods came back in, on the paper: a damaged or opened unit is refunded and stays off
+            # the sellable shelf, and the voucher is the customer's copy of that (#2014). A sellable line, and every
+            # row written before the column existed, prints the unit alone.
+            unit_with_condition(i),
             str(i.quantity),
             refund_unit_price_text(i.amount, i.quantity),
             f"{i.amount:.2f}",
@@ -862,6 +876,53 @@ def _shop_line(settings: dict, ar: bool, base_font: str, bold_font: str, align, 
         return []
     style = ParagraphStyle("shopline", fontName=base_font, fontSize=7.8, leading=10.4, alignment=align)
     return [_identity_paragraph(" | ".join(parts), style, use_font)]
+
+
+_SELLER_LABELS = {
+    "en": {"seller": "Seller", "tax": "Tax registration", "address": "Address", "phone": "Phone"},
+    "ar": {"seller": "المُصدر", "tax": "الرقم الضريبي", "address": "العنوان", "phone": "هاتف"},
+}
+
+
+def seller_identity_rows(settings: Mapping[str, str], branch=None, lang: str = "en") -> List[tuple[str, str]]:
+    """Who issued this paper: the shop's name, its tax registration, the branch's address and its phone.
+
+    A purchase order goes to a supplier and a customer statement goes to a customer; neither carried the seller at
+    all, so a supplier holding the order could not tell which registered shop it came from (#2594). The four values
+    come from the same settings the receipts read, and an empty one is left out rather than printed as a blank label
+    (#1756): a page that says "Tax registration:" with nothing after it looks complete and is not.
+
+    There is no pharmacy address setting in this product, so the address is the branch's own, the same one the
+    e-receipt prints.
+    """
+    ar = str(lang).lower().startswith("ar")
+    labels = _SELLER_LABELS["ar" if ar else "en"]
+    name = (settings.get("pharmacy_name_ar") or settings.get("pharmacy_name_en") or "") if ar else \
+        (settings.get("pharmacy_name_en") or settings.get("pharmacy_name_ar") or "")
+    identity = branch_identity(settings, branch)
+    address = " ".join(x for x in (
+        identity.get("street"), identity.get("building_number"), identity.get("region_city"),
+        identity.get("governorate"), identity.get("postal_code"),
+    ) if x)
+    rows = [
+        (labels["seller"], (name or "").strip()),
+        (labels["tax"], shop_tax_number(settings)),
+        (labels["address"], address.strip()),
+        (labels["phone"], (settings.get("phone") or "").strip()),
+    ]
+    return [(label, value) for label, value in rows if value]
+
+
+def seller_block(settings: Mapping[str, str], note: str = "", lang: str = "en", branch=None) -> List:
+    """The seller block as flowables, with the sentence a paper carries when the identity was not frozen at issue."""
+    ar = str(lang).lower().startswith("ar")
+    fonts = _register_fonts()
+    base = "PCSans" if fonts else "Helvetica"
+    align = TA_RIGHT if ar else TA_LEFT
+    style = ParagraphStyle("seller", fontName=base, fontSize=8.6, leading=11.6, alignment=align)
+    out = [_identity_paragraph(f"{label}: {value}", style, fonts) for label, value in
+           seller_identity_rows(settings, branch, lang)]
+    return out + _identity_note_line(note, base, align, fonts)
 
 
 def _identity_note_line(text: str, base_font: str, align, use_font: bool = False) -> List:

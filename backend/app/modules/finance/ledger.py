@@ -7,22 +7,29 @@ records moved and the report says so (`opening_balances_recorded`).
 Money is Decimal; floats appear only in the output. Sales and refunds come from accounting.sale_effects so the ledger
 agrees with the profit and loss and the VAT report."""
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy.orm import Session, joinedload
 
 from sqlalchemy import func
 
+from decimal import Decimal
 from app.modules.purchasing.supplier_credit import unapplied_credit_total
-from app.models import (Branch, ClaimSettlement, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, Medicine, MedicineBatch,
-                        OpeningBalance, PurchaseOrder, Sale, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
+from app.models import (Branch, ClaimSettlement, ClaimSettlementAllocation, CustomerPayment, CustomerPaymentAllocation, DeliveryRemittance, EmployeeAdvance, Expense, Medicine, MedicineBatch,
+                        OpeningBalance, PurchaseOrder, Sale, SaleClaim, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.core import clock
 from app.modules.finance.accounting import ZERO, sale_effects
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
+from app.shared.pack_cost import tablets_per_box
 from app.shared.services import D, allocate_money, money_ar, money_float, money_round
+
+# What counts as the stock line and the stock records disagreeing (#2078). Money is booked to the piaster, and a loose
+# tablet's share of a box cost repeats: summing those shares over a shop's stock leaves a residue of a few piasters
+# that says nothing about missing stock. One pound is above that arithmetic and far below any real gap - the shop in
+# #2078 was out by 147,758.00 - so a difference under it is not reported.
+STOCK_GAP_TOLERANCE = D("1.00")
 
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
@@ -408,19 +415,52 @@ def _customer_payment_entries(db: Session, lo: datetime, hi: datetime, branch_id
 
 
 def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
-    """Insurance company settlements, in the account the money arrived in."""
-    out: list[dict] = []
-    sq_ = db.query(ClaimSettlement).filter(ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
-    if branch_id:
-        # a settlement names a branch only when the cash went into that branch's drawer: that branch's cash account has
-        # to see it, because the drawer's expected cash counts it. Everything else (a transfer, a cheque, the safe, or
-        # a row recorded before drawers were recorded) has no branch and belongs to the shop's books only.
-        sq_ = sq_.filter(ClaimSettlement.branch_id == branch_id)
-    for st in sq_.all():
-        a = _dec(st.amount)
-        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
-                          [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
+    """Insurance company settlements: the money in the account it arrived in, the receivable down in the branch whose
+    claim it settled (#1724).
 
+    The shop's books stay one entry per settlement: money in, the company's receivable down. A branch's books need two,
+    for the same reason a customer payment needs two (#2006): the drawer that took the money and the claim that carried
+    the receivable can be different branches. Before this, the whole 1110 credit landed in the collecting branch, so a
+    settlement taken at branch 2 for a branch-1 claim left branch 2 with a negative receivable and branch 1 still
+    showing the claim as owed - the debt paid and both branches wrong about it."""
+    out: list[dict] = []
+    window = (ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
+    if branch_id is None:
+        for st in db.query(ClaimSettlement).filter(*window).all():
+            a = _dec(st.amount)
+            out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
+                              [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
+        return out
+    for st in db.query(ClaimSettlement).filter(*window, ClaimSettlement.branch_id == branch_id).all():
+        own = foreign = ZERO
+        for al in db.query(ClaimSettlementAllocation).filter(ClaimSettlementAllocation.settlement_id == st.id).all():
+            claim_branch = (db.query(Sale.branch_id).join(SaleClaim, SaleClaim.sale_id == Sale.id)
+                            .filter(SaleClaim.id == al.claim_id).scalar())
+            if claim_branch == branch_id:
+                own += _dec(al.amount)
+            else:
+                foreign += _dec(al.amount)
+        total = _dec(st.amount)
+        unnamed = total - own - foreign  # a settlement with no allocations: the rows written before this revision
+        lines = [(money_account(st.method), total, ZERO)]
+        if own + unnamed:
+            lines.append(("1110", ZERO, own + unnamed))
+        if foreign:
+            lines.append(("1150", ZERO, foreign))
+        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}", lines))
+    rows = (db.query(ClaimSettlementAllocation, ClaimSettlement, Sale)
+            .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+            .join(SaleClaim, SaleClaim.id == ClaimSettlementAllocation.claim_id)
+            .join(Sale, Sale.id == SaleClaim.sale_id)
+            .filter(*window, Sale.branch_id == branch_id, ClaimSettlement.branch_id != branch_id).all())
+    per_settlement: dict = {}
+    for al, st, _sale in rows:
+        prev = per_settlement.get(st.id)
+        per_settlement[st.id] = (st, (prev[1] if prev else ZERO) + _dec(al.amount))
+    for sid, (st, amount) in per_settlement.items():
+        out.append(_entry(st.created_at.date(), "claim_settlements",
+                          f"Company settlement #{st.id} collected in branch {st.branch_id}",
+                          [("1150", amount, ZERO), ("1110", ZERO, amount)]))
     return out
 
 
@@ -592,6 +632,24 @@ def opening_stock_share(db: Session, branch_id: Optional[int]) -> Decimal:
     return allocate_money(entered, [1] * len(ids))[ids.index(branch_id)]
 
 
+def shelf_cost_value(db: Session) -> Decimal:
+    """What the batch rows say the shelf is worth at cost, every status included (#2078).
+
+    This is the other side of the stock line: the goods themselves, counted at what they were bought for. Expired and
+    quarantined batches are in it because the books paid for them and still carry them; a valuation screen that leaves
+    them out is answering a different question, and comparing the two would report the expired stock as a gap every
+    day. A batch row with no movement behind it - a restore that lost the movements, a hand-fix in SQL - shows up here
+    and nowhere else, which is the case #2078 is about."""
+    from app.shared.services import tablets_per_box
+    total = ZERO
+    rows = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine)).all()
+    for b in rows:
+        pack = max(1, tablets_per_box(b.medicine)) if b.medicine is not None else 1
+        cost = D(b.purchase_price or 0)
+        total += D(b.quantity or 0) * cost + (D(b.loose_units or 0) * cost / D(pack))
+    return money_round(total)
+
+
 def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) -> Decimal:
     """What the stock records say the shelf was worth at the end of `as_of`.
 
@@ -599,6 +657,16 @@ def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) ->
     records at 2,000.00 - and every movement from the opening date on adds to it or takes from it. Stock that moved
     before the opening date is already inside the figure and is not added again, which is what keeps a purchase or a
     catalog import after the opening from being counted twice (#1516). This is the number 1200 carries."""
+    return stock_value_detail(db, as_of, branch_id)["value"]
+
+
+def stock_value_detail(db: Session, as_of: date, branch_id: Optional[int] = None) -> dict:
+    """`stock_value_at`'s figure, and what that figure could not price (#2542).
+
+    Every movement is valued from the best record that exists - its own cost stamp, then the batch it points at. A row
+    with neither cannot be valued at all, and reading it as nothing leaves the total quietly short with no name on it.
+    Those rows are counted here with their tablets, so a report can say what it left out instead of printing a figure
+    that is missing a term."""
     op = current_opening(db)
     hi = datetime.combine(as_of + timedelta(days=1), datetime.min.time())
     q = db.query(StockMovement).filter(StockMovement.created_at < hi)
@@ -608,20 +676,51 @@ def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) ->
         q = q.filter(StockMovement.created_at >= datetime.combine(op["as_of"], datetime.min.time()))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
+    unpriced_rows, unpriced_quantity = 0, 0
     for m in q.all():
-        total += _movement_value(m)
-    return money_round(total)
+        per_tablet = movement_unit_cost(m)
+        if per_tablet is None:
+            unpriced_rows += 1
+            unpriced_quantity += abs(int(m.quantity_change or 0))
+            continue
+        total += money_round(D(m.quantity_change) * per_tablet)
+    return {"as_of": as_of.isoformat(), "value": money_round(total),
+            "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
+
+
+def movement_unit_cost(m) -> Optional[Decimal]:
+    """What one tablet of this movement cost, from the best record that exists (#2542).
+
+    The movement's own stamp first - `unit_cost_per_tablet`, or `unit_cost` over the pack the row was posted under -
+    because that is the price it was written with and a later pack edit must not reinterpret it. Then the batch it
+    points at: `purchase_price` is what the shop actually paid for that unit, divided by the pack. Only when neither
+    exists is the row unpriceable, and then the caller says so rather than reading it as nothing.
+
+    `cost_basis` is the mark that says `unit_cost` means something: the column defaults to 0.0000, so a row written
+    without a price stores a zero rather than NULL, and a check for NULL alone never fires. A NULL basis with a zero
+    cost is the row that has no price at all - the reason a valuation used to come out short with nothing to show
+    for it."""
+    if m.unit_cost_per_tablet is not None:
+        return D(m.unit_cost_per_tablet)
+    if m.cost_basis and m.unit_cost is not None and m.units_per_box:
+        return D(m.unit_cost) / D(m.units_per_box)
+    batch = getattr(m, "batch", None)
+    if batch is not None and batch.purchase_price is not None:
+        pack = int(m.units_per_box or 0)
+        if pack <= 0:
+            pack = tablets_per_box(batch.medicine) if batch.medicine is not None else 1
+        return D(batch.purchase_price) / D(max(1, pack))
+    return None
 
 
 def _movement_value(m) -> Decimal:
-    """What one stock movement was worth, from the cost stamp it was posted with. Zero when the row predates the
-    stamp: a guessed value in the ledger is worse than a visible zero, and those rows are old."""
-    per_tablet = m.unit_cost_per_tablet
-    if per_tablet is None and m.unit_cost is not None and m.units_per_box:
-        per_tablet = D(m.unit_cost) / D(m.units_per_box)
+    """What one stock movement was worth: its quantity at `movement_unit_cost`, and zero when the row cannot be
+    priced at all. The zero is never the whole story - `stock_value_detail` counts those rows and their tablets - and
+    a row whose batch is priced is valued from that batch instead of falling out of the total."""
+    per_tablet = movement_unit_cost(m)
     if per_tablet is None:
         return ZERO
-    return money_round(D(m.quantity_change) * D(per_tablet))
+    return money_round(D(m.quantity_change) * per_tablet)
 
 
 def _stock_loss_entries(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int]) -> list[dict]:
@@ -926,19 +1025,55 @@ def journal(db: Session, first: date, last: date, branch_id: Optional[int] = Non
     return entries
 
 
-def trial_balance(entries: list[dict]) -> dict:
+def _sum_lines(entries: list[dict]) -> dict[str, list[Decimal]]:
+    """Debit and credit per account, added up from the entry lines."""
     sums: dict[str, list[Decimal]] = {}
     for e in entries:
         for acct, d, c in e["lines"]:
             s = sums.setdefault(acct, [ZERO, ZERO])
             s[0] += d
             s[1] += c
+    return sums
+
+
+def opening_balances(db: Session, first: date, branch_id: Optional[int] = None) -> dict[str, list[Decimal]]:
+    """What every account already carried on the day before `first`, so a period report can start from a balance
+    instead of from zero (#2546).
+
+    Read from the same `journal` the report itself uses, over everything up to the day before the window, so the two
+    halves of the report cannot disagree about the same book. A window that begins at or before the start of the book
+    has nothing behind it and returns `{}`."""
+    before = first - timedelta(days=1)
+    op = current_opening(db) if not branch_id else None  # the snapshot speaks for the whole shop only
+    if op:
+        if op["as_of"] > before:
+            return {}  # the window starts at or before the opening: there is nothing behind it to carry
+        start = op["as_of"]  # the snapshot replaces the days before it, exactly as the balance sheet reads them
+    else:
+        start = date(2000, 1, 1)  # no snapshot: the book is whatever the records say, from the beginning
+    if first <= start:
+        return {}
+    return _sum_lines(journal(db, start, before, branch_id))
+
+
+def trial_balance(entries: list[dict], opening: Optional[dict[str, list[Decimal]]] = None) -> dict:
+    """Balanced trial balance for `entries`, each account carrying its brought-forward figure when `opening` is given.
+
+    `opening` is code -> [debit, credit] from before the window. With it, `balance` is the account's balance at the
+    end of the window and `period_balance` is what moved inside it; without it the two are the same number, which is
+    what a whole-book window means. `total_debit`/`total_credit`/`net_income` are always the window's own movement:
+    a closed month's figures must not change because of what happened before it."""
+    sums = _sum_lines(entries)
+    op = opening or {}
     rows = []
-    for code in sorted(sums):
+    for code in sorted(set(sums) | set(op)):
         name_en, name_ar, kind = ACCOUNTS[code]
-        d, c = sums[code]
+        d, c = sums.get(code, [ZERO, ZERO])
+        od, oc = op.get(code, [ZERO, ZERO])
         rows.append({"code": code, "name_en": name_en, "name_ar": name_ar, "type": kind,
-                     "debit": money_float(d), "credit": money_float(c), "balance": money_float(d - c)})
+                     "opening_balance": money_float(od - oc),
+                     "debit": money_float(d), "credit": money_float(c),
+                     "period_balance": money_float(d - c), "balance": money_float(od - oc + d - c)})
     td = sum((sums[k][0] for k in sums), ZERO)
     tc = sum((sums[k][1] for k in sums), ZERO)
     income = sum((sums[k][1] - sums[k][0] for k in sums if ACCOUNTS[k][2] == "income"), ZERO)

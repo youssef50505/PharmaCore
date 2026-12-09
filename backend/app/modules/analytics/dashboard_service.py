@@ -1,10 +1,10 @@
 """Dashboard read model: KPI cards, sales chart, recent transactions and the per-role (owner, shift, own sales) views."""
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import and_, case, false, func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
+from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.modules.analytics.reports_schemas import _Scope

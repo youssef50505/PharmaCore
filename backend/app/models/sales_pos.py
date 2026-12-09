@@ -305,6 +305,10 @@ class ReturnApprovalRequest(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False, index=True)
+    # the drawer the return was asked at. Without it a shift closes "balanced" while this request still owes the
+    # customer money, and the shift that pays it later cannot say the return came from an earlier drawer (#2013).
+    # NULL on the rows written before this column existed.
+    shift_id = Column(Integer, nullable=True, index=True)
     sale_id = Column(Integer, ForeignKey("sales.id"), nullable=True, index=True)  # the invoice a sale-linked return is against; NULL for an invoice-less one
     # the customer named on an invoice-less return, so the approval executes the same settlement the pharmacist asked
     # for (a named customer's balance is settled before any cash leaves the drawer, #1711)
@@ -339,6 +343,11 @@ class SaleReturnItem(Base):
     # NULL means the row predates the column: the reader falls back to the split formula for those rows only, and no
     # past row is backfilled - the share it carried was never recorded, and guessing it is the defect this closes.
     paid_share = Column(Money, nullable=True)
+    # What condition the goods came back in: sellable, damaged, expired or opened (#2014). A unit that came back
+    # opened or expired used to go straight onto the shelf as sellable stock at the same moment its money was
+    # refunded, because nothing on the line could say otherwise. NULL is a row written before the column existed;
+    # those were all restocked, so a reader treats NULL as sellable and never invents a condition for them.
+    condition = Column(String(20), nullable=True)
 
     sale_return = relationship("SaleReturn", back_populates="items")
     sale_item = relationship("SaleItem", back_populates="return_items")

@@ -1,10 +1,10 @@
 """Suppliers: master data, statements, payments against balances and purchase orders, returns to supplier."""
 
 import logging
-from decimal import Decimal
 from typing import Optional
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
+from decimal import Decimal
 from app.modules.pos.shift_lifecycle import open_drawer_or_none
 from app.shared.search import escape_like, fold_arabic, fold_arabic_column, normalize_query, phone_digits_column, phone_like_patterns
 from app.core import clock
@@ -29,6 +29,7 @@ from app.core.security import log_audit
 from app.shared.services import (
     D, build_pdf_report, count_en, get_settings_dict, ledger_row, money_float, money_round, movement_cost,
     next_sequence_number, shop_identity_extra, tablets_per_box, unit_qty,
+    money_for_column,
 )
 from app.modules.purchasing.supplier_credit import unapplied_credit, unapplied_credit_by_supplier
 from app.modules.purchasing.purchases_service import po_owed_value as _po_owed_value
@@ -394,9 +395,9 @@ def _credit_note(sup: Supplier, batch: MedicineBatch, payload: SupplierReturnIn,
         medicine_id=batch.medicine_id,
         quantity=payload.quantity,
         unit=payload.unit,
-        amount=money_float(amount),
-        tax_amount=money_float(tax_amount),
-        applied_amount=money_float(applied),
+        amount=money_for_column(SupplierCreditNote.amount, amount),
+        tax_amount=money_for_column(SupplierCreditNote.tax_amount, tax_amount),
+        applied_amount=money_for_column(SupplierCreditNote.applied_amount, applied),
         reason=payload.reason.strip(),
         created_by=current_user.id,
     )
@@ -793,7 +794,7 @@ def record_supplier_payment(payload: SupplierPaymentIn, db: Session, current_use
             shift_id=pay_drawer.id if pay_drawer else None,
             supplier_id=payload.supplier_id,
             purchase_order_id=payload.purchase_order_id,
-            amount=money_float(amt),
+            amount=money_for_column(SupplierPayment.amount, amt),
             payment_method=payload.payment_method,
             reference_no=payload.reference_no,
             notes=payload.notes,

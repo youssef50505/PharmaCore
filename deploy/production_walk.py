@@ -276,8 +276,99 @@ def step_purchase_receipt(medicine_id, supplier_id, stock_before, balance_before
     return balance_after
 
 
+def step_transfer(medicine_id, available):
+    """13) A transfer on the road: the valuation still reconciles with 1200 while the goods are in flight.
+
+    Shipping takes the goods out of the source batch and receiving writes them into a batch at the destination, so
+    in between they exist in no batch row at all. The ledger knows that - transfer_out and transfer_in net to
+    nothing - so 1200 keeps carrying the value; every figure built from batches alone therefore reads low by the
+    value in flight, and a pharmacist tying the valuation to the balance sheet mid-transfer found money missing
+    with nothing on any screen to explain it (#2516). This step is the one that would have caught it."""
+    branch = call("POST", "/branches", {
+        "name_en": "Production walk second branch",
+        "name_ar": "فرع تجربة الإنتاج",
+        "code": "PW-B2",
+    }, expect=(200, 201, 400, 409, 422))
+    to_branch = branch.get("id") if isinstance(branch, dict) else None
+    if not to_branch:
+        # a second run of this walk lands on its own branch; an existing one is not a failure
+        found = call("GET", "/branches")
+        row = next((b for b in (found if isinstance(found, list) else []) if (b.get("code") or "") == "PW-B2"), None)
+        to_branch = (row or {}).get("id")
+        if not to_branch:
+            fail(f"the second branch was neither created nor found on this stack: {branch}")
+
+    # every figure here is branch 1's, the same scope as the ledger read beside it: the valuation and 1200 have to be
+    # asked about the same shelf
+    day = harness_day.app_day(lambda path: call("GET", path), "/finance/daily-closing")
+
+    def figures(branch_id=1):
+        path = f"/inventory/overview?branch_id={branch_id}" if branch_id else "/inventory/overview"
+        v = (call("GET", path) or {}).get("valuation") or {}
+        for key in ("cost_value", "in_transit_cost_value", "cost_value_with_in_transit"):
+            if v.get(key) is None:
+                fail(f"/api/inventory/overview does not report {key}, so the valuation cannot be tied to the "
+                     f"ledger: {v}")
+        return {k: float(v[k]) for k in ("cost_value", "in_transit_cost_value", "cost_value_with_in_transit")}
+
+    def ledger_1200():
+        return balance_of(trial_balance_between(date.fromisoformat(day), date.fromisoformat(day), 1), "1200")
+
+    before = figures()
+    before_all = figures(None)  # the whole pharmacy, which is what 1200 covers
+    ledger_before = ledger_1200()
+    gap = before["cost_value"] - ledger_before
+    box_cost = 5.0  # the unit cost step 12 received its five boxes at
+    transfer = call("POST", "/transfers/ship", {
+        "from_branch_id": 1, "to_branch_id": to_branch, "medicine_id": medicine_id, "quantity": 1,
+    })
+    transfer_id = (transfer or {}).get("id")
+    if not transfer_id:
+        fail(f"the transfer answered without an id: {transfer}")
+
+    on_road = figures()
+    if abs(on_road["in_transit_cost_value"] - box_cost) > 0.001:
+        fail(f"one box on the road is valued {on_road['in_transit_cost_value']:.2f}; it cost {box_cost:.2f}")
+    if abs(on_road["cost_value"] - (before["cost_value"] - box_cost)) > 0.001:
+        fail(f"the shelf reads {on_road['cost_value']:.2f} with a box in flight, it read {before['cost_value']:.2f} "
+             f"before the transfer and the box cost {box_cost:.2f}")
+    if abs(on_road["cost_value_with_in_transit"] - before["cost_value"]) > 0.001:
+        fail(f"the pharmacy was worth {before['cost_value']:.2f} before the transfer and "
+             f"{on_road['cost_value_with_in_transit']:.2f} with a box on the road: shipping stock changed what the "
+             f"stock is worth")
+    ledger_on_road = ledger_1200()
+    if abs(ledger_on_road - ledger_before) > 0.001:
+        fail(f"1200 moved from {ledger_before:.2f} to {ledger_on_road:.2f} on a branch-to-branch transfer, which "
+             f"never changes what the pharmacy owns")
+    apart = on_road["cost_value_with_in_transit"] - ledger_on_road
+    if abs(apart - gap) > 0.001:
+        fail(f"with a box in flight the valuation {on_road['cost_value_with_in_transit']:.2f} and 1200 "
+             f"{ledger_on_road:.2f} are {apart:.2f} apart; they were {gap:.2f} apart before the transfer, so the "
+             f"goods on the road are missing from the valuation")
+    row = next((r for r in call("GET", "/transfers/in-transit") if r.get("id") == transfer_id), None)
+    if row is None:
+        fail(f"transfer {transfer_id} is in flight but missing from /transfers/in-transit")
+    if abs(float(row.get("value") or 0) - box_cost) > 0.001:
+        fail(f"the transfers screen values the transfer at {row.get('value')}; it cost {box_cost:.2f}")
+    call("POST", f"/transfers/{transfer_id}/receive")
+    after = figures()
+    after_all = figures(None)
+    if abs(after["in_transit_cost_value"]) > 0.001:
+        fail(f"the transfer was received and {after['in_transit_cost_value']:.2f} is still on the road")
+    if abs(after_all["cost_value"] - before_all["cost_value"]) > 0.001:
+        fail(f"after the receipt the pharmacy's stock reads {after_all['cost_value']:.2f}; it read "
+             f"{before_all['cost_value']:.2f} before the transfer, so the two boxes landed nowhere")
+    if abs(after["cost_value"] - (before["cost_value"] - box_cost)) > 0.001:
+        fail(f"branch 1 sent a box away and reads {after['cost_value']:.2f}; it read {before['cost_value']:.2f} "
+             f"before the transfer and the box cost {box_cost:.2f}")
+    ok(f"transfer in flight: branch 1 shelf {on_road['cost_value']:.2f} plus {on_road['in_transit_cost_value']:.2f} "
+       f"on the road equals 1200 at {ledger_on_road:.2f}; received, the pharmacy is back to "
+       f"{after_all['cost_value']:.2f}")
+    return after
+
+
 def step_declaration():
-    """13) The VAT declaration, and the figure it prints is the ledger's own.
+    """14) The VAT declaration, and the figure it prints is the ledger's own.
 
     `net_vat_payable` is the output VAT less the input VAT the ledger booked, so it must equal minus the balance of
     2100 over the same month; the sign flips because a credit balance reads negative in the trial balance. Asked
@@ -300,7 +391,7 @@ def step_declaration():
 
 
 def step_restore(read_figures):
-    """14) A backup, a restore of it, and the same four figures before and after.
+    """15) A backup, a restore of it, and the same four figures before and after.
 
     The marker customer is written after the snapshot is taken, so it has to be gone once the snapshot is back.
     That is what proves the restore replaced the database instead of answering 200 and changing nothing; the four
@@ -552,7 +643,9 @@ def main():
     ok(f"a 5.00 drawer payment moved expected cash {float_before:.2f} -> {float_after:.2f}")
 
     # 6c) a return against the sale the walk just made: the refund leaves the drawer and the unit comes back.
-    refund = call("POST", f"/sales/{sale_id}/returns", {"items": [{"sale_item_id": sale_item_id, "quantity": 1}]})
+    # a return line says what condition the goods came back in; the API refuses one that does not (#2014)
+    refund = call("POST", f"/sales/{sale_id}/returns",
+                  {"items": [{"sale_item_id": sale_item_id, "quantity": 1, "condition": "sellable"}]})
     refunded = float((refund or {}).get("refund_amount") or 0)
     if abs(refunded - 10.0) > 0.001:
         fail(f"the return refunded {refunded}, wanted 10.0 for the unit the sale charged")
@@ -630,7 +723,7 @@ def main():
         fail(f"a 10.00 card sale moved the drawer {cash_before_card:.2f} -> {cash_after_card_sale:.2f}, "
              f"wanted no movement: the card money never went in the till")
     card_return = call("POST", f"/sales/{card_sale_id}/returns",
-                       {"items": [{"sale_item_id": card_lines[0].get("id"), "quantity": 1}]})
+                       {"items": [{"sale_item_id": card_lines[0].get("id"), "quantity": 1, "condition": "sellable"}]})
     refund_rail = (card_return or {}).get("refund_method")
     if (refund_rail or "").lower() != "card":
         fail(f"the refund of a card sale names the rail {refund_rail!r}, wanted card")
@@ -741,10 +834,13 @@ def main():
     # 12) a purchase order and its receipt: stock and the payable both move by the order's own figures
     step_purchase_receipt(medicine_id, supplier_id, available(), supplier_balance, available)
 
-    # 13) the declaration: the figure it prints has to be the ledger's own
+    # 13) a transfer on the road: the valuation still reconciles with 1200 while the goods are in flight
+    step_transfer(medicine_id, available)
+
+    # 14) the declaration: the figure it prints has to be the ledger's own
     step_declaration()
 
-    # 14) the restore: a backup, a restore of it, and the same four figures on both sides
+    # 15) the restore: a backup, a restore of it, and the same four figures on both sides
     def four_figures():
         """The four figures the restore is judged on: what is on the shelf, what is owed to the supplier, and the
         two ledger balances those two write to. Read from the screens' own endpoints, not from the database."""

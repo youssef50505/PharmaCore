@@ -241,7 +241,7 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(too_expensive.json()["code"], "return_amount_exceeds_sales")
 
         after = self.call("admin", "GET", "/api/shifts/current").json()["shift"]["figures"]["expected_cash"]
-        self.assertAlmostEqual(after, before - round(price * 2, 2), places=2)
+        self.assertAlmostEqual(float(after), float(before) - float(price) * 2, places=2)
         # The assistant cannot change the price, the pharmacist can use a lower amount.
         cheap = {"items": [{"medicine_id": med_id, "quantity": 1, "batch_id": batch_id, "unit_price": 0.5}]}
         self.assertEqual(self.call("assistant", "POST", "/api/returns", cheap).status_code, 403)

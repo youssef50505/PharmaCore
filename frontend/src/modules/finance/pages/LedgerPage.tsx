@@ -13,12 +13,14 @@ import { StatutoryDuesPanel } from '@/modules/finance/components/StatutoryDuesPa
 
 type Tab = 'cash' | 'trial' | 'journal' | 'balance' | 'opening' | 'periods' | 'dues' | 'accounts';
 
-interface TbRow { code: string; name_en: string; name_ar: string; type: string; debit: number; credit: number; balance: number }
-interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean }
+interface TbRow { code: string; name_en: string; name_ar: string; type: string; opening_balance: number; debit: number; credit: number; period_balance: number; balance: number }
+interface TrialBalance { accounts: TbRow[]; total_debit: number; total_credit: number; balanced: boolean; net_income: number; opening_balances_recorded: boolean; opening_as_of?: string | null; opening_included?: boolean; carried_forward?: boolean; carried_forward_from?: string | null }
 interface CashFlow { opening_known: boolean; opening: number; lines: { source: string; inflow: number; outflow: number; net: number }[]; net_change: number; closing: number }
 interface JournalEntry { date: string; source: string; memo: string; lines: { account: string; debit: number; credit: number }[] }
 interface BsRow { code: string; name_en: string; name_ar: string; amount: number }
-interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean }
+interface StockReconciliation { as_of: string; account: string; ledger_value: number; shelf_value: number; difference: number; tolerance: number; agrees: boolean }
+interface SheetWarning { code: string; severity: 'error' | 'warning'; message_en: string; message_ar: string; difference?: number; ledger_value?: number; shelf_value?: number }
+interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[]; stock_reconciliation?: StockReconciliation }
 interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
@@ -260,7 +262,13 @@ export const LedgerPage: React.FC = () => {
                   {pick('Opening balances are not recorded: cash, bank and inventory show only what moved in this period.', 'الأرصدة الافتتاحية غير مسجلة: الخزنة والبنك والمخزون بتعرض حركة الفترة بس.')}
                 </p>
               )}
-              {tb.opening_balances_recorded && tb.opening_included === false && (
+              {tb.carried_forward && (
+                <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                  {pick(`Brought forward from ${tb.carried_forward_from}: the opening column is what the account held then, and the balance column is where it ends.`,
+                        `مرحّل من ${tb.carried_forward_from}: عمود الافتتاحي هو رصيد الحساب ساعتها، وعمود الرصيد هو اللي بينتهي عليه.`)}
+                </p>
+              )}
+              {tb.opening_balances_recorded && tb.opening_included === false && !tb.carried_forward && (
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('Amounts show this period\'s movement only: the opening balances are not part of this view.', 'المبالغ بتعرض حركة الفترة بس: الأرصدة الافتتاحية مش داخلة في العرض ده.')}
                 </p>
@@ -272,6 +280,7 @@ export const LedgerPage: React.FC = () => {
                   <table className="w-full">
                     <thead className="bg-slate-50"><tr>
                       <th className={th}>{pick('Code', 'الكود')}</th><th className={th}>{pick('Account', 'الحساب')}</th><th className={th}>{pick('Type', 'النوع')}</th>
+                      {tb.carried_forward && <th className={th}>{pick('Opening', 'افتتاحي')}</th>}
                       <th className={th}>{pick('Debit', 'مدين')}</th><th className={th}>{pick('Credit', 'دائن')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th>
                     </tr></thead>
                     <tbody className="divide-y divide-slate-100">
@@ -279,12 +288,13 @@ export const LedgerPage: React.FC = () => {
                         <tr key={a.code}>
                           <td className={td}>{a.code}</td><td className="px-4 py-2.5 text-xs font-medium">{pick(a.name_en, a.name_ar)}</td>
                           <td className="px-4 py-2.5 text-xs">{pick(...(TYPES[a.type] || [a.type, a.type]))}</td>
+                          {tb.carried_forward && <td className={td}>{money(a.opening_balance)}</td>}
                           <td className={td}>{money(a.debit)}</td><td className={td}>{money(a.credit)}</td><td className={`${td} font-bold`}>{money(a.balance)}</td>
                         </tr>
                       ))}
                     </tbody>
                     <tfoot className="bg-slate-50 font-bold"><tr>
-                      <td className={td} colSpan={3}>{pick('Totals', 'الإجمالي')}</td>
+                      <td className={td} colSpan={tb.carried_forward ? 4 : 3}>{pick('Totals', 'الإجمالي')}</td>
                       <td className={td}>{money(tb.total_debit)}</td><td className={td}>{money(tb.total_credit)}</td>
                       <td className={td}>{tb.balanced ? pick('Balanced', 'متزن') : pick('Not balanced', 'غير متزن')}</td>
                     </tr></tfoot>
@@ -323,6 +333,30 @@ export const LedgerPage: React.FC = () => {
                 <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-3">
                   {pick('No opening balances yet: the sheet starts from nothing. Enter them in the Opening balances tab.', 'مفيش أرصدة افتتاحية لسه: الميزانية بتبدأ من صفر. سجلها من تبويب الأرصدة الافتتاحية.')}
                 </p>
+              )}
+              {(bs.warnings || []).map((w) => (
+                <p key={w.code} role="alert" data-testid={`sheet-warning-${w.code}`}
+                  className={`text-xs rounded-xl p-3 border ${w.severity === 'error' ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-amber-50 border-amber-200 text-amber-900'}`}>
+                  {pick(w.message_en, w.message_ar)}
+                </p>
+              ))}
+              {bs.stock_reconciliation && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-3" data-testid="stock-reconciliation">
+                  <h2 className="text-sm font-bold text-slate-800 mb-2">{pick('Stock on the shelf against the books', 'المخزون على الرف مقابل الدفتر')}</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                    <div className={td}>{pick('Records say', 'السجلات بتقول')}: <span className="font-bold">{money(bs.stock_reconciliation.shelf_value)}</span></div>
+                    <div className={td}>{pick('Ledger', 'الدفتر')}: <span className="font-bold">{money(bs.stock_reconciliation.ledger_value)}</span></div>
+                    <div className={`${td} font-bold ${bs.stock_reconciliation.agrees ? 'text-emerald-700' : bs.stock_reconciliation.difference > 0 ? 'text-rose-700' : 'text-amber-700'}`}>
+                      {pick('Difference', 'الفرق')}: {money(bs.stock_reconciliation.difference)}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {bs.stock_reconciliation.agrees
+                      ? pick(`The two agree within ${money(bs.stock_reconciliation.tolerance)}. The difference is printed even so: it is what the gap does over time that matters.`,
+                             `الاتنين متطابقين في حدود ${money(bs.stock_reconciliation.tolerance)}. والفرق مطبوع برضه: اللي يهم هو الفرق بيكبر إزاي مع الوقت.`)
+                      : pick('The two do not agree: the warning above says which number to look at.', 'الاتنين مش متطابقين: التحذير اللي فوق بيقول تبص على أنهي رقم.')}
+                  </p>
+                </div>
               )}
               <div className="grid md:grid-cols-2 gap-3">
                 {([['Assets', 'الأصول', bs.assets, bs.total_assets], ['Liabilities', 'الالتزامات', bs.liabilities, bs.total_liabilities]] as const).map(([en, ar, rows, total]) => (

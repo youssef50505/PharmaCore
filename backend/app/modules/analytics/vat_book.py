@@ -8,12 +8,12 @@ one month, same database, they printed 6368.50 of taxable turnover against 5388.
 defect, not either figure: both now read this function and there is no second place a base can be computed.
 """
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.models import Sale, SaleItem, SaleReturn, SaleReturnItem
 from app.shared.refund_days import first_refund_subquery, not_settled_by_returns, refund_day
 from app.shared.services import D

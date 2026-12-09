@@ -22,6 +22,17 @@ from app.main import app  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 
+_SEQ = [0]
+
+
+def _next_id() -> int:
+    """A counter, not `hash(name)`: Python randomises string hashing per process, so two names could share a number
+    and the test would fail for a reason nobody can reproduce (#2586)."""
+    _SEQ[0] += 1
+    return _SEQ[0]
+
+
+
 class LinePricePreviewTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -53,7 +64,7 @@ class LinePricePreviewTests(unittest.TestCase):
             "/api/medicines",
             json={
                 "name_en": name, "name_ar": name, "selling_price": box_price, "purchase_price": 10,
-                "barcode": str(abs(hash(name)))[:12].rjust(12, "9"),
+                "barcode": str(9_000_000_000 + _next_id()),
                 "strips_per_box": 1, "tablets_per_strip": 1, "min_stock": 0, "requires_prescription": False,
                 "branch_id": 1, "quantity": 0,
             },

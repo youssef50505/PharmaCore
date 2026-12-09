@@ -20,6 +20,7 @@ from app.main import app  # noqa: E402
 from app.models import Attendance, PayrollPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
+from support import dec  # noqa: E402
 
 MONTH = "2026-03"
 ABSENT = date(2026, 3, 17)     # a Tuesday
@@ -142,8 +143,8 @@ class PayrollEdges(unittest.TestCase):
         row = [x for x in run.json()["employees"] if x["user_id"] == self.ids["negative"]][0]
         self.assertEqual((row["net_pay"], row["paid"]), (-1439.68, False))
         self.assertEqual(run.json()["paid_now"], 5)  # the other five are paid, only the negative one waits
-        self.assertEqual(paid[self.ids["joiner_rows"]], 1894.24)
-        self.assertEqual(paid[self.ids["dayoff"]], 4585.60)
+        self.assertEqual(dec(paid[self.ids["joiner_rows"]]), dec(1894.24))
+        self.assertEqual(dec(paid[self.ids["dayoff"]]), dec(4585.60))
 
     def test_e_a_tiny_salary_rounds_each_line_to_the_piaster_and_pays_no_tax_under_the_threshold(self):
         # 100.00 / 208 x 8 h = 3.8462 -> 3.85; 11% of 3.85 = 0.4235 -> 0.42

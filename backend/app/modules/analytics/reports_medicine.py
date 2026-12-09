@@ -3,11 +3,11 @@
 Moved out of reports_service.py without a change of behaviour. The service imports these names back, so
 anything that imported or patched them on the service still resolves.
 """
-from decimal import Decimal
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
+from decimal import Decimal
 from app.models import Medicine, Sale, SaleItem
 from app.modules.analytics.reports_refunds import _discount_share_by_line, _refund_adjustments
 from app.modules.analytics.reports_schemas import _Scope

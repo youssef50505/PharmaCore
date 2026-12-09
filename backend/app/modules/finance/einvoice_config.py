@@ -80,9 +80,14 @@ class EtaConfig:
                 missing.append(key)
         return missing
 
-    def missing_for_submission(self) -> list[str]:
-        """Everything needed to send: receipt settings plus ETA credentials."""
-        missing = self.missing_for_building()
+    def missing_credentials(self) -> list[str]:
+        """The keys needed to reach ETA, and nothing else.
+
+        A receipt's identity is frozen in the document when it is built (#2593), so a send needs only the connection:
+        checking today's settings here would strand a queued invoice because the owner edited an address, which is
+        the same defect one step further out.
+        """
+        missing = []
         for name, value in (
             ("PHARMACORE_ETA_CLIENT_ID", self.client_id),
             ("PHARMACORE_ETA_CLIENT_SECRET", self.client_secret),
@@ -91,6 +96,10 @@ class EtaConfig:
             if not value:
                 missing.append(name)
         return missing
+
+    def missing_for_submission(self) -> list[str]:
+        """Everything a receipt built right now would need: its settings plus ETA credentials."""
+        return self.missing_for_building() + self.missing_credentials()
 
 
 # The ETA keys that can be set per branch: `_setting` reads `{key}_{branch_id}` before the shared value, so a

@@ -4,7 +4,7 @@ import csv
 import io
 import re
 import math
-from decimal import InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from datetime import timedelta
 from typing import Optional
 
@@ -41,7 +41,11 @@ from app.shared.services import (
     serialize_medicine,
     strip_medicine_cost,
     movement_cost,
+    money_for_column,
 )
+
+# the four decimals a Price column carries (app.models.base), so a review line reads like the row it describes
+PRICE_PLACES = Decimal("0.0001")
 
 # movement types that take stock out of a batch. quantity_change is signed, so a negative row is already outgoing;
 # the names are listed too because a type that means "gone" must not become correctable through a sign mistake.
@@ -704,8 +708,8 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         dosage_form=payload.dosage_form.strip(),
         strength=payload.strength.strip(),
         package_size=payload.package_size.strip(),
-        purchase_price=money_float(D(payload.purchase_price)),
-        selling_price=money_float(D(payload.selling_price)),
+        purchase_price=money_for_column(Medicine.purchase_price, D(payload.purchase_price)),
+        selling_price=money_for_column(Medicine.selling_price, D(payload.selling_price)),
         min_stock=payload.min_stock,
         storage_requirements=payload.storage_requirements.strip(),
         image_url=payload.image_url.strip(),
@@ -809,7 +813,10 @@ def update_medicine(db: Session, current_user: User, medicine_id: int, payload: 
             new_value = money_round(D(update_data[field]))
             if old_value == new_value:
                 continue
-            line = f"{field}: {old_value} -> {update_data[field]}"
+            # both sides at the price columns' own four decimals: a price that arrives as a JSON number 75.0 must
+            # read 75.0000 beside the 68.0000 the row already holds, or the review line hides the move it records
+            line = (f"{field}: {D(old_value).quantize(PRICE_PLACES, ROUND_HALF_UP)}"
+                    f" -> {D(new_value).quantize(PRICE_PLACES, ROUND_HALF_UP)}")
             if field == "selling_price":
                 if price_move_pct is None:
                     line += " (no old price to measure a change from)"
@@ -1028,7 +1035,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
         expiry_date=payload.expiry_date,
         quantity=payload.quantity,
         initial_quantity=payload.quantity,
-        purchase_price=money_float(D(payload.purchase_price)),
+        purchase_price=money_for_column(MedicineBatch.purchase_price, D(payload.purchase_price)),
         # the lot enters at the medicine's price; a price in the payload moves it through the guard just below, so a
         # lot cannot arrive carrying a price the limit never saw (#2385)
         selling_price=med.selling_price,

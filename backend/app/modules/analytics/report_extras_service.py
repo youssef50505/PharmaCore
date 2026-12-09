@@ -5,9 +5,9 @@ Money is Decimal; floats appear only in the output. Profit and loss follows the 
 page: revenue of completed sales, minus the cost of goods sold when they were sold, minus operating expenses of
 the month (supplier payments are not deducted twice)."""
 import calendar
+import json
 import re
 from datetime import date, datetime, timedelta
-from decimal import Decimal
 from typing import Optional
 
 from fastapi import HTTPException
@@ -15,6 +15,7 @@ from fastapi.responses import Response
 from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session, joinedload
 
+from decimal import Decimal
 from app.modules.analytics.report_export import pct_of
 from app.modules.analytics.reports_figures import margin_pct
 from app.modules.purchasing.purchases_service import po_tax_share
@@ -24,8 +25,8 @@ from app.modules.finance.payroll_paid import (employer_insurance_parts, employer
 from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
-from app.models import (Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem, SaleReturn, SaleReturnItem,
-                            Shift, ShiftHandover, SupplierCreditNote, User)
+from app.models import (AccountingPeriodClose, Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem,
+                            SaleReturn, SaleReturnItem, Shift, ShiftHandover, SupplierCreditNote, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.shared.values import line_net_after_discount, refund_net_by_sale_item
@@ -171,6 +172,51 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
             "net_profit_change_pct": pct_change(cur["net"], prev["net"]),
         },
     }
+
+
+NOT_FROZEN = "not_frozen_at_close"
+
+
+def _closed_comparison(db: Session, month: str, branch_id: Optional[int], live_tax, live_input_vat,
+                       live_net_payable) -> Optional[dict]:
+    """The figures a closed month was closed with, beside what the same month computes to today (#1889).
+
+    A close stores six figures on `AccountingPeriodClose.summary` and nothing else, so a rule fix that moves the
+    month's tax leaves the filed return saying one thing and today's calculation another, with nobody able to see it.
+    This compares the one figure both sides hold - the month's net output tax, frozen as `tax_net` - and says so
+    plainly about the rest.
+
+    What the close did not freeze is named, never blank and never zero: a difference printed as 0.00 for a figure
+    nobody compared is a reassurance that is worse than no check at all (#1889). `None` is "cannot compare", and
+    `reason` says why: `not_frozen_at_close` for a figure the close never stored, `branch_view` for a branch slice of
+    a close that is shop-wide.
+    """
+    row = db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first()
+    if row is None:
+        return None
+    summary = json.loads(row.summary) if row.summary else {}
+    frozen_tax = summary.get("tax_net")
+    figures = []
+    if frozen_tax is None:
+        figures.append({"key": "output_vat", "frozen": None, "today": money_float(live_tax), "difference": None,
+                        "comparable": False, "reason": NOT_FROZEN})
+    elif branch_id:
+        # the close froze the shop's month, not one branch's: subtracting a branch slice from it would invent a
+        # difference that belongs to the other branch
+        figures.append({"key": "output_vat", "frozen": money_float(frozen_tax), "today": money_float(live_tax),
+                        "difference": None, "comparable": False, "reason": "branch_view"})
+    else:
+        figures.append({"key": "output_vat", "frozen": money_float(frozen_tax), "today": money_float(live_tax),
+                        "difference": money_float(D(str(live_tax)) - D(str(frozen_tax))), "comparable": True,
+                        "reason": None})
+    # input VAT and the payable were never part of the freeze: both are compared against nothing, and the sheet says
+    # so instead of printing the day's figure as if it had been filed (#1889, the #1878 case)
+    figures.append({"key": "input_vat", "frozen": None, "today": live_input_vat, "difference": None,
+                    "comparable": False, "reason": NOT_FROZEN})
+    figures.append({"key": "net_vat_payable", "frozen": None, "today": live_net_payable, "difference": None,
+                    "comparable": False, "reason": NOT_FROZEN})
+    return {"month": month, "closed_on": row.closed_at.isoformat() if row.closed_at else None,
+            "closed_by": row.closed_by, "figures": figures}
 
 
 def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
@@ -401,6 +447,11 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         # a net netted against purchases nobody entered is not a figure: when the input VAT is unrecorded the paper
         # cannot print a final payable either, or it says "not known" and "28.00" in the same breath (#2281)
         "net_vat_payable": None if input_vat_reported is None else money_float(t["tax"] - input_vat), "days": days,
+        # what this month was closed with, beside what it computes to today; `null` when it is not closed (#1889)
+        "closed": _closed_comparison(
+            db, label, branch_id, t["tax"], input_vat_reported,
+            None if input_vat_reported is None else money_float(t["tax"] - input_vat),
+        ),
     }
 
 

@@ -30,12 +30,15 @@ from app.shared.services import (
     get_settings_dict,
     ledger_row,
     money_float,
+    money_for_column,
     money_round,
     next_sequence_number,
     payment_terms_days,
     unit_qty,
     movement_cost,
+    seller_block,
 )
+from app.shared.document_identity import PURCHASE_ORDER, paper_identity
 from app.core.access import require_own_branch
 from app.core.errors import ApiError
 from app.modules.catalog import price_change_guard
@@ -161,12 +164,18 @@ def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user
     if not po:
         raise ApiError(404, "purchase_order_not_found", "Purchase order not found.")
     require_own_branch(current_user, po.branch_id)
+    # The supplier holding this order has to be able to tell which registered shop sent it (#2594). A purchase order
+    # is not a tax document and freezes no identity, so the reader hands back today's settings and the sentence that
+    # says they are the ones current at the print date.
+    settings = get_settings_dict(db)
+    paper_settings, identity_note = paper_identity(db, PURCHASE_ORDER, po.id, settings, po.branch, lang)
     pdf_bytes = build_pdf_report(
         po_document_title(po, lang),
         po_document_subtitle(po, lang),
         po_document_headers(lang),
         po_document_rows(po, lang),
         lang=lang,
+        extra=seller_block(paper_settings, identity_note, lang, po.branch),
     )
     return Response(
         content=pdf_bytes,
@@ -527,7 +536,7 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
             approval_status=needs,
             total_amount=total,
             paid_amount=0.0,
-            tax_amount=money_float(tax) if tax is not None else None,
+            tax_amount=money_for_column(PurchaseOrder.tax_amount, tax) if tax is not None else None,
             order_date=clock.today(),
             expected_date=payload.expected_date or (clock.today() + timedelta(days=3)),
             notes=payload.notes,
@@ -537,7 +546,9 @@ def create_purchase_order(payload: PurchaseOrderCreate, db: Session, current_use
                     medicine_id=i.medicine_id,
                     quantity_ordered=i.quantity_ordered,
                     unit="box",
-                    unit_cost=money_float(D(i.unit_cost)),
+                    # a unit cost is entered to the piaster: rounding it to the column's four decimals would store 1.005
+                    # where the line total was computed from 1.01, and receiving would then owe a different number
+                    unit_cost=money_round(D(i.unit_cost)),
                 )
                 for i in payload.items
             ],
@@ -721,7 +732,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     expiry_date=rec.expiry_date,
                     quantity=rec.quantity_received,
                     initial_quantity=rec.quantity_received,
-                    purchase_price=money_float(new_purchase_price),
+                    purchase_price=money_for_column(MedicineBatch.purchase_price, new_purchase_price),
                     status="active",
                 )
                 batch = (MedicineBatch(**lot_fields) if carries_own_price or med is None
@@ -751,7 +762,7 @@ def receive_purchase_order(po_id: int, payload: ReceivePORequest, db: Session, c
                     branch_id=po.branch_id,
                     movement_type="purchase",
                     **ledger_row(batch.medicine, rec.quantity_received),
-                    unit_cost=money_float(new_purchase_price),
+                    unit_cost=money_for_column(StockMovement.unit_cost, new_purchase_price),
                     reference_type="PO",
                     reference_id=po.id,
                     reason=f"Received {po.po_number} (Batch {batch.batch_number})",
