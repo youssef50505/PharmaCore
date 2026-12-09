@@ -43,16 +43,25 @@ describe('scanBox', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('keeps one copy of a line both passes read, in the first pass spelling', async () => {
+  it('keeps the more confident reading of a line both passes saw, and only one copy of it', async () => {
     const r = await scan({
       gray: [line('PANADOL 500 mg', 60), line('24 film coated tablets', 90)],
       colour: [line('Panadol 500 mg', 95), line('Paracetamol', 92)],
     });
-    // the merge keeps whichever pass read it first, so the colour pass cannot rewrite a line already read
+    // the weaker first reading must not survive: the confident pass spells it, and only once
+    expect(r.raw).toContain('Panadol 500 mg');
+    expect(r.raw).not.toContain('PANADOL 500 mg');
     expect(r.raw.toLowerCase().split('panadol 500 mg').length - 1).toBe(1);
-    expect(r.raw).toContain('PANADOL 500 mg');
     expect(r.raw).toContain('Paracetamol');
-    expect(r.name).toBe('PANADOL 500 mg');
+    expect(r.name).toBe('Panadol 500 mg');
+  });
+
+  it('keeps the first reading when both passes are equally confident', async () => {
+    const r = await scan({
+      gray: [line('PANADOL 500 mg', 95)],
+      colour: [line('Panadol 500 mg', 95)],
+    });
+    expect(r.raw).toBe('PANADOL 500 mg');
   });
 
   it('drops what only the colour pass saw when it is not confident', async () => {
