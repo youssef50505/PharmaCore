@@ -24,6 +24,12 @@ from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
 from app.shared.services import D, allocate_money, money_ar, money_float, money_round
 
+# What counts as the stock line and the stock records disagreeing (#2078). Money is booked to the piaster, and a loose
+# tablet's share of a box cost repeats: summing those shares over a shop's stock leaves a residue of a few piasters
+# that says nothing about missing stock. One pound is above that arithmetic and far below any real gap - the shop in
+# #2078 was out by 147,758.00 - so a difference under it is not reported.
+STOCK_GAP_TOLERANCE = D("1.00")
+
 ACCOUNTS = {
     "1000": ("Cash", "الخزنة", "asset"),
     "1010": ("Bank and cards", "البنك والبطاقات", "asset"),
@@ -590,6 +596,24 @@ def opening_stock_share(db: Session, branch_id: Optional[int]) -> Decimal:
     if branch_id not in ids:
         return ZERO
     return allocate_money(entered, [1] * len(ids))[ids.index(branch_id)]
+
+
+def shelf_cost_value(db: Session) -> Decimal:
+    """What the batch rows say the shelf is worth at cost, every status included (#2078).
+
+    This is the other side of the stock line: the goods themselves, counted at what they were bought for. Expired and
+    quarantined batches are in it because the books paid for them and still carry them; a valuation screen that leaves
+    them out is answering a different question, and comparing the two would report the expired stock as a gap every
+    day. A batch row with no movement behind it - a restore that lost the movements, a hand-fix in SQL - shows up here
+    and nowhere else, which is the case #2078 is about."""
+    from app.shared.services import tablets_per_box
+    total = ZERO
+    rows = db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine)).all()
+    for b in rows:
+        pack = max(1, tablets_per_box(b.medicine)) if b.medicine is not None else 1
+        cost = D(b.purchase_price or 0)
+        total += D(b.quantity or 0) * cost + (D(b.loose_units or 0) * cost / D(pack))
+    return money_round(total)
 
 
 def stock_value_at(db: Session, as_of: date, branch_id: Optional[int] = None) -> Decimal:
