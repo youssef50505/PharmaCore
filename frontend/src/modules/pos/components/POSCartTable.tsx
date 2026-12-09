@@ -17,6 +17,9 @@ export interface CartLine {
   tabs: number;
   discount: number; // EGP on the whole line
   short?: { available: number; needed: number }; // tablets: the branch stock the server had when this cart was resumed
+  /** the last quantity the cashier typed in a part, before the stock clamp: a catalogue refresh runs it through the
+   *  clamp again against the shelf it now has, so a line is never held at zero while the row shows stock (#2577) */
+  asked?: { part: 'boxes' | 'strips' | 'tabs'; value: number };
 }
 
 interface Props {
