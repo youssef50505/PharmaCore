@@ -226,8 +226,8 @@ export function emulateEscPos(bytes: Buffer): EscPosEmulation {
         case 0x21: {
           // GS ! n — size multipliers
           const value = bytes[i + 2] ?? 0;
-          scaleX = clampScale(((value >> 0) & 0x07) + 1);
-          scaleY = clampScale(((value >> 4) & 0x07) + 1);
+          scaleX = clampScale(((value >> 4) & 0x07) + 1);
+          scaleY = clampScale(((value >> 0) & 0x07) + 1);
           i += 3;
           continue;
         }

@@ -203,8 +203,8 @@ export class EscPosBuilder {
     } else {
       this.push(ESC, 0x21, 0x00);
     }
-    // GS ! packs width and height multipliers into one byte.
-    return this.push(GS, 0x21, (((scaleY - 1) & 0x07) << 4) | ((scaleX - 1) & 0x07));
+    // GS ! packs both multipliers into one byte: bits 4-6 width, bits 0-2 height (Epson ESC/POS reference).
+    return this.push(GS, 0x21, (((scaleX - 1) & 0x07) << 4) | ((scaleY - 1) & 0x07));
   }
 
   /** `ESC 3 n` — line spacing in dots (0 = printer default). */
