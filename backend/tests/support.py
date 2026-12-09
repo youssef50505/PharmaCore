@@ -97,3 +97,17 @@ def tender(net, pct: str = SHOP_VAT_PCT) -> Decimal:
     net = Decimal(str(net)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     tax = (net * Decimal(str(pct)) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return net + tax
+
+
+def assert_money_delta(case, before, after, change, what="the figure"):
+    """Assert a money figure moved by exactly the change the test is worth.
+
+    Three red runs in one night came from asserting absolute numbers instead of deltas (#2082): a test expected the
+    seeded shop's aging bucket to read 200.00, another compared the whole book's aging total with account 2000, and a
+    third expected a supplier's balance to be 6,836.00. None of those is a fact about the code; each is a fact about the
+    fixture, and the fixture moves whenever the demo changes. Read the figure before, read it after, assert the
+    difference. If a test genuinely needs a shop-wide total, compare it with the record that should equal it, not with
+    a number typed into the test.
+    """
+    got = Decimal(str(after or 0)) - Decimal(str(before or 0))
+    case.assertEqual(got, Decimal(str(change)), f"{what} moved by {got}, expected {change}")

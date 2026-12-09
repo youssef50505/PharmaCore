@@ -19,6 +19,7 @@ from app.main import app  # noqa: E402
 from app.core.errors import ApiError  # noqa: E402
 from app.models import Medicine, MedicineBatch, Notification, PurchaseOrder, Supplier, SupplierPayment, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
+from tests.support import assert_money_delta  # noqa: E402
 from app.core import clock
 
 LOGINS = {"admin": ("admin", "admin123"), "pharmacist": ("pharmacist", "pharma123"),
@@ -397,8 +398,8 @@ class PurchaseTests(unittest.TestCase):
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         self.assertEqual(r.status_code, 200, r.text)
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], _cur0 + 200.0)
-        self.assertEqual(entry["overdue_total"], _over0)
+        assert_money_delta(self, _cur0, entry["buckets"]["current"], 200.0, "the current bucket")
+        assert_money_delta(self, _over0, entry["overdue_total"], 0.0, "the overdue total")
         self.assertEqual(entry["overdue_pos"], [])
         # not overdue: no alert
         db = SessionLocal()
@@ -419,9 +420,9 @@ class PurchaseTests(unittest.TestCase):
             db.close()
         r = self.call("admin", "GET", "/api/purchases/payables-aging")
         entry = next(e for e in r.json()["suppliers"] if e["supplier_id"] == sid)
-        self.assertEqual(entry["buckets"]["current"], _cur0)
-        self.assertEqual(entry["buckets"]["1-30"], 200.0)
-        self.assertEqual(entry["overdue_total"], _over0 + 200.0)
+        assert_money_delta(self, _cur0, entry["buckets"]["current"], 0.0, "the current bucket")
+        assert_money_delta(self, 0.0, entry["buckets"]["1-30"], 200.0, "the 1-30 bucket")
+        assert_money_delta(self, _over0, entry["overdue_total"], 200.0, "the overdue total")
         self.assertEqual(entry["max_days_overdue"], 10)
         self.assertEqual(entry["overdue_pos"][0]["po_number"], self.po(po_id)["po_number"])
         self.assertGreaterEqual(r.json()["overdue_total"], entry["overdue_total"])
