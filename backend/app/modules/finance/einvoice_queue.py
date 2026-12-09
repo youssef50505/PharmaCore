@@ -40,6 +40,9 @@ from app.modules.finance.einvoice_config import EtaConfig, load_config
 from app.modules.finance.einvoice_serialization import batch_hash, from_wire_json, to_wire_json
 from app.modules.finance.einvoice_signing import Signer, SigningError
 from app.modules.finance.einvoice_validation import validate_receipt
+from app.shared.document_identity import (
+    SALE_RECEIPT, SALE_RETURN, document_identity, identity_settings,
+)
 from app.shared.services import D, money_round
 from app.shared.values import paid_by_line
 
@@ -93,6 +96,28 @@ def _chain_for_update(db: Session, pos_serial: str) -> EtaPosChain:
     return chain
 
 
+def issued_identity(db: Session, *, kind: str, sale_id: Optional[int], return_id: Optional[int],
+                    settings: dict[str, str], branch) -> tuple[dict[str, str], bool]:
+    """(the settings this document is built from, whether they come from the identity frozen when it was issued).
+
+    The document sent to ETA has to name the seller the paper in the customer's hand names (#2593): the row
+    `freeze_identity` wrote inside the sale's or the return's own transaction, laid over today's settings. A document
+    written before that table existed has no row; it is built from today's settings and the second value is False, so
+    a submission that took the fallback is visible in the queue instead of passing itself off as issued under an
+    identity it never had.
+    """
+    row = None
+    if kind == "sale":
+        row = document_identity(db, SALE_RECEIPT, sale_id)
+    elif return_id is not None:
+        row = document_identity(db, SALE_RETURN, return_id)
+    else:
+        # a credit note for a whole-invoice refund is keyed by its sale and has no row of its own: the identity the
+        # invoice it credits was issued under is the one it names
+        row = document_identity(db, SALE_RECEIPT, sale_id)
+    return identity_settings(settings, row, branch), row is not None
+
+
 def _store(
     db: Session,
     *,
@@ -104,6 +129,7 @@ def _store(
     receipt_number: str,
     build,
     now: datetime,
+    frozen: bool = True,
 ) -> EtaOutbox:
     """Build with the current chain value, validate, and store. A receipt that cannot be built is stored as blocked."""
     with CHAIN_LOCK:
@@ -123,6 +149,7 @@ def _store(
             return_id=return_id,
             pos_serial=cfg.pos_serial,
             receipt_number=receipt_number,
+            identity_frozen=frozen,
             created_at=now,
             updated_at=now,
         )
@@ -200,19 +227,24 @@ def enqueue_sale_receipt(db: Session, sale, now: Optional[datetime] = None) -> O
 
     now = now or clock.now()
     settings = get_settings_dict(db)
-    cfg = load_config(settings, getattr(sale, "branch", None))
+    branch = getattr(sale, "branch", None)
+    live = load_config(settings, branch)
     start = parse_start(settings)
-    if not cfg.enabled or start is None:
+    if not live.enabled or start is None:
         return None
     if getattr(sale, "created_at", None) is not None and sale.created_at < start:
         return None  # a sale from before eta_start_at is never sent by accident
     existing = stored_receipt(db, sale_id=sale.id)
     if existing is not None:
         return existing
+    # the document names the seller the paper names (#2593), including the POS serial its chain hangs off
+    issued, frozen = issued_identity(db, kind="sale", sale_id=sale.id, return_id=None, settings=settings,
+                                     branch=branch)
+    cfg = load_config(issued, branch)
     return _store(
         db, cfg=cfg, branch_id=sale.branch_id, kind="sale", sale_id=sale.id, return_id=None,
-        receipt_number=sale.invoice_number,
-        build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
+        receipt_number=sale.invoice_number, frozen=frozen,
+        build=lambda prev, s=sale, c=cfg, st=issued: build_sale_receipt(s, c, st, prev),
         now=now,
     )
 
@@ -255,8 +287,7 @@ def enqueue_return_receipt(db: Session, ret, now: Optional[datetime] = None) -> 
     )
     if sale is None:
         return None
-    cfg = load_config(settings, sale.branch)
-    if not cfg.enabled:
+    if not load_config(settings, sale.branch).enabled:
         return None
     if getattr(ret, "created_at", None) is not None and ret.created_at < start:
         return None
@@ -266,10 +297,13 @@ def enqueue_return_receipt(db: Session, ret, now: Optional[datetime] = None) -> 
     ref = _sale_receipt_uuid(db, sale.id)
     if not ref:
         return None
+    issued, frozen = issued_identity(db, kind="return", sale_id=sale.id, return_id=ret.id, settings=settings,
+                                     branch=sale.branch)
+    cfg = load_config(issued, sale.branch)
     return _store(
         db, cfg=cfg, branch_id=ret.branch_id, kind="return", sale_id=sale.id, return_id=ret.id,
-        receipt_number=f"RET-{ret.id}",
-        build=lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u),
+        receipt_number=f"RET-{ret.id}", frozen=frozen,
+        build=lambda prev, r=ret, s=sale, c=cfg, u=ref, st=issued: build_return_receipt(r, s, c, st, prev, u),
         now=now,
     )
 
@@ -314,11 +348,13 @@ def _ingest_sales(db: Session, settings: dict, start: datetime, limit: int, now:
         .all()
     )
     for sale in sales:
-        cfg = load_config(settings, sale.branch)
+        issued, frozen = issued_identity(db, kind="sale", sale_id=sale.id, return_id=None, settings=settings,
+                                         branch=sale.branch)
+        cfg = load_config(issued, sale.branch)
         _store(
             db, cfg=cfg, branch_id=sale.branch_id, kind="sale", sale_id=sale.id, return_id=None,
-            receipt_number=sale.invoice_number,
-            build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
+            receipt_number=sale.invoice_number, frozen=frozen,
+            build=lambda prev, s=sale, c=cfg, st=issued: build_sale_receipt(s, c, st, prev),
             now=now,
         )
     return len(sales)
@@ -342,7 +378,7 @@ def _ingest_returns(db: Session, settings: dict, start: datetime, limit: int, no
         if not ret.sale_id:
             skipped += 1  # a return with no invoice has no receipt to reference
             _store_blocked_return(db, ret, load_config(settings, db.get(Branch, ret.branch_id)),
-                                  "return without an invoice cannot reference a sale receipt", now)
+                                  "return without an invoice cannot reference a sale receipt", now, frozen=False)
             continue
         sale = (
             db.query(Sale)
@@ -350,19 +386,22 @@ def _ingest_returns(db: Session, settings: dict, start: datetime, limit: int, no
             .filter(Sale.id == ret.sale_id).first()
         )
         ref = _sale_receipt_uuid(db, sale.id)
-        cfg = load_config(settings, sale.branch)
+        issued, frozen = issued_identity(db, kind="return", sale_id=sale.id, return_id=ret.id, settings=settings,
+                                         branch=sale.branch)
+        cfg = load_config(issued, sale.branch)
         if not ref:
             # The sale was made before e-receipts started, or its receipt is blocked. Wait for the sale receipt.
             if db.query(EtaOutbox.id).filter(EtaOutbox.sale_id == sale.id, EtaOutbox.doc_kind == "sale").first():
                 skipped += 1
                 continue
-            _store_blocked_return(db, ret, cfg, "the original sale has no ETA receipt (sold before e-receipts started)", now)
+            _store_blocked_return(db, ret, cfg, "the original sale has no ETA receipt (sold before e-receipts started)",
+                                  now, frozen=frozen)
             skipped += 1
             continue
         _store(
             db, cfg=cfg, branch_id=ret.branch_id, kind="return", sale_id=sale.id, return_id=ret.id,
-            receipt_number=f"RET-{ret.id}",
-            build=lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u),
+            receipt_number=f"RET-{ret.id}", frozen=frozen,
+            build=lambda prev, r=ret, s=sale, c=cfg, u=ref, st=issued: build_return_receipt(r, s, c, st, prev, u),
             now=now,
         )
         queued += 1
@@ -388,13 +427,15 @@ def _ingest_full_refunds(db: Session, settings: dict, start: datetime, limit: in
         ref = _sale_receipt_uuid(db, sale.id)
         if not ref:
             continue
-        cfg = load_config(settings, sale.branch)
+        issued, frozen = issued_identity(db, kind="return", sale_id=sale.id, return_id=None, settings=settings,
+                                         branch=sale.branch)
+        cfg = load_config(issued, sale.branch)
         fake = SimpleNamespace(id=sale.id, created_at=now, refund_method=sale.payment_method)
         _store(
             db, cfg=cfg, branch_id=sale.branch_id, kind="return", sale_id=sale.id, return_id=None,
-            receipt_number=f"REF-{sale.id}",
-            build=lambda prev, s=sale, c=cfg, u=ref, f=fake: build_return_receipt(
-                f, s, c, settings, prev, u, return_items=_full_refund_rows(s), receipt_number=f"REF-{s.id}"),
+            receipt_number=f"REF-{sale.id}", frozen=frozen,
+            build=lambda prev, s=sale, c=cfg, u=ref, f=fake, st=issued: build_return_receipt(
+                f, s, c, st, prev, u, return_items=_full_refund_rows(s), receipt_number=f"REF-{s.id}"),
             now=now,
         )
         queued += 1
@@ -424,10 +465,11 @@ def ingest(db: Session, now: Optional[datetime] = None, limit: int = 500) -> dic
 
 
 
-def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str, now: datetime) -> None:
+def _store_blocked_return(db: Session, ret: SaleReturn, cfg: EtaConfig, why: str, now: datetime,
+                          frozen: bool = True) -> None:
     db.add(EtaOutbox(branch_id=ret.branch_id, doc_kind="return", sale_id=ret.sale_id, return_id=ret.id,
                      pos_serial=cfg.pos_serial, receipt_number=f"RET-{ret.id}", status="blocked",
-                     last_error=why, created_at=now, updated_at=now))
+                     last_error=why, identity_frozen=frozen, created_at=now, updated_at=now))
     db.commit()
 
 
@@ -463,11 +505,13 @@ def _retry_blocked_sales(db: Session, settings: dict, now: datetime) -> int:
         sale = _sale_for_receipt(db, row.sale_id)
         if sale is None:
             continue
-        cfg = load_config(settings, sale.branch)
+        issued, frozen = issued_identity(db, kind="sale", sale_id=sale.id, return_id=None, settings=settings,
+                                         branch=sale.branch)
+        cfg = load_config(issued, sale.branch)
         new = _store(
             db, cfg=cfg, branch_id=row.branch_id, kind="sale", sale_id=sale.id, return_id=None,
-            receipt_number=row.receipt_number,
-            build=lambda prev, s=sale, c=cfg: build_sale_receipt(s, c, settings, prev),
+            receipt_number=row.receipt_number, frozen=frozen,
+            build=lambda prev, s=sale, c=cfg, st=issued: build_sale_receipt(s, c, st, prev),
             now=now,
         )
         if _replace_blocked_row(db, row, new, now):
@@ -498,21 +542,24 @@ def _retry_blocked_returns(db: Session, settings: dict, now: datetime) -> int:
         ref = _sale_receipt_uuid(db, sale.id)
         if not ref:
             continue  # the sale still has no receipt of its own
-        cfg = load_config(settings, sale.branch)
+        issued, frozen = issued_identity(db, kind="return", sale_id=sale.id, return_id=row.return_id,
+                                         settings=settings, branch=sale.branch)
+        cfg = load_config(issued, sale.branch)
         if row.return_id:
             ret = db.get(SaleReturn, row.return_id)
             if ret is None:
                 continue
-            build = lambda prev, r=ret, s=sale, c=cfg, u=ref: build_return_receipt(r, s, c, settings, prev, u)
+            build = lambda prev, r=ret, s=sale, c=cfg, u=ref, st=issued: build_return_receipt(
+                r, s, c, st, prev, u)
             receipt_number = f"RET-{ret.id}"
         else:
             fake = SimpleNamespace(id=sale.id, created_at=now, refund_method=sale.payment_method)
-            build = lambda prev, s=sale, c=cfg, u=ref, f=fake: build_return_receipt(
-                f, s, c, settings, prev, u, return_items=_full_refund_rows(s), receipt_number=f"REF-{s.id}")
+            build = lambda prev, s=sale, c=cfg, u=ref, f=fake, st=issued: build_return_receipt(
+                f, s, c, st, prev, u, return_items=_full_refund_rows(s), receipt_number=f"REF-{s.id}")
             receipt_number = f"REF-{sale.id}"
         new = _store(
             db, cfg=cfg, branch_id=row.branch_id, kind="return", sale_id=sale.id, return_id=row.return_id,
-            receipt_number=receipt_number, build=build, now=now,
+            receipt_number=receipt_number, build=build, now=now, frozen=frozen,
         )
         if _replace_blocked_row(db, row, new, now):
             fixed += 1
@@ -550,8 +597,11 @@ def reissue(db: Session, outbox_id: int, now: Optional[datetime] = None) -> EtaO
         .options(joinedload(Sale.items).joinedload(SaleItem.medicine), joinedload(Sale.branch), joinedload(Sale.customer))
         .filter(Sale.id == old.sale_id).first()
     )
-    cfg = load_config(settings, sale.branch)
-    doc = build_sale_receipt(sale, cfg, settings, old.previous_uuid, reference_old_uuid=old.uuid)
+    # a re-issue is the same document issued again: it keeps the identity the sale was issued under (#2593)
+    issued, frozen = issued_identity(db, kind="sale", sale_id=sale.id, return_id=None, settings=settings,
+                                     branch=sale.branch)
+    cfg = load_config(issued, sale.branch)
+    doc = build_sale_receipt(sale, cfg, issued, old.previous_uuid, reference_old_uuid=old.uuid)
     problems = validate_receipt(doc)
     if problems:
         raise ReceiptBuildError(problems)
@@ -560,7 +610,7 @@ def reissue(db: Session, outbox_id: int, now: Optional[datetime] = None) -> EtaO
         pos_serial=cfg.pos_serial, receipt_number=old.receipt_number, uuid=doc["header"]["uuid"],
         previous_uuid=old.previous_uuid, reference_old_uuid=old.uuid, issued_at=old.issued_at,
         total_amount=float(doc["totalAmount"]), payload=to_wire_json(doc), status="queued",
-        next_attempt_at=now, created_at=now, updated_at=now,
+        identity_frozen=frozen, next_attempt_at=now, created_at=now, updated_at=now,
     )
     old.status = "superseded"
     old.updated_at = now
@@ -717,9 +767,11 @@ def process_due(db: Session, client_factory, signer_factory, now: Optional[datet
         by_branch.setdefault(r.branch_id, []).append(r)
     for branch_id, rows in by_branch.items():
         cfg = load_config(settings, db.get(Branch, branch_id))
-        missing = cfg.missing_for_submission()
+        # only the connection: the seller block is inside the stored document, frozen when it was built (#2593), so
+        # an edit to Settings today must not strand a receipt that was issued under a complete identity
+        missing = cfg.missing_credentials()
         if missing:
-            _fail_rows(db, rows, "waiting for ETA settings: " + ", ".join(missing), now, 1800)
+            _fail_rows(db, rows, "waiting for ETA credentials: " + ", ".join(missing), now, 1800)
             totals["retry"] += len(rows)
             continue
         client = client_factory(cfg)
@@ -782,9 +834,14 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
     counts = {s: 0 for s in ("blocked", "queued", "submitted", "valid", "invalid", "superseded")}
     at_risk = 0
     oldest = None
+    unfrozen = 0
     stuck: list[dict[str, Any]] = []
     for r in q.all():
         counts[r.status] = counts.get(r.status, 0) + 1
+        if r.identity_frozen is False:
+            # built from live settings because nothing was frozen when the document was issued (#2593): the owner
+            # sees the count here instead of trusting a submission that names whatever the shop calls itself today
+            unfrozen += 1
         if r.status in ("blocked", "queued", "invalid"):
             age = (now - r.created_at).total_seconds() / 3600 if r.created_at else 0
             if age >= AT_RISK_HOURS:
@@ -802,10 +859,12 @@ def queue_summary(db: Session, branch_id: Optional[int] = None, now: Optional[da
                     "status": r.status,
                     "attempts": r.attempts or 0,
                     "age_hours": round(age, 1),
+                    "identity_frozen": bool(r.identity_frozen),
                     "last_error": (r.last_error or "")[:300],
                 })
     stuck.sort(key=lambda row: (-row["age_hours"], -row["attempts"]))
     return {"counts": counts, "at_risk": at_risk, "stuck": len(stuck), "stuck_attempts": STUCK_ATTEMPTS,
+            "identity_not_frozen": unfrozen,
             "stuck_rows": stuck[:STUCK_ROWS_LIMIT],
             "oldest_unsent": oldest.isoformat() if oldest else None,
             "deadline_hours": codes.SUBMIT_DEADLINE_HOURS}
