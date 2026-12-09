@@ -695,6 +695,9 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
                 "status": p.status,
                 "order_date": p.order_date.isoformat() if p.order_date else None,
                 "total_amount": money_float(D(p.total_amount)),
+                # what the order is actually billed at: the goods plus the tax the receipt books onto the account
+                "tax_amount": money_float(D(p.tax_amount or 0)),
+                "total_with_tax": money_float(D(p.total_amount) + D(p.tax_amount or 0)),
                 "paid_amount": money_float(D(p.paid_amount)),
             }
             for p in pos

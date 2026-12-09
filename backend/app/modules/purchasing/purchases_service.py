@@ -85,6 +85,19 @@ def _po_qty_cell(quantity, unit, lang: str) -> str:
     return unit_qty(quantity, unit)
 
 
+def po_document_totals(po):
+    """The three figures the printed order ends with: the goods, the VAT the supplier invoices on them, and the
+    total the supplier is paid.
+
+    The page used to end on the goods alone, so an order of 500.00 carrying 70.00 of tax printed "Total 500.00"
+    while the receipt booked 570.00 onto the supplier and the statement asked for 570.00 (#2515). The order is the
+    paper the supplier packs and bills against, so it has to carry the same total as the receipt and the payable.
+    """
+    goods = po_order_value(po)
+    tax = D(po.tax_amount or 0)
+    return {"goods": goods, "tax": tax, "total": goods + tax}
+
+
 def po_document_rows(po, lang: str = "en"):
     """The printed order's table rows (the PDF and the tests share them).
 
@@ -102,7 +115,11 @@ def po_document_rows(po, lang: str = "en"):
             _po_number(it.unit_cost, lang),
             _po_number(D(it.quantity_ordered) * D(it.unit_cost), lang),
         ])
-    rows.append(["", "", "الإجمالي" if lang == "ar" else "Total", _po_number(D(po.total_amount), lang)])
+    totals = po_document_totals(po)
+    rows.append(["", "", "الإجمالي قبل الضريبة" if lang == "ar" else "Subtotal", _po_number(totals["goods"], lang)])
+    if totals["tax"]:
+        rows.append(["", "", "الضريبة" if lang == "ar" else "Tax", _po_number(totals["tax"], lang)])
+    rows.append(["", "", "الإجمالي" if lang == "ar" else "Total", _po_number(totals["total"], lang)])
     return rows
 
 
@@ -130,7 +147,7 @@ def po_document_subtitle(po, lang: str = "en") -> str:
 
 
 def download_purchase_order_pdf(po_id: int, lang: str, db: Session, current_user: User):
-    """The order as the supplier receives it: each line with its unit, and the total the order is stored with."""
+    """The order as the supplier receives it: each line with its unit, the goods, the tax, and the total billed."""
     po = (
         db.query(PurchaseOrder)
         .options(
@@ -431,6 +448,8 @@ def list_purchase_orders(
             "total_amount": po.total_amount,
             "paid_amount": po.paid_amount,
             "tax_amount": money_float(D(po.tax_amount)) if po.tax_amount is not None else None,
+            # the figures the printed order ends with, so a gate can assert the page's total without reading a PDF
+            "printed_totals": {k: money_float(v) for k, v in po_document_totals(po).items()},
             "order_date": po.order_date.isoformat() if po.order_date else None,
             "expected_date": po.expected_date.isoformat() if po.expected_date else None,
             "received_date": po.received_date.isoformat() if po.received_date else None,
