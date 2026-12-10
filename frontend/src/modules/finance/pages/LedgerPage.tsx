@@ -91,6 +91,9 @@ export const LedgerPage: React.FC = () => {
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
   const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
+  // What the item records say the shelf costs, read to sit beside the figure the owner types (#1720). Information
+  // only: nothing here touches the write path, and a failed read never blocks a save.
+  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number; batches: number; has: boolean; unvalued: number; comparable: boolean } | null>(null);
   const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,6 +148,30 @@ export const LedgerPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, dFrom, dTo, asOf, selectedBranchId, tick]);
 
+  // the item records' own figure for the opening date: information for the owner, never the figure that gets saved
+  // (#1720). The source is the batch rows at cost, the same rows the balance sheet compares 1200 against (#2078).
+  useEffect(() => {
+    if (tab !== 'opening') return;
+    let cancelled = false;
+    const asked = opForm.as_of;
+    apiRequest<{ stock_value?: number; batch_rows?: number; has_records?: boolean; unvalued_batches?: number; comparable?: boolean }>(`/api/ledger/stock-value?as_of=${asked}`)
+      .then((r) => {
+        if (cancelled) return;
+        const v = Number(r?.stock_value);
+        if (!Number.isFinite(v)) { setStockRecords(null); return; }
+        setStockRecords({ as_of: asked, value: v, batches: Number(r?.batch_rows ?? 0),
+          has: Boolean(r?.has_records), unvalued: Number(r?.unvalued_batches ?? 0),
+          comparable: Boolean(r?.comparable) });
+      })
+      .catch(() => { if (!cancelled) setStockRecords(null); });
+    return () => { cancelled = true; };
+  }, [tab, opForm.as_of]);
+
+  // what was read only counts for the date it was read for
+  const recordsFor = stockRecords && stockRecords.as_of === opForm.as_of ? stockRecords : null;
+  // the figure the owner typed, as the save will read it
+  const typedStock = opForm.inventory.trim() === '' ? 0 : parseMoney(opForm.inventory);
+
   // a result message belongs to the tab that produced it
   useEffect(() => { setMsg(''); }, [tab]);
 
@@ -156,6 +183,8 @@ export const LedgerPage: React.FC = () => {
     const vals = nums as number[];
     setBusy(true); setMsg('');
     try {
+      // the figure written to 1200 is the owner's, exactly as before this change: the records are shown beside it, not
+      // in place of it
       await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: vals[0], bank: vals[1], inventory: vals[2], payables: vals[3], receivables: vals[4], insurance_receivables: vals[5], note: opForm.note }) });
       setMsg(pick('Opening balances saved. Earlier versions are kept.', 'تم حفظ الأرصدة الافتتاحية. النسخ القديمة محفوظة.'));
       setTick((t) => t + 1);
@@ -400,10 +429,28 @@ export const LedgerPage: React.FC = () => {
               <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${formatDate(opening.as_of, lang)}. Saving creates a new version; older ones are kept.`, `النسخة ${formatNum(opening.version, lang)} بتاريخ ${formatDate(opening.as_of, lang)}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
               <label className="block text-xs text-slate-600">{pick('As of date', 'بتاريخ')}
                 <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
-              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
+              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
                   <input type="text" inputMode="decimal" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
+              <label className="block text-xs text-slate-600">{pick('Stock value at cost', 'قيمة المخزون بالتكلفة')}
+                <input type="text" inputMode="decimal" value={opForm.inventory} onChange={(e) => setOpForm({ ...opForm, inventory: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+              {stockRecords === null
+                ? <p className="text-xs text-rose-700">{pick('The item records could not be read, so the figure is saved without a comparison against them. What you save is what gets written.', 'سجلات الأصناف مقدرتش تتقرا، فالرقم هيتحفظ من غير مقارنة بالسجلات. اللي بتحفظه هو اللي بيتكتب.')}</p>
+                : recordsFor === null
+                  ? <p className="text-xs text-slate-500">{pick(`Reading the item records for ${formatDate(opForm.as_of, lang)}...`, `بيقرا سجلات الأصناف في ${formatDate(opForm.as_of, lang)}...`)}</p>
+                  : !recordsFor.comparable
+                    ? <p className="text-xs text-slate-500">{pick('The item records are only compared on today\'s date: the shelf has moved since an earlier date, and the records hold today\'s quantities, so they cannot say what the shelf was then. The figure is yours to state.', 'سجلات الأصناف بتتقارن بتاريخ النهاردة بس: الرف اتحرك بعد أي تاريخ أقدم، والسجلات شايلة كميات النهاردة، فمش قادرة تقول الرف كان كام ساعتها. الرقم بتاعك إنت.')}</p>
+                    : !recordsFor.has
+                      ? <p className="text-xs text-slate-500">{pick(`No item records exist for ${formatDate(opForm.as_of, lang)} yet, so there is nothing to compare this figure against. The figure is yours to state; the records agree with it once the shelf is counted.`, `مفيش سجلات أصناف في ${formatDate(opForm.as_of, lang)} لسه، فمفيش حاجة نقارن بيها الرقم. الرقم بتاعك إنت؛ والسجلات هتتفق معاه لما الرف يتجرد.`)}</p>
+                      : <p className="text-xs text-slate-500">{pick(`The item records say ${money(recordsFor.value)} today: ${formatNum(recordsFor.batches, lang)} batch rows at cost. The figure you save is the one you type.`, `سجلات الأصناف بتقول ${money(recordsFor.value)} النهاردة: ${formatNum(recordsFor.batches, lang)} صف دفعة بالتكلفة. الرقم اللي بيتحفظ هو اللي بتكتبه إنت.`)}</p>}
+              {recordsFor?.comparable && recordsFor.has && recordsFor.unvalued > 0 && (
+                <p className="text-xs text-amber-700">{pick(`${formatNum(recordsFor.unvalued, lang)} batches hold stock with no purchase price, so the records carry them as worth nothing.`, `${formatNum(recordsFor.unvalued, lang)} دفعة فيها كمية من غير سعر شراء، فالسجلات شايلاها بصفر.`)}</p>
+              )}
+              {recordsFor?.comparable && recordsFor.has && typedStock !== null && typedStock !== recordsFor.value && (
+                <p className="text-xs text-amber-700">{pick(`The figure you entered is ${money(typedStock)} and the item records say ${money(recordsFor.value)} - a difference of ${money(typedStock - recordsFor.value)}. Saving keeps your figure; the difference stays on the sheet until the shelf and the records agree.`,
+                  `الرقم اللي كتبته ${money(typedStock)} وسجلات الأصناف بتقول ${money(recordsFor.value)} - الفرق ${money(typedStock - recordsFor.value)}. الحفظ بيسيب رقمك؛ والفرق بيفضل على الميزانية لحد ما الرف والسجلات يتفقوا.`)}</p>
+              )}
               <label className="block text-xs text-slate-600">{pick('Note', 'ملاحظة')}
                 <input type="text" maxLength={255} value={opForm.note} onChange={(e) => setOpForm({ ...opForm, note: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{pick('Save opening balances', 'حفظ الأرصدة الافتتاحية')}</button>

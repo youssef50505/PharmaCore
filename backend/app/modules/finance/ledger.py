@@ -632,6 +632,29 @@ def opening_stock_share(db: Session, branch_id: Optional[int]) -> Decimal:
     return allocate_money(entered, [1] * len(ids))[ids.index(branch_id)]
 
 
+def shelf_cost_value_at(db: Session, as_of: date) -> dict:
+    """What the item records say the shelf was worth at cost on `as_of` (#1720, #2078).
+
+    The records of the items are the batch rows, valued at what they were bought for - the same rows `1200` is
+    compared against on the balance sheet (`shelf_cost_value`), so the opening screen and the sheet cannot be reading
+    two different things. Only rows that existed on the date are counted; a row whose quantity is there but whose cost
+    is not is named instead of being read as worth nothing."""
+    hi = datetime.combine(as_of + timedelta(days=1), datetime.min.time())
+    rows = (db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine))
+            .filter(MedicineBatch.created_at < hi).all())
+    from app.shared.services import tablets_per_box
+    total, unvalued = ZERO, 0
+    for b in rows:
+        pack = max(1, tablets_per_box(b.medicine)) if b.medicine is not None else 1
+        cost = D(b.purchase_price or 0)
+        held = D(b.quantity or 0) + (D(b.loose_units or 0) / D(pack))
+        if cost == ZERO and held > ZERO:
+            unvalued += 1
+        total += D(b.quantity or 0) * cost + (D(b.loose_units or 0) * cost / D(pack))
+    return {"as_of": as_of.isoformat(), "value": money_round(total), "batch_rows": len(rows),
+            "unvalued_batches": unvalued}
+
+
 def shelf_cost_value(db: Session) -> Decimal:
     """What the batch rows say the shelf is worth at cost, every status included (#2078).
 
@@ -676,6 +699,15 @@ def stock_value_detail(db: Session, as_of: date, branch_id: Optional[int] = None
         q = q.filter(StockMovement.created_at >= datetime.combine(op["as_of"], datetime.min.time()))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
+    value, unpriced_rows, unpriced_quantity = _value_movements(q)
+    total += value
+    return {"as_of": as_of.isoformat(), "value": money_round(total),
+            "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
+
+
+def _value_movements(q):
+    """The money in a set of stock movements, and what could not be priced in it (#2542)."""
+    total = ZERO
     unpriced_rows, unpriced_quantity = 0, 0
     for m in q.all():
         per_tablet = movement_unit_cost(m)
@@ -684,8 +716,7 @@ def stock_value_detail(db: Session, as_of: date, branch_id: Optional[int] = None
             unpriced_quantity += abs(int(m.quantity_change or 0))
             continue
         total += money_round(D(m.quantity_change) * per_tablet)
-    return {"as_of": as_of.isoformat(), "value": money_round(total),
-            "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
+    return total, unpriced_rows, unpriced_quantity
 
 
 def movement_unit_cost(m) -> Optional[Decimal]:

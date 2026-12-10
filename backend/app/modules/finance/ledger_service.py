@@ -192,6 +192,23 @@ def recognised_opening_stock_view(as_of: Optional[date], db: Session, current_us
             "items": items}
 
 
+def get_stock_records_value(db: Session, current_user: User, as_of: date) -> dict:
+    """What the item records say the shelf was worth at cost on `as_of` - information for the opening screen, nothing more.
+
+    The source is the batch rows at cost, the same rows `1200` is compared against on the balance sheet (#2078), so
+    the opening screen and the sheet cannot be reading two different things. `has_records` says whether there is
+    anything to compare at all: a shop that has recorded no items yet has no figure, and saying 0.00 would state a
+    shelf that was never counted (#1720). This endpoint reads and never writes: the figure the owner saves is the
+    owner's to send."""
+    _owner(current_user)
+    detail = ledger.shelf_cost_value_at(db, as_of)
+    # the rows are valued at the quantities they hold now, so the answer is a like-for-like comparison only on today's
+    # date: an earlier date needs the quantity the row held then, which the rows do not carry
+    return {"as_of": detail["as_of"], "stock_value": money_float(detail["value"]),
+            "batch_rows": detail["batch_rows"], "unvalued_batches": detail["unvalued_batches"],
+            "has_records": detail["batch_rows"] > 0, "comparable": as_of == clock.today()}
+
+
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
     _owner(current_user)
     return _opening_out(ledger.current_opening(db), db)
