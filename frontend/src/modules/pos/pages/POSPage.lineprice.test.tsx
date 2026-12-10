@@ -35,7 +35,9 @@ function stubServer() {
         const quantity = Number(params.get('quantity') || 0);
         const unit = params.get('unit') || 'box';
         const unitPrice = unit === 'box' ? BATCH_BOX_PRICE : unit === 'strip' ? 15 : 1.5;
-        return Promise.resolve(json(200, { unit_price: unitPrice, line_total: Math.round(unitPrice * quantity * 100) / 100 }));
+        // the answer names the branch it priced for: the till refuses a quote from another branch (#2640)
+        const branch_id = Number(params.get('branch_id'));
+        return Promise.resolve(json(200, { unit_price: unitPrice, line_total: Math.round(unitPrice * quantity * 100) / 100, branch_id }));
       }
       if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
       if (url.includes('/api/sales') && method === 'POST') {

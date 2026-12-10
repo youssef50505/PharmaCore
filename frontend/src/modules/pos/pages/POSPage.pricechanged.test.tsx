@@ -42,7 +42,8 @@ function stubServer(): Server {
       const quantity = Number(p.get('quantity') || 0);
       const unit = p.get('unit') || 'box';
       const unitPrice = s.box;
-      const answer = json(200, { unit_price: unitPrice, line_total: Math.round(unitPrice * quantity * 100) / 100 });
+      const branch_id = Number(p.get('branch_id'));
+      const answer = json(200, { unit_price: unitPrice, line_total: Math.round(unitPrice * quantity * 100) / 100, branch_id });
       if (!s.hold) return Promise.resolve(answer);
       return new Promise((resolve) => s.release.push(() => resolve(answer)));
     }
@@ -143,7 +144,8 @@ describe('#2395 a price that moved under the cart', () => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
       if (url.includes('/api/sales/line-price')) {
         server.prices.push(url);
-        return Promise.resolve(json(200, { unit_price: 68, line_total: 680 }));
+        const b = Number(new URL(url, 'http://till.local').searchParams.get('branch_id'));
+        return Promise.resolve(json(200, { unit_price: 68, line_total: 680, branch_id: b }));
       }
       if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
       if (url.includes('/api/sales') && method === 'POST') {

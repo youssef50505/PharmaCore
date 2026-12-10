@@ -21,5 +21,7 @@ export const linePriceAnswer = (
   // line differently - a test that cannot fail.
   const med = (medicines.find((m) => m.id === medicineId) || medicines[0]) as unknown as MedicineItem;
   const price = unitPrice(med, unit as Unit);
-  return json(200, { unit_price: price, line_total: Math.round(price * quantity * 100) / 100 });
+  // the answer names the branch it priced for: the till refuses a quote from another branch (#2640)
+  const branch = Number(params.get('branch_id'));
+  return json(200, { unit_price: price, line_total: Math.round(price * quantity * 100) / 100, branch_id: Number.isFinite(branch) ? branch : 0 });
 };
