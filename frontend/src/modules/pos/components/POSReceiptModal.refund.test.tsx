@@ -168,4 +168,19 @@ describe('POSReceiptModal refund line: the paper says what came back', () => {
     ]);
     expect(settled.undistributed).toBe(false);
   });
+
+  it('a row with no refund_amount prints its parts and no fabricated 0.00', async () => {
+    stubReturns([{ ...INSURED_RETURN, refund_amount: null }]);
+    render(<AppProvider><POSReceiptModal sale={{ ...REFUNDED_INSURED_SALE, insurance: null }} shop={{}} onClose={() => {}} /></AppProvider>);
+
+    const row = await screen.findByTestId('receipt-refund');
+    const text = row.textContent || '';
+    expect(text).toContain('by cash');
+    expect(text).not.toContain('0.00');
+    expect(text).not.toContain('not distributed');
+
+    const noTotal = refundParts({ ...INSURED_RETURN, refund_amount: null }, '', false);
+    expect(noTotal.refundTotal).toBeNull();
+    expect(noTotal.undistributed).toBe(false);
+  });
 });

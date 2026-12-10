@@ -51,9 +51,13 @@ const railWord = (method: string, ar: boolean) => {
  * written before `rails` existed falls back to its own `refund_method` at what the drawer hands back, the figure the
  * backend prints (`shift_read_model.return_cash_part`). When the named parts do not add up, the paper says a part is
  * not distributed and prints no number that completes it.
+ *
+ * `refundTotal` is the stored figure the parts are measured against, or null when the row carries none: a missing
+ * total prints no 0.00 (tools/qc/money_zero_guard.py), and the paper then shows only the parts it was given.
  */
-export function refundParts(ret: any, insurer: string, ar: boolean): { parts: RefundPart[]; undistributed: boolean } {
-  const refund = Number(ret?.refund_amount ?? 0);
+export function refundParts(ret: any, insurer: string, ar: boolean): { parts: RefundPart[]; undistributed: boolean; refundTotal: number | null } {
+  const stored = ret?.refund_amount;
+  const refund = stored == null || stored === '' || !Number.isFinite(Number(stored)) ? null : Number(stored);
   const company = Number(ret?.company_part ?? 0);
   const debt = ret?.debt_part == null ? null : Number(ret.debt_part);
   const parts: RefundPart[] = [];
@@ -79,7 +83,7 @@ export function refundParts(ret: any, insurer: string, ar: boolean): { parts: Re
   if (Object.keys(rails).length > 0) {
     for (const [method, amount] of Object.entries(rails)) parts.push({ amount, label: railWord(method, ar) });
   } else {
-    const handedBack = refund - company - (debt ?? 0);
+    const handedBack = refund === null ? 0 : refund - company - (debt ?? 0);
     if (handedBack > 0) parts.push({ amount: handedBack, label: railWord(ret?.refund_method || 'cash', ar) });
   }
   if (company > 0) {
@@ -87,7 +91,7 @@ export function refundParts(ret: any, insurer: string, ar: boolean): { parts: Re
   }
   if (debt != null && debt > 0) parts.push({ amount: debt, label: ar ? 'سداد على الحساب' : 'settled against the balance' });
   const total = parts.reduce((sum, p) => sum + p.amount, 0);
-  return { parts, undistributed: Math.abs(total - refund) > 0.004 };
+  return { parts, undistributed: refund !== null && Math.abs(total - refund) > 0.004, refundTotal: refund };
 }
 
 export interface POSReceiptModalProps {
@@ -487,12 +491,12 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   const insurer = lang === 'ar'
                     ? String(sale.insurance?.company_name_ar || sale.insurance?.company_name_en || '')
                     : String(sale.insurance?.company_name_en || sale.insurance?.company_name_ar || '');
-                  const { parts, undistributed } = refundParts(ret, insurer, lang === 'ar');
+                  const { parts, undistributed, refundTotal } = refundParts(ret, insurer, lang === 'ar');
                   const text = parts
                     .map((p) => `${money(p.amount)} ${p.label}`)
                     .join(lang === 'ar' ? '، ' : ', ');
-                  const gap = undistributed
-                    ? (lang === 'ar' ? ` (جزء من ${money(Number(ret.refund_amount ?? 0))} مش موزّع)` : ` (part of ${money(Number(ret.refund_amount ?? 0))} not distributed)`)
+                  const gap = undistributed && refundTotal !== null
+                    ? (lang === 'ar' ? ` (جزء من ${money(refundTotal)} مش موزّع)` : ` (part of ${money(refundTotal)} not distributed)`)
                     : '';
                   // the day it came back: the PDF's line carries it, so the slip must not be the paper that omits it
                   const when = ret.created_at
