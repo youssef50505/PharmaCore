@@ -24,7 +24,16 @@ from alembic.config import Config  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 
 PREVIOUS = "0097_return_item_condition"
-HEAD = "0098_pricing_policy_default_price"
+HEAD = "0098_pricing_policy_retired"
+
+
+def test_revision_id_fits_the_version_table():
+    """`alembic_version.version_num` is VARCHAR(32): a longer id passes on SQLite and fails on PostgreSQL.
+
+    That is how a 33-character revision id reached CI and broke every Postgres shard, the compose smoke and the
+    migration drill at once, while the SQLite tests were green.
+    """
+    assert len(HEAD) <= 32, f"{HEAD} is {len(HEAD)} characters, the version column holds 32"
 
 
 def cfg() -> Config:

@@ -17,7 +17,7 @@ a lot's own price to be the price it charges cannot get it from this setting any
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0098_pricing_policy_default_price"
+revision = "0098_pricing_policy_retired"
 down_revision = "0097_return_item_condition"
 branch_labels = None
 depends_on = None
