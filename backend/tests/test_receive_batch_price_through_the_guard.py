@@ -201,7 +201,12 @@ class ReceiveBatchPriceTests(unittest.TestCase):
             med_id = med.id
         finally:
             db.close()
-        self.c.put("/api/settings", json={"settings": {"pricing_policy": "batch_price"}}, headers=self.h["admin"])
+        # The batch-price policy is retired (#2347): the API refuses the value now, and this test is the proof that
+        # nothing is lost by it - a lot with no price of its own still charges the medicine's price.
+        refused = self.c.put("/api/settings", json={"settings": {"pricing_policy": "batch_price"}},
+                             headers=self.h["admin"])
+        self.assertEqual(422, refused.status_code,
+                         f"the retired policy must not be saveable: {refused.text}")
         try:
             sale = self.c.post("/api/sales", headers=self.h["admin"], json={
                 "branch_id": 1, "payment_method": "cash", "amount_paid": 5000.0,
