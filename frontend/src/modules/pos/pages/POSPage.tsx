@@ -50,6 +50,24 @@ function useCompactRegister(): boolean {
   }, []);
   return compact;
 }
+
+/** #2535 (second pass): under 1100px of window width the invoice header row wraps to two lines, and the wrap is
+ * what pushes the totals block out of the scroll area at 1024x768. The customer search and the phone stay out
+ * (they are the two the cashier types into); the customer name and the notes fold behind a "details" disclosure
+ * that shows a count when something is typed into it. A name that came from picking a customer is never folded. */
+const NARROW_HEADER_QUERY = '(max-width: 1099px)';
+function useNarrowHeader(): boolean {
+  const [narrow, setNarrow] = React.useState(false);
+  React.useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(NARROW_HEADER_QUERY);
+    const sync = () => setNarrow(q.matches);
+    sync();
+    q.addEventListener('change', sync);
+    return () => q.removeEventListener('change', sync);
+  }, []);
+  return narrow;
+}
 import { POSControlledCapture, controlledMeds, rxComplete, rxPayload, type RxCapture } from '@/modules/pos/components/POSControlledCapture';
 import { legsPayload, legsTotal, largestLegMethod, type PayLeg } from '@/modules/pos/components/POSSplitPayments';
 import { POSReceiptModal } from '@/modules/pos/components/POSReceiptModal';
@@ -126,6 +144,7 @@ type HeldNotice = { code: string; message_ar: string; message_en: string; blocki
 
 export const POSPage: React.FC = () => {
   const compactRegister = useCompactRegister();
+  const narrowHeader = useNarrowHeader();
   const {
     user,
     lang,
@@ -176,6 +195,8 @@ export const POSPage: React.FC = () => {
   // customers the server found for the typed term: the till only loads the first 1000 at start-up
   const [custRemote, setCustRemote] = useState<any[]>([]);
   const [custOpen, setCustOpen] = useState(false);
+  // #2535: the folded part of the invoice header (customer name + notes), only reachable under 1100px
+  const [headerDetailsOpen, setHeaderDetailsOpen] = useState(false);
   const [custHi, setCustHi] = useState(0);
   const custRef = useRef<HTMLInputElement>(null);
   const [shop, setShop] = useState<Record<string, string>>({});
@@ -978,6 +999,16 @@ export const POSPage: React.FC = () => {
   const paidInput = splitOn ? String(legsTotal(legs)) : creditOn && amountPaid.trim() === '' ? '0' : amountPaid;
   const cap = discountCapFor(user?.role);  // the server's own caps, by role
   const selectedCustomer = customers.find((c) => c.id === Number(customerId));
+  // #2535: what the folded part of the header hides right now, and what to say about it on the toggle
+  const hideNameField = narrowHeader && !headerDetailsOpen && !selectedCustomer;
+  const hideNotesField = narrowHeader && !headerDetailsOpen;
+  const hiddenHeaderFields = [
+    hideNameField && walkName.trim() !== '' ? L('اسم العميل', 'Customer name') : '',
+    hideNotesField && notes.trim() !== '' ? L('ملاحظات', 'Notes') : '',
+  ].filter(Boolean);
+  const hiddenHeaderLabel = hiddenHeaderFields.length
+    ? `${L('بيانات مخبأة في التفاصيل', 'Hidden in details')}: ${hiddenHeaderFields.join(' · ')}`
+    : '';
   // The shop's rate is only known once its settings have loaded. An unknown rate goes to the server as no field at
   // all, and the server then charges the shop's rate; a zero here would be a stated rate of zero, which on a rated
   // shop is a refusal the cashier cannot get past.
@@ -1567,11 +1598,12 @@ export const POSPage: React.FC = () => {
               </div>
             )}
             <input
+              id="pos-header-name"
               value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
               onChange={(e) => setWalkName(e.target.value)}
               dir="auto" placeholder={L('اسم العميل', 'Customer name')}
-              className="w-36 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
+              className={`w-36 px-2 py-1 rounded-lg border bg-white text-xs read-only:bg-slate-50 ${hideNameField ? 'hidden' : 'border-slate-200'}`}
             />
             <input
               dir="ltr"
@@ -1581,6 +1613,27 @@ export const POSPage: React.FC = () => {
               placeholder={L('التليفون', 'Phone')}
               className="w-32 px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs read-only:bg-slate-50"
             />
+            {narrowHeader && (
+              <button
+                type="button"
+                data-testid="pos-details-toggle"
+                aria-expanded={headerDetailsOpen}
+                aria-controls="pos-header-name pos-header-notes"
+                onClick={() => setHeaderDetailsOpen((o) => !o)}
+                className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border bg-white text-xs font-bold cursor-pointer hover:bg-slate-50 ${hiddenHeaderFields.length > 0 ? 'border-amber-400 text-amber-800' : 'border-slate-200 text-slate-600'}`}
+              >
+                {L('تفاصيل', 'Details')}
+                <span aria-hidden="true" className="text-[9px] leading-none">{headerDetailsOpen ? '▴' : '▾'}</span>
+                {hiddenHeaderFields.length > 0 && (
+                  <span
+                    data-testid="pos-details-badge"
+                    title={hiddenHeaderLabel}
+                    aria-label={hiddenHeaderLabel}
+                    className="ms-0.5 inline-block w-1.5 h-1.5 rounded-full bg-amber-500"
+                  />
+                )}
+              </button>
+            )}
             {(orderType === 'delivery' || !!selectedCustomer) && (
               <input
                 value={addr}
@@ -1621,11 +1674,12 @@ export const POSPage: React.FC = () => {
               <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
             </>)}
             <input
+              id="pos-header-notes"
               value={notes}
               maxLength={200}
               onChange={(e) => setNotes(e.target.value)}
               placeholder={L('ملاحظات', 'Notes')}
-              className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs"
+              className={`flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs${hideNotesField ? ' hidden' : ''}`}
             />
           </div>
 
