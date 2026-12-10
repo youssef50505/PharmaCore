@@ -202,9 +202,11 @@ def get_stock_records_value(db: Session, current_user: User, as_of: date) -> dic
     owner's to send."""
     _owner(current_user)
     detail = ledger.shelf_cost_value_at(db, as_of)
+    # the rows are valued at the quantities they hold now, so the answer is a like-for-like comparison only on today's
+    # date: an earlier date needs the quantity the row held then, which the rows do not carry
     return {"as_of": detail["as_of"], "stock_value": money_float(detail["value"]),
             "batch_rows": detail["batch_rows"], "unvalued_batches": detail["unvalued_batches"],
-            "has_records": detail["batch_rows"] > 0}
+            "has_records": detail["batch_rows"] > 0, "comparable": as_of == clock.today()}
 
 
 def get_opening_balances_view(db: Session, current_user: User) -> dict:

@@ -21,9 +21,7 @@ interface BsRow { code: string; name_en: string; name_ar: string; amount: number
 interface StockReconciliation { as_of: string; account: string; ledger_value: number; shelf_value: number; difference: number; tolerance: number; agrees: boolean }
 interface SheetWarning { code: string; severity: 'error' | 'warning'; message_en: string; message_ar: string; difference?: number; ledger_value?: number; shelf_value?: number }
 interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[]; stock_reconciliation?: StockReconciliation }
-interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number;
-  /** the figure the stock records state, and the difference against the saved opening figure (#1516, #1720) */
-  inventory_review?: { entered?: number; stock_value?: number; difference?: number; records_before_opening?: number } }
+interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
 interface PeriodClose { month: string; closed_at: string | null; note: string; summary: { revenue?: number; tax_net?: number; cogs?: number; net_income?: number } }
@@ -93,9 +91,9 @@ export const LedgerPage: React.FC = () => {
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
   const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
-  // The opening stock figure is not the owner's to type: it is the value the stock records state on the opening date
-  // (#1516). It is read here and shown, and the form cannot be saved while the records cannot be read (#1720).
-  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number; batches: number; has: boolean; unvalued: number } | null>(null);
+  // What the item records say the shelf costs, read to sit beside the figure the owner types (#1720). Information
+  // only: nothing here touches the write path, and a failed read never blocks a save.
+  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number; batches: number; has: boolean; unvalued: number; comparable: boolean } | null>(null);
   const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -156,13 +154,14 @@ export const LedgerPage: React.FC = () => {
     if (tab !== 'opening') return;
     let cancelled = false;
     const asked = opForm.as_of;
-    apiRequest<{ stock_value?: number; batch_rows?: number; has_records?: boolean; unvalued_batches?: number }>(`/api/ledger/stock-value?as_of=${asked}`)
+    apiRequest<{ stock_value?: number; batch_rows?: number; has_records?: boolean; unvalued_batches?: number; comparable?: boolean }>(`/api/ledger/stock-value?as_of=${asked}`)
       .then((r) => {
         if (cancelled) return;
         const v = Number(r?.stock_value);
         if (!Number.isFinite(v)) { setStockRecords(null); return; }
         setStockRecords({ as_of: asked, value: v, batches: Number(r?.batch_rows ?? 0),
-          has: Boolean(r?.has_records), unvalued: Number(r?.unvalued_batches ?? 0) });
+          has: Boolean(r?.has_records), unvalued: Number(r?.unvalued_batches ?? 0),
+          comparable: Boolean(r?.comparable) });
       })
       .catch(() => { if (!cancelled) setStockRecords(null); });
     return () => { cancelled = true; };
@@ -437,16 +436,18 @@ export const LedgerPage: React.FC = () => {
               <label className="block text-xs text-slate-600">{pick('Stock value at cost', 'قيمة المخزون بالتكلفة')}
                 <input type="text" inputMode="decimal" value={opForm.inventory} onChange={(e) => setOpForm({ ...opForm, inventory: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               {stockRecords === null
-                ? <p className="text-xs text-rose-700">{pick('The item records could not be read for this date, so the figure is saved without a comparison against them. What you save is what gets written.', 'سجلات الأصناف مقدرتش تتقرا في التاريخ ده، فالرقم هيتحفظ من غير مقارنة بالسجلات. اللي بتحفظه هو اللي بيتكتب.')}</p>
+                ? <p className="text-xs text-rose-700">{pick('The item records could not be read, so the figure is saved without a comparison against them. What you save is what gets written.', 'سجلات الأصناف مقدرتش تتقرا، فالرقم هيتحفظ من غير مقارنة بالسجلات. اللي بتحفظه هو اللي بيتكتب.')}</p>
                 : recordsFor === null
                   ? <p className="text-xs text-slate-500">{pick(`Reading the item records for ${formatDate(opForm.as_of, lang)}...`, `بيقرا سجلات الأصناف في ${formatDate(opForm.as_of, lang)}...`)}</p>
-                  : !recordsFor.has
-                    ? <p className="text-xs text-slate-500">{pick(`No item records exist for ${formatDate(opForm.as_of, lang)} yet, so there is nothing to compare this figure against. The figure is yours to state; the records agree with it once the shelf is counted.`, `مفيش سجلات أصناف في ${formatDate(opForm.as_of, lang)} لسه، فمفيش حاجة نقارن بيها الرقم. الرقم بتاعك إنت؛ والسجلات هتتفق معاه لما الرف يتجرد.`)}</p>
-                    : <p className="text-xs text-slate-500">{pick(`The item records say ${money(recordsFor.value)} on ${formatDate(opForm.as_of, lang)}: ${formatNum(recordsFor.batches, lang)} batch rows at cost. The figure you save is the one you type.`, `سجلات الأصناف بتقول ${money(recordsFor.value)} في ${formatDate(opForm.as_of, lang)}: ${formatNum(recordsFor.batches, lang)} صف دفعة بالتكلفة. الرقم اللي بيتحفظ هو اللي بتكتبه إنت.`)}</p>}
-              {recordsFor?.has && recordsFor.unvalued > 0 && (
+                  : !recordsFor.comparable
+                    ? <p className="text-xs text-slate-500">{pick('The item records are only compared on today\'s date: the shelf has moved since an earlier date, and the records hold today\'s quantities, so they cannot say what the shelf was then. The figure is yours to state.', 'سجلات الأصناف بتتقارن بتاريخ النهاردة بس: الرف اتحرك بعد أي تاريخ أقدم، والسجلات شايلة كميات النهاردة، فمش قادرة تقول الرف كان كام ساعتها. الرقم بتاعك إنت.')}</p>
+                    : !recordsFor.has
+                      ? <p className="text-xs text-slate-500">{pick(`No item records exist for ${formatDate(opForm.as_of, lang)} yet, so there is nothing to compare this figure against. The figure is yours to state; the records agree with it once the shelf is counted.`, `مفيش سجلات أصناف في ${formatDate(opForm.as_of, lang)} لسه، فمفيش حاجة نقارن بيها الرقم. الرقم بتاعك إنت؛ والسجلات هتتفق معاه لما الرف يتجرد.`)}</p>
+                      : <p className="text-xs text-slate-500">{pick(`The item records say ${money(recordsFor.value)} today: ${formatNum(recordsFor.batches, lang)} batch rows at cost. The figure you save is the one you type.`, `سجلات الأصناف بتقول ${money(recordsFor.value)} النهاردة: ${formatNum(recordsFor.batches, lang)} صف دفعة بالتكلفة. الرقم اللي بيتحفظ هو اللي بتكتبه إنت.`)}</p>}
+              {recordsFor?.comparable && recordsFor.has && recordsFor.unvalued > 0 && (
                 <p className="text-xs text-amber-700">{pick(`${formatNum(recordsFor.unvalued, lang)} batches hold stock with no purchase price, so the records carry them as worth nothing.`, `${formatNum(recordsFor.unvalued, lang)} دفعة فيها كمية من غير سعر شراء، فالسجلات شايلاها بصفر.`)}</p>
               )}
-              {recordsFor?.has && typedStock !== null && typedStock !== recordsFor.value && (
+              {recordsFor?.comparable && recordsFor.has && typedStock !== null && typedStock !== recordsFor.value && (
                 <p className="text-xs text-amber-700">{pick(`The figure you entered is ${money(typedStock)} and the item records say ${money(recordsFor.value)} - a difference of ${money(typedStock - recordsFor.value)}. Saving keeps your figure; the difference stays on the sheet until the shelf and the records agree.`,
                   `الرقم اللي كتبته ${money(typedStock)} وسجلات الأصناف بتقول ${money(recordsFor.value)} - الفرق ${money(typedStock - recordsFor.value)}. الحفظ بيسيب رقمك؛ والفرق بيفضل على الميزانية لحد ما الرف والسجلات يتفقوا.`)}</p>
               )}

@@ -37,7 +37,7 @@ function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = nu
     if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false }, insurance: { ledger: 240, claims: 240, difference: 0, matches: true } }));
     if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
     // the opening stock figure is read from the stock records, never typed (#1720)
-    if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0, batch_rows: 3, has_records: true, unvalued_batches: 0 }));
+    if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0, batch_rows: 3, has_records: true, unvalued_batches: 0, comparable: true }));
     if (url.includes('/api/ledger/periods')) return Promise.resolve(json(200, PERIODS));
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
     return Promise.resolve(json(200, []));
@@ -338,7 +338,7 @@ describe('LedgerPage', () => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
       if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
       if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
-      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0, batch_rows: 3, has_records: true, unvalued_batches: 0 }));
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0, batch_rows: 3, has_records: true, unvalued_batches: 0, comparable: true }));
       if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
       return Promise.resolve(json(200, []));
     }));
@@ -397,7 +397,7 @@ describe('translateMemo', () => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
       if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
       if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
-      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 2400, batch_rows: 3, has_records: true, unvalued_batches: 0 }));
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 2400, batch_rows: 3, has_records: true, unvalued_batches: 0, comparable: true }));
       if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
       return Promise.resolve(json(200, []));
     }));
@@ -421,7 +421,7 @@ describe('translateMemo', () => {
     const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
     const inner = f.getMockImplementation()!;
     f.mockImplementation((url: string, init?: any) => {
-      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0, batch_rows: 0, has_records: false, unvalued_batches: 0 }));
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0, batch_rows: 0, has_records: false, unvalued_batches: 0, comparable: true }));
       return inner(url, init);
     });
     await screen.findByText('Cash');
@@ -446,7 +446,30 @@ describe('translateMemo', () => {
     render(<AppProvider><LedgerPage /></AppProvider>);
     await userEvent.click(await screen.findByRole('tab', { name: 'Opening balances' }));
     const field = await screen.findByLabelText('Stock value at cost') as HTMLInputElement;
-    expect(await screen.findByText(/The item records could not be read for this date/)).toBeInTheDocument();
+    expect(await screen.findByText(/The item records could not be read/)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '2000' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Save opening balances' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0].inventory).toBe(2000);
+  });
+  it('shows no comparison at all for a past date, and still saves the owner\'s figure (#1720)', async () => {
+    // the rows carry today's quantities: a past date's figure would be today's shelf under an old date, so the screen
+    // offers no number and no difference, and the save is untouched
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
+      if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-01', stock_value: 4000, batch_rows: 50, has_records: true, unvalued_batches: 0, comparable: false }));
+      if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><LedgerPage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Opening balances' }));
+    const field = await screen.findByLabelText('Stock value at cost') as HTMLInputElement;
+    await waitFor(() => expect(screen.getByText(/only compared on today/)).toBeInTheDocument());
+    expect(screen.queryByText(/The item records say/)).toBeNull();
+    expect(screen.queryByText(/a difference of/)).toBeNull();
     fireEvent.change(field, { target: { value: '2000' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save opening balances' }));
     await waitFor(() => expect(bodies).toHaveLength(1));

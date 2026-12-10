@@ -139,6 +139,18 @@ class OpeningStockValueTests(unittest.TestCase):
         self.assertFalse(answer["has_records"], answer)
         self.assertEqual(answer["batch_rows"], 0, answer)
 
+    def test_a_past_date_is_not_offered_as_that_dates_shelf(self):
+        """The rows carry today's quantities, so an earlier date cannot be answered and must say so (#1720).
+
+        Offering a past date's figure would be today's shelf under an old date: an owner correcting an opening to it
+        would add the period's movements on top of a figure that already held them."""
+        yesterday = (clock.today() - timedelta(days=1)).isoformat()
+        answer = self.figure(yesterday)
+        self.assertFalse(answer["comparable"], answer)
+        self.assertFalse(self.figure((clock.today() + timedelta(days=30)).isoformat())["comparable"],
+                         "a future date is not a comparison either: its rows hold today's quantities")
+        self.assertTrue(self.figure(clock.today().isoformat())["comparable"])
+
     def test_a_future_date_counts_the_rows_that_exist(self):
         """A date after today holds every row there is: the same answer the balance sheet gives for the shelf."""
         db = SessionLocal()
