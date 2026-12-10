@@ -7,8 +7,6 @@ name: poppler probe
 # required check. Run it once per image (`os` input) before the step goes anywhere near ci.yml.
 
 on:
-  push:
-    branches: [ci/poppler-without-apt-index]
   workflow_dispatch:
     inputs:
       os:
