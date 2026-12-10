@@ -1534,7 +1534,7 @@ export const POSPage: React.FC = () => {
         </div>
       ) : tab === 'register' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1 ${compactRegister ? 'space-y-1' : 'space-y-3'}`}>
+          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1 ${compactRegister ? (narrowHeader ? 'space-y-0.5' : 'space-y-1') : 'space-y-3'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className={`bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
