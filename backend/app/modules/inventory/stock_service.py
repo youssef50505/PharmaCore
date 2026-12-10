@@ -44,12 +44,11 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         conditions.append(MedicineBatch.branch_id == branch_id)
     tpb = tablets_per_box_expr()  # the one pack-size expression, shared with the low-stock rule
     loose_boxes = MedicineBatch.loose_units * 1.0 / tpb
-    units, loose_share, batches, cost, retail = (
+    units, loose_share, batches, retail = (
         db.query(
             func.coalesce(func.sum(MedicineBatch.quantity), 0),
             func.coalesce(func.sum(loose_boxes), 0),
             func.count(MedicineBatch.id),
-            func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0),
             # the batch's own selling price, else the medicine's default (same rule as batch_sell_price)
             func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * func.coalesce(MedicineBatch.selling_price, Medicine.selling_price, 0)), 0),
         )
@@ -58,6 +57,34 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         .filter(*conditions)
         .one()
     )
+    # Cost is counted in three states, not one. Expired stock is still on the books - account 1200 carries it at
+    # cost and nothing takes it out until a pharmacist writes it off on a day, by hand - so a valuation that summed
+    # only the live batches was the screen quietly disagreeing with the ledger, 1,064.00 apart on the demo shop
+    # (#2549). Each state is its own figure and the total is their sum, over every batch holding stock whatever its
+    # status, so the screen can always be read against 1200 and no filter is left that can drop a batch.
+    state = case(
+        (and_(MedicineBatch.status == "active", MedicineBatch.expiry_date > today,
+              Medicine.is_active == True), "active"),  # noqa: E712
+        (or_(MedicineBatch.status == "expired", MedicineBatch.expiry_date <= today), "expired"),
+        else_="not_sellable",  # disposed / returned / recalled lots, and a deleted medicine's leftover stock
+    )
+    holding = [or_(MedicineBatch.quantity > 0, MedicineBatch.loose_units > 0)]
+    if branch_id:
+        holding.append(MedicineBatch.branch_id == branch_id)
+    cost_by_state = {
+        state_name: D(amount or 0)
+        for state_name, amount in (
+            db.query(state, func.coalesce(func.sum((MedicineBatch.quantity + loose_boxes) * MedicineBatch.purchase_price), 0))
+            .select_from(MedicineBatch)
+            .join(Medicine, Medicine.id == MedicineBatch.medicine_id)
+            .filter(*holding)
+            .group_by(state)
+            .all()
+        )
+    }
+    cost_active = cost_by_state.get("active", Decimal("0"))
+    cost_expired = cost_by_state.get("expired", Decimal("0"))
+    cost_not_sellable = cost_by_state.get("not_sellable", Decimal("0"))
     valuation = {
         # round before flooring: the per-row float division can sit one ulp under a whole box
         # (7 + 3 loose of 10 sums to 0.9999999999999999) and int() would drop the unit
@@ -69,7 +96,12 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         "retail_value": money_float(D(retail or 0)),
     }
     if can_see_profit(user):
-        valuation["cost_value"] = money_float(D(cost or 0))
+        valuation["cost_value"] = money_float(cost_active)
+        # its own line, never folded into cost_value and never dropped: the stock a shop cannot sell is still stock
+        valuation["expired_cost_value"] = money_float(cost_expired)
+        valuation["non_sellable_cost_value"] = money_float(cost_not_sellable)
+        # the figure that ties to account 1200: every batch holding stock at cost, in any state
+        valuation["cost_value_total"] = money_float(cost_active + cost_expired + cost_not_sellable)
         valuation["potential_profit"] = money_float(D(valuation["retail_value"]) - D(valuation["cost_value"]))
     # Goods on a transfer that has been shipped and not yet received exist in no batch row, so everything above
     # reads low by their value while 1200 still carries it (#2516). They are reported as their own figures, never

@@ -223,6 +223,25 @@ export const InventoryPage: React.FC = () => {
           <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
             <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
             <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums whitespace-nowrap">{money(val.cost_value)}</div>
+            {/* Expired stock is on the books until a pharmacist writes it off, so it is a line of its own and never
+                subtracted from the figure above: the total is what account 1200 carries, and the screen is read
+                against the ledger (#2549). A zero line is not printed - it would say nothing. */}
+            {Number(val.expired_cost_value) > 0 && (
+              <div className="text-[11px] text-amber-700 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'منتهي الصلاحية: ' : 'Expired: '}{money(val.expired_cost_value)}
+              </div>
+            )}
+            {Number(val.non_sellable_cost_value) > 0 && (
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'غير قابل للبيع: ' : 'Not sellable: '}{money(val.non_sellable_cost_value)}
+              </div>
+            )}
+            {val.cost_value_total !== undefined && (
+              <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'الإجمالي بالتكلفة (يطابق حساب المخزون): ' : 'Total at cost (ties to account 1200): '}
+                {money(val.cost_value_total)}
+              </div>
+            )}
           </div>
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
