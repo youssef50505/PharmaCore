@@ -8,6 +8,19 @@ import { formatSize, formatDate, formatNum } from '@/shared/i18n/i18n';
 import SystemHealthPanel from '@/modules/platform/components/SystemHealthPanel';
 import { FirstDayChecklist } from '@/modules/dashboard/components/FirstDayChecklist';
 
+/**
+ * A saved snapshot. `restorable` is the server's answer to "can this machine restore this file": true, false, or
+ * null when the file predates the version record - and null is shown as unknown, never as a promise (#2314).
+ */
+type BackupRow = {
+  filename: string;
+  size_kb: number;
+  created_at: string;
+  restorable?: boolean | null;
+  dump_version?: string | null;
+  restore_version?: string | null;
+};
+
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
   LOGIN_FAILED: { en: 'Failed login', ar: 'محاولة دخول فاشلة' },
@@ -36,6 +49,7 @@ const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   DATABASE_BACKUP: { en: 'Backup created', ar: 'نسخة احتياطية' },
   DATA_EXPORTED: { en: 'Full data export', ar: 'تصدير كل البيانات' },
   DATABASE_RESTORED: { en: 'Backup restored', ar: 'استعادة نسخة' },
+  DATABASE_BACKUP_UNRESTORABLE: { en: 'Backup taken that this server cannot restore', ar: 'نسخة اتعملت والسيرفر مش قادر يسترجعها' },
   BACKUP_DOWNLOADED: { en: 'Backup downloaded', ar: 'تنزيل نسخة احتياطية' },
   STOCK_TRANSFER: { en: 'Stock transfer', ar: 'تحويل مخزون' },
   ACCESS_DENIED: { en: 'Access refused', ar: 'محاولة دخول مرفوضة' },
@@ -173,7 +187,7 @@ export const SecurityBackupPage: React.FC = () => {
     return b ? pick(b.name_en, b.name_ar) : '-';
   };
   const [logs, setLogs] = useState<any[]>([]);
-  const [backups, setBackups] = useState<any[]>([]);
+  const [backups, setBackups] = useState<BackupRow[]>([]);
   const [fGroup, setFGroup] = useState('');
   const [fAction, setFAction] = useState('');
   const [fSeverity, setFSeverity] = useState('');
@@ -208,7 +222,7 @@ export const SecurityBackupPage: React.FC = () => {
     try {
       const [l, b] = await Promise.all([
         apiRequest<any[]>(`/api/security/audit-logs?${buildQs({ limit: String(PAGE_SIZE) })}`),
-        apiRequest<any[]>('/api/security/backups'),
+        apiRequest<BackupRow[]>('/api/security/backups'),
       ]);
       if (mine !== loadSeq.current) return;
       setLogs(l);
@@ -254,18 +268,43 @@ export const SecurityBackupPage: React.FC = () => {
     return [...seen].sort();
   }, [logs]);
 
-  const createBackup = () => {
-    return guard(async () => {
+  const createBackup = async (allowUnrestorable = false): Promise<void> => {
+    let retryWithOverride = false;
+    await guard(async () => {
       try {
-        const res = await apiRequest<{ filename: string; size_kb: number }>('/api/security/backup', { method: 'POST' });
-        notify(lang === 'ar'
-          ? `تم إنشاء نسخة احتياطية: \u2066${res.filename}\u2069 (${formatSize(res.size_kb * 1024, lang)})`
-          : `Database backup created: ${res.filename} (${formatSize(res.size_kb * 1024, lang)})`);
+        const res = await apiRequest<BackupRow>(
+          `/api/security/backup${allowUnrestorable ? '?allow_unrestorable=true' : ''}`, { method: 'POST' });
+        notify(res.restorable === false
+          ? (lang === 'ar'
+            ? `اتعملت النسخة \u2066${res.filename}\u2069 لكن السيرفر مش قادر يسترجعها (مكتوبة بـ\u2066pg_dump ${res.dump_version ?? '؟'}\u2069).`
+            : `Backup ${res.filename} written, but this server cannot restore it (written by pg_dump ${res.dump_version ?? '?'}).`)
+          : (lang === 'ar'
+            ? `تم إنشاء نسخة احتياطية: \u2066${res.filename}\u2069 (${formatSize(res.size_kb * 1024, lang)})`
+            : `Database backup created: ${res.filename} (${formatSize(res.size_kb * 1024, lang)})`),
+          res.restorable === false ? 'error' : 'info');
         load();
       } catch (err: any) {
-        notify(err.message, 'error');
+        if (err?.code === 'backup_unrestorable') {
+          // The server refuses a snapshot it could not restore. Taking it anyway is the owner's call, and it is
+          // written to the audit trail with who, when and both versions - so it is asked, never assumed (#2314).
+          // The refusal's own fields ride inside the envelope (`err.detail`), and they are the SERVER's pair: nothing
+          // was written, so nothing here may read as a file's recorded version. Read through the envelope - at the top
+          // level of the error they were always undefined, which printed "pg_restore ?" on the one dialog that exists
+          // to name the two versions.
+          const refusal = err?.detail || {};
+          const dump = refusal.pg_dump_version ?? err?.pg_dump_version ?? '?';
+          const client = refusal.pg_restore_version ?? err?.pg_restore_version ?? '?';
+          retryWithOverride = window.confirm(lang === 'ar'
+            ? `السيرفر عنده pg_restore ${client} والنسخة دي هتتكتب بـpg_dump ${dump}، يعني مش هتقدر تسترجعها من هنا.\n\nآخدها برضه؟ هتتسجل في سجل النشاط باسمك، وهتظهر في القايمة إنها مش قابلة للاسترجاع.`
+            : `This server has pg_restore ${client} and would write the snapshot with pg_dump ${dump}, so it could not restore it here.\n\nTake it anyway? It is recorded in the audit trail under your name and listed as not restorable.`);
+          return;
+        }
+        notify(backupFailureText(err, lang, 'create'), 'error');
       }
     });
+    // Outside the guard on purpose: the guard drops any call made while another action is still running, so the
+    // retry has to wait until the first one has settled or it would silently do nothing.
+    if (retryWithOverride) await createBackup(true);
   };
 
   const [exporting, setExporting] = useState(false);
@@ -374,7 +413,7 @@ export const SecurityBackupPage: React.FC = () => {
             {exporting ? (lang === 'ar' ? 'جارٍ التجهيز...' : 'Preparing...') : (lang === 'ar' ? 'تصدير كل البيانات (ZIP)' : 'Export all data (ZIP)')}
           </button>
           <button
-            onClick={createBackup}
+            onClick={() => createBackup()}
             className="inline-flex items-center gap-2 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold cursor-pointer"
           >
             <DatabaseBackup className="w-4 h-4" />
@@ -399,6 +438,31 @@ export const SecurityBackupPage: React.FC = () => {
                 <div>
                   <div className="font-mono font-bold text-slate-800">{b.filename}</div>
                   <div className="text-slate-400">{formatSize(b.size_kb * 1024, lang)} • {formatDate(b.created_at, lang, true)}</div>
+                  <div className="mt-1">
+                    {/* Every Latin name and version sits in its own <bdi>: inside an Arabic sentence the bidi
+                        algorithm otherwise moves "pg_dump 17.2" to the wrong end and the one line that says the
+                        copy cannot be restored reads as noise (#2314). */}
+                    {b.restorable === false ? (
+                      <span
+                        dir={lang === 'ar' ? 'rtl' : 'ltr'}
+                        className="inline-flex flex-wrap items-baseline gap-x-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 font-bold"
+                      >
+                        <span>{lang === 'ar' ? 'قابلة للاسترجاع: لأ —' : 'Restorable: no -'}</span>
+                        <span>{lang === 'ar' ? 'مكتوبة بـ' : 'written by'}</span>
+                        <bdi className="font-mono">pg_dump {b.dump_version ?? (lang === 'ar' ? '؟' : '?')}</bdi>
+                        <span>{lang === 'ar' ? 'والسيرفر عنده' : 'and this server has'}</span>
+                        <bdi className="font-mono">{b.restore_version ?? (lang === 'ar' ? '؟' : '?')}</bdi>
+                      </span>
+                    ) : b.restorable === true ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-bold">
+                        {lang === 'ar' ? 'قابلة للاسترجاع: أيوه' : 'Restorable: yes'}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-bold">
+                        {lang === 'ar' ? 'قابلة للاسترجاع: مش معروف (نسخة أقدم من تسجيل الإصدار)' : 'Restorable: unknown (taken before versions were recorded)'}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex gap-2">
                   <button

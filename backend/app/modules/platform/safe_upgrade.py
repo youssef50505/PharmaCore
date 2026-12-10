@@ -10,6 +10,7 @@ upgrade in one transaction, so a stop leaves the database untouched. On SQLite e
 stop leaves the database at the last step that applied and the message names that revision; every step is guarded,
 so fixing the rows it lists and running it again carries on from there. The backup is the way back either way. A database the app created itself and that was never stamped is stamped at the baseline first:
 the revisions after the baseline only add things that are checked for, so this is safe on an existing install."""
+import logging
 import sys
 from pathlib import Path
 
@@ -19,8 +20,33 @@ from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
 
 from app.core import database as _dbm
-from app.modules.platform.backups import create_backup_file
+from app.modules.platform.backups import create_backup_file, restorability
 from app.modules.platform.system_status import migration_state
+
+logger = logging.getLogger("pharmacore")
+
+
+def _record_unrestorable_backup(path: Path, verdict: dict) -> None:
+    """Put the pre-upgrade snapshot on the trail when this server cannot restore it.
+
+    Same action as the owner's own override in the backups screen, because it is the same fact: a snapshot was
+    taken that this machine could not load, and whoever reads the trail later has to see why it was taken anyway."""
+    from app.core.security import log_audit
+
+    db = _dbm.SessionLocal()
+    try:
+        log_audit(
+            db, "DATABASE_BACKUP_UNRESTORABLE", "system", Path(path).name,
+            f"Pre-upgrade backup {Path(path).name} written by pg_dump {verdict['dump_version']}; this server has "
+            f"pg_restore {verdict['restore_version']}, so it cannot be restored here. The upgrade continued: a "
+            "pharmacy left on an old build is the worse trade.",
+            username="system", severity="warning")
+        db.commit()
+    except Exception:  # noqa: BLE001 - the upgrade must not stop because the trail could not be written
+        logger.warning("could not record the unrestorable pre-upgrade backup", exc_info=True)
+    finally:
+        db.close()
+
 
 def _resolve_root() -> Path:
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -69,11 +95,23 @@ def run(check_only: bool = False, out=print) -> int:
         return 0
     if existing:
         try:
-            path = create_backup_file()
+            # allow_unrestorable: an upgrade is not a destructive act, and leaving the pharmacy on an old build
+            # because this server's pg_restore is older than its pg_dump is the worse of the two problems. The
+            # snapshot is taken, said out loud, and recorded on the trail instead (#2314).
+            path = create_backup_file(allow_unrestorable=True)
         except Exception as e:  # no backup, no migration
             out(f"STOP: the backup failed ({e}). Nothing was changed. Fix the backup first, then run this again.")
             return 1
         out(f"Backup written: {path}")
+        verdict = restorability(path)
+        if verdict["restorable"] is False:
+            _record_unrestorable_backup(path, verdict)
+            out("WARNING: this backup cannot be restored on this server: it was written by pg_dump "
+                f"{verdict['dump_version']} and the pg_restore here is {verdict['restore_version']}. "
+                "The upgrade goes ahead. Fix the PostgreSQL client versions on this server, then take a fresh backup.")
+            out("تحذير: النسخة دي مش هترجع على السيرفر ده — مكتوبة بـpg_dump "
+                f"{verdict['dump_version']} والموجود هنا {verdict['restore_version']}. الترقية هتكمّل. "
+                "ظبّط إصدارات عميل PostgreSQL على السيرفر، وبعدها خُد نسخة جديدة.")
     else:
         out("Empty database: no backup needed.")
     cfg = _cfg()

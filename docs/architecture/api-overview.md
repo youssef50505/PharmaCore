@@ -742,6 +742,8 @@
 | `backup_too_large` | The uploaded backup exceeds the 2 GB restore limit (413). |
 | `confirmation_required` | Restore needs the backup name sent back as confirmation (409). |
 | `backup_engine_mismatch` | The backup was made on a different database engine than the server runs (400). |
+| `backup_unrestorable` | This server's pg_restore cannot read the snapshot its own pg_dump would write, so the backup is refused unless the owner takes it anyway (409). |
+| `backup_client_too_old` | The snapshot was written by a newer pg_dump than the pg_restore installed here, so this server cannot read it (409). |
 | `diagnostics_invalid` | The uploaded file is not a diagnostics bundle (400). |
 | `diagnostics_too_large` | The uploaded diagnostics bundle exceeds the 5 MB limit (413). |
 | `pg_restore_missing` | pg_restore is not installed on the server (400). |

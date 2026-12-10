@@ -13,49 +13,83 @@ from app.core.database import SessionLocal, WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import User
+from app.modules.platform import backups
 from app.modules.platform.backups import (
+    UnrestorableBackup,
     create_backup_file,
     inspect_backup,
     list_backup_files,
     materialize_backup,
+    restorability,
+    unrestorable_message,
+    unrestorable_message_ar,
+    unwritable_message,
+    unwritable_message_ar,
 )
 from app.modules.platform.restore_service import (
     _backup_file_or_404,
     _schema_behind,
+    client_too_old,
     restore_snapshot_file,
     upgrade_restored_schema,
+    version_refusal,
 )
 
 
 def list_backups() -> list[dict]:
-    """Every snapshot in the backup folder, newest first."""
-    return [
-        {
+    """Every snapshot in the backup folder, newest first, each with whether this server can restore it.
+
+    `restorable` is true, false, or null - and null is not a yes: a snapshot taken before the version record
+    existed cannot be judged here, and the screen says "unknown" for it instead of promising a restore (#2314)."""
+    # through the module: the version the list judges with has to be the one the create and the restore judge with
+    client_v = backups.pg_restore_version()
+    out = []
+    for f in list_backup_files():
+        row = {
             "filename": f.name,
             "size_kb": round(f.stat().st_size / 1024, 1),
             "created_at": clock.from_timestamp(f.stat().st_mtime).isoformat(),
         }
-        for f in list_backup_files()
-    ]
+        row.update(restorability(f, client_v))
+        out.append(row)
+    return out
 
 
-def create_backup(db: Session, user: User) -> dict:
-    """Take a consistent snapshot, leave an audit line and answer with the file's name and size."""
+def create_backup(db: Session, user: User, allow_unrestorable: bool = False) -> dict:
+    """Take a consistent snapshot, leave an audit line and answer with the file's name and size.
+
+    Refused before anything is written when this server's own pg_restore could not read the dump its pg_dump would
+    write. `allow_unrestorable` is the owner's explicit "take it anyway", and it is written to the audit trail with
+    who, when and both versions: the file lists as not restorable, so nobody trusts it by accident (#2314)."""
     with WRITE_LOCK:
         try:
-            dest = create_backup_file()
+            dest = create_backup_file(allow_unrestorable=allow_unrestorable)
+        except UnrestorableBackup as exc:
+            # nothing was written, so the answer must not carry a file's fields: these two are the server's own pair
+            raise ApiError(409, "backup_unrestorable",
+                           unwritable_message(exc.dump_version, exc.restore_version),
+                           detail_ar=unwritable_message_ar(exc.dump_version, exc.restore_version),
+                           extra={"pg_dump_version": exc.dump_version, "pg_restore_version": exc.restore_version})
         except FileNotFoundError:
             raise ApiError(404, "backup_source_missing", "SQLite database file not found.")
         except RuntimeError as exc:
             logging.getLogger("pharmacore").warning("backup failed: %s", exc, exc_info=True)
             raise ApiError(500, "backup_failed",
                            "The backup could not be created. Nothing changed; try again, and check the server log if it keeps failing.")
+        verdict = restorability(dest)
         detail = f"Created consistent backup {dest.name}"
         if dest.name.endswith(".enc"):
             detail += " (encrypted at rest)"
-        log_audit(db, "DATABASE_BACKUP", "system", dest.name, detail, user=user)
+        if verdict["restorable"] is False:
+            detail += (f" - NOT restorable on this server: written by pg_dump {verdict['dump_version']}, "
+                       f"this server has pg_restore {verdict['restore_version']}; the owner overrode the refusal")
+            log_audit(db, "DATABASE_BACKUP_UNRESTORABLE", "system", dest.name, detail, user=user, severity="warning")
+        else:
+            log_audit(db, "DATABASE_BACKUP", "system", dest.name, detail, user=user)
         db.commit()
-        return {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
+        row = {"filename": dest.name, "size_kb": round(dest.stat().st_size / 1024, 1)}
+        row.update(verdict)
+        return row
 
 
 def download_backup(filename: str, db: Session, user: User) -> tuple[bytes, str]:
@@ -85,8 +119,17 @@ def restore_dry_run(filename: str, db: Session, user: User) -> dict:
     """Inspect a snapshot the way a restore would, without touching the live database."""
     source = _backup_file_or_404(filename)
     safe_name = source.name
+    refusal = version_refusal(source)
+    if refusal is not None:
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, refusal.detail, user=user, severity="warning")
+        db.commit()
+        raise refusal
     try:
         report = inspect_backup(source)
+    except UnrestorableBackup as exc:  # a newer archive the client here cannot read, not a damaged file
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=user, severity="warning")
+        db.commit()
+        raise client_too_old(exc.dump_version, exc.restore_version)
     except ValueError as exc:
         log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=user, severity="warning")
         db.commit()

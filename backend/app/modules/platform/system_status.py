@@ -66,16 +66,23 @@ def _database() -> dict:
 
 
 def _last_backup() -> dict:
+    from app.modules.platform.backups import pg_restore_version, restorability
+
     files = list_backup_files()
     if not files:
-        return {"filename": None, "created_at": None, "age_hours": None, "count": 0}
+        return {"filename": None, "created_at": None, "age_hours": None, "count": 0,
+                "restorable": None, "dump_version": None, "restore_version": None}
     newest = files[0]
     made = clock.from_timestamp(newest.stat().st_mtime)
+    # Whether this machine could actually restore the newest copy: the health panel says it, so a snapshot that
+    # looks healthy by age is never trusted by accident (#2314).
+    verdict = restorability(newest, pg_restore_version())
     return {
         "filename": newest.name,
         "created_at": made.isoformat(timespec="seconds"),
         "age_hours": round((clock.now() - made).total_seconds() / 3600, 1),
         "count": len(files),
+        **verdict,
     }
 
 
