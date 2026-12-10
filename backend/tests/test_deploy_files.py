@@ -530,15 +530,21 @@ class CiWorkflow(unittest.TestCase):
                       "the shard passes --timeout without installing pytest-timeout")
 
     def test_a_stalled_postgres_shard_costs_minutes_not_half_an_hour(self):
-        """A healthy shard runs in 200 to 300 seconds; a stalled one used to hold a runner for 30 minutes.
+        """A healthy shard runs in 574 to 1012 seconds (measured 2026-12-10); a stalled one used to hold a runner
+        for 30 minutes.
 
-        The wall still has to contain both stall-dump snapshots at seven and fourteen minutes, so it stays
-        well above a healthy run while no longer costing the merge queue half an hour per stall.
+        The wall has to contain both stall-dump snapshots at seven and fourteen minutes, and the slowest measured
+        shard plus its setup: on 2026-12-10 the four shards took 574.14s, 609.49s, 711.31s and 1011.70s of pytest
+        on the same image with the same tests, and the heaviest (shard 1, 1524 tests) swung from 660.43s to
+        1011.70s within an hour. That range is the runner, not the suite, so the wall follows the range: 25
+        minutes, which is the slow end plus setup and still under the hard ceiling this guard enforces - half an
+        hour, 30 minutes. A shard that reaches 25 minutes is a shard-split problem, not a number to raise again.
         """
         job = self.jobs()["postgres-suite"]
         limit = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", job).group(1))
-        self.assertGreaterEqual(limit, 10, "the wall leaves no headroom over a 200-300s shard")
-        self.assertLessEqual(limit, 20, "a stalled shard holds a runner far longer than its dumps need")
+        self.assertGreaterEqual(limit, 10, "the wall leaves no headroom over a 574-1012s shard")
+        self.assertLessEqual(limit, 25, "a stalled shard holds a runner far longer than its dumps need")
+        self.assertLess(limit, 30, "half an hour is the ceiling: past it a stall costs what the wall was made to stop")
 
     def test_lint_runs_the_configured_ruff_rules(self):
         # pyproject.toml selects the rules; a configured linter that never runs catches nothing.
