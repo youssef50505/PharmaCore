@@ -25,6 +25,75 @@ const RECEIPT_PAY_LABELS: Record<string, { ar: string; en: string }> = {
   insurance: { ar: 'تأمين', en: 'Insurance' },
 };
 
+/** One part of a refund, as the paper names it: an amount and where it went. */
+export interface RefundPart { amount: number; label: string }
+
+const RAIL_WORD: Record<string, { ar: string; en: string }> = {
+  cash: { ar: 'نقدي', en: 'by cash' },
+  card: { ar: 'بطاقة', en: 'by card' },
+  instapay: { ar: 'إنستاباي', en: 'by InstaPay' },
+  wallet: { ar: 'محفظة', en: 'by wallet' },
+};
+
+const railWord = (method: string, ar: boolean) => {
+  const word = RAIL_WORD[String(method || '').toLowerCase()];
+  if (word) return ar ? word.ar : word.en;
+  return ar ? String(method) : `by ${method}`;
+};
+
+/**
+ * What came back on a refunded invoice, one part per stored figure (#1708).
+ *
+ * The parts are read, never derived: each rail in the return's own `rails`, the insurer's share in `company_part`, a
+ * balance paid down in `debt_part`. Subtracting from `refund_amount` would land on the cash today and stop landing
+ * the day a refund goes back over a wallet or against a balance - and an insured refund is where it already landed
+ * wrong: the paper said the whole 68.00 came back in cash when 34.00 was cash and 34.00 went to the insurer. A row
+ * written before `rails` existed falls back to its own `refund_method` at what the drawer hands back, the figure the
+ * backend prints (`shift_read_model.return_cash_part`). When the named parts do not add up, the paper says a part is
+ * not distributed and prints no number that completes it.
+ *
+ * `refundTotal` is the stored figure the parts are measured against, or null when the row carries none: a missing
+ * total prints no 0.00 (tools/qc/money_zero_guard.py), and the paper then shows only the parts it was given.
+ */
+export function refundParts(ret: any, insurer: string, ar: boolean): { parts: RefundPart[]; undistributed: boolean; refundTotal: number | null } {
+  const stored = ret?.refund_amount;
+  const refund = stored == null || stored === '' || !Number.isFinite(Number(stored)) ? null : Number(stored);
+  const company = Number(ret?.company_part ?? 0);
+  const debt = ret?.debt_part == null ? null : Number(ret.debt_part);
+  const parts: RefundPart[] = [];
+  const rails: Record<string, number> = {};
+  if (typeof ret?.rails === 'string' && ret.rails.trim() !== '') {
+    try {
+      const parsed = JSON.parse(ret.rails);
+      if (parsed && typeof parsed === 'object') {
+        for (const [method, amount] of Object.entries(parsed)) {
+          const value = Number(amount);
+          if (Number.isFinite(value) && value > 0) rails[method] = value;
+        }
+      }
+    } catch {
+      /* a stored split that will not parse is no split: the row's own method is its rail */
+    }
+  } else if (ret?.rails && typeof ret.rails === 'object') {
+    for (const [method, amount] of Object.entries(ret.rails as Record<string, number>)) {
+      const value = Number(amount);
+      if (Number.isFinite(value) && value > 0) rails[method] = value;
+    }
+  }
+  if (Object.keys(rails).length > 0) {
+    for (const [method, amount] of Object.entries(rails)) parts.push({ amount, label: railWord(method, ar) });
+  } else {
+    const handedBack = refund === null ? 0 : refund - company - (debt ?? 0);
+    if (handedBack > 0) parts.push({ amount: handedBack, label: railWord(ret?.refund_method || 'cash', ar) });
+  }
+  if (company > 0) {
+    parts.push({ amount: company, label: insurer ? (ar ? `لـ ${insurer}` : `to ${insurer}`) : (ar ? 'للتأمين' : 'to the insurer') });
+  }
+  if (debt != null && debt > 0) parts.push({ amount: debt, label: ar ? 'سداد على الحساب' : 'settled against the balance' });
+  const total = parts.reduce((sum, p) => sum + p.amount, 0);
+  return { parts, undistributed: refund !== null && Math.abs(total - refund) > 0.004, refundTotal: refund };
+}
+
 export interface POSReceiptModalProps {
   sale: SaleRecord | null;
   shop: Record<string, string>;
@@ -60,6 +129,22 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
   useEffect(() => { setPrintedAt(new Date()); }, [sale?.id, reprint]);
   const receiptRef = useRef<HTMLDivElement>(null);
   const printRef = useRef<HTMLButtonElement>(null);
+  // A refunded invoice's paper says what came back, read from the return documents the sale already has (#1708).
+  // The rows are fetched, not frozen into the sale: a return does not exist when the sale is written, it arrives
+  // after it - sometimes years after - so there is nothing to freeze at that moment, and every row it lands with
+  // carries its own rails, company_part and day. The refund row is a stored document; reprinting it shows the same
+  // figures the day it was booked.
+  const [refundRows, setRefundRows] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!sale || sale.status !== 'refunded') { setRefundRows(null); return undefined; }
+    let alive = true;
+    setRefundRows(null);
+    apiRequest<any[]>(`/api/returns?sale_id=${sale.id}`)
+      .then((rows) => { if (alive) setRefundRows(Array.isArray(rows) ? rows : []); })
+      // a read that failed is not a refund that never happened: the paper stays silent rather than inventing a figure
+      .catch(() => { if (alive) setRefundRows([]); });
+    return () => { alive = false; };
+  }, [sale?.id, sale?.status]);
 
   // Keyboard-first checkout: the sale completes with F9, so the receipt must also be
   // drivable without a mouse - Enter prints (unless a button already has focus, which
@@ -228,7 +313,7 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
         {/* On the screen and outside .print-area: the pharmacist needs to know the sale was not sent to ETA, and the
             customer's copy must not say it (#2271). */}
         {etaNotice && <div className="mb-3">{etaNotice}</div>}
-        <div ref={receiptRef} className="print-area">
+        <div ref={receiptRef} className="print-area" data-testid="receipt-paper">
           {Array.from({ length: copies }).map((_, ci) => (
             <div
               key={ci}
@@ -401,6 +486,29 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                     </div>
                   </>
                 )}
+                {(refundRows || []).map((ret) => {
+                  // the insurer's name in the paper's own language, the same choice the PDF makes
+                  const insurer = lang === 'ar'
+                    ? String(sale.insurance?.company_name_ar || sale.insurance?.company_name_en || '')
+                    : String(sale.insurance?.company_name_en || sale.insurance?.company_name_ar || '');
+                  const { parts, undistributed, refundTotal } = refundParts(ret, insurer, lang === 'ar');
+                  const text = parts
+                    .map((p) => `${money(p.amount)} ${p.label}`)
+                    .join(lang === 'ar' ? '، ' : ', ');
+                  const gap = undistributed && refundTotal !== null
+                    ? (lang === 'ar' ? ` (جزء من ${money(refundTotal)} مش موزّع)` : ` (part of ${money(refundTotal)} not distributed)`)
+                    : '';
+                  // the day it came back: the PDF's line carries it, so the slip must not be the paper that omits it
+                  const when = ret.created_at
+                    ? ` · ${formatDateLong(ret.created_at, lang)} ${formatTime(ret.created_at, lang)}`
+                    : '';
+                  return (
+                    <div key={`refund-${ret.id}`} className="flex justify-between gap-2 text-[11px] font-bold text-rose-700" data-testid="receipt-refund">
+                      <span className="whitespace-nowrap">{L('مرتجع', 'Refunded')}</span>
+                      <span className="text-end">{text}{gap}{when}</span>
+                    </div>
+                  );
+                })}
                 {(sale.wallet_fee || 0) > 0 && (
                   <div className="flex justify-between text-amber-700">
                     <span>{L('رسوم المحفظة', 'Wallet fee')}</span>
