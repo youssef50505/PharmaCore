@@ -65,6 +65,34 @@ class MigrationHeads(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("unknown revision", result.stderr)
 
+    def test_a_revision_id_longer_than_the_version_column_is_refused(self):
+        """`alembic_version.version_num` is VARCHAR(32) on PostgreSQL and unbounded on SQLite (#2347).
+
+        A 33-character id passed every local test and then failed all four postgres shards, the compose smoke and
+        the migration drill at once, so the name is refused here, before it can reach a database.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            versions = Path(tmp)
+            long_id = "0098_pricing_policy_default_price"
+            self.assertEqual(33, len(long_id))
+            write(versions, "0001_base.py", "0001", None)
+            write(versions, "0098_long.py", long_id, "0001")
+            result = self.run_check(versions)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("VARCHAR(32)", result.stderr)
+            self.assertIn(long_id, result.stderr)
+
+    def test_a_revision_id_of_exactly_the_column_width_passes(self):
+        """32 is the last id that fits, so the guard must not refuse it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            versions = Path(tmp)
+            fitting = "0098_pricing_policy_retired_abcd"
+            self.assertEqual(32, len(fitting))
+            write(versions, "0001_base.py", "0001", None)
+            write(versions, "0098_fits.py", fitting, "0001")
+            result = self.run_check(versions)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
