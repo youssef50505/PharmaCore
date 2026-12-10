@@ -70,6 +70,86 @@ export const POSTotalsCards: React.FC<Props> = ({
   const { lang, t, money } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   const coverText = insurance ? `${L('تغطية', 'Covered by')} ${insurance.label} (${formatPct(insurance.pct, lang)})` : '';
+  const asBand = compact && legs.length < 2 && !collectAtDoor;
+  if (asBand) {
+    const paidNow = numOr(amountPaid);
+    return (
+      <div
+        data-testid="pos-totals-band"
+        className="bg-white rounded-xl border border-slate-200 px-2.5 py-1 flex flex-wrap items-center gap-x-3 gap-y-1"
+      >
+        <div className="flex items-center gap-1.5">
+          <label htmlFor="pos-discount" className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+            {t('discount')}
+            <span className="text-slate-400"> — {L('الحد الأقصى', 'max')} {money(maxDiscount)}</span>
+          </label>
+          <input
+            id="pos-discount"
+            type="text"
+            inputMode="decimal"
+            value={invoiceDiscount}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setInvoiceDiscount(Math.max(0, v)); }}
+            className={`w-20 px-2 py-1 rounded-lg border bg-white text-xs tabular-nums ${overCap || overSubtotal ? 'border-rose-400' : 'border-slate-200'}`}
+          />
+        </div>
+        <div data-testid="pos-net-row" className="flex items-baseline gap-2">
+          <span className="text-xs font-semibold text-slate-600">
+            {insurance || walletFee > 0 ? L('المطلوب من العميل', 'Customer pays') : L('الصافي', 'Net')}
+            {insurance && (
+              <span
+                data-testid="pos-insurance-note"
+                title={coverText}
+                aria-label={coverText}
+                className="ms-1 text-[11px] font-semibold text-sky-800"
+              >
+                · {L('تغطية', 'Covered by')} {insurance.label} (<bdi dir="ltr">{formatPct(insurance.pct, lang)}</bdi>)
+              </span>
+            )}
+          </span>
+          <span className="text-lg font-black text-teal-700 tabular-nums whitespace-nowrap">{money(amountDue)}</span>
+        </div>
+        <div className="ms-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-slate-600">
+          <span>{L('الإجمالي', 'Gross')} <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{money(grossSubtotal)}</bdi></span>
+          <span data-testid="pos-tax-row">{L('الضريبة', 'Tax')} ({formatPct(taxAmount > 0 ? taxRatePct : 0, lang)}) <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{taxAmount > 0 ? '+' : ''}{money(taxAmount)}</bdi></span>
+          {walletFee > 0 && (
+            <span className="text-amber-700">{L('رسوم المحفظة', 'Wallet fee')} <bdi dir="ltr" className="tabular-nums font-semibold">+{money(walletFee)}</bdi></span>
+          )}
+          <span className="text-emerald-700">{t('discount')} <bdi dir="ltr" className="tabular-nums font-semibold">-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</bdi></span>
+          <span>{L('المدفوع', 'Paid')} <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{money(paidNow ?? 0)}</bdi></span>
+        </div>
+        {(overCap || overSubtotal) && (
+          <div className="w-full text-xs font-semibold text-rose-600">
+            {overSubtotal
+              ? L('الخصم أكبر من قيمة الفاتورة', 'Discount is bigger than the invoice')
+              : L(`الخصم ${formatPct(discountPct, lang)} أعلى من المسموح (${formatPct(cap, lang)}). محتاج موافقة صيدلي/مدير.`, `Discount ${formatPct(discountPct, lang)} is above your limit (${formatPct(cap, lang)}). A pharmacist/manager must approve.`)}
+          </div>
+        )}
+        {paymentMethod === 'credit' && hasCart && !selectedCustomer && (
+          <p data-testid="credit-needs-customer" className="w-full text-xs font-bold text-rose-700">
+            {L('البيع الآجل محتاج عميل مسجل: اختار العميل الأول.', 'A credit sale needs a registered customer: pick the customer first.')}
+          </p>
+        )}
+        {paymentMethod === 'credit' && hasCart && selectedCustomer && (
+          <p data-testid="credit-note" className="w-full text-xs font-bold text-amber-900">
+            {L('المدفوع دلوقتي هو المقدم. الباقي يتحسب دين على العميل لحد ما يسدده.', 'What is paid now is the down payment. The rest goes on the customer account as debt.')}
+          </p>
+        )}
+        {selectedCustomer && selectedCustomer.loyalty_points > 0 && (
+          <div className="w-full flex items-center gap-2 text-xs font-semibold text-teal-800">
+            <span>{L(`نقاط الولاء: ${formatNum(selectedCustomer.loyalty_points, lang)}`, `Loyalty: ${selectedCustomer.loyalty_points} pts`)}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={redeemPoints}
+              onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setRedeemPoints(Math.min(selectedCustomer.loyalty_points, Math.max(0, Math.floor(v)))); }}
+              className="w-16 px-2 py-0.5 rounded-lg border border-teal-300 bg-white text-xs"
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
   <div className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 ${compact ? 'gap-2' : 'gap-3'}`}>
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
