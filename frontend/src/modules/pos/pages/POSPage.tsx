@@ -60,7 +60,6 @@ import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 import {
   computeTotals,
-  lineCount,
   lineGross,
   lineTabs,
   poolTablets,
@@ -1653,7 +1652,9 @@ export const POSPage: React.FC = () => {
           {/* Invoice lines grid */}
           <div data-testid="pos-invoice-card" className="bg-white rounded-2xl border border-slate-200 shadow-sm">
             <div data-testid="pos-invoice-toolbar" className="sticky top-0 z-20 rounded-t-2xl px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
-              <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.reduce((s, x) => s + lineCount(x), 0))})</span>
+              {/* the header counts what the bill has on it, one row per medicine: a line of 1 strip + 3 tablets is
+                  one item, not four. A count of units is a different figure and would need its own label (#2652) */}
+              <span>{L('أصناف الفاتورة', 'Invoice items')} ({N(cart.length)})</span>
               <span className="flex items-center gap-3">
                 <button onClick={() => openSearch()} className="inline-flex items-center gap-1 bg-teal-600 hover:bg-teal-500 px-2 py-0.5 rounded-lg cursor-pointer">
                   <ScanBarcode className="w-4 h-4" /> {L('بحث', 'Search')} F2
