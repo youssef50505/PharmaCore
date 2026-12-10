@@ -1,7 +1,7 @@
 """Database backups: create, download, dry run, restore. The work lives in `platform.backup_service`."""
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -31,10 +31,15 @@ def list_backups(current_user: User = Depends(require_roles(["admin"]))):
 
 @router.post("/api/security/backup")
 def create_backup(
+    allow_unrestorable: bool = Query(False, description="Take the backup even though this server cannot restore it "
+                                                         "(written to the audit trail)."),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["admin"])),
 ):
-    return backup_service.create_backup(db, current_user)
+    """Take a snapshot. Refused with 409 `backup_unrestorable` when this server's pg_restore is older than its
+    pg_dump, because that snapshot could not be restored here; the same call with allow_unrestorable=true takes it
+    and records the override."""
+    return backup_service.create_backup(db, current_user, allow_unrestorable=allow_unrestorable)
 
 
 @router.get("/api/security/backup/download/{filename}")

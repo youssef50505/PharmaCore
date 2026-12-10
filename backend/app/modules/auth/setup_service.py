@@ -18,8 +18,10 @@ from app.core.errors import ApiError
 from app.core.security import hash_password, log_audit
 from app.models import Branch, SystemSetting, User
 from app.modules.platform import seed as seed_mod
-from app.modules.platform.backups import ENC_SUFFIX, backup_kind, inspect_backup, list_backup_files
-from app.modules.platform.restore_service import _schema_behind, restore_snapshot_file, upgrade_restored_schema
+from app.modules.platform.backups import (ENC_SUFFIX, UnrestorableBackup, backup_kind, inspect_backup,
+                                         list_backup_files)
+from app.modules.platform.restore_service import (_schema_behind, client_too_old, restore_snapshot_file,
+                                                 upgrade_restored_schema)
 from app.modules.platform.settings_rules import validate_settings
 
 
@@ -163,6 +165,9 @@ def store_restore_upload(file: UploadFile, db: Session) -> dict:
         raise
     try:
         report = inspect_backup(dest)
+    except UnrestorableBackup as exc:  # the upload is newer than this server's client: not a damaged file
+        dest.unlink(missing_ok=True)
+        raise client_too_old(exc.dump_version, exc.restore_version)
     except ValueError as exc:
         dest.unlink(missing_ok=True)
         raise ApiError(400, "backup_invalid", str(exc))
