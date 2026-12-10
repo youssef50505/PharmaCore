@@ -2,6 +2,7 @@
 Moved out of shared/services.py so the ORM helpers and the PDF stack do not share a module; services.py
 re-exports every name here, so existing imports keep working."""
 import io
+import json
 import logging
 import re
 import sys
@@ -562,15 +563,33 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
     return rows
 
 
+def _return_rails(ret) -> dict:
+    """The stored per-rail split of a return, or {} when the row carries none (its own refund_method is the rail)."""
+    raw = getattr(ret, "rails", None)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out = {}
+    for method, amount in parsed.items():
+        try:
+            value = D(amount)
+        except Exception:
+            continue
+        if value > 0:
+            out[str(method)] = value
+    return out
+
+
 def _refund_label(ret) -> str:
     """The rail a return went back on; a split-tender sale's return lists each rail with its amount."""
-    import json
-    try:
-        rails = json.loads(ret.rails) if getattr(ret, "rails", None) else None
-    except ValueError:
-        rails = None
+    rails = _return_rails(ret)
     if rails:
-        return " + ".join(f"{m.upper()} {D(v):.2f}" for m, v in rails.items())
+        return " + ".join(f"{m.upper()} {v:.2f}" for m, v in rails.items())
     return (ret.refund_method or "cash").upper()
 
 
@@ -699,21 +718,52 @@ def receipt_copy_line(when, lang: str = "en") -> str:
     return f"نسخة — طُبعت {stamp}" if str(lang).lower() == "ar" else f"COPY - printed {stamp}"
 
 
-def receipt_refund_line(returns, lang: str = "en") -> str:
-    """What came back to the customer on a refunded invoice - amount, rail and day - one clause per return (#1700).
+def receipt_refund_line(returns, lang: str = "en", insurer: str = "") -> str:
+    """What came back on a refunded invoice - each part by name, and the day - one clause per return (#1700).
 
     A reprint that only says "Status: REFUNDED" above the original total leaves the customer unable to tell what he
-    got back and on which rail."""
+    got back and on which rail.
+
+    Every figure is read from the return's own stored parts: the per-rail split in `SaleReturn.rails`, the insurer's
+    share in `company_part`, the balance it paid down in `debt_part`. Nothing is derived by subtracting from
+    `refund_amount`: on a plain cash sale that arithmetic happens to land on the cash, and it stops landing the day a
+    refund goes back over a wallet or against a balance, so the paper would print a figure stored nowhere. An insured
+    refund is the case that showed it: the paper said "Refunded: 68.00 EGP by cash" when 34.00 was cash and 34.00 went
+    back to the insurer (#1708). A row written before `rails` existed falls back to its single `refund_method` at the
+    figure the drawer counts (`shift_read_model.return_cash_part`), and when the named parts do not add up to
+    `refund_amount` the paper says a part is not distributed instead of printing a number that completes it."""
     ar = str(lang).lower() == "ar"
-    parts = []
+    clauses = []
     for ret in returns:
-        rail = str(getattr(ret, "refund_method", "") or "cash")
         when = ret.created_at.strftime("%Y-%m-%d %H:%M")
-        if ar:
-            parts.append(f"{D(ret.refund_amount):.2f} ج.م {_word_ar(rail, _SALE_PAYMENT_AR)} بتاريخ {when}")
+        refund = D(ret.refund_amount)
+        company = D(getattr(ret, "company_part", 0) or 0)
+        debt_part = getattr(ret, "debt_part", None)
+        debt = D(debt_part) if debt_part is not None else None
+        parts = []  # (amount, label)
+        rails = _return_rails(ret)
+        if rails:
+            for method, amount in rails.items():
+                parts.append((amount, _word_ar(method, _SALE_PAYMENT_AR) if ar else f"by {method}"))
         else:
-            parts.append(f"{D(ret.refund_amount):.2f} EGP by {rail} on {when}")
-    return ("المرتجع: " if ar else "Refunded: ") + ("؛ " if ar else "; ").join(parts)
+            # no stored split: the row's own method is its one rail, at the figure the drawer hands back
+            method = str(getattr(ret, "refund_method", "") or "cash")
+            handed_back = refund - company - (debt or Decimal("0"))
+            if handed_back > 0:
+                parts.append((handed_back, _word_ar(method, _SALE_PAYMENT_AR) if ar else f"by {method}"))
+        if company > 0:
+            parts.append((company, (f"لـ {insurer}" if insurer else "للتأمين") if ar
+                          else (f"to {insurer}" if insurer else "to the insurer")))
+        if debt is not None and debt > 0:
+            parts.append((debt, "سداد على الحساب" if ar else "settled against the balance"))
+        unit = "ج.م" if ar else "EGP"
+        body = ("، " if ar else ", ").join(f"{amount:.2f} {unit} {label}" for amount, label in parts)
+        if sum((amount for amount, _label in parts), Decimal("0")) != refund:
+            gap = (f"جزء من {refund:.2f} ج.م مش موزّع" if ar
+                   else f"part of {refund:.2f} EGP is not distributed")
+            body = f"{body}؛ {gap}" if (ar and body) else f"{body}, {gap}" if body else gap
+        clauses.append(f"{body} بتاريخ {when}" if ar else f"{body} on {when}")
+    return ("المرتجع: " if ar else "Refunded: ") + ("؛ " if ar else "; ").join(clauses)
 
 
 def receipt_eta_notice(eta: dict[str, str]) -> tuple[str, str]:
