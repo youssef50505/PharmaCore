@@ -96,13 +96,6 @@ export const ShiftsPage: React.FC = () => {
   useEffect(() => {
     load();
   }, [selectedBranchId, tick]);
-  // the opener confirms the drawer's last count instead of remembering it: prefill once, never over typing
-  useEffect(() => {
-    if (!cur || cur.shift || openingTouched.current) return;
-    const regs = (cur.registers || []).filter((r: any) => r.is_active !== false);
-    const target = regs.length === 1 ? regs[0] : regs.find((r: any) => String(r.id) === regId);
-    if (target?.last_closed) setOpening(String(target.last_closed.counted_cash));
-  }, [cur, regId]);
   useEffect(() => {
     // only roles that may list staff ask for the list (the others would get 403)
     if (!user?.permissions?.view_staff || !user?.permissions?.close_shift) return;
@@ -163,6 +156,10 @@ export const ShiftsPage: React.FC = () => {
   const regList = (cur?.registers || []).filter((r: any) => r.is_active !== false);
   const chosenReg = regList.length === 1 ? regList[0] : regList.find((r: any) => String(r.id) === regId);
   const lastCount = chosenReg?.last_closed || null;
+  // the opener confirms the drawer's last count instead of remembering it: the figure is derived here, in the
+  // render, not filled in by an effect afterwards. An effect runs one commit late, so the first paint of the form
+  // would show 0 and a click in that gap would post 0 - a drawer opened at zero. Derived, no render can miss it.
+  const openingValue = openingTouched.current ? opening : (lastCount ? String(lastCount.counted_cash) : opening);
   const fig = shift?.figures;
   const expected: number | undefined = fig?.expected_cash;
   const diffPreview = isOwner && expected !== undefined && counted !== '' ? cash(counted) - expected : null;
@@ -228,7 +225,7 @@ export const ShiftsPage: React.FC = () => {
               )}
               <label className="text-xs text-slate-500">
                 {ar ? 'الكاش في الدرج عند الفتح (ج.م)' : 'Cash in the drawer at opening (EGP)'}
-                <input max={100000000} inputMode="decimal" type="text" value={opening} onChange={(e) => { if (cashOk(e.target.value)) { openingTouched.current = true; setOpening(e.target.value); } }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
+                <input max={100000000} inputMode="decimal" type="text" value={openingValue} onChange={(e) => { if (cashOk(e.target.value)) { openingTouched.current = true; setOpening(e.target.value); } }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48" />
                 {lastCount && (
                   <span data-testid="last-count" className="block mt-1 text-[11px] text-slate-500">
                     {ar ? 'آخر عدّ للدرج' : 'Last drawer count'} {money(lastCount.counted_cash)}
@@ -238,7 +235,7 @@ export const ShiftsPage: React.FC = () => {
                 )}
               </label>
               <button disabled={busy || ((cur?.registers?.length || 0) > 1 && !regId)} onClick={async () => {
-                const res = await act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: cash(opening), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened');
+                const res = await act(() => apiRequest('/api/shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash: cash(openingValue), branch_id: cur?.branch_id, register_id: regId ? Number(regId) : undefined, member_ids: members }) }), ar ? 'تم فتح الشفت' : 'Shift opened');
                 setFloatNotice(res?.float_notice || null);
               }} className="max-lg:min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2.5 min-h-10 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
                 <PlayCircle className="w-4 h-4" />{ar ? 'فتح الشفت' : 'Open shift'}
