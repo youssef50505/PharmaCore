@@ -494,10 +494,14 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
                   const gap = undistributed
                     ? (lang === 'ar' ? ` (جزء من ${money(Number(ret.refund_amount ?? 0))} مش موزّع)` : ` (part of ${money(Number(ret.refund_amount ?? 0))} not distributed)`)
                     : '';
+                  // the day it came back: the PDF's line carries it, so the slip must not be the paper that omits it
+                  const when = ret.created_at
+                    ? ` · ${formatDateLong(ret.created_at, lang)} ${formatTime(ret.created_at, lang)}`
+                    : '';
                   return (
                     <div key={`refund-${ret.id}`} className="flex justify-between gap-2 text-[11px] font-bold text-rose-700" data-testid="receipt-refund">
                       <span className="whitespace-nowrap">{L('مرتجع', 'Refunded')}</span>
-                      <span className="text-end">{text}{gap}</span>
+                      <span className="text-end">{text}{gap}{when}</span>
                     </div>
                   );
                 })}

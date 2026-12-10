@@ -106,6 +106,8 @@ describe('POSReceiptModal refund line: the paper says what came back', () => {
     expect(text).toContain('Refunded');
     expect(text).toContain('by cash');
     expect(text).toContain('to Q C Insurance');
+    // the day it came back, the same fact the PDF's line carries
+    expect(text).toContain('10 Dec 2026');
     // the whole refund never reads as cash: that was the defect
     expect(text).not.toMatch(/68\.00 EGP by cash/);
   });
