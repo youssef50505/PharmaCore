@@ -18,8 +18,9 @@ from app.shared.services import get_settings_dict
 
 
 def get_settings_view(db: Session) -> dict:
-    rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows if not r.key.startswith("alert_mute_user_")}
+    # through get_settings_dict, not a second copy of the query: a retired value the readers no longer honour
+    # (`pricing_policy=batch_price`, #2347) must not come back to the screen as if it were in force.
+    return {k: v for k, v in get_settings_dict(db).items() if not k.startswith("alert_mute_user_")}
 
 
 def save_settings(payload: SettingsUpdate, db: Session, current_user: User) -> dict:

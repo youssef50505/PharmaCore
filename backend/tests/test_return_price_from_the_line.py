@@ -40,10 +40,11 @@ class ReturnPriceFromTheLineTests(unittest.TestCase):
         cls.h = {"Authorization": f"Bearer {r.json()['access_token']}"}
         opened = cls.c.post("/api/shifts/open", json={"branch_id": 1, "opening_cash": 0.0}, headers=cls.h)
         assert opened.status_code in (200, 201), opened.text
-        # Deliberate: the rate is pinned to zero so the price is the only figure in play, and the policy is the
-        # one that makes the batch's own price the price of the sale.
-        pinned = cls.c.put("/api/settings", json={"settings": {"tax_rate": "0", "pricing_policy": "batch_price"}},
-                           headers=cls.h)
+        # Deliberate: the rate is pinned to zero so the price is the only figure in play. The policy is left at the
+        # shop's own `default_price`: the batch-price policy that this file used to pin is retired (#2347), and what
+        # this file measures - the return reading the sold line's price - holds without it, because the catalogue
+        # price is moved after the sale in `_medicine_sold_at_400`.
+        pinned = cls.c.put("/api/settings", json={"settings": {"tax_rate": "0"}}, headers=cls.h)
         assert pinned.status_code == 200, pinned.text
 
     @classmethod
@@ -51,25 +52,33 @@ class ReturnPriceFromTheLineTests(unittest.TestCase):
         engine.dispose()
 
     def _medicine_sold_at_400(self, name, barcode):
-        """A catalogue price of 68 and a batch that sells at 400: the two figures a return could confuse."""
+        """A box sold at 400.00 whose shelf price then moved to 68.00: the two figures a return could confuse.
+
+        The shelf price has to move *after* the sale, not before: with the batch-price policy retired (#2347) the
+        till charges the catalogue price, so a sale posted at 400.00 needs a catalogue price of 400.00 at the
+        moment it posts. Moving the catalogue to 68.00 afterwards is the realistic case anyway - the customer
+        comes back days later, after a price change - and it isolates what this file measures: the return reads
+        the sold line's 400, not today's shelf 68.
+        """
         med = self.c.post("/api/medicines", json={
-            "name_en": name, "name_ar": name, "selling_price": 68.0, "purchase_price": 10,
+            "name_en": name, "name_ar": name, "selling_price": 400.0, "purchase_price": 10,
             "barcode": barcode, "strips_per_box": 1, "tablets_per_strip": 1, "min_stock": 0,
             "requires_prescription": False, "branch_id": 1, "quantity": 0}, headers=self.h)
         self.assertEqual(med.status_code, 200, med.text)
         med_id = med.json()["id"]
         batch = self.c.post("/api/medicines/batches", json={
             "medicine_id": med_id, "branch_id": 1, "batch_number": f"RP-{barcode}", "quantity": 10,
-            "purchase_price": 10, "selling_price": 400.0, "expiry_date": "2028-06-30",
-            # 400 on a 68 catalogue is +488.2%, past the shop's 25% limit: the owner's approval is the route the
-            # guard opens for it. The test is about the return keeping the typed price, not about dodging the limit.
-            "approve_price_change": True}, headers=self.h)
+            "purchase_price": 10, "selling_price": 400.0, "expiry_date": "2028-06-30"}, headers=self.h)
         self.assertEqual(batch.status_code, 200, batch.text)
         sale = self.c.post("/api/sales", json={
             "branch_id": 1, "payment_method": "cash",
             "items": [{"medicine_id": med_id, "quantity": 1, "unit": "box", "unit_price": 400.0}],
             "amount_paid": 5000.0}, headers=self.h)
         self.assertEqual(sale.status_code, 200, sale.text)
+        # the shelf price moves away from what was paid, straight in the table: the guard on the default price is
+        # not what this file is about, and the return must not care that the catalogue changed
+        with engine.begin() as con:
+            con.execute(_text("UPDATE medicines SET selling_price = 68.0 WHERE id = :i"), {"i": med_id})
         return med_id, sale.json()
 
     def test_an_invoice_linked_return_cannot_price_itself(self):

@@ -386,10 +386,11 @@ export const SettingsPage: React.FC = () => {
           </div>
           <div>
             <label htmlFor="set-field-8" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'سياسة تسعير البيع' : 'Selling price policy'}</label>
-            <select id="set-field-8" value={settings.pricing_policy || 'default_price'} onChange={(e) => setField('pricing_policy', e.target.value)} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-              <option value="default_price">{lang === 'ar' ? 'سعر الدواء الثابت' : 'Fixed medicine price'}</option>
-              <option value="batch_price">{lang === 'ar' ? 'سعر التشغيلة (لو متسجل)' : 'Batch price (when set)'}</option>
-            </select>
+            {/* One policy left: the batch-price option was retired (#2347) rather than completed, so there is no
+                choice to present. The value still rides in the payload the screen saves. */}
+            <div id="set-field-8" className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700">
+              {lang === 'ar' ? 'سعر الدواء الثابت' : 'Fixed medicine price'}
+            </div>
           </div>
           <div>
             <label htmlFor="set-field-9" className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'رسوم المحافظ الإلكترونية (%)' : 'E-wallet fee (%)'}</label>
