@@ -60,44 +60,67 @@ def _choice(*options: str) -> Callable[[str], str]:
 _flag = _choice("0", "1")
 
 
-def _brackets(v: str) -> str:
-    """Monthly income-tax brackets as JSON: [{"up_to": number|null, "pct": 0-100}], ascending, last open-ended."""
+def _bracket_list(v: str) -> list:
+    """The bracket rows as stored: a JSON list of at most 20 of them."""
     v = v.strip()
     if not v:
-        return "[]"
+        return []
     try:
         rows = json.loads(v)
     except ValueError:
         raise ValueError("must be a JSON list of tax brackets")
     if not isinstance(rows, list) or len(rows) > 20:
         raise ValueError("must be a JSON list of up to 20 brackets")
+    return rows
+
+
+def _bracket_pct(r: dict) -> Decimal:
+    """One bracket's rate: a finite number from 0 to 100."""
+    try:
+        pct = Decimal(str(r.get("pct")))
+    except InvalidOperation:
+        raise ValueError("bracket pct must be a number")
+    if not pct.is_finite() or not Decimal("0") <= pct <= Decimal("100"):
+        raise ValueError("bracket pct must be between 0 and 100")
+    return pct
+
+
+def _bracket_upper(r: dict, i: int, rows: list, last: Decimal) -> Decimal | None:
+    """Where one bracket ends: above the previous one, at most 100000000, and only the last row may be open."""
+    up_to = r.get("up_to")
+    if up_to is None:
+        if i != len(rows) - 1:
+            raise ValueError("only the last bracket can be open-ended (up_to null)")
+        return None
+    try:
+        upper = Decimal(str(up_to))
+    except InvalidOperation:
+        raise ValueError("bracket up_to must be a number or null")
+    if not upper.is_finite() or not Decimal("0") < upper <= Decimal("100000000"):
+        raise ValueError("bracket up_to must be between 0 and 100000000")
+    if upper <= last:
+        raise ValueError("brackets must ascend")
+    return upper
+
+
+def _bracket_out(upper: Decimal | None, pct: Decimal) -> dict:
+    """One bracket as it is stored back: plain decimals, never an exponent."""
+    return {"up_to": (format(upper.normalize(), "f") if upper is not None else None), "pct": format(pct.normalize(), "f")}
+
+
+def _brackets(v: str) -> str:
+    """Monthly income-tax brackets as JSON: [{"up_to": number|null, "pct": 0-100}], ascending, last open-ended."""
+    rows = _bracket_list(v)
     out = []
     last = Decimal("0")
     for i, r in enumerate(rows):
         if not isinstance(r, dict):
             raise ValueError("each bracket must be an object")
-        try:
-            pct = Decimal(str(r.get("pct")))
-        except InvalidOperation:
-            raise ValueError("bracket pct must be a number")
-        if not pct.is_finite() or not Decimal("0") <= pct <= Decimal("100"):
-            raise ValueError("bracket pct must be between 0 and 100")
-        up_to = r.get("up_to")
-        if up_to is None:
-            if i != len(rows) - 1:
-                raise ValueError("only the last bracket can be open-ended (up_to null)")
-            upper = None
-        else:
-            try:
-                upper = Decimal(str(up_to))
-            except InvalidOperation:
-                raise ValueError("bracket up_to must be a number or null")
-            if not upper.is_finite() or not Decimal("0") < upper <= Decimal("100000000"):
-                raise ValueError("bracket up_to must be between 0 and 100000000")
-            if upper <= last:
-                raise ValueError("brackets must ascend")
+        pct = _bracket_pct(r)
+        upper = _bracket_upper(r, i, rows, last)
+        if upper is not None:
             last = upper
-        out.append({"up_to": (format(upper.normalize(), "f") if upper is not None else None), "pct": format(pct.normalize(), "f")})
+        out.append(_bracket_out(upper, pct))
     if out and out[-1]["up_to"] is not None:
         raise ValueError("the last bracket must be open-ended (up_to null)")
     return json.dumps(out, separators=(",", ":"))
