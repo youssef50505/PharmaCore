@@ -75,7 +75,9 @@ jobs:
 
   postgres-suite:
     name: "main validation - postgres suite (shard ${{ matrix.shard }}/4)"
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: the runner's pg_dump/pg_restore must be the 16.x client the production image pins
+    # (postgresql-client-16), matching the postgres:16 service. ubuntu-latest is 26.04, whose client is 18.7.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false

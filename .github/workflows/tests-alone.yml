@@ -36,7 +36,9 @@ concurrency:
 jobs:
   alone:
     name: alone (shard ${{ matrix.shard }}/8)
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: the files that need a real PostgreSQL run against the postgres:16 service with the runner's
+    # pg_dump/pg_restore, so the client must be the 16.x one the production image pins. ubuntu-latest is 26.04 (18.7).
+    runs-on: ubuntu-24.04
     # A shard of 91 files at about 7 seconds each is 11 minutes, plus the install. Ninety minutes is
     # the wall for a stall, not the expectation.
     timeout-minutes: 90

@@ -687,7 +687,11 @@ jobs:
     name: postgres suite (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
-    runs-on: ubuntu-latest
+    # ubuntu-24.04, not ubuntu-latest: this job dumps and restores with the runner's own pg_dump/pg_restore
+    # against the postgres:16 service, and the production image pins postgresql-client-16. ubuntu-latest moved
+    # to 26.04 in November 2026 and its only PostgreSQL client is 18.7, so the drill would prove a client the
+    # product never runs. The version-print step below stays as the alarm if this drifts again.
+    runs-on: ubuntu-24.04
     # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
     # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
     # fourteen minutes) and halves what a stall costs the merge queue, which used to be thirty minutes.
@@ -806,7 +810,9 @@ jobs:
     # change nothing, and the v2.0.1 (0023) upgrade of a database with real rows in it.
     needs: [tip-guard, changes]
     if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: same reason as postgres-suite. The only PostgreSQL tool this job takes from the runner is
+    # psql, and it must be the 16.x client the production image pins, not 26.04's 18.7.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
@@ -891,7 +897,9 @@ jobs:
     # API smoke on PostgreSQL, then the POS load test (concurrent terminals, oversell and idempotency
     # gates, 10 terminals with a 2-minute soak) against a running service on the `pharmacore` database.
     needs: [tip-guard]
-    runs-on: ubuntu-latest
+    # ubuntu-24.04: same reason as postgres-suite. Main-only, so it cannot be proven on a pull request; its
+    # first 24.04 run is the next push to main.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     services:
       postgres:
