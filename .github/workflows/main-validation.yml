@@ -75,8 +75,13 @@ jobs:
 
   postgres-suite:
     name: "main validation - postgres suite (shard ${{ matrix.shard }}/4)"
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # ubuntu-24.04: the runner's pg_dump/pg_restore must be the 16.x client the production image pins
+    # (postgresql-client-16), matching the postgres:16 service. ubuntu-latest is 26.04, whose client is 18.7.
+    runs-on: ubuntu-24.04
+    # Twenty-five minutes, the same wall as the same four shards in ci.yml: on ubuntu-24.04 with the same tests
+    # they measured 574 to 1012 seconds of pytest, and this is the job that decides whether main is green, so it
+    # is the last one that should be left on a tight wall. A slower gate, not a weaker one.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
