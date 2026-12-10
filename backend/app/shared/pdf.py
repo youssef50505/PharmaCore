@@ -426,10 +426,37 @@ def _word_ar(value: str, table: dict) -> str:
     return table.get(str(value or "").strip().lower(), value)
 
 
+_QTY_WITH_NOTE = re.compile(r"^\s*(?P<count>\S+)\s+(?P<unit>\S+)\s*\((?P<note>[^()]*)\)\s*$")
+
+
 def _qty_ar(text: str) -> str:
-    """`1 box` said in Arabic; a unit the map does not know is left exactly as it was written."""
-    number, _, unit = str(text).partition(" ")
-    return f"{number} {_UNIT_AR[unit.lower()]}" if unit.lower() in _UNIT_AR else str(text)
+    """`1 box` said in Arabic; a unit the map does not know is left exactly as it was written.
+
+    A strip sale prints the tablet count beside the strip - `sold_unit_qty` hands back "1 strip (12 tablets)" - and
+    the word after the first space is then `strip (12 tablets)`, which is in no map: the whole cell came back in
+    English on a paper that is otherwise Arabic (#2653). The parenthetical is read the same way as the rest of the
+    cell, so the count inside it and the unit it names are translated too."""
+    raw = str(text)
+    note = _QTY_WITH_NOTE.match(raw)
+    if note:
+        count, unit = note.group("count"), note.group("unit")
+        inner_count, _, inner_unit = note.group("note").strip().partition(" ")
+        unit_ar = _UNIT_AR.get(unit.lower())
+        inner_ar = _UNIT_AR.get(inner_unit.strip().lower())
+        if unit_ar and inner_ar and inner_count.strip():
+            return f"{count} {unit_ar} ({inner_count.strip()} {inner_ar})"
+        return raw
+    number, _, unit = raw.partition(" ")
+    return f"{number} {_UNIT_AR[unit.lower()]}" if unit.lower() in _UNIT_AR else raw
+
+
+def money_cell(amount, ar: bool) -> str:
+    """A money cell on a paper: the amount at two decimals and the currency in the paper's language.
+
+    Every row that prints a currency goes through here, so the cells cannot drift apart one f-string at a time
+    (#2653). The value is the logical string - the number first, the currency after it - and the Arabic paper's
+    right-to-left layout puts the number at the reading edge, where a reader meets it first."""
+    return f"{D(amount):.2f} {'ج.م' if ar else 'EGP'}"
 
 
 def _receipt_label(text: str, ar: bool) -> str:
@@ -479,8 +506,7 @@ def _sale_receipt_rows(sale, lang: str = "en") -> List[List[str]]:
         rows.append(["", "", "", label("Discount"), f"-{total_discount:.2f}"])
     if sale.tax_amount > 0:
         rows.append(["", "", "", label("Tax"), f"{sale.tax_amount:.2f}"])
-    rows.append(["", "", "", label("TOTAL"),
-                 f"{sale.total_amount:.2f} {'ج.م' if ar else 'EGP'}"])
+    rows.append(["", "", "", label("TOTAL"), money_cell(sale.total_amount, ar)])
     wallet_fee = D(getattr(sale, "wallet_fee", 0) or 0)
     if wallet_fee > 0:
         # a wallet payment carries the provider's fee on top of the bill (settings wallet_fee_pct): without its own
@@ -606,7 +632,7 @@ def _return_receipt_rows(ret) -> List[List[str]]:
     if refund_tax > 0:
         rows.append(["", "", "", "", "Net", f"{refund - refund_tax:.2f}"])
         rows.append(["", "", "", "", "VAT", f"{refund_tax:.2f}"])
-    rows.append(["", "", "", "", "Refund total", f"{refund:.2f} EGP"])
+    rows.append(["", "", "", "", "Refund total", money_cell(refund, False)])
     if getattr(ret, "company_part", None) and D(ret.company_part) > 0:
         rows.append(["", "", "", "", "Insurer share", f"{D(ret.company_part):.2f}"])
     if getattr(ret, "debt_part", None) is not None:
