@@ -148,6 +148,11 @@ class StockAdjustmentIn(_Base):
     movement_type: str = Field(max_length=40)
     quantity: int = Field(gt=0, le=MAX_UNITS)
     reason: str = Field(default="", max_length=255)
+    # a request for the owner's go-ahead on a manual increase over his limit: the same shape as the price change's
+    # own approval flag, so the two limits read the same in a review (#1972). It does not gate the owner - his own
+    # over-limit increase goes through and leaves the review line either way - it is how a non-owner asks, and the
+    # answer to that is 403 because the approval is the owner's to give.
+    allow_large_stock_increase: bool = False
 
 
 class StocktakeItemIn(_Base):

@@ -160,6 +160,9 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     # import alike (#1969, #1973). 25% unless the owner sets another.
     "max_price_change_pct": _int(1, 1000),
     "po_approval_limit": _decimal(Decimal("0"), Decimal("100000000")),  # 0 = no approval step
+    # a manual stock increase over this percent of the quantity on hand needs the owner (#1972). No default: unset or
+    # 0 means no limit, and the guard only starts once the owner writes a number here.
+    "stock_increase_limit_pct": _decimal(Decimal("0"), Decimal("1000")),
     "stocktake_approval_value": _decimal(Decimal("0"), Decimal("100000000")),  # EGP at cost, 0 = no value limit
     "stocktake_approval_pct": _decimal(Decimal("0"), Decimal("100")),  # % of the counted stock value, 0 = no percent limit
     "default_min_stock": _int(0, 100000),
