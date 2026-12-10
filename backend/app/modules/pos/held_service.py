@@ -520,40 +520,54 @@ def _load(db: Session, held_id: int, user: User) -> HeldInvoice:
     return row
 
 
+def _policy_notice(db: Session, payload) -> dict | None:
+    """A parked cart whose insurance is gone or dead: the policy is dropped from the cart and named in both languages.
+
+    Dropping it here is what keeps the sale that follows from asking for a policy that cannot pay, and the notice is
+    blocking because a pharmacist who misses a toast charges an insured patient the full price without meaning to.
+    """
+    policy_id = getattr(payload, "insurance_policy_id", None)
+    if not policy_id:
+        return None
+    policy = db.get(CustomerPolicy, policy_id)
+    company = db.get(InsuranceCompany, policy.company_id) if policy is not None else None
+    if policy is not None and policy.is_active and company is not None and company.is_active:
+        return None
+    name_en = (company.name_en if company is not None else "") or ""
+    name_ar = (company.name_ar if company is not None else "") or ""
+    payload.insurance_policy_id = None  # full price, and the sale must not carry a policy that is not active
+    return {
+        "code": "held_insurance_inactive", "blocking": True,
+        "company_name_en": name_en, "company_name_ar": name_ar,
+        "message_ar": f"التأمين مش سارٍ ({name_ar or name_en}): الفاتورة هتتحسب بالسعر الكامل. اختار بوليصة تانية أو أكّد السعر الكامل.",
+        "message_en": f"The insurance is not active ({name_en}): this invoice is charged at full price. "
+                      f"Pick another policy or confirm the full price.",
+    }
+
+
+def _customer_notice(db: Session, payload) -> dict | None:
+    """A parked cart whose customer was deactivated: the till has to confirm before selling to them again."""
+    customer_id = getattr(payload, "customer_id", None)
+    customer = db.get(Customer, customer_id) if customer_id else None
+    if customer is None or customer.is_active:
+        return None
+    return {
+        "code": "held_customer_inactive", "blocking": True,
+        "customer_name_en": customer.name_en or "", "customer_name_ar": customer.name_ar or "",
+        "message_ar": f"العميل {customer.name_ar or customer.name_en} موقوف. أكّد إنك عايز تكمّل عليه أو اختار عميل تاني.",
+        "message_en": f"The customer {customer.name_en} is deactivated. Confirm that you want to sell to them, "
+                      f"or pick another customer.",
+    }
+
+
 def _resume_notices(db: Session, payload) -> list[dict]:
     """What changed around this cart while it waited, in the till's two languages.
 
     A cart is parked with the customer and the insurance it had at the time, and either can be gone by the time it
     comes back. A dead policy is dropped from the cart here, so the sale that follows cannot ask for it, and the drop
-    is named: the till has to acknowledge it before it can submit, or a pharmacist who misses a toast charges an
-    insured patient the full price without meaning to.
+    is named: the till has to acknowledge it before it can submit.
     """
-    notices: list[dict] = []
-    policy_id = getattr(payload, "insurance_policy_id", None)
-    if policy_id:
-        policy = db.get(CustomerPolicy, policy_id)
-        company = db.get(InsuranceCompany, policy.company_id) if policy is not None else None
-        if policy is None or not policy.is_active or company is None or not company.is_active:
-            name_en = (company.name_en if company is not None else "") or ""
-            name_ar = (company.name_ar if company is not None else "") or ""
-            payload.insurance_policy_id = None  # full price, and the sale must not carry a policy that is not active
-            notices.append({
-                "code": "held_insurance_inactive", "blocking": True,
-                "company_name_en": name_en, "company_name_ar": name_ar,
-                "message_ar": f"التأمين مش سارٍ ({name_ar or name_en}): الفاتورة هتتحسب بالسعر الكامل. اختار بوليصة تانية أو أكّد السعر الكامل.",
-                "message_en": f"The insurance is not active ({name_en}): this invoice is charged at full price. "
-                              f"Pick another policy or confirm the full price.",
-            })
-    customer_id = getattr(payload, "customer_id", None)
-    customer = db.get(Customer, customer_id) if customer_id else None
-    if customer is not None and not customer.is_active:
-        notices.append({
-            "code": "held_customer_inactive", "blocking": True,
-            "customer_name_en": customer.name_en or "", "customer_name_ar": customer.name_ar or "",
-            "message_ar": f"العميل {customer.name_ar or customer.name_en} موقوف. أكّد إنك عايز تكمّل عليه أو اختار عميل تاني.",
-            "message_en": f"The customer {customer.name_en} is deactivated. Confirm that you want to sell to them, "
-                          f"or pick another customer.",
-        })
+    notices: list[dict] = [n for n in (_policy_notice(db, payload), _customer_notice(db, payload)) if n is not None]
     return notices
 
 
