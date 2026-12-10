@@ -59,8 +59,8 @@ jobs:
       - name: A package that is not in any index fails with the reason, not three retries
         run: |
           set -uo pipefail
-          out=$(python3 scripts/ci/poppler_debs.py --package poppler-utils-does-not-exist 2>&1)
-          rc=$?
+          rc=0
+          out=$(python3 scripts/ci/poppler_debs.py --package poppler-utils-does-not-exist 2>&1) || rc=$?
           echo "$out"
           if [ "$rc" -ne 3 ]; then
             echo "::error::expected exit 3 for a package missing from the index, got $rc"
