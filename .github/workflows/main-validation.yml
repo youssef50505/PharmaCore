@@ -62,7 +62,13 @@ jobs:
       - name: Read the text back out of the PDF (poppler)
         # The receipt tests read the text back out of the generated PDF with pdftotext. Without it those tests skip,
         # and test_the_runner_can_read_text_out_of_a_pdf fails instead of letting the skip hide the missing tool.
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq poppler-utils
       - name: Backend tests (one pytest process, isolated per module by tests/conftest.py)
         working-directory: backend
         run: python -m pytest tests -q --durations=10
@@ -93,7 +99,13 @@ jobs:
         run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} sha=$GITHUB_SHA started=$(date -u +%FT%TZ)"
       - uses: actions/checkout@v4
       - name: Read the text back out of the PDF (poppler)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; then break; fi
+            echo "apt attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          sudo apt-get install -y -qq poppler-utils
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
