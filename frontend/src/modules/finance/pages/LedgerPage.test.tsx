@@ -432,18 +432,24 @@ describe('translateMemo', () => {
     expect(screen.queryByText(/a difference of/)).toBeNull();
   });
 
-  it('cannot save the opening balances when the item records cannot be read (#1720)', async () => {
-    setup();
-    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
-    const inner = f.getMockImplementation()!;
-    f.mockImplementation((url: string, init?: any) => {
+  it('still saves the owner\'s figure when the item records cannot be read (#1720)', async () => {
+    // the records are information: a read that fails must not stand between the owner and a save that worked yesterday
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
+      if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
       if (url.includes('/api/ledger/stock-value')) return Promise.reject(new Error('nope'));
-      return inner(url, init);
-    });
-    await screen.findByText('Cash');
-    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+      if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><LedgerPage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Opening balances' }));
+    const field = await screen.findByLabelText('Stock value at cost') as HTMLInputElement;
     expect(await screen.findByText(/The item records could not be read for this date/)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '2000' } });
     await userEvent.click(screen.getByRole('button', { name: 'Save opening balances' }));
-    expect((await screen.findAllByText(/cannot be saved yet/)).length).toBeGreaterThan(0);
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0].inventory).toBe(2000);
   });
 });

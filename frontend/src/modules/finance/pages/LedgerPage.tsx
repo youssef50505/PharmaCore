@@ -179,13 +179,6 @@ export const LedgerPage: React.FC = () => {
   const saveOpening = async (e: React.FormEvent) => {
     e.preventDefault();
     // plain-text fields: parseMoney understands Arabic-Indic digits; an empty field means 0, anything unparseable is refused
-    if (stockRecords === null) {
-      // the item records could not be read, so the screen cannot say what the shelf costs: the save waits rather than
-      // writing a figure the owner was never shown against the records (#1720)
-      setMsg(pick('Could not read the item records for that date, so the opening balances cannot be saved yet. Try again in a moment.',
-        'مقدرناش نقرا سجلات الأصناف في التاريخ ده، فالأرصدة الافتتاحية مش هتتحفظ دلوقتي. جرّب تاني بعد لحظة.'));
-      return;
-    }
     const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => (v.trim() === '' ? 0 : parseMoney(v)));
     if (nums.some((n) => n === null || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
     const vals = nums as number[];
@@ -444,7 +437,7 @@ export const LedgerPage: React.FC = () => {
               <label className="block text-xs text-slate-600">{pick('Stock value at cost', 'قيمة المخزون بالتكلفة')}
                 <input type="text" inputMode="decimal" value={opForm.inventory} onChange={(e) => setOpForm({ ...opForm, inventory: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               {stockRecords === null
-                ? <p className="text-xs text-rose-700">{pick('The item records could not be read for this date, so the opening balances cannot be saved yet.', 'سجلات الأصناف مقدرتش تتقرا في التاريخ ده، فالأرصدة الافتتاحية مش هتتحفظ دلوقتي.')}</p>
+                ? <p className="text-xs text-rose-700">{pick('The item records could not be read for this date, so the figure is saved without a comparison against them. What you save is what gets written.', 'سجلات الأصناف مقدرتش تتقرا في التاريخ ده، فالرقم هيتحفظ من غير مقارنة بالسجلات. اللي بتحفظه هو اللي بيتكتب.')}</p>
                 : recordsFor === null
                   ? <p className="text-xs text-slate-500">{pick(`Reading the item records for ${formatDate(opForm.as_of, lang)}...`, `بيقرا سجلات الأصناف في ${formatDate(opForm.as_of, lang)}...`)}</p>
                   : !recordsFor.has
