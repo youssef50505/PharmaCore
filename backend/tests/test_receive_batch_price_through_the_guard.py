@@ -180,7 +180,7 @@ class ReceiveBatchPriceTests(unittest.TestCase):
         self.assertEqual((68.0, 400.0, "receive"), trace[0][:3])
         self.assertEqual(68.0, self.default_price())
 
-    def test_a_lot_with_no_price_of_its_own_charges_the_medicine_s_price(self):
+    def test_the_retired_policy_is_refused_and_the_sale_still_posts(self):
         """A lot whose `medicine_batches.selling_price` is NULL is not a lot that charges nothing.
 
         This test used to pin that under `pricing_policy=batch_price`, where a lot price and the medicine's price
