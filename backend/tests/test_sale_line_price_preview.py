@@ -129,9 +129,11 @@ class LinePricePreviewTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["total_amount"], 25.0)
 
-        # the till that sends the lot's own price is still refused, and the preview still names the price to send
+        # the till that sends the lot's own price is still refused, in Arabic, naming the price to send
         refused_sale = self.sell(med_id, 1, 30.0)
         self.assertEqual(refused_sale.status_code, 409, refused_sale.text)
+        self.assertIn("السعر اتغير", refused_sale.text)
+        self.assertIn("امسح السطر وضيفه تاني بالسعر الجديد", refused_sale.text)
         self.assertEqual(self.preview(med_id, 1)["unit_price"], 25.0)
 
     def test_two_lots_at_different_prices_quote_the_catalogue_price(self):
