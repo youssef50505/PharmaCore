@@ -223,6 +223,38 @@ export const InventoryPage: React.FC = () => {
           <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
             <div className="text-xs font-semibold text-slate-500">{lang === 'ar' ? 'تقييم التكلفة' : 'Cost Valuation'}</div>
             <div className="text-xl xl:text-2xl font-extrabold text-slate-900 mt-1 tabular-nums whitespace-nowrap">{money(val.cost_value)}</div>
+            {/* Expired stock is on the books until a pharmacist writes it off, so it is a line of its own and never
+                subtracted from the figure above: the total is what account 1200 carries, and the screen is read
+                against the ledger (#2549). A zero line is not printed - it would say nothing. */}
+            {Number(val.expired_cost_value) > 0 && (
+              <div className="text-[11px] text-amber-700 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'منتهي الصلاحية: ' : 'Expired: '}{money(val.expired_cost_value)}
+              </div>
+            )}
+            {Number(val.non_sellable_cost_value) > 0 && (
+              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'غير قابل للبيع: ' : 'Not sellable: '}{money(val.non_sellable_cost_value)}
+              </div>
+            )}
+            {/* Goods on a transfer that has shipped and not been received are in no batch row, so they are not in
+                any line above, while 1200 still carries them (#2516). Without this line the four figures under the
+                total would not add up on a shop with a transfer on the road, and the label would claim a tie the
+                number does not have. */}
+            {Number(val.in_transit_cost_value) > 0 && (
+              <div className="text-[11px] text-sky-700 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'في الطريق: ' : 'In transit: '}{money(val.in_transit_cost_value)}
+              </div>
+            )}
+            {val.cost_value_total !== undefined && (
+              <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'الإجمالي بالتكلفة (يطابق حساب المخزون): ' : 'Total at cost (ties to account 1200): '}
+                {/* the server adds the four lines and sends the figure that ties to 1200; the screen reads it
+                    instead of adding money fields itself, so a missing one prints nothing rather than a zero */}
+                {money(val.cost_value_total_with_in_transit !== undefined
+                  ? val.cost_value_total_with_in_transit
+                  : val.cost_value_total)}
+              </div>
+            )}
           </div>
         )}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 min-w-0">
