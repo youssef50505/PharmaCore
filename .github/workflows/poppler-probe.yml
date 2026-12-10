@@ -40,13 +40,12 @@ jobs:
           codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
           sudo rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources
           printf 'deb http://127.0.0.1:9/ubuntu %s main\n' "$codename" | sudo tee /etc/apt/sources.list >/dev/null
-          if sudo apt-get update -qq 2>&1 | grep -q 'Unable to locate'; then :; fi
-          if sudo apt-get install -y -qq poppler-utils 2>&1 | grep -q 'Unable to locate package'; then
-            echo "apt index is broken on purpose: poppler-utils is not locatable"
-          else
-            echo "::error::could not reproduce a broken apt index, so this probe would prove nothing"
-            exit 1
-          fi
+          out=$(sudo apt-get install -y -qq poppler-utils 2>&1) || true
+          echo "$out"
+          case "$out" in
+            *"Unable to locate package"*) echo "apt index is broken on purpose: poppler-utils is not locatable" ;;
+            *) echo "::error::could not reproduce a broken apt index, so this probe would prove nothing"; exit 1 ;;
+          esac
       - name: Install poppler without the apt index
         run: bash scripts/ci/install-poppler.sh
       - name: Prove pdftotext runs
