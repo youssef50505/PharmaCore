@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 from app.core import clock
 from app.core.database import BACKUP_DIR, WRITE_LOCK, engine
 from app.core.errors import ApiError
+from app.modules.platform import backups
 from app.modules.platform.backups import (
     DUMP_SUFFIX,
+    UnrestorableBackup,
     archive_restorability,
     backup_kind,
     consistent_backup,
@@ -24,7 +26,6 @@ from app.modules.platform.backups import (
     materialize_backup,
     pg_dump_to,
     pg_restore_from,
-    pg_restore_version,
     pg_tools_available,
     recorded_dump_version,
     resolve_backup_path,
@@ -45,20 +46,31 @@ def _backup_file_or_404(filename: str) -> Path:
         raise ApiError(404, "backup_not_found", "Backup file not found.")
     return path
 
+def client_too_old(dump_version: Optional[str], restore_version: Optional[str]) -> ApiError:
+    """The one refusal for "the file is fine, this server's client is older", in the owner's words (#2314).
+
+    One constructor for all three points - create, inspect and restore - so the same condition cannot answer 400
+    "the backup file failed its checks" on one path and 409 on another."""
+    return ApiError(409, "backup_client_too_old", unrestorable_message(dump_version, restore_version),
+                    detail_ar=unrestorable_message_ar(dump_version, restore_version),
+                    extra={"dump_version": dump_version, "restore_version": restore_version})
+
+
 def version_refusal(source: Path) -> Optional[ApiError]:
     """The refusal a restore and a dry run answer with when this server's pg_restore is older than the snapshot.
 
     Answered before anything is inspected or swapped, and in the owner's words: pg_restore's own line about an
-    unsupported archive version reads like the file is broken, and it is not - the client here is (#2314)."""
+    unsupported archive version reads like the file is broken, and it is not - the client here is (#2314).
+    The installed client is read through `backups` so this is the same value the list, the create and the deep
+    check see: read through a per-module import, a machine that has pg_restore installed could be judged by one
+    version here and another one there."""
     if backup_kind(source.name) != DUMP_SUFFIX:
         return None
-    dump_v, restore_v = recorded_dump_version(source), pg_restore_version()
+    dump_v, restore_v = recorded_dump_version(source), backups.pg_restore_version()
     ok, _reason = archive_restorability(dump_v, restore_v)
     if ok is not False:
         return None
-    return ApiError(409, "backup_client_too_old", unrestorable_message(dump_v, restore_v),
-                    detail_ar=unrestorable_message_ar(dump_v, restore_v),
-                    extra={"dump_version": dump_v, "restore_version": restore_v})
+    return client_too_old(dump_v, restore_v)
 
 
 def restore_snapshot_file(db: Session, safe_name: str) -> Path:
@@ -77,6 +89,8 @@ def restore_snapshot_file(db: Session, safe_name: str) -> Path:
     # Deep-check the file before overwriting the live database (header, integrity, core tables)
     try:
         inspect_backup(source)
+    except UnrestorableBackup as exc:  # a newer archive the client here cannot read, not a damaged file
+        raise client_too_old(exc.dump_version, exc.restore_version)
     except ValueError as exc:
         raise ApiError(400, "backup_invalid", str(exc))
 

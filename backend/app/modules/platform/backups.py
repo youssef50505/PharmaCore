@@ -477,9 +477,12 @@ def inspect_backup(path: Path) -> dict:
     Raises ValueError when the file cannot serve as a restore source."""
     if backup_kind(Path(path).name) == DUMP_SUFFIX:
         # Answer the version question before pg_restore gets a chance to fail at it in its own words.
-        ok, _reason = archive_restorability(recorded_dump_version(path), pg_restore_version())
+        # A newer archive is not a damaged one, so this is not the "file failed its checks" ValueError the routes
+        # answer 400 for: it is the same refusal a create, a dry run and a restore give in the owner's words (#2314).
+        dump_v, restore_v = recorded_dump_version(path), pg_restore_version()
+        ok, _reason = archive_restorability(dump_v, restore_v)
         if ok is False:
-            raise ValueError(unrestorable_message(recorded_dump_version(path), pg_restore_version()))
+            raise UnrestorableBackup(dump_v, restore_v)
     real, is_temp = materialize_backup(path)
     try:
         return _inspect_plain_backup(real)

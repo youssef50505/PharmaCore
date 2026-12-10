@@ -13,13 +13,13 @@ from app.core.database import SessionLocal, WRITE_LOCK
 from app.core.errors import ApiError
 from app.core.security import log_audit
 from app.models import User
+from app.modules.platform import backups
 from app.modules.platform.backups import (
     UnrestorableBackup,
     create_backup_file,
     inspect_backup,
     list_backup_files,
     materialize_backup,
-    pg_restore_version,
     restorability,
     unrestorable_message,
     unrestorable_message_ar,
@@ -27,6 +27,7 @@ from app.modules.platform.backups import (
 from app.modules.platform.restore_service import (
     _backup_file_or_404,
     _schema_behind,
+    client_too_old,
     restore_snapshot_file,
     upgrade_restored_schema,
     version_refusal,
@@ -38,7 +39,8 @@ def list_backups() -> list[dict]:
 
     `restorable` is true, false, or null - and null is not a yes: a snapshot taken before the version record
     existed cannot be judged here, and the screen says "unknown" for it instead of promising a restore (#2314)."""
-    client_v = pg_restore_version()
+    # through the module: the version the list judges with has to be the one the create and the restore judge with
+    client_v = backups.pg_restore_version()
     out = []
     for f in list_backup_files():
         row = {
@@ -121,6 +123,10 @@ def restore_dry_run(filename: str, db: Session, user: User) -> dict:
         raise refusal
     try:
         report = inspect_backup(source)
+    except UnrestorableBackup as exc:  # a newer archive the client here cannot read, not a damaged file
+        log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=user, severity="warning")
+        db.commit()
+        raise client_too_old(exc.dump_version, exc.restore_version)
     except ValueError as exc:
         log_audit(db, "BACKUP_DRY_RUN_FAILED", "system", safe_name, str(exc), user=user, severity="warning")
         db.commit()
