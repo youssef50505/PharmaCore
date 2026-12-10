@@ -546,7 +546,7 @@ def seed_database(db: Session) -> dict:
         "max_price_change_pct": "25",  # a selling price may not move further than this in one edit without approval
         "default_min_stock": "15",
         "auto_logout_minutes": "60",
-        "pricing_policy": "default_price",  # default_price | batch_price
+        "pricing_policy": "default_price",  # default_price only: the batch-price policy was retired (#2347)
         "receipt_footer_en": "Wishing you good health! Keep medicines out of reach of children.",
         "receipt_footer_ar": "نتمنى لكم دوام الصحة والعافية! يُحفظ الدواء بعيداً عن متناول الأطفال.",
         "phone": "19011",

@@ -164,7 +164,12 @@ VALIDATORS: dict[str, Callable[[str], str]] = {
     "stocktake_approval_pct": _decimal(Decimal("0"), Decimal("100")),  # % of the counted stock value, 0 = no percent limit
     "default_min_stock": _int(0, 100000),
     "auto_logout_minutes": _int(5, 1440),
-    "pricing_policy": _choice("default_price", "batch_price"),
+    # The batch-price policy is retired (#2347): it was half-built - the till read a lot's own price while the
+    # return, the held cart and the price guard did not - and a setting an owner can choose and trust has to be
+    # whole. The key stays because the settings screen sends the object it was given, and a database that still
+    # carries `batch_price` is read as `default_price` (shared.services.get_settings_dict), so the till cannot
+    # charge a lot price behind a screen that no longer offers the choice.
+    "pricing_policy": _choice("default_price"),
     "default_language": _choice("en", "ar"),
     "currency": _text(5, required=True),
     "currency_symbol_ar": _text(10, required=True),

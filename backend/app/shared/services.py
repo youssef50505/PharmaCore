@@ -85,7 +85,13 @@ def next_sequence_number(db: Session, name: str, start_at: int = 1000) -> int:
 
 def get_settings_dict(db: Session) -> dict[str, str]:
     rows = db.query(SystemSetting).all()
-    return {r.key: r.value for r in rows}
+    settings = {r.key: r.value for r in rows}
+    # `batch_price` is no longer a policy the shop can choose (#2347). A database that still carries it is read as
+    # the medicine's own price here, at the one place every reader goes through, so no screen can offer the choice
+    # while the till keeps charging a lot price behind it.
+    if settings.get("pricing_policy") == "batch_price":
+        settings["pricing_policy"] = "default_price"
+    return settings
 
 
 MEDICINE_EDITABLE = ("name_en", "name_ar", "brand_name", "active_ingredient", "barcode", "category", "manufacturer", "dosage_form",
