@@ -2,9 +2,12 @@
 
 A shelf correction is the one way stock appears with no document behind it, so a large manual increase is the move
 worth a second pair of eyes. One limit, owner-settable: `stock_increase_limit_pct`, the increase as a percent of the
-quantity the batch holds right now (default 50). A percentage rather than a fixed unit count because a hundred boxes
-is nothing on a fast mover and everything on a slow one - the same number then reads correctly on both. 0 turns the
-limit off.
+quantity the batch holds right now. A percentage rather than a fixed unit count because a hundred boxes is nothing on
+a fast mover and everything on a slow one - the same number then reads correctly on both. 0 turns the limit off.
+
+There is no default limit. A fresh install, and every shop that never opened this setting, has none: the mechanism
+ships switched off and the number is the owner's decision, because a guard that starts refusing a pharmacist's
+increase on a shop that never asked for one is a behaviour change nobody chose.
 
 A batch holding nothing has no percentage to take, so any increase on it is over the limit: stock appearing on an
 empty card is exactly the case worth reviewing.
@@ -13,6 +16,7 @@ Only manual increases pass through here. A purchase receipt, a customer return, 
 stock count each carry their own document and book their own way; the limit never touches them.
 """
 from decimal import Decimal
+from typing import Optional
 
 from sqlalchemy.orm import Session
 
@@ -21,18 +25,19 @@ from app.core.permissions import has_role
 from app.models import User
 from app.shared.services import D, get_settings_dict
 
-DEFAULT_LIMIT_PCT = Decimal("50")
 
+def limit_pct(settings: dict) -> Optional[Decimal]:
+    """The owner's limit as a percent of the quantity on hand, or None when he has not set one.
 
-def limit_pct(settings: dict) -> Decimal:
-    """The owner's limit, as a percent of the quantity on hand; the default applies until it is set."""
+    Absent, empty, or unreadable all mean no limit: the guard exists to carry out a decision the owner made, not to
+    make one for him."""
     raw = settings.get("stock_increase_limit_pct")
     if raw in (None, ""):
-        return DEFAULT_LIMIT_PCT
+        return None
     try:
         return max(Decimal("0"), Decimal(str(raw)))
     except Exception:
-        return DEFAULT_LIMIT_PCT
+        return None
 
 
 def assess(db: Session, batch, quantity: int) -> dict:
@@ -46,7 +51,7 @@ def assess(db: Session, batch, quantity: int) -> dict:
         "new_quantity": float(current + increase),
         "increase": float(increase),
         "increase_pct": float((increase * 100 / current).quantize(Decimal("0.01"))) if current else None,
-        "limit_pct": float(pct),
+        "limit_pct": None if pct is None else float(pct),
         "over_limit": over,
     }
 

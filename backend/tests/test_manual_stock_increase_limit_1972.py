@@ -1,8 +1,9 @@
 """A manual stock increase over the owner's limit waits for the owner, and his own leaves a review line (#1972).
 
 A shelf correction is the one way stock appears with no document behind it. The limit is a percent of the quantity on
-hand (default 50), and it never touches a movement that carries its own paper: a purchase receipt, a customer return,
-a branch transfer or an approved stock count. Isolated temporary SQLite database.
+hand, there is no default one - the shop below sets it, because a shop that never sets it has no limit - and it never
+touches a movement that carries its own paper: a purchase receipt, a customer return, a branch transfer or an approved
+stock count. Isolated temporary SQLite database.
 """
 import os
 import sys
@@ -22,7 +23,7 @@ from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import AuditLog, Medicine, MedicineBatch, Supplier, User  # noqa: E402
+from app.models import AuditLog, Medicine, MedicineBatch, Supplier, SystemSetting, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 
 EXPIRY = (clock.today() + timedelta(days=400)).isoformat()
@@ -47,6 +48,10 @@ class ManualIncreaseLimit1972(unittest.TestCase):
                      .json()["access_token"]}
                  for u, p in (("admin", "admin123"), ("pharma1972", "pharma1972"))}
         cls.n = 0
+        # The owner sets the limit here, because there is no default one: a shop that never sets it has no limit at
+        # all, and that case is pinned separately below.
+        r = cls.c.put("/api/settings", headers=cls.h["admin"], json={"settings": {"stock_increase_limit_pct": "50"}})
+        assert r.status_code == 200, (r.status_code, r.text[:300])
 
     @classmethod
     def tearDownClass(cls):
@@ -137,6 +142,53 @@ class ManualIncreaseLimit1972(unittest.TestCase):
         rec = self.c.post(f"/api/purchases/{po['id']}/receive", headers=self.h["admin"], json={
             "items": [{"item_id": item["id"], "quantity_received": 20, "batch_number": "LOT-1972", "expiry_date": EXPIRY}]})
         self.assertEqual(200, rec.status_code, rec.text[:400])
+
+    def test_a_shop_that_never_set_the_limit_has_none(self):
+        """The mechanism ships switched off: an owner who has not chosen a number has not asked for a guard, so a
+        pharmacist's large increase goes through and nothing is refused (#1972)."""
+        # the adjustment value limit is a different guard on the same screen; lifted for this test so it measures the
+        # quantity limit alone, and put back exactly as it was afterwards.
+        db = SessionLocal()
+        try:
+            before = {r.key: r.value for r in db.query(SystemSetting).filter(
+                SystemSetting.key.in_(["stocktake_approval_value", "stocktake_approval_pct"])).all()}
+        finally:
+            db.close()
+        self.ok(self.c.put("/api/settings", headers=self.h["admin"],
+                           json={"settings": {"stocktake_approval_value": "100000000",
+                                              "stocktake_approval_pct": "100"}}))
+        try:
+            db = SessionLocal()
+            try:
+                db.query(SystemSetting).filter(SystemSetting.key == "stock_increase_limit_pct").delete()
+                db.commit()
+            finally:
+                db.close()
+            med, batch = self.fresh(10)
+            r = self.adjust("pharma1972", med, batch, 20, reason="no limit set")
+            self.assertEqual(200, r.status_code, r.text[:300])
+            self.assertEqual(30, self.quantity_of(batch))
+            # the same increase once the owner has chosen a number: now it waits for him
+            self.ok(self.c.put("/api/settings", headers=self.h["admin"],
+                               json={"settings": {"stock_increase_limit_pct": "50"}}))
+            med, batch = self.fresh(10)
+            r = self.adjust("pharma1972", med, batch, 20, reason="limit set")
+            self.assertEqual(422, r.status_code, r.text[:300])
+            self.assertEqual(10, self.quantity_of(batch))
+        finally:
+            self.ok(self.c.put("/api/settings", headers=self.h["admin"],
+                               json={"settings": {"stock_increase_limit_pct": "50"}}))
+            db = SessionLocal()
+            try:
+                for key in ("stocktake_approval_value", "stocktake_approval_pct"):
+                    row = db.query(SystemSetting).filter(SystemSetting.key == key).first()
+                    if key in before:
+                        row.value = before[key]
+                    elif row is not None:
+                        db.delete(row)
+                db.commit()
+            finally:
+                db.close()
 
     def test_a_pharmacist_with_the_flag_is_refused_by_role(self):
         """The flag does not turn a pharmacist into the owner: 403, the same shape the price limit uses (#1972)."""
