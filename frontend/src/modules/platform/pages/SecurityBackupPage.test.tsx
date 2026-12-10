@@ -12,7 +12,7 @@ vi.mock('@/modules/dashboard/components/FirstDayChecklist', () => ({ FirstDayChe
 const ADMIN = { id: 1, username: 'admin', full_name_en: 'Owner', full_name_ar: 'المدير', role: 'admin', branch_id: 1, branch_name_en: 'Main', branch_name_ar: 'الرئيسي', email: 'a@b.c', permissions: {} };
 const BACKUP = { filename: 'pharmacore_backup_1.db', size_kb: 12, created_at: '2026-11-27T10:00:00' };
 
-function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunStatus?: number; dryRun?: any; restoreBody?: any; backups?: any[]; lang?: string } = {}) {
+function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunStatus?: number; dryRun?: any; restoreBody?: any; backups?: any[]; lang?: string; createStatus?: number; createBody?: any } = {}) {
   localStorage.clear();
   localStorage.setItem('pharmacore_lang', opts.lang ?? 'en');
   localStorage.setItem('pharmacore_token', 'tok');
@@ -20,6 +20,9 @@ function setup(opts: { backupsStatus?: number; downloadStatus?: number; dryRunSt
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
     if (url.includes('/api/security/backups')) return Promise.resolve(json(opts.backupsStatus ?? 200, opts.backupsStatus && opts.backupsStatus !== 200 ? { detail: 'Backups are unavailable' } : (opts.backups ?? [BACKUP])));
     if (url.includes('/api/security/backup/download')) return Promise.resolve(json(opts.downloadStatus ?? 200, { detail: 'Download refused' }));
+    if (url.includes('/api/security/backup') && init?.method === 'POST') {
+      return Promise.resolve(json(opts.createStatus ?? 200, opts.createBody ?? BACKUP));
+    }
     if (url.includes('/dry-run')) return Promise.resolve(json(opts.dryRunStatus ?? 200, opts.dryRunStatus && opts.dryRunStatus !== 200 ? { detail: 'Backup file is corrupted or not a valid SQLite database.' } : (opts.dryRun ?? { integrity: 'ok', tables: ['users', 'medicines', 'sales'], counts: { users: 7 } })));
     if (url.includes('/api/security/restore/')) return new Promise((r) => setTimeout(() => r(json(200, opts.restoreBody ?? {})), 50));
     if (url.includes('/api/security/audit-logs')) return Promise.resolve(json(200, []));
@@ -66,6 +69,21 @@ describe('SecurityBackupPage', () => {
     await user.click(await screen.findByRole('button', { name: /restore/i }));
     expect(await screen.findByText(/older version and could not be upgraded automatically/i)).toBeInTheDocument();
     expect(await screen.findByText(/pre_restore_safety_1\.db/)).toBeInTheDocument();
+  });
+
+  it('asks before taking a snapshot this server could not restore, naming the server\'s own pair', async () => {
+    // the refusal carries the server's own pg_dump/pg_restore, never a file's recorded versions: nothing was written
+    setup({ createStatus: 409, createBody: { code: 'backup_unrestorable', detail: 'This server cannot restore the snapshot it would write',
+      pg_dump_version: '18.7', pg_restore_version: '16.16' } });
+    window.confirm = vi.fn(() => false);  // "no" on purpose: "yes" re-sends the create, which this stub refuses again
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /create backup snapshot now/i }));
+    await waitFor(() => expect(window.confirm).toHaveBeenCalled());
+    const asked = String((window.confirm as any).mock.calls[0][0]);
+    expect(asked).toContain('pg_restore 16.16');
+    expect(asked).toContain('pg_dump 18.7');
+    expect(asked).not.toContain('pg_restore ?');   // the placeholder that stood in for both versions before
+    expect(asked).not.toContain('pg_dump ?');
   });
 
   it('shows the error when a backup download fails', async () => {

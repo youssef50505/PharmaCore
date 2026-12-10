@@ -285,6 +285,24 @@ def unrestorable_message_ar(dump_version: Optional[str], restore_version: Option
             "بنفس الإصدار أو أحدث على السيرفر، وبعدين جرّب تاني.")
 
 
+def unwritable_message(dump_version: Optional[str], restore_version: Optional[str]) -> str:
+    """The sentence for a snapshot this server would write and could not read back - before anything is written.
+
+    Not `unrestorable_message`: there is no file to speak about yet, and telling the owner a backup was "written"
+    sends them looking for a copy that does not exist (#2314)."""
+    return (f"This server cannot restore the snapshot it would write: its pg_dump is {dump_version or 'an unknown version'} "
+            f"and its pg_restore is {restore_version or 'missing'}, so the copy would be unreadable here. Nothing was "
+            "written. Install a matching or newer PostgreSQL client on this server, then try again, or take the "
+            "snapshot anyway and it will be listed as not restorable.")
+
+
+def unwritable_message_ar(dump_version: Optional[str], restore_version: Optional[str]) -> str:
+    return (f"السيرفر مش قادر يسترجع النسخة اللي هو نفسه هيكتبها: عنده pg_dump {dump_version or 'إصدار مش معروف'} "
+            f"وpg_restore {restore_version or 'مش مثبّت'}، فالنسخة هتطلع مش مقروءة عليه. مفيش أي ملف اتكتب. ثبّت "
+            "عميل PostgreSQL بنفس الإصدار أو أحدث على السيرفر وجرّب تاني، أو خدها برضه وهتظهر في القايمة إنها مش "
+            "قابلة للاسترجاع.")
+
+
 def restorability(path: Path, restore_version: Optional[str] = None) -> dict:
     """Can this server restore this snapshot? The answer the backups list shows per file.
 

@@ -23,6 +23,8 @@ from app.modules.platform.backups import (
     restorability,
     unrestorable_message,
     unrestorable_message_ar,
+    unwritable_message,
+    unwritable_message_ar,
 )
 from app.modules.platform.restore_service import (
     _backup_file_or_404,
@@ -63,10 +65,11 @@ def create_backup(db: Session, user: User, allow_unrestorable: bool = False) -> 
         try:
             dest = create_backup_file(allow_unrestorable=allow_unrestorable)
         except UnrestorableBackup as exc:
+            # nothing was written, so the answer must not carry a file's fields: these two are the server's own pair
             raise ApiError(409, "backup_unrestorable",
-                           unrestorable_message(exc.dump_version, exc.restore_version),
-                           detail_ar=unrestorable_message_ar(exc.dump_version, exc.restore_version),
-                           extra={"dump_version": exc.dump_version, "restore_version": exc.restore_version})
+                           unwritable_message(exc.dump_version, exc.restore_version),
+                           detail_ar=unwritable_message_ar(exc.dump_version, exc.restore_version),
+                           extra={"pg_dump_version": exc.dump_version, "pg_restore_version": exc.restore_version})
         except FileNotFoundError:
             raise ApiError(404, "backup_source_missing", "SQLite database file not found.")
         except RuntimeError as exc:

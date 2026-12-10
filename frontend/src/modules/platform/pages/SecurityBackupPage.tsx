@@ -287,8 +287,13 @@ export const SecurityBackupPage: React.FC = () => {
         if (err?.code === 'backup_unrestorable') {
           // The server refuses a snapshot it could not restore. Taking it anyway is the owner's call, and it is
           // written to the audit trail with who, when and both versions - so it is asked, never assumed (#2314).
-          const dump = err.dump_version ?? '?';
-          const client = err.restore_version ?? '?';
+          // The refusal's own fields ride inside the envelope (`err.detail`), and they are the SERVER's pair: nothing
+          // was written, so nothing here may read as a file's recorded version. Read through the envelope - at the top
+          // level of the error they were always undefined, which printed "pg_restore ?" on the one dialog that exists
+          // to name the two versions.
+          const refusal = err?.detail || {};
+          const dump = refusal.pg_dump_version ?? err?.pg_dump_version ?? '?';
+          const client = refusal.pg_restore_version ?? err?.pg_restore_version ?? '?';
           retryWithOverride = window.confirm(lang === 'ar'
             ? `السيرفر عنده pg_restore ${client} والنسخة دي هتتكتب بـpg_dump ${dump}، يعني مش هتقدر تسترجعها من هنا.\n\nآخدها برضه؟ هتتسجل في سجل النشاط باسمك، وهتظهر في القايمة إنها مش قابلة للاسترجاع.`
             : `This server has pg_restore ${client} and would write the snapshot with pg_dump ${dump}, so it could not restore it here.\n\nTake it anyway? It is recorded in the audit trail under your name and listed as not restorable.`);
