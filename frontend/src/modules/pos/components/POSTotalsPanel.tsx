@@ -264,7 +264,7 @@ export const POSTenderBar: React.FC<Props> = ({
                 key={pm}
                 type="button"
                 onClick={() => setPaymentMethod(pm)}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer whitespace-nowrap ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                className={`inline-flex items-center justify-center min-h-[44px] px-3 py-2 rounded-lg text-sm font-bold border transition cursor-pointer whitespace-nowrap ${paymentMethod === pm ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
               >
                 {L(PAY_LABELS[pm].ar, PAY_LABELS[pm].en)}
               </button>
