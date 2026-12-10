@@ -692,10 +692,12 @@ jobs:
     # to 26.04 in November 2026 and its only PostgreSQL client is 18.7, so the drill would prove a client the
     # product never runs. The version-print step below stays as the alarm if this drifts again.
     runs-on: ubuntu-24.04
-    # A healthy shard takes 200 to 300 seconds, so sixteen minutes is three times headroom and cannot fail
-    # one. It is the wall for a stalled shard: it still contains both stall-dump snapshots (seven and
-    # fourteen minutes) and halves what a stall costs the merge queue, which used to be thirty minutes.
-    timeout-minutes: 16
+    # The wall is for a stalled shard, not for a slow runner. A healthy shard takes 630 to 730 seconds of pytest
+    # here: 729.62s on ubuntu-26.04 and 633.71s on ubuntu-24.04 on 2026-12-10. One slow runner took 922.97s and
+    # was cancelled at the old sixteen-minute wall seven seconds after its tests had passed. Twenty minutes still
+    # catches a real stall, since both stall-dump snapshots (seven and fourteen minutes) sit inside it, and the
+    # shard's own duration in the log is what shows a suite that is genuinely getting slower.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
