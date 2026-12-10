@@ -130,6 +130,21 @@ class CiWorkflow(unittest.TestCase):
                 return text
         self.fail(f"no CI job reports the required check '{check}'")
 
+    def test_the_money_zero_guard_runs_when_only_the_frontend_changed(self):
+        """The guard reads frontend/src but lives in the backend suite, so a frontend-only diff used to skip it.
+
+        #1708 put `Number(ret.refund_amount ?? 0)` in POSReceiptModal.tsx and every check on that pull request was
+        green: the `changes` job answers backend=false for a diff under frontend/, so the shards that carry the guard
+        never started, and the guard that names that exact line did not run. A guard that skips the diff it is about
+        is a file that always says OK, so it gets its own job, gated on the frontend and gated fail-open like the rest.
+        """
+        job = self.jobs().get("guards")
+        self.assertIsNotNone(job, "no 'guards' job: a frontend-only pull request skips the money-zero guard")
+        self.assertIn("needs.changes.outputs.frontend == 'true'", job)
+        self.assertIn("needs.changes.outputs.run_all == 'true'", job)
+        self.assertIn("test_no_fabricated_money_zero.py", job)
+        self.assertNotIn("services:", job, "the money-zero guard needs no service: it reads files")
+
     def test_every_job_that_runs_pytest_installs_the_test_dependencies(self):
         for name, job in self.jobs().items():
             if "pytest" in job:
@@ -189,7 +204,7 @@ class CiWorkflow(unittest.TestCase):
                 r"(?m)^    steps:\n +- name: Runner\n +run: .*RUNNER_NAME.*",
                 f"CI job '{name}' does not stamp the runner it got as its first step",
             )
-    # Main-only jobs: a pull request carries 17 jobs instead of 26, and these are the ones it does not carry.
+    # Main-only jobs: a pull request carries 18 jobs instead of 27, and these are the ones it does not carry.
     # They still run on every push to main and nightly, and ci.yml's header names each of them with its reason.
     # No required check may appear here: a required context that never runs on a pull request can never be
     # satisfied there.
