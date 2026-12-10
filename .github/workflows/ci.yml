@@ -39,7 +39,8 @@ on:
 # lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
 # py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
 # context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
-# postgres-migration-drill and compose-smoke - 17 jobs instead of 26. The full matrix runs on every push to
+# postgres-migration-drill, compose-smoke and guards (the money-zero guard, which reads frontend/src) - 18 jobs
+# instead of 27. The full matrix runs on every push to
 # main and nightly.
 #
 # Main-only, with the reason: backend-313 (the shipped interpreter's full suite, minutes after the merge and
@@ -89,7 +90,7 @@ jobs:
     #
     # It can only be wrong in the direction that costs slots, never coverage: when the tip cannot be resolved the
     # answer is "tip" and the full suite runs. backend/scripts/ci_tip_guard.py has the reasoning and the race.
-    # A superseded head cancels its own run instead of letting 17 jobs skip: a skipped matrix still finishes as
+    # A superseded head cancels its own run instead of letting 18 jobs skip: a skipped matrix still finishes as
     # `success` and was read as "main is green". `actions: write` is for that one call, on this job only; if the call
     # fails the jobs skip as before and the summary says so.
     runs-on: ubuntu-latest
@@ -247,6 +248,33 @@ jobs:
       - name: npm audit (frontend)
         working-directory: frontend
         run: npm audit --audit-level=high
+
+  guards:
+    # The guards that read the frontend, run when the frontend changed.
+    #
+    # backend/tests/test_no_fabricated_money_zero.py scans frontend/src for a money figure the server never sent
+    # printed as 0.00 - but it lives in the backend suite, so a diff that only touches frontend/ skipped it: the
+    # `changes` job answers backend=false, and the shards that carry the guard never start. That is what happened to
+    # #1708: `Number(ret.refund_amount ?? 0)` went into POSReceiptModal.tsx and every pull request check was green,
+    # because the guard that names that line did not run on the pull request that added it. The guard only means
+    # something on the diff it is about, so it gets a job of its own, gated on the frontend.
+    #
+    # Standard library only - the guard needs no database, no service and no install - so the whole job is a checkout
+    # and one second of Python. A test in backend/tests/test_deploy_files.py fails when this job disappears or stops
+    # gating on the frontend.
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.run_all == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Runner
+        run: echo "runner=${RUNNER_NAME:-unknown} os=${RUNNER_OS:-unknown} job=${{ github.job }} started=$(date -u +%FT%TZ)"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: The money-zero guard over frontend/src
+        run: python backend/tests/test_no_fabricated_money_zero.py
 
   backend-312:
     # The backend suite, sharded across runners. One pytest process uses one core, so the old shape (two
