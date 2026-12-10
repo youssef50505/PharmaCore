@@ -117,6 +117,10 @@ def valuation_summary(db: Session, branch_id: Optional[int], today: date, user: 
         valuation["in_transit_cost_value"] = money_float(transit["cost_value"])
         valuation["cost_value_with_in_transit"] = money_float(
             D(valuation["cost_value"]) + transit["cost_value"])
+        # the four lines the screen prints, added on the server: this is the figure account 1200 carries, and the
+        # screen reads it rather than adding money fields itself (#2549)
+        valuation["cost_value_total_with_in_transit"] = money_float(
+            D(valuation["cost_value_total"]) + transit["cost_value"])
     return valuation
 
 

@@ -122,14 +122,18 @@ class ExpiredStockLine(unittest.TestCase):
             + on_road["in_transit_cost_value"],
             self._inventory_in_the_ledger(), places=2,
             msg=f"mid-transfer the four lines still add up to 1200: {on_road}")
-        self.assertAlmostEqual(on_road["cost_value_total"] + on_road["in_transit_cost_value"],
+        self.assertAlmostEqual(on_road["cost_value_total_with_in_transit"],
                                self._inventory_in_the_ledger(), places=2,
                                msg="the figure the screen prints as the total is 1200")
+        self.assertAlmostEqual(on_road["cost_value_total_with_in_transit"],
+                               on_road["cost_value_total"] + on_road["in_transit_cost_value"], places=2,
+                               msg="and it is the four lines added up")
 
         self.c.post(f"/api/transfers/{shipped['id']}/receive", headers=self.h)
         after = self._valuation()
         self.assertEqual(0.0, after["in_transit_cost_value"], "the goods are on a shelf again")
         self.assertAlmostEqual(after["cost_value_total"], self._inventory_in_the_ledger(), places=2)
+        self.assertAlmostEqual(after["cost_value_total_with_in_transit"], self._inventory_in_the_ledger(), places=2)
 
     def _ship_two_boxes(self):
         """Buy two boxes of a medicine of this test's own and ship them to a second branch: stock the demo seed

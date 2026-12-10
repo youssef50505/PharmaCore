@@ -248,7 +248,11 @@ export const InventoryPage: React.FC = () => {
             {val.cost_value_total !== undefined && (
               <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums whitespace-nowrap">
                 {lang === 'ar' ? 'الإجمالي بالتكلفة (يطابق حساب المخزون): ' : 'Total at cost (ties to account 1200): '}
-                {money(Number(val.cost_value_total) + Number(val.in_transit_cost_value || 0))}
+                {/* the server adds the four lines and sends the figure that ties to 1200; the screen reads it
+                    instead of adding money fields itself, so a missing one prints nothing rather than a zero */}
+                {money(val.cost_value_total_with_in_transit !== undefined
+                  ? val.cost_value_total_with_in_transit
+                  : val.cost_value_total)}
               </div>
             )}
           </div>

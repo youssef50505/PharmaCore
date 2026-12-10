@@ -68,7 +68,8 @@ describe('Inventory page — the expired line and the total (#2549)', () => {
   it('puts the goods on the road in the total, so every line under it adds up to the ledger figure', async () => {
     // a shop with a transfer shipped and not received: 80.00 sits in no batch row while 1200 still carries it, so
     // the total has to be 141,294.00 + 80.00 and the lines under it have to reach the same figure
-    mount('en', { ...VALUATION, in_transit_cost_value: 80, cost_value_with_in_transit: 140310 });
+    mount('en', { ...VALUATION, in_transit_cost_value: 80, cost_value_with_in_transit: 140310,
+                  cost_value_total_with_in_transit: 141374 });
     await screen.findByText('Cost Valuation');
     expect(screen.getByText(/In transit:/)).toBeInTheDocument();
     const text = strip(document.body.textContent || '');
