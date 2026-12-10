@@ -23,7 +23,7 @@ interface SheetWarning { code: string; severity: 'error' | 'warning'; message_en
 interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[]; stock_reconciliation?: StockReconciliation }
 interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number;
   /** the figure the stock records state, and the difference against the saved opening figure (#1516, #1720) */
-  inventory_review?: { entered?: number; stock_value?: number; difference?: number } }
+  inventory_review?: { entered?: number; stock_value?: number; difference?: number; records_before_opening?: number } }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
 interface PeriodClose { month: string; closed_at: string | null; note: string; summary: { revenue?: number; tax_net?: number; cogs?: number; net_income?: number } }
@@ -95,7 +95,7 @@ export const LedgerPage: React.FC = () => {
   const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
   // The opening stock figure is not the owner's to type: it is the value the stock records state on the opening date
   // (#1516). It is read here and shown, and the form cannot be saved while the records cannot be read (#1720).
-  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number } | null>(null);
+  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number; unpriced: number } | null>(null);
   const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -155,12 +155,12 @@ export const LedgerPage: React.FC = () => {
     if (tab !== 'opening') return;
     let cancelled = false;
     const asked = opForm.as_of;
-    apiRequest<{ stock_value?: number }>(`/api/ledger/stock-value?as_of=${asked}`)
+    apiRequest<{ stock_value?: number; unpriced_rows?: number }>(`/api/ledger/stock-value?as_of=${asked}`)
       .then((r) => {
         if (cancelled) return;
         const v = Number(r?.stock_value);
         if (!Number.isFinite(v)) { setStockRecords(null); return; }
-        setStockRecords({ as_of: asked, value: v });
+        setStockRecords({ as_of: asked, value: v, unpriced: Number(r?.unpriced_rows ?? 0) });
         setOpForm((f) => (f.as_of === asked ? { ...f, inventory: String(v) } : f));
       })
       .catch(() => { if (!cancelled) setStockRecords(null); });
@@ -168,7 +168,12 @@ export const LedgerPage: React.FC = () => {
   }, [tab, opForm.as_of]);
 
   // the figure only counts for the date it was read for: a date the owner has just changed is not covered yet
-  const stockFor = stockRecords && stockRecords.as_of === opForm.as_of ? stockRecords.value : null;
+  const rawStock = stockRecords && stockRecords.as_of === opForm.as_of ? stockRecords.value : null;
+  // an opening balance is never negative: a negative sum means stock was sold that was never recorded as received, and
+  // the figure the owner can record is 0 with the shortfall named on the screen (#1720)
+  const stockFor = rawStock === null ? null : Math.max(0, rawStock);
+  // what the stock movements alone came to before the saved opening date: the figure the saved opening has to explain
+  const savedStock = opening?.inventory_review?.records_before_opening;
 
   // a result message belongs to the tab that produced it
   useEffect(() => { setMsg(''); }, [tab]);
@@ -182,12 +187,14 @@ export const LedgerPage: React.FC = () => {
         'مقدرناش نقرا سجلات المخزون في التاريخ ده، فقيمة المخزون مش هتتكتب. جرّب تاني بعد لحظة.'));
       return;
     }
-    const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => (v.trim() === '' ? 0 : parseMoney(v)));
+    const nums = [opForm.cash, opForm.bank, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => (v.trim() === '' ? 0 : parseMoney(v)));
     if (nums.some((n) => n === null || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
     const vals = nums as number[];
     setBusy(true); setMsg('');
     try {
-      await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: vals[0], bank: vals[1], inventory: vals[2], payables: vals[3], receivables: vals[4], insurance_receivables: vals[5], note: opForm.note }) });
+      // the stock figure is the one read from the records, not text from the form: the two can disagree while a
+      // re-read is in flight, and the figure written to 1200 has to be the one the sentence above names (#1720)
+      await apiRequest('/api/ledger/opening-balances', { method: 'PUT', body: JSON.stringify({ as_of: opForm.as_of, cash: vals[0], bank: vals[1], inventory: stockFor, payables: vals[2], receivables: vals[3], insurance_receivables: vals[4], note: opForm.note }) });
       setMsg(pick('Opening balances saved. Earlier versions are kept.', 'تم حفظ الأرصدة الافتتاحية. النسخ القديمة محفوظة.'));
       setTick((t) => t + 1);
     } catch (e2: any) { setMsg(e2?.message || pick('Could not save.', 'تعذر الحفظ.')); } finally { setBusy(false); }
@@ -436,14 +443,20 @@ export const LedgerPage: React.FC = () => {
                   <input type="text" inputMode="decimal" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
               <label className="block text-xs text-slate-600">{pick('Stock value at cost - read from the stock records', 'قيمة المخزون بالتكلفة - بتتقرا من سجلات الأصناف')}
-                <input type="text" readOnly value={stockFor === null ? '' : opForm.inventory} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700" />
+                <input type="text" readOnly value={stockFor === null ? '' : String(stockFor)} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700" />
               </label>
               {stockFor === null
                 ? <p className="text-xs text-rose-700">{pick('The stock records could not be read for this date, so the stock figure cannot be saved.', 'سجلات المخزون مقدرتش تتقرا في التاريخ ده، فقيمة المخزون مش هتتحفظ.')}</p>
-                : <p className="text-xs text-slate-500">{pick(`The stock records say ${money(stockFor)} on ${formatDate(opForm.as_of, lang)}. The figure is not typed: it comes from the records, so 1200 always equals the shelf.`, `السجلات بتقول ${money(stockFor)} في ${formatDate(opForm.as_of, lang)}. الرقم مش مكتوب بإيدك: جاي من السجلات، فـ1200 دايمًا بيساوي الرف.`)}</p>}
-              {opening?.inventory_review && Number(opening.inventory_review.difference ?? 0) !== 0 && (
-                <p className="text-xs text-amber-700">{pick(`The saved opening figure is ${money(Number(opening.inventory_review.entered ?? 0))} and the records say ${money(Number(opening.inventory_review.stock_value ?? 0))} - a difference of ${money(Number(opening.inventory_review.difference ?? 0))}. Correct the shelf by a count, or save the figure the records state.`,
-                  `الرقم المحفوظ ${money(Number(opening.inventory_review.entered ?? 0))} والسجلات بتقول ${money(Number(opening.inventory_review.stock_value ?? 0))} - الفرق ${money(Number(opening.inventory_review.difference ?? 0))}. صحّح الرف بجرد، أو احفظ الرقم اللي السجلات بتقوله.`)}</p>
+                : <p className="text-xs text-slate-500">{pick(`The stock records say ${money(stockFor)} for ${formatDate(opForm.as_of, lang)}: the movements recorded before that day. The figure is not typed - it is read from the records, so 1200 carries what the shelf cost.`, `السجلات بتقول ${money(stockFor)} في ${formatDate(opForm.as_of, lang)}: الحركات المسجلة قبل اليوم ده. الرقم مش مكتوب بإيدك - بيتقرا من السجلات، فـ1200 بيشيل تكلفة الرف.`)}</p>}
+              {rawStock !== null && rawStock < 0 && (
+                <p className="text-xs text-amber-700">{pick(`The movements before that day come to ${money(rawStock)}: stock was sold that was never recorded as received, so the figure is 0. Count the shelf to correct it.`, `الحركات قبل اليوم ده جابت ${money(rawStock)}: اتباع مخزون مش مسجل إنه استلم، فالرقم صفر. اعمل جرد تصححه.`)}</p>
+              )}
+              {stockFor !== null && (stockRecords?.unpriced ?? 0) > 0 && (
+                <p className="text-xs text-amber-700">{pick(`${formatNum(stockRecords!.unpriced, lang)} movements carry no cost, so they are not in this figure.`, `${formatNum(stockRecords!.unpriced, lang)} حركة من غير تكلفة مسجلة، فمش داخلة في الرقم ده.`)}</p>
+              )}
+              {opening?.inventory_review && savedStock !== undefined && Number(opening.inventory_review.entered ?? 0) !== Number(savedStock) && (
+                <p className="text-xs text-amber-700">{pick(`The saved opening figure is ${money(Number(opening.inventory_review.entered ?? 0))} and the movements before that date came to ${money(Number(savedStock))} - a difference of ${money(Number(opening.inventory_review.entered ?? 0) - Number(savedStock))}. Correct the shelf by a count, or save the figure the records state.`,
+                  `الرقم المحفوظ ${money(Number(opening.inventory_review.entered ?? 0))} والحركات قبل التاريخ ده جابت ${money(Number(savedStock))} - الفرق ${money(Number(opening.inventory_review.entered ?? 0) - Number(savedStock))}. صحّح الرف بجرد، أو احفظ الرقم اللي السجلات بتقوله.`)}</p>
               )}
               <label className="block text-xs text-slate-600">{pick('Note', 'ملاحظة')}
                 <input type="text" maxLength={255} value={opForm.note} onChange={(e) => setOpForm({ ...opForm, note: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>

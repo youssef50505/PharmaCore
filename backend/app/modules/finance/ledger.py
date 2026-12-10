@@ -676,6 +676,15 @@ def stock_value_detail(db: Session, as_of: date, branch_id: Optional[int] = None
         q = q.filter(StockMovement.created_at >= datetime.combine(op["as_of"], datetime.min.time()))
     if branch_id:
         q = q.filter(StockMovement.branch_id == branch_id)
+    value, unpriced_rows, unpriced_quantity = _value_movements(q)
+    total += value
+    return {"as_of": as_of.isoformat(), "value": money_round(total),
+            "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
+
+
+def _value_movements(q):
+    """The money in a set of stock movements, and what could not be priced in it (#2542)."""
+    total = ZERO
     unpriced_rows, unpriced_quantity = 0, 0
     for m in q.all():
         per_tablet = movement_unit_cost(m)
@@ -684,7 +693,22 @@ def stock_value_detail(db: Session, as_of: date, branch_id: Optional[int] = None
             unpriced_quantity += abs(int(m.quantity_change or 0))
             continue
         total += money_round(D(m.quantity_change) * per_tablet)
-    return {"as_of": as_of.isoformat(), "value": money_round(total),
+    return total, unpriced_rows, unpriced_quantity
+
+
+def stock_movements_value_before(db: Session, as_of: date, branch_id: Optional[int] = None) -> dict:
+    """What the stock movements alone say the shelf was worth before `as_of` - no opening figure in it.
+
+    This is the figure an opening balance records, so it cannot be computed from an opening that already exists: the
+    owner's opening figure is the opening balance of the records, and reading it back into itself would let every save
+    grow the number (#1720, #1516). Movements stamped on `as_of` itself are not in it either: they are after the
+    opening, and the ledger adds them on top of the figure separately."""
+    hi = datetime.combine(as_of, datetime.min.time())
+    q = db.query(StockMovement).filter(StockMovement.created_at < hi)
+    if branch_id:
+        q = q.filter(StockMovement.branch_id == branch_id)
+    value, unpriced_rows, unpriced_quantity = _value_movements(q)
+    return {"as_of": as_of.isoformat(), "value": money_round(value),
             "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
 
 

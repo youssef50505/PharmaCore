@@ -443,4 +443,42 @@ describe('translateMemo', () => {
     await waitFor(() => expect((screen.getByLabelText(/Stock value at cost/) as HTMLInputElement).value).toBe(''));
     expect((screen.getByRole('button', { name: 'Save opening balances' }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('saves the figure the records state, not the figure that was already saved (#1720)', async () => {
+    // the posted 1200 is the records' figure for the opening date; when the saved figure and the records disagree the
+    // save carries the records' number, and the screen showed it before the save
+    const bodies: any[] = [];
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
+      if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
+      if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: true, version: 1, as_of: '2026-11-30', cash: 10, bank: 0, inventory: 2000, payables: 0, receivables: 0, insurance_receivables: 0, note: '' }));
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 2400, unpriced_rows: 0 }));
+      if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
+      return Promise.resolve(json(200, []));
+    }));
+    render(<AppProvider><LedgerPage /></AppProvider>);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Opening balances' }));
+    const field = await screen.findByLabelText(/Stock value at cost/) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe('2400'));
+    await userEvent.click(screen.getByRole('button', { name: 'Save opening balances' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0].inventory).toBe(2400);
+    expect(bodies[0].as_of).toBe('2026-11-30');
+    expect(bodies[0].cash).toBe(10);
+  });
+
+  it('shows a negative movements figure as 0 and names the shortfall (#1720)', async () => {
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => {
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: -250, unpriced_rows: 0 }));
+      return inner(url, init);
+    });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const field = await screen.findByLabelText(/Stock value at cost/) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe('0'));
+    expect(screen.getByText(/never recorded as received/)).toBeInTheDocument();
+  });
 });
