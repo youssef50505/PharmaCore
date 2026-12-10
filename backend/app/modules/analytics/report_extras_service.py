@@ -618,43 +618,47 @@ def _movement_name(m: Medicine) -> dict:
     return {"medicine_id": m.id, "name_en": m.name_en, "name_ar": m.name_ar, "barcode": m.barcode, "category": m.category}
 
 
-def product_movement(db: Session, days: int, branch_id: Optional[int], limit: int, current_user: User) -> dict:
-    """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
+def _movement_scope(db: Session, branch_id: Optional[int], current_user: User) -> bool:
+    """Who may read the report, and whether the reader may see cost and profit."""
     if not effective_roles(current_user) & {"admin", "pharmacist", "inventory_manager"}:
         raise ApiError(403, "report_forbidden", "Permission denied.")
     check_branch(db, branch_id)
-    show_cost = can_see_profit(current_user)
-    since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
+    return can_see_profit(current_user)
 
-    sold, pack = _sold_in_window(db, since, branch_id, show_cost)
-    _apply_returns(db, sold, pack, since, branch_id, show_cost)
-    stock = _stock_on_hand(db, branch_id)
 
-    # Active filter without a giant IN list: SQLite refuses more than 32,766 bound values, and a 100k
-    # catalogue used to crash this report. Inactive medicines are few, so read those ids instead.
-    inactive = {r[0] for r in db.query(Medicine.id).filter(Medicine.is_active == False).all()}  # noqa: E712
+def _inactive_medicine_ids(db: Session) -> set:
+    """Active filter without a giant IN list: SQLite refuses more than 32,766 bound values, and a 100k catalogue
+    used to crash this report. Inactive medicines are few, so read those ids instead."""
+    return {r[0] for r in db.query(Medicine.id).filter(Medicine.is_active == False).all()}  # noqa: E712
 
-    ranked = sorted(((mid, r) for mid, r in sold.items() if mid not in inactive and (r["boxes"] > 0 or r["loose"] > 0)),
-                    key=lambda kv: (kv[1]["revenue"], kv[1]["boxes"]), reverse=True)[:limit]
-    slow_all = sorted(((mid, qty, value) for mid, (qty, value) in stock.items() if mid not in sold and mid not in inactive),
-                      key=lambda x: x[2] if show_cost else Decimal(x[1]), reverse=True)
-    slow_pick = slow_all[:limit * 2]
 
-    # Only the rows that are shown are loaded (at most 3 x limit medicines).
-    wanted = [mid for mid, _ in ranked] + [mid for mid, _, _ in slow_pick]
-    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(wanted)).all()} if wanted else {}
+def _ranked_sellers(sold: dict, inactive: set, limit: int) -> list:
+    """The best sellers: most revenue first, then most boxes, ignoring inactive medicines and rows that sold nothing."""
+    return sorted(((mid, r) for mid, r in sold.items() if mid not in inactive and (r["boxes"] > 0 or r["loose"] > 0)),
+                  key=lambda kv: (kv[1]["revenue"], kv[1]["boxes"]), reverse=True)[:limit]
 
-    top = []
+
+def _slow_movers(stock: dict, sold: dict, inactive: set, show_cost: bool) -> list:
+    """Stocked products that did not sell in the window, largest holding first: by cost when the reader may see it,
+    otherwise by quantity."""
+    return sorted(((mid, qty, value) for mid, (qty, value) in stock.items() if mid not in sold and mid not in inactive),
+                  key=lambda x: x[2] if show_cost else Decimal(x[1]), reverse=True)
+
+
+def _movement_top_rows(ranked: list, meds: dict, show_cost: bool) -> list:
+    rows = []
     for mid, r in ranked:
         if mid not in meds:
             continue
         row = {**_movement_name(meds[mid]), "boxes_sold": r["boxes"], "loose_units_sold": r["loose"], "revenue": money_float(r["revenue"])}
         if show_cost:
             row["profit"] = money_float(r["revenue"] - r["cost"])
-        top.append(row)
+        rows.append(row)
+    return rows
 
-    last_sale = _last_sale_dates(db, branch_id, [mid for mid, _, _ in slow_pick])
-    slow = []
+
+def _movement_slow_rows(slow_pick: list, meds: dict, last_sale: dict, show_cost: bool) -> list:
+    rows = []
     for mid, qty, value in slow_pick:
         if mid not in meds:
             continue
@@ -663,8 +667,33 @@ def product_movement(db: Session, days: int, branch_id: Optional[int], limit: in
                "days_since_last_sale": (clock.today() - ls.date()).days if ls else None}
         if show_cost:
             row["stock_cost_value"] = money_float(value)
-        slow.append(row)
-    out = {"days": days, "branch_id": branch_id, "top": top, "slow": slow, "slow_total": len(slow_all)}
+        rows.append(row)
+    return rows
+
+
+def product_movement(db: Session, days: int, branch_id: Optional[int], limit: int, current_user: User) -> dict:
+    """Best sellers in the last N days, and slow movers: stocked products that did not sell in that window."""
+    show_cost = _movement_scope(db, branch_id, current_user)
+    since = datetime.combine(clock.today() - timedelta(days=days - 1), datetime.min.time())
+
+    sold, pack = _sold_in_window(db, since, branch_id, show_cost)
+    _apply_returns(db, sold, pack, since, branch_id, show_cost)
+    stock = _stock_on_hand(db, branch_id)
+
+    inactive = _inactive_medicine_ids(db)
+    ranked = _ranked_sellers(sold, inactive, limit)
+    slow_all = _slow_movers(stock, sold, inactive, show_cost)
+    slow_pick = slow_all[:limit * 2]
+
+    # Only the rows that are shown are loaded (at most 3 x limit medicines).
+    wanted = [mid for mid, _ in ranked] + [mid for mid, _, _ in slow_pick]
+    meds = {m.id: m for m in db.query(Medicine).filter(Medicine.id.in_(wanted)).all()} if wanted else {}
+
+    last_sale = _last_sale_dates(db, branch_id, [mid for mid, _, _ in slow_pick])
+    out = {"days": days, "branch_id": branch_id,
+           "top": _movement_top_rows(ranked, meds, show_cost),
+           "slow": _movement_slow_rows(slow_pick, meds, last_sale, show_cost),
+           "slow_total": len(slow_all)}
     if show_cost:
         out["slow_stock_cost_value"] = money_float(sum((v for _, _, v in slow_all), Decimal("0")))
     return out
