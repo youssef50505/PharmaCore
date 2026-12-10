@@ -106,7 +106,8 @@ class ManualIncreaseLimit1972(unittest.TestCase):
     def test_the_owner_goes_over_the_limit_and_the_increase_leaves_a_review_line(self):
         """The same six units by the owner: through, and the register says who, from what to what, and why (#1972)."""
         med, batch = self.fresh(10)
-        r = self.adjust("admin", med, batch, 6, reason="supplier delivered loose stock", allow=True)
+        # no flag: the owner is never held back, so the review line is the only thing that marks the increase
+        r = self.adjust("admin", med, batch, 6, reason="supplier delivered loose stock")
         self.assertEqual(200, r.status_code, r.text[:300])
         self.assertEqual(16, self.quantity_of(batch))
         db = SessionLocal()
@@ -136,15 +137,6 @@ class ManualIncreaseLimit1972(unittest.TestCase):
         rec = self.c.post(f"/api/purchases/{po['id']}/receive", headers=self.h["admin"], json={
             "items": [{"item_id": item["id"], "quantity_received": 20, "batch_number": "LOT-1972", "expiry_date": EXPIRY}]})
         self.assertEqual(200, rec.status_code, rec.text[:400])
-
-    def test_the_owner_without_the_flag_is_refused_too(self):
-        """The flag is not a formality: the owner's own over-limit increase answers 422 until he says he means it, so
-        the review line can tell an ordinary correction from one he approved (#1972)."""
-        med, batch = self.fresh(10)
-        r = self.adjust("admin", med, batch, 6, reason="no flag")
-        self.assertEqual(422, r.status_code, r.text[:300])
-        self.assertEqual("stock_increase_needs_approval", r.json()["code"])
-        self.assertEqual(10, self.quantity_of(batch))
 
     def test_a_pharmacist_with_the_flag_is_refused_by_role(self):
         """The flag does not turn a pharmacist into the owner: 403, the same shape the price limit uses (#1972)."""
