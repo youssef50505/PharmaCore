@@ -36,6 +36,8 @@ function setup(tb: any = TB, journal: any = JOURNAL, extra: React.ReactNode = nu
     if (url.includes('/api/ledger/balance-sheet')) return Promise.resolve(json(200, bs));
     if (url.includes('/api/ledger/reconciliation')) return Promise.resolve(json(200, { payables: { ledger: 100, suppliers: 100, difference: 0, matches: true }, receivables: { ledger: 500, customers: 450, difference: 50, matches: false }, insurance: { ledger: 240, claims: 240, difference: 0, matches: true } }));
     if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
+    // the opening stock figure is read from the stock records, never typed (#1720)
+    if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0 }));
     if (url.includes('/api/ledger/periods')) return Promise.resolve(json(200, PERIODS));
     if (url.includes('/api/ledger/accounts')) return Promise.resolve(json(200, ACCOUNTS));
     return Promise.resolve(json(200, []));
@@ -336,6 +338,7 @@ describe('LedgerPage', () => {
       if (url.includes('/api/auth/me')) return Promise.resolve(json(200, user));
       if (url.includes('/api/ledger/opening-balances') && init?.method === 'PUT') { bodies.push(JSON.parse(init.body)); return Promise.resolve(json(200, { recorded: true })); }
       if (url.includes('/api/ledger/opening-balances')) return Promise.resolve(json(200, { recorded: false }));
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 0 }));
       if (url.includes('/api/ledger/trial-balance')) return Promise.resolve(json(200, TB));
       return Promise.resolve(json(200, []));
     }));
@@ -385,5 +388,59 @@ describe('translateMemo', () => {
     await userEvent.click(await screen.findByRole('tab', { name: 'قيود اليومية' }));
     expect(await screen.findByText('مبيعات (كاش) ×3')).toBeInTheDocument();
     expect(screen.queryByText('Sales (cash) x3')).toBeNull();
+  });
+
+  it('reads the opening stock figure from the stock records instead of letting it be typed (#1720)', async () => {
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => {
+      if (url.includes('/api/ledger/stock-value')) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 1234.5 }));
+      return inner(url, init);
+    });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const field = await screen.findByLabelText(/Stock value at cost/) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe('1234.5'));
+    expect(field.readOnly).toBe(true);
+    expect(screen.getByText(/The stock records say/)).toBeInTheDocument();
+  });
+
+  it('cannot save the opening balances when the stock records cannot be read (#1720)', async () => {
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    f.mockImplementation((url: string, init?: any) => {
+      if (url.includes('/api/ledger/stock-value')) return Promise.reject(new Error('nope'));
+      return inner(url, init);
+    });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    expect(await screen.findByText(/The stock records could not be read for this date/)).toBeInTheDocument();
+    expect((screen.getByRole('button', { name: 'Save opening balances' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('does not carry the stock figure over to a date the records were not read for (#1720)', async () => {
+    setup();
+    const f = (globalThis as any).fetch as ReturnType<typeof vi.fn>;
+    const inner = f.getMockImplementation()!;
+    let reads = 0;
+    f.mockImplementation((url: string, init?: any) => {
+      if (url.includes('/api/ledger/stock-value')) {
+        reads += 1;
+        if (reads === 1) return Promise.resolve(json(200, { as_of: '2026-11-30', stock_value: 900 }));
+        // the second read never answers: the 900 read for the old date is still the only figure in hand
+        return new Promise(() => {});
+      }
+      return inner(url, init);
+    });
+    await screen.findByText('Cash');
+    await userEvent.click(screen.getByRole('tab', { name: 'Opening balances' }));
+    const field = await screen.findByLabelText(/Stock value at cost/) as HTMLInputElement;
+    await waitFor(() => expect(field.value).toBe('900'));
+    fireEvent.change(screen.getByLabelText('As of date'), { target: { value: '2026-11-29' } });
+    // the 900 was read for the 30th: it must not be shown, or saved, against the 29th
+    await waitFor(() => expect((screen.getByLabelText(/Stock value at cost/) as HTMLInputElement).value).toBe(''));
+    expect((screen.getByRole('button', { name: 'Save opening balances' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

@@ -192,6 +192,16 @@ def recognised_opening_stock_view(as_of: Optional[date], db: Session, current_us
             "items": items}
 
 
+def get_stock_records_value(db: Session, current_user: User, as_of: date) -> dict:
+    """What the stock records say the shelf was worth on `as_of`.
+
+    The opening inventory figure is the opening balance of the stock records, not a number standing beside them
+    (#1516). The opening screen reads this to fill the figure in and to show the difference when a saved figure and
+    the records disagree, so the owner sees the two numbers before a save instead of after it (#1720)."""
+    _owner(current_user)
+    return {"as_of": as_of.isoformat(), "stock_value": money_float(ledger.stock_value_at(db, as_of))}
+
+
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
     _owner(current_user)
     return _opening_out(ledger.current_opening(db), db)

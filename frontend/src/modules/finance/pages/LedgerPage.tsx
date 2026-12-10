@@ -21,7 +21,9 @@ interface BsRow { code: string; name_en: string; name_ar: string; amount: number
 interface StockReconciliation { as_of: string; account: string; ledger_value: number; shelf_value: number; difference: number; tolerance: number; agrees: boolean }
 interface SheetWarning { code: string; severity: 'error' | 'warning'; message_en: string; message_ar: string; difference?: number; ledger_value?: number; shelf_value?: number }
 interface BalanceSheet { as_of: string; opening_balances_recorded: boolean; opening_as_of: string | null; assets: BsRow[]; total_assets: number; liabilities: BsRow[]; total_liabilities: number; equity: { opening_equity: number; profit_since_opening: number; total: number }; balanced: boolean; warnings?: SheetWarning[]; stock_reconciliation?: StockReconciliation }
-interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number }
+interface Opening { recorded: boolean; version?: number; as_of?: string; note?: string; cash?: number; bank?: number; inventory?: number; payables?: number; receivables?: number; insurance_receivables?: number;
+  /** the figure the stock records state, and the difference against the saved opening figure (#1516, #1720) */
+  inventory_review?: { entered?: number; stock_value?: number; difference?: number } }
 interface RecPart { ledger: number; difference: number; matches: boolean }
 interface Reconciliation { payables: RecPart & { suppliers: number }; receivables: RecPart & { customers: number }; insurance: RecPart & { claims: number } }
 interface PeriodClose { month: string; closed_at: string | null; note: string; summary: { revenue?: number; tax_net?: number; cogs?: number; net_income?: number } }
@@ -91,6 +93,9 @@ export const LedgerPage: React.FC = () => {
   const [asOf, setAsOf] = useState(iso(new Date()));
   const [opening, setOpening] = useState<Opening | null>(null);
   const [opForm, setOpForm] = useState({ as_of: iso(new Date()), cash: '0', bank: '0', inventory: '0', payables: '0', receivables: '0', insurance_receivables: '0', note: '' });
+  // The opening stock figure is not the owner's to type: it is the value the stock records state on the opening date
+  // (#1516). It is read here and shown, and the form cannot be saved while the records cannot be read (#1720).
+  const [stockRecords, setStockRecords] = useState<{ as_of: string; value: number } | null>(null);
   const [rec, setRec] = useState<Reconciliation | null>(null);
   const [periods, setPeriods] = useState<PeriodClose[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,12 +150,38 @@ export const LedgerPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, dFrom, dTo, asOf, selectedBranchId, tick]);
 
+  // the stock records' own figure for the opening date: read on the opening tab, and whenever the date changes
+  useEffect(() => {
+    if (tab !== 'opening') return;
+    let cancelled = false;
+    const asked = opForm.as_of;
+    apiRequest<{ stock_value?: number }>(`/api/ledger/stock-value?as_of=${asked}`)
+      .then((r) => {
+        if (cancelled) return;
+        const v = Number(r?.stock_value);
+        if (!Number.isFinite(v)) { setStockRecords(null); return; }
+        setStockRecords({ as_of: asked, value: v });
+        setOpForm((f) => (f.as_of === asked ? { ...f, inventory: String(v) } : f));
+      })
+      .catch(() => { if (!cancelled) setStockRecords(null); });
+    return () => { cancelled = true; };
+  }, [tab, opForm.as_of]);
+
+  // the figure only counts for the date it was read for: a date the owner has just changed is not covered yet
+  const stockFor = stockRecords && stockRecords.as_of === opForm.as_of ? stockRecords.value : null;
+
   // a result message belongs to the tab that produced it
   useEffect(() => { setMsg(''); }, [tab]);
 
   const saveOpening = async (e: React.FormEvent) => {
     e.preventDefault();
     // plain-text fields: parseMoney understands Arabic-Indic digits; an empty field means 0, anything unparseable is refused
+    if (stockFor === null) {
+      // the records could not be read: saving now would write a figure nothing on the shelf explains (#1720)
+      setMsg(pick('Could not read the stock records for that date, so the stock figure cannot be set. Try again in a moment.',
+        'مقدرناش نقرا سجلات المخزون في التاريخ ده، فقيمة المخزون مش هتتكتب. جرّب تاني بعد لحظة.'));
+      return;
+    }
     const nums = [opForm.cash, opForm.bank, opForm.inventory, opForm.payables, opForm.receivables, opForm.insurance_receivables].map((v) => (v.trim() === '' ? 0 : parseMoney(v)));
     if (nums.some((n) => n === null || n < 0)) { setMsg(pick('Amounts must be zero or more.', 'المبالغ لازم تكون صفر أو أكتر.')); return; }
     const vals = nums as number[];
@@ -400,13 +431,23 @@ export const LedgerPage: React.FC = () => {
               <p className="text-xs text-slate-600">{opening.recorded ? pick(`Version ${opening.version}, as of ${formatDate(opening.as_of, lang)}. Saving creates a new version; older ones are kept.`, `النسخة ${formatNum(opening.version, lang)} بتاريخ ${formatDate(opening.as_of, lang)}. الحفظ بيعمل نسخة جديدة والقديمة بتتحفظ.`) : pick('Not recorded yet. Enter what the shop had on the opening date.', 'لسه متسجلتش. اكتب اللي كان موجود في المحل يوم الافتتاح.')}</p>
               <label className="block text-xs text-slate-600">{pick('As of date', 'بتاريخ')}
                 <input type="date" required value={opForm.as_of} onChange={(e) => setOpForm({ ...opForm, as_of: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
-              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['inventory', 'Stock value at cost', 'قيمة المخزون بالتكلفة'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
+              {([['cash', 'Cash in drawer and safe', 'النقدية'], ['bank', 'Bank and cards', 'البنك والبطاقات'], ['payables', 'Owed to suppliers', 'مستحق للموردين'], ['receivables', 'Owed by customers', 'مستحق على العملاء'], ['insurance_receivables', 'Owed by insurers and companies', 'مستحق على شركات التأمين']] as const).map(([k, en, ar]) => (
                 <label key={k} className="block text-xs text-slate-600">{pick(en, ar)}
                   <input type="text" inputMode="decimal" value={opForm[k]} onChange={(e) => setOpForm({ ...opForm, [k]: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
               ))}
+              <label className="block text-xs text-slate-600">{pick('Stock value at cost - read from the stock records', 'قيمة المخزون بالتكلفة - بتتقرا من سجلات الأصناف')}
+                <input type="text" readOnly value={stockFor === null ? '' : opForm.inventory} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs text-slate-700" />
+              </label>
+              {stockFor === null
+                ? <p className="text-xs text-rose-700">{pick('The stock records could not be read for this date, so the stock figure cannot be saved.', 'سجلات المخزون مقدرتش تتقرا في التاريخ ده، فقيمة المخزون مش هتتحفظ.')}</p>
+                : <p className="text-xs text-slate-500">{pick(`The stock records say ${money(stockFor)} on ${formatDate(opForm.as_of, lang)}. The figure is not typed: it comes from the records, so 1200 always equals the shelf.`, `السجلات بتقول ${money(stockFor)} في ${formatDate(opForm.as_of, lang)}. الرقم مش مكتوب بإيدك: جاي من السجلات، فـ1200 دايمًا بيساوي الرف.`)}</p>}
+              {opening?.inventory_review && Number(opening.inventory_review.difference ?? 0) !== 0 && (
+                <p className="text-xs text-amber-700">{pick(`The saved opening figure is ${money(Number(opening.inventory_review.entered ?? 0))} and the records say ${money(Number(opening.inventory_review.stock_value ?? 0))} - a difference of ${money(Number(opening.inventory_review.difference ?? 0))}. Correct the shelf by a count, or save the figure the records state.`,
+                  `الرقم المحفوظ ${money(Number(opening.inventory_review.entered ?? 0))} والسجلات بتقول ${money(Number(opening.inventory_review.stock_value ?? 0))} - الفرق ${money(Number(opening.inventory_review.difference ?? 0))}. صحّح الرف بجرد، أو احفظ الرقم اللي السجلات بتقوله.`)}</p>
+              )}
               <label className="block text-xs text-slate-600">{pick('Note', 'ملاحظة')}
                 <input type="text" maxLength={255} value={opForm.note} onChange={(e) => setOpForm({ ...opForm, note: e.target.value })} className="block w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
-              <button type="submit" disabled={busy} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{pick('Save opening balances', 'حفظ الأرصدة الافتتاحية')}</button>
+              <button type="submit" disabled={busy || stockFor === null} className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50">{pick('Save opening balances', 'حفظ الأرصدة الافتتاحية')}</button>
             </form>
           )}
           {tab === 'opening' && opening && <PartyOpeningPanel asOf={opForm.as_of} onSaved={() => setTick((t) => t + 1)} />}
