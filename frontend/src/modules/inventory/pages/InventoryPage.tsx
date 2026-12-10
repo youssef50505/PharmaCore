@@ -236,10 +236,19 @@ export const InventoryPage: React.FC = () => {
                 {lang === 'ar' ? 'غير قابل للبيع: ' : 'Not sellable: '}{money(val.non_sellable_cost_value)}
               </div>
             )}
+            {/* Goods on a transfer that has shipped and not been received are in no batch row, so they are not in
+                any line above, while 1200 still carries them (#2516). Without this line the four figures under the
+                total would not add up on a shop with a transfer on the road, and the label would claim a tie the
+                number does not have. */}
+            {Number(val.in_transit_cost_value) > 0 && (
+              <div className="text-[11px] text-sky-700 mt-0.5 tabular-nums whitespace-nowrap">
+                {lang === 'ar' ? 'في الطريق: ' : 'In transit: '}{money(val.in_transit_cost_value)}
+              </div>
+            )}
             {val.cost_value_total !== undefined && (
               <div className="text-[11px] text-slate-600 mt-0.5 tabular-nums whitespace-nowrap">
                 {lang === 'ar' ? 'الإجمالي بالتكلفة (يطابق حساب المخزون): ' : 'Total at cost (ties to account 1200): '}
-                {money(val.cost_value_total)}
+                {money(Number(val.cost_value_total) + Number(val.in_transit_cost_value || 0))}
               </div>
             )}
           </div>

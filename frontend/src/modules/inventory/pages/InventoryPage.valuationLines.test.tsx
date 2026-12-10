@@ -65,6 +65,25 @@ describe('Inventory page — the expired line and the total (#2549)', () => {
     expect(screen.getByText(/الإجمالي بالتكلفة/)).toBeInTheDocument();
   });
 
+  it('puts the goods on the road in the total, so every line under it adds up to the ledger figure', async () => {
+    // a shop with a transfer shipped and not received: 80.00 sits in no batch row while 1200 still carries it, so
+    // the total has to be 141,294.00 + 80.00 and the lines under it have to reach the same figure
+    mount('en', { ...VALUATION, in_transit_cost_value: 80, cost_value_with_in_transit: 140310 });
+    await screen.findByText('Cost Valuation');
+    expect(screen.getByText(/In transit:/)).toBeInTheDocument();
+    const text = strip(document.body.textContent || '');
+    expect(text).toContain('80');                    // the in-transit line
+    expect(text).toContain('141,374');               // the total, 141,294 + 80
+    expect(text).not.toContain('141,294');           // the total is not the batch-row figure on its own
+    expect(screen.getByText(/Total at cost \(ties to account 1200\):/)).toBeInTheDocument();
+  });
+
+  it('does not print an in-transit line when nothing is on the road', async () => {
+    mount('en', VALUATION);
+    await screen.findByText('Cost Valuation');
+    expect(screen.queryByText(/In transit:/)).not.toBeInTheDocument();
+  });
+
   it('leaves the screen as it was when the server sends no expired figure (an older server)', async () => {
     mount('en', { total_active_units: 24, total_batches: 2, retail_value: 216, cost_value: 120, potential_profit: 96 });
     expect(await screen.findByText('Cost Valuation')).toBeInTheDocument();
