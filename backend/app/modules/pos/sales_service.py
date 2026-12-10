@@ -1227,11 +1227,21 @@ def _record_print(db: Session, current_user: User, sale_id: int, copies: int, re
 def _refund_line(db: Session, sale: Sale, lang: str = "en") -> Optional[str]:
     """What came back to the customer on a refunded invoice: the amount, the rail it went back on and the day.
     A reprint that only says "Status: REFUNDED" above the original total leaves the customer unable to tell what he
-    got back (#1700). The wording lives in the paper module so the Arabic paper says it in Arabic."""
+    got back (#1700). The wording lives in the paper module so the Arabic paper says it in Arabic, and the insurer's
+    own name is passed with it: on an insured invoice the company's share is a named part of the refund, not money the
+    customer was handed (#1708)."""
     rows = db.query(SaleReturn).filter(SaleReturn.sale_id == sale.id).order_by(SaleReturn.id).all()
     if not rows:
         return None
-    return receipt_refund_line(rows, lang)
+    insurer = ""
+    claim = getattr(sale, "claim", None)
+    company = getattr(claim, "company", None) if claim is not None else None
+    if company is not None:
+        if str(lang).lower() == "ar":
+            insurer = company.name_ar or company.name_en or ""
+        else:
+            insurer = company.name_en or company.name_ar or ""
+    return receipt_refund_line(rows, lang, insurer=insurer)
 
 
 def record_receipt_print(sale_id: int, copies: int, reprint: bool, db: Session, current_user: User) -> dict:
