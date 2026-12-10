@@ -219,6 +219,14 @@ def _closed_comparison(db: Session, month: str, branch_id: Optional[int], live_t
             "closed_by": row.closed_by, "figures": figures}
 
 
+def _line_has_no_rate(item) -> bool:
+    """A taxable line that was sold without a stored rate, and so carries no VAT in the base (#2160).
+
+    One definition for the three places this figure is built from - the month's sales, its returns, and the
+    whole-invoice refunds - so a line cannot be rate-less on one footing and rated on the next (#2445)."""
+    return (getattr(item, "tax_treatment", None) or "shop") == "shop" and item.tax_rate_pct is None
+
+
 def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], current_user: User) -> dict:
     """Output VAT of a month for the tax return: taxable sales (net of tax), tax collected, tax given back on refunds
     (on the refund day, accounting.py) and the net tax due, with one row per day. Input VAT is the owner-entered tax on
@@ -355,7 +363,6 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
     # base above, not off this figure.
     without_rate_net = Decimal("0")
     if without_rate:
-        rate_less: set = set()
         sold_q = (db.query(Sale).options(joinedload(Sale.items))
                   .filter(Sale.status.in_(("completed", "refunded")), Sale.created_at >= lo, Sale.created_at < hi))
         if branch_id:
@@ -363,45 +370,50 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
         for sale in sold_q.all():
             nets = line_net_after_discount(sale)
             for it in sale.items:
-                if (it.tax_treatment or "shop") == "shop" and it.tax_rate_pct is None:
+                if _line_has_no_rate(it):
                     without_rate_net += nets.get(it.id, Decimal("0"))
-                    rate_less.add(it.id)
-        # the returns that came off those lines come off this figure too, line by line, the same way they come off the
-        # base above: a sheet whose two figures are on two different footings is the defect this whole paper is fixing
-        # (#2160). Returns entered with the invoice first, then the whole-invoice refunds no return speaks for.
-        if rate_less:
-            rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
-                  .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
-            if branch_id:
-                rq = rq.filter(SaleReturn.branch_id == branch_id)
-            returns = rq.all()
-            named = {ri.sale_item_id for ret in returns for ri in ret.items if ri.sale_item_id}
-            sale_items = ({i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(named)).all()}
-                          if named else {})
-            for ret in returns:
-                for item_id, net in refund_net_by_sale_item(ret, ret.sale, sale_items).items():
-                    if item_id in rate_less:
-                        without_rate_net -= net
-            first_refund = first_refund_subquery(db)
-            refund_at = refund_day(first_refund)
-            # the subquery has to be joined to the sale it speaks for: without the join condition the FROM clause
-            # carries both tables, so every refunded invoice pairs with every first-refund row and
-            # `lines_without_rate_net` below takes off a refund that belongs to another month's invoice (a November
-            # sale refunded in December came off November's rate-less net as well). The eight other readers of this
-            # subquery all join it - reports_refunds.py:53, reports_customer_books.py:50, reports_employee.py:77,
-            # vat_book.py:117 and :147, accounting.py:77 and :295, ledger.py:183 - this was the only one missing
-            # (#2432).
-            back_q = (db.query(Sale).options(joinedload(Sale.items))
-                      .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
-                      .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
-                              not_settled_by_returns(db)))
-            if branch_id:
-                back_q = back_q.filter(Sale.branch_id == branch_id)
-            for sale in back_q.all():
-                nets = line_net_after_discount(sale)
-                for it in sale.items:
-                    if it.id in rate_less:
-                        without_rate_net -= nets.get(it.id, Decimal("0"))
+    # the returns that came off those lines come off this figure too, line by line, the same way they come off the
+    # base above: a sheet whose two figures are on two different footings is the defect this whole paper is fixing
+    # (#2160). They come off on the return's own date, the date the base took them off on, and each line is judged by
+    # the rate its own sale line carries - not by whether that sale line was sold this month. A December return of a
+    # November invoice's rate-less line came off the base and never off this figure, so the sheet printed a part
+    # larger than its whole: base 0.00 beside a component of 200.00 (#2445). For the same reason the run is not gated
+    # on this month having sold a rate-less line: a month that only takes one back still takes it off the base.
+    rq = (db.query(SaleReturn).options(joinedload(SaleReturn.items).joinedload(SaleReturnItem.medicine))
+          .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
+    if branch_id:
+        rq = rq.filter(SaleReturn.branch_id == branch_id)
+    returns = rq.all()
+    named = {ri.sale_item_id for ret in returns for ri in ret.items if ri.sale_item_id}
+    sale_items = ({i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(named)).all()}
+                  if named else {})
+    for ret in returns:
+        for item_id, net in refund_net_by_sale_item(ret, ret.sale, sale_items).items():
+            src = sale_items.get(item_id)
+            if src is not None and _line_has_no_rate(src):
+                without_rate_net -= net
+    # Returns entered with the invoice first, then the whole-invoice refunds no return speaks for - the other way a
+    # line comes back, and it carried the same hole (#2445).
+    first_refund = first_refund_subquery(db)
+    refund_at = refund_day(first_refund)
+# the subquery has to be joined to the sale it speaks for: without the join condition the FROM clause
+# carries both tables, so every refunded invoice pairs with every first-refund row and
+# `lines_without_rate_net` below takes off a refund that belongs to another month's invoice (a November
+# sale refunded in December came off November's rate-less net as well). The eight other readers of this
+# subquery all join it - reports_refunds.py:53, reports_customer_books.py:50, reports_employee.py:77,
+# vat_book.py:117 and :147, accounting.py:77 and :295, ledger.py:183 - this was the only one missing
+# (#2432).
+    back_q = (db.query(Sale).options(joinedload(Sale.items))
+              .outerjoin(first_refund, first_refund.c.sale_id == Sale.id)
+              .filter(Sale.status == "refunded", refund_at >= lo, refund_at < hi,
+                      not_settled_by_returns(db)))
+    if branch_id:
+        back_q = back_q.filter(Sale.branch_id == branch_id)
+    for sale in back_q.all():
+        nets = line_net_after_discount(sale)
+        for it in sale.items:
+            if _line_has_no_rate(it):
+                without_rate_net -= nets.get(it.id, Decimal("0"))
     if not taxable_lines:
         tax_rate, tax_rate_reason = None, "no_taxable_lines"
     elif without_rate:
