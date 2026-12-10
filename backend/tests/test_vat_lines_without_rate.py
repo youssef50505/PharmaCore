@@ -174,6 +174,19 @@ class VatLinesWithoutRate(unittest.TestCase):
                              f"it foots into ({body['taxable_sales']})")
         self.assertAlmostEqual(body["taxable_sales"] - body["lines_without_rate_net"], 0.0, places=2, msg=body)
 
+    def test_a_month_that_only_takes_a_rate_less_return_carries_a_negative_component(self):
+        """A credit note in a later month (#2445). The sale was counted in the month it was made and the return comes
+        off the month it happened, so a month that takes one back and sells nothing rate-less carries a NEGATIVE
+        rate-less component. It is deliberate and it is not clamped to zero: the base took the same 200.00 off, and a
+        part clamped to zero would stop footing into the base it belongs to."""
+        february = self._sell((2024, 2), 2, None, stored_rate=False)     # 200.00 rate-less, sold in February
+        self._sell((2024, 3), 4, 14)                                    # 400.00 at 14% in March, none rate-less
+        self._return(february, (2024, 3), quantity=2)                   # February's line comes back in March
+        body = self._report((2024, 3))
+        self.assertEqual(400.0, body["taxable_sales"] - body["lines_without_rate_net"], body)
+        self.assertEqual(-200.0, body["lines_without_rate_net"], body)
+        self.assertEqual(200.0, body["taxable_sales"], body)
+
     def test_the_lines_with_no_rate_come_with_their_net(self):
         self._sell((2024, 9), 2, 14)      # 200.00 at 14%: 28.00 of tax
         self._sell((2024, 9), 1, None, stored_rate=False)   # 100.00 with no rate recorded at all
