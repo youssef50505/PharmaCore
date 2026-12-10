@@ -209,12 +209,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <Pill className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
-              <div className="font-extrabold text-white leading-tight text-[15px] truncate">{t('appName')}</div>
+              <div className="font-extrabold text-white leading-tight text-base truncate">{t('appName')}</div>
               <div className="flex items-center gap-1.5 mt-0.5">
-                <span className="inline-block px-1.5 py-px rounded bg-teal-500/15 text-teal-300 text-[10px] font-bold tracking-wide">
+                <span className="inline-block px-1.5 py-px rounded bg-teal-500/15 text-teal-300 text-[11px] font-bold tracking-wide">
                   v2.0
                 </span>
-                <span className="text-[10px] text-slate-400 font-medium truncate">
+                <span className="text-[11px] text-slate-400 font-medium truncate">
                   {lang === 'ar' ? 'نظام صيدليات' : 'Pharmacy ERP'}
                 </span>
               </div>
@@ -260,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div key={group.id} className="space-y-1">
               {/* Group Label (Full mode) / Subtle Divider (Desktop Mini-Rail) */}
               <div
-                className={`px-2.5 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 select-none ${
+                className={`px-2.5 pt-1 pb-1.5 text-[12px] font-bold uppercase tracking-wider text-slate-300 select-none ${
                   collapsed ? 'lg:hidden' : ''
                 }`}
               >
@@ -287,7 +287,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }}
                     className={`group relative w-full flex items-center ${
                       collapsed ? 'justify-between lg:justify-center lg:px-0' : 'justify-between'
-                    } px-2.5 py-2 max-lg:min-h-[44px] rounded-xl text-[13px] font-semibold transition-all duration-150 cursor-pointer ${
+                    } px-2.5 py-2.5 min-h-[44px] rounded-xl text-[15px] font-semibold transition-all duration-150 cursor-pointer ${
                       active
                         ? 'bg-teal-600 text-white shadow-sm shadow-teal-950/40'
                         : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
@@ -305,7 +305,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }`}
                     >
                       <Icon
-                        className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+                        className={`w-5 h-5 shrink-0 transition-colors ${
                           active ? 'text-white' : 'text-slate-400 group-hover:text-teal-300'
                         }`}
                       />
@@ -317,7 +317,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           collapsed
                             ? 'px-1.5 py-0.5 lg:absolute lg:top-1 lg:end-1.5 lg:px-1 lg:py-0 lg:min-w-[16px] lg:h-4 lg:flex lg:items-center lg:justify-center'
                             : 'px-2 py-0.5'
-                        } text-[10px] font-bold rounded-full bg-rose-500 text-white leading-tight shrink-0`}
+                        } text-[11px] font-bold rounded-full bg-rose-500 text-white leading-tight shrink-0`}
                       >
                         {localizeDigits(unreadNotifications > 99 ? '99+' : String(unreadNotifications), lang)}
                       </span>
@@ -350,8 +350,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     />
                   </div>
                   <div className={`min-w-0 flex-1 ${collapsed ? 'lg:hidden' : ''}`}>
-                    <div className="text-xs font-bold text-white truncate">{displayName}</div>
-                    <div className="text-[11px] text-teal-400 truncate">{t(`role_${user.role}`)}</div>
+                    <div className="text-sm font-bold text-white truncate">{displayName}</div>
+                    <div className="text-xs text-teal-400 truncate">{t(`role_${user.role}`)}</div>
                   </div>
                 </div>
                 <button
@@ -359,9 +359,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={onLogout}
                   title={t('logout')}
                   aria-label={t('logout')}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
+                  className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition cursor-pointer shrink-0"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut className="w-[18px] h-[18px]" />
                 </button>
               </div>
 
@@ -371,27 +371,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={onSwitchUser}
                   title={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
                   aria-label={lang === 'ar' ? 'تبديل المستخدم' : 'Switch user'}
-                  className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                  className="flex items-center justify-center min-h-[36px] p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
                 >
-                  <ArrowLeftRight className="w-4 h-4" />
+                  <ArrowLeftRight className="w-[18px] h-[18px]" />
                 </button>
                 <button
                   type="button"
                   onClick={onOpenPin}
                   title={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
                   aria-label={lang === 'ar' ? 'الرقم السري للتبديل' : 'Quick-switch PIN'}
-                  className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                  className="flex items-center justify-center min-h-[36px] p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
                 >
-                  <Hash className="w-4 h-4" />
+                  <Hash className="w-[18px] h-[18px]" />
                 </button>
                 <button
                   type="button"
                   onClick={onOpenPassword}
                   title={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
                   aria-label={lang === 'ar' ? 'تغيير كلمة المرور' : 'Change password'}
-                  className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                  className="flex items-center justify-center min-h-[36px] p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
                 >
-                  <KeyRound className="w-4 h-4" />
+                  <KeyRound className="w-[18px] h-[18px]" />
                 </button>
                 <button
                   type="button"
@@ -399,9 +399,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   title={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
                   aria-label={lang === 'ar' ? 'دليل البدء السريع' : 'Quick-start guide'}
                   data-testid="help-open"
-                  className="flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
+                  className="flex items-center justify-center min-h-[36px] p-2 rounded-lg text-slate-400 hover:text-teal-300 hover:bg-slate-800 transition cursor-pointer"
                 >
-                  <CircleHelp className="w-4 h-4" />
+                  <CircleHelp className="w-[18px] h-[18px]" />
                 </button>
               </div>
             </div>

@@ -123,25 +123,41 @@ html.dark ::-webkit-scrollbar-thumb:active {
 aside.bg-slate-900 {
   background-color: var(--color-obsidian-900);
 }
+/* The sidebar's own scrollbar: the nav runs taller than a 768px till screen, so this is the only
+   affordance that tells staff there are more pages below. It has to be seen at rest, not only under the
+   pointer: 12px wide with a 3px transparent border leaves a 6px pill at 35% white, and the track is a
+   faint well so the bar reads as a track even where the thumb is short. */
 aside ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
+}
+aside ::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.07);
+  border-radius: 9999px;
+  margin-block: 2px;
 }
 aside ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.35);
   border: 3px solid transparent;
   border-radius: 9999px;
   background-clip: content-box;
+  min-height: 44px;
 }
 aside:hover ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-teal-400) 40%, rgba(255, 255, 255, 0.2));
-  border: 2.5px solid transparent;
+  background: color-mix(in srgb, var(--color-teal-400) 45%, rgba(255, 255, 255, 0.35));
+  border: 3px solid transparent;
   background-clip: content-box;
 }
 aside ::-webkit-scrollbar-thumb:hover {
   background: linear-gradient(180deg, var(--color-teal-400), var(--color-teal-600));
   border: 2px solid transparent;
   background-clip: content-box;
+}
+@supports not selector(::-webkit-scrollbar) {
+  aside nav {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.35) rgba(255, 255, 255, 0.07);
+  }
 }
 html:not(.dark) main .bg-white.rounded-2xl {
   box-shadow: 0 1px 2px 0 rgba(12, 24, 33, 0.04);
