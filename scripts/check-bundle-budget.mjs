@@ -34,7 +34,14 @@ const CHUNK_MAX_KB = 130;
 // first load 143.9/160 were all inside their caps, and the first UI PR measured 401.4 KB. The 400 cap came
 // from the 2026-12-05 chart replacement with ~41 KB of headroom and the headroom was spent in three days;
 // the size trend needs its own decision, this line only unblocks the queue.
-const TOTAL_MAX_KB = 410;
+// Total raised 410 -> 415 KB on 2026-12-10 (owner decision): the #2314 backup version guard added ~1.0 KB of
+// real bytes - the bilingual ar/en sentences that tell the owner a snapshot was written by a newer pg_dump than
+// this server's pg_restore, in backupFailureText.ts and SystemHealthPanel.tsx - and main measured 409.1 KB, so
+// the PR landed at 410.1 KB and failed on the total alone (entry 22.5/110, heaviest 71.2/130 and first load
+// 144.5/160 were all inside their caps). Cutting the explanation to fit the number was rejected: it is the
+// sentence that tells the owner why a backup will not restore. 415 leaves 4.9 KB over that 410.1, and the next
+// slice has to pay its own weight from somewhere else - this is the last raise on this line.
+const TOTAL_MAX_KB = 415;
 // What each cap protects (gzipped JS, each chunk compressed on its own):
 //   ENTRY_MAX_KB      the index chunk: parsed on every login.
 //   CHUNK_MAX_KB      the heaviest single chunk: one slow request on a lazy page.
