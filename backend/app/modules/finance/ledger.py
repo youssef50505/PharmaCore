@@ -632,6 +632,29 @@ def opening_stock_share(db: Session, branch_id: Optional[int]) -> Decimal:
     return allocate_money(entered, [1] * len(ids))[ids.index(branch_id)]
 
 
+def shelf_cost_value_at(db: Session, as_of: date) -> dict:
+    """What the item records say the shelf was worth at cost on `as_of` (#1720, #2078).
+
+    The records of the items are the batch rows, valued at what they were bought for - the same rows `1200` is
+    compared against on the balance sheet (`shelf_cost_value`), so the opening screen and the sheet cannot be reading
+    two different things. Only rows that existed on the date are counted; a row whose quantity is there but whose cost
+    is not is named instead of being read as worth nothing."""
+    hi = datetime.combine(as_of + timedelta(days=1), datetime.min.time())
+    rows = (db.query(MedicineBatch).options(joinedload(MedicineBatch.medicine))
+            .filter(MedicineBatch.created_at < hi).all())
+    from app.shared.services import tablets_per_box
+    total, unvalued = ZERO, 0
+    for b in rows:
+        pack = max(1, tablets_per_box(b.medicine)) if b.medicine is not None else 1
+        cost = D(b.purchase_price or 0)
+        held = D(b.quantity or 0) + (D(b.loose_units or 0) / D(pack))
+        if cost == ZERO and held > ZERO:
+            unvalued += 1
+        total += D(b.quantity or 0) * cost + (D(b.loose_units or 0) * cost / D(pack))
+    return {"as_of": as_of.isoformat(), "value": money_round(total), "batch_rows": len(rows),
+            "unvalued_batches": unvalued}
+
+
 def shelf_cost_value(db: Session) -> Decimal:
     """What the batch rows say the shelf is worth at cost, every status included (#2078).
 
@@ -694,22 +717,6 @@ def _value_movements(q):
             continue
         total += money_round(D(m.quantity_change) * per_tablet)
     return total, unpriced_rows, unpriced_quantity
-
-
-def stock_movements_value_before(db: Session, as_of: date, branch_id: Optional[int] = None) -> dict:
-    """What the stock movements alone say the shelf was worth before `as_of` - no opening figure in it.
-
-    This is the figure an opening balance records, so it cannot be computed from an opening that already exists: the
-    owner's opening figure is the opening balance of the records, and reading it back into itself would let every save
-    grow the number (#1720, #1516). Movements stamped on `as_of` itself are not in it either: they are after the
-    opening, and the ledger adds them on top of the figure separately."""
-    hi = datetime.combine(as_of, datetime.min.time())
-    q = db.query(StockMovement).filter(StockMovement.created_at < hi)
-    if branch_id:
-        q = q.filter(StockMovement.branch_id == branch_id)
-    value, unpriced_rows, unpriced_quantity = _value_movements(q)
-    return {"as_of": as_of.isoformat(), "value": money_round(value),
-            "unpriced_rows": unpriced_rows, "unpriced_quantity": unpriced_quantity}
 
 
 def movement_unit_cost(m) -> Optional[Decimal]:

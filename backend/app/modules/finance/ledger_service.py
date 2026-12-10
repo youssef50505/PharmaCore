@@ -193,17 +193,18 @@ def recognised_opening_stock_view(as_of: Optional[date], db: Session, current_us
 
 
 def get_stock_records_value(db: Session, current_user: User, as_of: date) -> dict:
-    """What the stock movements alone say the shelf was worth before `as_of`.
+    """What the item records say the shelf was worth at cost on `as_of` - information for the opening screen, nothing more.
 
-    The opening inventory figure is the opening balance of the stock records, not a number standing beside them
-    (#1516), so the opening screen reads it from here instead of taking it from the owner's typing (#1720). The answer
-    leaves the saved opening figure out on purpose: it is the number that is about to be written as that figure, and a
-    figure that reads itself back grows on every save. `unpriced_rows` names the movements this could not price, so a
-    short figure is never short quietly (#2542)."""
+    The source is the batch rows at cost, the same rows `1200` is compared against on the balance sheet (#2078), so
+    the opening screen and the sheet cannot be reading two different things. `has_records` says whether there is
+    anything to compare at all: a shop that has recorded no items yet has no figure, and saying 0.00 would state a
+    shelf that was never counted (#1720). This endpoint reads and never writes: the figure the owner saves is the
+    owner's to send."""
     _owner(current_user)
-    detail = ledger.stock_movements_value_before(db, as_of)
+    detail = ledger.shelf_cost_value_at(db, as_of)
     return {"as_of": detail["as_of"], "stock_value": money_float(detail["value"]),
-            "unpriced_rows": detail["unpriced_rows"], "unpriced_quantity": detail["unpriced_quantity"]}
+            "batch_rows": detail["batch_rows"], "unvalued_batches": detail["unvalued_batches"],
+            "has_records": detail["batch_rows"] > 0}
 
 
 def get_opening_balances_view(db: Session, current_user: User) -> dict:
