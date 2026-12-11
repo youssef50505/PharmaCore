@@ -10,6 +10,8 @@ PharmaCore: pharmacy ERP for Egypt (EGP, Arabic RTL and English). Backend FastAP
 - Frontend: `cd frontend && npx tsc -b && npm run build && npm run test` (typecheck first: vitest alone does not catch type errors)
 - Desktop: `make test-desktop`
 - All: `make verify`
+- Read the skip count, not just the passes: `python -m pytest tests -q -rs`. Tests that need a scratch
+  PostgreSQL skip unless `PHARMACORE_TEST_PG` is set, so a green local run is a smaller claim than it looks.
 
 ## Always
 - One topic per PR, small. Branch `feat|fix|docs|test|ux/<issue#>-<topic>` from latest `main`. PR is squash-merged.
@@ -18,6 +20,11 @@ PharmaCore: pharmacy ERP for Egypt (EGP, Arabic RTL and English). Backend FastAP
 - Money columns are `Numeric` (`Money`/`Price` in `backend/app/models/base.py`); money maths uses the Decimal helpers in `backend/app/shared/services.py`. Permissions live only in `backend/app/core/permissions.py`.
 - Every user-visible string has Arabic and English. No emoji in the product UI. Follow DESIGN.md (colors via `teal-*`/`clinical-*` tokens, logical RTL classes like `ms-`/`pe-`/`text-start`, lucide icons only, check dark mode).
 - Claim the issue first (comment + `status: in-progress`) and check open PRs for the same files.
+- Report a test run with its skipped count and the reason, not only its passes: "47 passed, 2 skipped
+  (PHARMACORE_TEST_PG not set)". A pass count on its own hides the tests that never ran.
+- The PR body says how many tests skip locally and which ones run only on CI, by name. A test that
+  skips here and runs on CI is where a green local run lies, so it is written down, not buried in
+  `conftest`.
 - Merge only when every required check is green on the latest commit.
 
 ## Never
