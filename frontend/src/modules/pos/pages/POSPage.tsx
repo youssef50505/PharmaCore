@@ -1417,7 +1417,7 @@ export const POSPage: React.FC = () => {
 
 
   return (
-    <div className="flex h-[calc(100dvh/var(--app-zoom,1)-9.5rem)] min-h-0 flex-col gap-3 overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       {/* A terminal on another major.minor version: the shell refuses the save, and the cashier hears it now. */}
       <VersionMismatchBanner />
       {/* Header */}
@@ -1571,9 +1571,9 @@ export const POSPage: React.FC = () => {
         </div>
       ) : tab === 'register' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1 ${compactRegister ? (narrowHeader ? 'space-y-0.5' : 'space-y-1') : 'space-y-3'}`}>
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${narrowHeader ? 'gap-0.5' : compactRegister ? 'gap-1' : 'gap-2'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
-          <div className={`bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
+          <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
               <input
                 ref={custRef}
@@ -1741,7 +1741,8 @@ export const POSPage: React.FC = () => {
           <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
-          <div data-testid="pos-invoice-card" className="bg-white rounded-2xl border border-slate-200 shadow-sm">
+          {/* #2696: the list takes every pixel between the header and the totals row instead of stopping at a cap. */}
+          <div data-testid="pos-invoice-card" className="flex min-h-0 flex-1 flex-col bg-white rounded-2xl border border-slate-200 shadow-sm">
             <div data-testid="pos-invoice-toolbar" className="sticky top-0 z-20 rounded-t-2xl px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
               {/* the header counts what the bill has on it, one row per medicine: a line of 1 strip + 3 tablets is
                   one item, not four. A count of units is a different figure and would need its own label (#2652) */}
@@ -1792,6 +1793,7 @@ export const POSPage: React.FC = () => {
             />
           </div>
 
+          </div>
           <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
 
           <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} compact={compactRegister} />
@@ -1834,9 +1836,6 @@ export const POSPage: React.FC = () => {
             legs={legs}
             setLegs={setLegs}
           />
-          {/* the region above the bar scrolls; this fade says so, and disappears when there is nothing left below */}
-          <div aria-hidden className="sticky bottom-0 -mt-3 h-6 bg-gradient-to-t from-slate-50 to-transparent pointer-events-none" />
-          </div>
 
           {idemRefusal && (
             <div className="px-3 pb-2">
