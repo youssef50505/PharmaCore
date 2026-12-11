@@ -2,6 +2,8 @@ name: Desktop Release (Windows x64)
 
 # Release flow: build the installer, install it on a clean Windows runner, and only then publish a GitHub Release.
 #   git tag v2.0.0-rc1 && git push origin v2.0.0-rc1   (tag is "v" + desktop/package.json version, optionally with -rcN)
+# An auto-release dispatch carries the version and the commit instead of a tag, and the tag is created here in
+# publish-release, at the commit that was built and installed: a failed build leaves no tag behind.
 # A manual run (workflow_dispatch) builds and verifies but never publishes.
 on:
   push:
@@ -33,7 +35,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.client_payload.tag || github.ref }}
+          # A tag push checks out the tag; an auto-release dispatch carries the commit, because no tag exists yet.
+          ref: ${{ github.event.client_payload.sha || github.event.client_payload.tag || github.ref }}
 
       - name: Tag must match the desktop version
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'repository_dispatch'
@@ -318,21 +321,57 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.client_payload.sha || github.ref }}
+
       - uses: actions/download-artifact@v8
         with:
           name: pharmacore-desktop-windows-x64
           path: dist
 
+      - name: Point the tag at the commit that was built
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.client_payload.tag || github.ref_name }}
+          SHA: ${{ github.event.client_payload.sha }}
+        run: |
+          set -euo pipefail
+          target="${SHA:-$(git rev-parse HEAD)}"
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists; nothing to publish"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            have=$(git rev-parse "$TAG^{commit}")
+            if [ "$have" != "$target" ]; then
+              echo "::error::tag $TAG already points at $have, but this build came from $target"
+              exit 1
+            fi
+            echo "tag $TAG already exists at the built commit; the release uses it"
+            echo "create_tag=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag $TAG does not exist yet; the release creates it at $target"
+            echo "create_tag=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create the release (pre-release when the tag has a suffix such as -rc1)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.client_payload.tag || github.ref_name }}
+          TARGET: ${{ steps.tag.outputs.target }}
+          CREATE_TAG: ${{ steps.tag.outputs.create_tag }}
           SIGNPATH_READY: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
         run: |
           set -euo pipefail
           ls -l dist
           flags=()
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          # An auto-release dispatch has no tag yet: create it at the commit that was built and installed.
+          if [[ "$CREATE_TAG" == "true" ]]; then flags+=(--target "$TARGET"); fi
           # SignPath Foundation requires the download page to credit the free signing. Say plainly when this build is unsigned.
           if [[ "$SIGNPATH_READY" == "true" ]]; then
             signing_note='Free code signing provided by SignPath.io, certificate by SignPath Foundation. See the [Code signing policy](https://github.com/youssef50505/PharmaCore#code-signing-policy).'

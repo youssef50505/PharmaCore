@@ -5,9 +5,9 @@ name: Auto Release
 #
 # How a release happens: a normal gated PR bumps the version files (desktop/package.json,
 # frontend/package.json, backend/app/main.py) and merges to main. When CI on that main commit
-# finishes green and the version in desktop/package.json has no tag yet, this workflow tags the
-# commit vX.Y.Z and dispatches the installer build. The version bump itself never pushes to
-# main from a bot: branch protection forbids it (GH006), and a normal PR is the reviewed path.
+# finishes green and the version in desktop/package.json has no tag yet, this workflow dispatches
+# the installer build for that commit. The version bump itself never pushes to main from a bot:
+# branch protection forbids it (GH006), and a normal PR is the reviewed path.
 #
 # Safety:
 #   * runs only when the CI workflow on main finished GREEN (workflow_run.conclusion == success)
@@ -16,9 +16,11 @@ name: Auto Release
 #   * skips when a tag for the version in desktop/package.json already exists
 #   * pause any time: set the repository variable AUTO_RELEASE_PAUSED=true, or disable this workflow
 #
-# The tag is pushed by GITHUB_TOKEN, which does not fire workflows, so the desktop release build
-# is started with an explicit repository_dispatch instead (that event type is exempt from the
-# no-trigger rule). Tags are not branch-protected, so the push stays inside the rules.
+# The tag is NOT created here. This workflow only dispatches the build, carrying the version and the
+# commit in the payload; desktop-release.yml creates the tag at that commit after the installer has
+# been built, installed, started and uninstalled on a clean Windows runner. A build that will not
+# start therefore leaves no tag behind, and the version stays available for the next green main.
+# Why the order matters: docs/operations/release-automation.md (tag v2.0.9 exists with no release).
 
 on:
   workflow_run:
@@ -34,8 +36,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tag-and-release:
-    name: Tag the untagged release version and dispatch the installer build
+  dispatch-build:
+    name: Dispatch the installer build for the untagged version
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       vars.AUTO_RELEASE_PAUSED != 'true'
@@ -97,16 +99,16 @@ jobs:
             echo "new_version=$new" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Tag the release commit and dispatch the installer build
+      - name: Dispatch the installer build for the untagged version
         if: steps.rel.outputs.new_version != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           new="${{ steps.rel.outputs.new_version }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$new" -m "Release v$new"
-          git push origin "v$new"
-          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=auto-release -F "client_payload[tag]=v$new"
-          echo "tagged v$new and dispatched the desktop release build"
+          sha="$(git rev-parse HEAD)"
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" \
+            -f event_type=auto-release \
+            -F "client_payload[tag]=v$new" \
+            -F "client_payload[sha]=$sha"
+          echo "dispatched the desktop release build for v$new at $sha; desktop-release.yml tags it once the install check passes"
