@@ -41,6 +41,8 @@ interface Props {
   /** the pool the till clamps against (it subtracts what the other open invoices reserved); the column reads the
    *  same one, or it shows stock the till will refuse (#2024) */
   poolFor?: (m: MedicineItem) => number;
+  /** one card per line instead of the wide grid: the name and its quantity on one line, the prices under them (#2696) */
+  compact?: boolean;
 }
 
 // Typed digits may be Arabic-Indic; '' means zero (same as the old number inputs).
@@ -234,9 +236,140 @@ const CartRow = React.memo(function CartRow({
   );
 });
 
+/** One invoice line as a card: name and quantity on the first line, prices and stock on the second (#2696).
+ *  The wide grid needs ~820px before it starts scrolling sideways, which a 1024-wide till does not have, and its
+ *  batch/stock columns wrap the row onto three lines at 100%. This is the same line, the same inputs and the same
+ *  labels, laid out in two lines that fit any width. */
+const CompactRow = React.memo(function CompactRow({
+  line, idx, isLast, isSel, showInsertAfter, nearExpiryDays, quoted, awaitingPrice,
+  setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, poolFor,
+}: RowProps) {
+  const pool = poolFor ?? poolTablets;
+  const { lang, pick, money } = useApp();
+  const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
+  const name = pick(line.medicine.name_en, line.medicine.name_ar);
+  const left = pool(line.medicine) - lineTabs(line);
+  const field = 'w-14 text-center py-0.5 rounded-lg border border-slate-300 font-bold text-xs';
+  return (
+    <div
+      data-testid="pos-cart-card"
+      onClick={() => setSelRow(idx)}
+      onFocus={() => setSelRow(idx)}
+      className={`px-2 py-0.5 ${isSel ? 'bg-teal-50' : line.short ? 'bg-rose-50' : 'hover:bg-slate-50'} cursor-pointer`}
+    >
+      <div className="flex items-center gap-2">
+        <span className="w-4 shrink-0 text-center text-[11px] text-slate-400">{idx + 1}</span>
+        {/* the strength, the barcode and the Rx flag ride in the tooltip: on one line they are what made the row three
+            lines tall in the grid, and the cashier reads the name and the quantity, not the barcode */}
+        <div
+          className="min-w-0 flex-1 truncate font-bold text-slate-900 text-[13px]"
+          title={`${line.medicine.strength || ''}${line.medicine.requires_prescription ? ' • Rx' : ''} · ${line.medicine.barcode}`}
+        >
+          {name}
+        </div>
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label={`${name} - ${L('العلب', 'boxes')}`}
+          value={line.boxes}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'boxes', v); }}
+          {...(isLast && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
+          data-r={idx} data-c={0} onKeyDown={(e) => navCell(e, idx)}
+          className={field}
+        />
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label={`${name} - ${L('الشرائط', 'strips')}`}
+          value={line.strips}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'strips', v); }}
+          data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
+          className={field}
+        />
+        <input
+          type="text"
+          inputMode="numeric"
+          aria-label={`${name} - ${L('الأقراص', 'tablets')}`}
+          value={line.tabs}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'tabs', v); }}
+          data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
+          className={field}
+        />
+        <div className="inline-flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            title={L('البدائل بالمادة الفعالة', 'Alternatives')}
+            onClick={(e) => { e.stopPropagation(); onAlternatives(line.lid, line.medicine.id); }}
+            className="p-1 text-slate-400 hover:text-teal-700 cursor-pointer"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" onClick={(e) => { e.stopPropagation(); removeLine(line.lid); }} className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer">
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+      <div className="flex items-center gap-2.5 ps-6 text-[11px] text-slate-500">
+        <span className="tabular-nums">
+          {money(unitPrice(line.medicine, 'box'))}
+          {stripsOk(line.medicine) && <span className="text-slate-400"> / {money(unitPrice(line.medicine, 'strip'))}</span>}
+        </span>
+        <span className="flex items-center gap-1">
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`${name} - ${L('الخصم', 'discount')}`}
+            title={L('خصم بالقيمة', 'Discount (EGP)')}
+            value={line.discount}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscount(line.lid, v); }}
+            data-r={idx} data-c={3} onKeyDown={(e) => navCell(e, idx)}
+            className="w-12 text-center py-0.5 rounded-md border border-slate-300 text-[11px]"
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label={`${name} - ${L('الخصم %', 'discount %')}`}
+            title={L('خصم %', 'Discount %')}
+            value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscountPct(line.lid, v); }}
+            data-r={idx} data-c={4} onKeyDown={(e) => navCell(e, idx)}
+            className="w-10 text-center py-0.5 rounded-md border border-slate-300 text-[11px]"
+          />
+          <span className="text-slate-400">%</span>
+        </span>
+        <span className="truncate text-slate-400">
+          {line.medicine.nearest_batch_number} • {expiryText(line.medicine.nearest_expiry, lang)}
+          {expiryHint(line.medicine.nearest_expiry, nearExpiryDays) !== 'ok' && (
+            <span className="ms-1 px-1 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">{L('قريب الانتهاء', 'Near expiry')}</span>
+          )}
+        </span>
+        <span className="shrink-0">
+          {line.short ? (
+            <span data-held-short className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[10px]">
+              {L(`المخزون لا يكفي: متاح ${formatNum(line.short.available, lang)} من ${formatNum(line.short.needed, lang)}`,
+                `Not enough stock: ${formatNum(line.short.available, lang)} of ${formatNum(line.short.needed, lang)}`)}
+            </span>
+          ) : (
+            <>{L('المتبقي', 'Left')} {formatNum(Math.floor(left / tabsPerBox(line.medicine)), lang)} {L('علبة', 'box')}</>
+          )}
+        </span>
+        <span className="ms-auto shrink-0 font-extrabold text-teal-700 tabular-nums text-[13px]">
+          {quoted || !awaitingPrice ? money(Math.max(0, lineGross(line) - line.discount)) : <span className="text-slate-400">…</span>}
+        </span>
+      </div>
+      {showInsertAfter && <div className="bg-amber-50 px-3 py-1 text-[11px] text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</div>}
+    </div>
+  );
+});
+
 /** The invoice lines grid: quantity (box/strip/tablet), discount, batch and stock per line. Pure view: cart state lives in POSPage. */
 export const POSCartTable: React.FC<Props> = ({
-  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS, poolFor,
+  cart, quotes, searchOpen, insertAt, selRow, setSelRow, setPart, setLineDiscount, setLineDiscountPct, navCell, removeLine, onAlternatives, nearExpiryDays = DEFAULT_NEAR_EXPIRY_DAYS, poolFor, compact = false,
 }) => {
   const { lang, t } = useApp();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
@@ -260,6 +393,32 @@ export const POSCartTable: React.FC<Props> = ({
   // Header plus one line, and the empty area below gives way: the table used to reserve 180px of blank space on a
   // 900px-tall window for a single line of items, which pushed the cards under it - and with them the net row - past
   // the bottom of the register's scroll area (#1503).
+  if (compact) {
+    return (
+      <div data-testid="pos-cart-scroller" className="min-h-0 flex-1 overflow-auto rounded-b-2xl">
+        <div className="divide-y divide-slate-100">
+          {cart.length === 0 && <div className="py-8 text-center text-slate-400">{t('emptyCart')}</div>}
+          {insertAt === 0 && searchOpen && (
+            <div className="bg-amber-50 px-3 py-1 text-[11px] text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</div>
+          )}
+          {cart.map((line, idx) => (
+            <CompactRow
+              key={line.lid}
+              line={line}
+              quoted={quotes ? quoteFor(quotes, line) : undefined}
+              awaitingPrice={!!quotes}
+              idx={idx}
+              isLast={idx === cart.length - 1}
+              isSel={selRow === idx}
+              showInsertAfter={insertAt === idx + 1 && searchOpen}
+              nearExpiryDays={nearExpiryDays}
+              {...stable}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
   return (
     <div data-testid="pos-cart-scroller" className="min-h-0 flex-1 overflow-auto rounded-b-2xl">
       <table className="w-full text-xs min-w-0 xl:min-w-[820px]">

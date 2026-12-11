@@ -1778,6 +1778,9 @@ export const POSPage: React.FC = () => {
             <POSCartTable
               nearExpiryDays={Number(shop.near_expiry_days) || 60}
               poolFor={poolFor}
+              // #2696: the card row whenever the wide grid would not fit anyway - the compact register, or a zoomed
+              // till, where the grid's batch and stock columns are what wrap every line onto a third row
+              compact={compactRegister || zoom > 100}
               cart={cartPriced}
               quotes={quotes}
               searchOpen={searchOpen}
