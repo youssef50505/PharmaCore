@@ -293,7 +293,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div key={group.id} className="space-y-1">
               {/* Group Label (Full mode) / Subtle Divider (Desktop Mini-Rail) */}
               <div
-                className={`px-2.5 pt-1 pb-1.5 text-[12px] font-bold uppercase tracking-wider text-slate-300 select-none ${
+                className={`px-2.5 pt-1 pb-1.5 text-[13px] font-bold uppercase tracking-wider text-slate-300 select-none ${
                   collapsed ? 'lg:hidden' : ''
                 }`}
               >
@@ -320,7 +320,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }}
                     className={`group relative w-full flex items-center ${
                       collapsed ? 'justify-between lg:justify-center lg:px-0' : 'justify-between'
-                    } px-2.5 py-2.5 min-h-[44px] rounded-xl text-[15px] font-semibold transition-all duration-150 cursor-pointer ${
+                    } px-2.5 py-2.5 min-h-[44px] rounded-xl text-[17px] font-semibold transition-all duration-150 cursor-pointer ${
                       active
                         ? 'bg-teal-600 text-white shadow-sm shadow-teal-950/40'
                         : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'

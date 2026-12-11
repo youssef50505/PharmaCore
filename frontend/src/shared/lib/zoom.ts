@@ -8,7 +8,7 @@
  * and the compact band is what fits in that. `isCompactViewport` below is the one place that answers it.
  */
 export const ZOOM_MIN = 100;
-export const ZOOM_MAX = 120;
+export const ZOOM_MAX = 110;
 export const ZOOM_STEP = 10;
 export const ZOOM_STORAGE_KEY = 'pharmacore_zoom_pct';
 
