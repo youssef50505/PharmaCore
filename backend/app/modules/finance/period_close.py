@@ -49,8 +49,14 @@ def period_summary(db: Session, first: date, next_first: date) -> dict:
     last = next_first - timedelta(days=1)
     tb = ledger.trial_balance(ledger.journal(db, first, last))
     t = totals(sale_effects(db, datetime.combine(first, datetime.min.time()), datetime.combine(next_first, datetime.min.time())))
+    # The three figures the VAT return is filed on, frozen with the month (#1889). Only the output tax used to be kept
+    # (as `tax_net`), so a rule fix that moved the input VAT left the filed return saying one thing and today's
+    # calculation another, with nothing to compare them against.
+    vat = ledger.vat_figures(db, first, last)
     return {"revenue": money_float(t["revenue"]), "tax_net": money_float(t["tax"]), "cogs": money_float(t["cogs"]),
-            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"]}
+            "net_income": tb["net_income"], "total_debit": tb["total_debit"], "total_credit": tb["total_credit"],
+            "output_vat": money_float(vat["output_vat"]), "input_vat": money_float(vat["input_vat"]),
+            "net_vat_payable": money_float(vat["net_vat_payable"])}
 
 
 def _correction(db: Session, month: str, summary: dict) -> Optional[dict]:
