@@ -1,6 +1,6 @@
 # مرجع متغيرات البيئة (Environment variables)
 
-كل المتغيرات اللي الباك إند بيقراها، بقيمها الافتراضية وأماكن استخدامها. القاعدة: سيب المتغير غير معرّف خالص بدل ما تحطه فاضي — القيمة الفاضية مش زي عدم التعريف.
+المتغيرات اللي بتغيّر سلوك السيرفر أو تطبيق الديسكتوب في التشغيل، بقيمها الافتراضية. القاعدة: سيب المتغير غير معرّف خالص بدل ما تحطه فاضي — القيمة الفاضية مش زي عدم التعريف. (فيه كمان متغيرات داخلية للاختبارات وأدوات الديسكتوب مش كلها هنا؛ القائمة الكاملة بأمر `grep -rn "PHARMACORE_" backend/app desktop/src`.)
 
 | المتغير | الافتراضي | المعنى |
 |---|---|---|
@@ -16,7 +16,12 @@
 | `PHARMACORE_STRICT_CONFIG` | `0` | `1` = السيرفر يرفض يشتغل لو الإعداد مش آمن (سر ضعيف، ديمو شغال، كلمة سر مالك ضعيفة، لوج DEBUG). طبّق `docs/production-checklist.md` الأول وبعدين فعّلها. |
 | `PHARMACORE_API_DOCS` | تلقائي | صفحات `/docs` و`/redoc` و`/openapi.json` (قايمة بكل الـ endpoints). `1` تشغّلها، `0` توقفها. لو مش متحدد: شغالة في التطوير ومقفولة لما `PHARMACORE_STRICT_CONFIG=1` (الإنتاج). |
 | `PHARMACORE_BACKUP_KEY` | فاضي (بدون تشفير) | لو متعيّن: النسخ الاحتياطية بتتشفّر، والاسترجاع مستحيل بدونها. خزّنها في مكان آمن خارج السيرفر. |
-| `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف docs/resilience-review.md. |
+| `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف [resilience-review.md](reviews/resilience-review.md).
+| `PHARMACORE_DB_STARTUP_WAIT_SECONDS` | `60` | قد إيه السيرفر يستنى قاعدة البيانات عند الإقلاع قبل ما يعتبر إنها واقعة ويعلن outage. |
+| `PHARMACORE_HOUSEKEEPING_SECONDS` | `3600` | كل قد إيه بتشتغل أعمال التنظيف الدوري (مسح صفوف throttle القديمة وغيرها). `0` يقفلها. |
+| `PHARMACORE_DIAGNOSTICS_INBOX_DIR` | فاضي (مقفول) | مجلد استقبال حزم التشخيص اللي العملاء يرفعوها (شوف [diagnostics-bundle](operations/diagnostics-bundle.md)). |
+| `PHARMACORE_ETA_ENV` / `PHARMACORE_ETA_INTERVAL_SECONDS` / `PHARMACORE_ETA_CLIENT_ID` / `_CLIENT_SECRET` / `_PRESHARED_KEY` / `_SIGNER_COMMAND` | `preprod` / `60` / فاضي | الفاتورة الإلكترونية ETA: البيئة، كل قد إيه الـ worker يبعت، وبيانات الاعتماد اللي المالك بيجيبها. التفاصيل في [eta-ereceipt](compliance/eta-ereceipt.md). |
+| `PHARMACORE_LICENSE_MACHINE_ID_OVERRIDE` | بصمة الجهاز | تجاوز بصمة الجهاز اللي الترخيص بيتقفل عليها (جهاز بديل أو اختبار). شوف [licensing](licensing.md). |
 | `PHARMACORE_TZ` | `Africa/Cairo` | منطقة التوقيت اللي بتتخزن بيها كل الأوقات وبتتحسب بيها حدود اليوم (شيفتات، إقفال يومي، تقارير). اسم IANA. شوف [timezone.md](architecture/timezone.md). |
 | `PHARMACORE_LOG_LEVEL` | `INFO` | مستوى اللوج: `DEBUG` أو `INFO` أو `WARNING` أو `ERROR`. |
 | `PHARMACORE_SESSION_SWEEP_SECONDS` | `60` | كل قد إيه (بالثواني) يتقفل السيشن الخامل على الأجهزة المشتركة. |
@@ -25,6 +30,16 @@
 | `PHARMACORE_SENTRY_DSN` | فاضي (مقفول) | تقارير الأخطاء لـ Sentry، للباك إند ولتطبيق الديسكتوب (نفس المتغير للاتنين). لو فاضي: مفيش أي حاجة بتتبعت، والمكتبة نفسها مش بتتحمّل. شوف [monitoring-sentry.md](monitoring-sentry.md). |
 | `PHARMACORE_SENTRY_ENVIRONMENT` | `production` | لافتة بتظهر جنب كل تقرير خطأ (مثلاً `pilot` أو اسم الصيدلية). مالهاش تأثير لو `PHARMACORE_SENTRY_DSN` مش متعيّن. |
 | `PHARMACORE_LICENSE_MODE` / `_GRACE_DAYS` / `_FILE` / `_PUBLIC_KEY` | `off` / `14` / `<data dir>/pharmacore.license` / مفتاح البناء | الترخيص الـ offline. `enforce` يفعّله، وبعد الانتهاء + أيام السماح البرنامج للقراءة فقط. شوف [licensing.md](licensing.md). |
+
+## متغيرات تطبيق الديسكتوب (Electron)
+
+| المتغير | الافتراضي | المعنى |
+|---|---|---|
+| `PHARMACORE_UPDATE_FEED_URL` | `https://github.com/youssef50505/PharmaCore/releases/latest/download` | مصدر التحديث اللي التطبيق بيسأل عليه لو مفيش رابط محفوظ في إعداد الجهاز (`desktop/src/updater/autoUpdater.ts`). |
+| `PHARMACORE_PRINTER_NAME` | الطابعة الافتراضية في ويندوز | اسم الطابعة المستخدمة في الطبع الصامت (80mm/58mm). |
+| `PHARMACORE_SKIP_SETUP_WIZARD` / `PHARMACORE_FORCE_SETUP_WIZARD` | غير متعيّن | `1` يتخطى معالج الإعداد الأول / `1` يفرضه حتى لو الجهاز متظبط. |
+| `PHARMACORE_SELFHEAL_RELOAD` | `1` (شغال) | `0` يقفل إعادة تحميل النافذة الذاتية لما تسيب جهاز غير مستخدم. |
+| `PHARMACORE_MEMTRACE` / `PHARMACORE_MEMTRACE_SECONDS` | غير متعيّن / `300` | تتبع ذاكرة اختياري لصيد التسريبات: مسار ملف اللقطات وكل قد إيه. |
 
 ## متغيرات خاصة بـ docker-compose (مش بيقراها الباك إند)
 

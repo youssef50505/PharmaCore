@@ -4,7 +4,7 @@
 
 الصلاحيات المختصرة: "أي مستخدم" = أي حساب مسجل دخوله. غير كده مذكور صراحة. اعزل الفروع بيتطبق تلقائيا على أي حد مش `admin` (شوف `docs/security-production.md`).
 
-## المصادقة والنواة (`api/core.py` بيجمّع الـ routers بس، المنطق في `modules/*/*_service.py`)
+## المصادقة والنواة (`backend/app/api/core.py` و`operations.py` فيهم الـ routers، والقائمة الكاملة في `backend/app/api/router_registry.py`، والمنطق في `backend/app/modules/*/`)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -67,7 +67,7 @@
 
 `can_purchase` = admin, shift_manager, pharmacist, inventory_manager، والـ assistant لو إعداد `assistant_can_purchase` شغال.
 
-## الإدارة (finance_api.py, users.py, attendance.py, branches.py, reports.py, notifications.py, backup_api.py, audit.py, settings_api.py)
+## الإدارة (`modules/finance/api/finance_api.py`، `modules/hr/api/`، `modules/inventory/api/branches.py`، `modules/analytics/api/reports.py`، `modules/platform/api/`)
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -95,7 +95,7 @@
 
 ## الجلسات والجهاز المشترك (sessions + auth)
 
-شغالة بس لما `shared_device_mode` يكون مفعّل. التفاصيل الكاملة في `docs/shared-device-sessions-contract.md` ودليل المستخدم `docs/shared-device-mode.md`.
+شغالة بس لما `shared_device_mode` يكون مفعّل. التفاصيل الكاملة في `docs/shared-device-sessions-contract.md` والمرجع `docs/architecture/shared-device-mode.md`.
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -112,7 +112,7 @@
 
 ## الشيفتات (shifts.py)
 
-شوف `docs/shifts-and-drawer.md` للتفاصيل الكاملة.
+شوف `docs/architecture/shifts-and-drawer.md` للتفاصيل الكاملة.
 
 | Method & Path | الوصف | الصلاحية |
 | --- | --- | --- |
@@ -173,7 +173,7 @@
 | `GET /api/branches/transfers` | بيرجع تحويلات فرع المستخدم بس لغير المالك | أي مستخدم |
 | `GET /api/health` | بيفحص قاعدة البيانات فعلا | عام |
 
-أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة). ومن #326: هيدر `Accept-Language: ar|en` بيختار لغة `detail` في راوترات المالك لكل طلب (الواجهة بتبعته حسب لغة التطبيق) — التفاصيل في `docs/backend-i18n-handoff.md`.
+أخطاء 422 بترجع `detail` نص عربي و`errors` (الحقل، النوع، الرسالة). ومن #326: هيدر `Accept-Language: ar|en` بيختار لغة `detail` في راوترات المالك لكل طلب (الواجهة بتبعته حسب لغة التطبيق) — التفاصيل في `docs/architecture/backend-i18n-handoff.md`.
 
 ## إضافات (#208 - #254)
 
@@ -207,7 +207,7 @@
 | `POST /api/ledger/periods/{month}/close` | قفل شهر انتهى (`YYYY-MM`): المصروفات المؤرخة فيه تتجمد (409 `period_closed`). 409 `month_not_finished` قبل ما الشهر يخلص، و409 `period_already_closed`، و409 `period_close_open_shift` لو في وردية لسه مفتوحة من الشهر ده أو قبله | admin |
 | `POST /api/ledger/periods/{month}/reopen` | فتح شهر مقفول، السبب مطلوب (400 `period_reopen_reason_required`)، 404 `period_not_closed`، ويتسجل في سجل المراجعة | admin |
 | `GET /api/kpi/owner` | مؤشرات المالك | admin |
-| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/concurrency-lost-updates.md`) | admin |
+| `PATCH /api/branches/{id}` / `GET /api/branches/{id}/overview` | تعديل/إيقاف فرع، ونظرة عامة. التعديل بيقبل `If-Match` ويرجع 412 لو الفرع اتغيّر من حد تاني (`docs/architecture/concurrency-lost-updates.md`) | admin |
 
 ## إضافات (#255 - )
 
@@ -215,10 +215,10 @@
 | --- | --- | --- |
 | `GET /api/kpi/owner-digest` | موجز المالك اليومي/الأسبوعي: مبيعات ومقارنة، فرق الدرج، نواقص، صلاحيات، موافقات معلقة (`period=daily|weekly`) | admin |
 | `GET /api/admin/system-status` | صحة النظام: حجم القاعدة، آخر نسخة احتياطية، أخطاء آخر 24 ساعة، حالة الـ migrations | admin |
-| `GET /api/admin/diagnostics` | ملف JSON واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر نسخة احتياطية، آخر أخطاء السيرفر، ملخص فحص سلامة البيانات (docs/diagnostics-bundle.md) | admin |
-| `GET /api/admin/first-day` | قايمة تجهيز أول يوم للمالك (كلمة السر، مفتاح التشفير، نسخة احتياطية، فحص الاسترجاع، الفروع، الموظفين). قراءة فقط (docs/go-live-readiness.md) | admin |
+| `GET /api/admin/diagnostics` | ملف JSON واحد للدعم الفني: إصدارات، إعدادات من غير أسرار، آخر نسخة احتياطية، آخر أخطاء السيرفر، ملخص فحص سلامة البيانات (docs/operations/diagnostics-bundle.md) | admin |
+| `GET /api/admin/first-day` | قايمة تجهيز أول يوم للمالك (كلمة السر، مفتاح التشفير، نسخة احتياطية، فحص الاسترجاع، الفروع، الموظفين). قراءة فقط (docs/operations/go-live-readiness.md) | admin |
 | `GET /api/admin/data-integrity` | فحص سلامة البيانات (قراءة فقط): يرجّع أعداد وأمثلة IDs للصفوف المشبوهة | admin |
-| `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `import_export_zip.py` | admin |
+| `GET /api/admin/export/full` | تصدير كل البيانات ZIP (CSV + manifest)، الاستيراد بسكريبت `backend/scripts/import_export_zip.py` | admin |
 | `GET /api/payroll/locks` | الشهور المقفولة (شهر، وقت القفل، مين قفله، ملاحظة) | admin |
 | `GET /api/payroll/run?month=` | صافي مرتب كل موظف من اللقطة المثبتة وقت القفل وهل اتدفع. 409 `payroll_month_not_locked` لو الشهر مش مقفول | admin |
 | `POST /api/payroll/run` | دفع مرتبات شهر مقفول: `month, payment_method`. مصروف `salaries` لكل موظف مؤرخ آخر يوم في الشهر (الربح والخسارة والدفتر بيشوفوه)، والدفتر بيسجل الأجر كله: مدين 6100 بالإجمالي، دائن الخزنة أو البنك بالصافي، ودائن 2200 تأمينات و2210 ضرائب و1300 سلف باللي اتخصم. وبيستحق كمان حصة الشركة في التأمينات: مدين 6150 ودائن 2220، من نسبة الموظف أو نسبة الإعدادات، واللي مش متحدد له نسبة بيظهر في `insurance_employer_missing`. بيتكرر بأمان (اللي اتدفع بيتخطى). 409 `period_closed` لو الشهر مقفول في الدفاتر | admin |

@@ -1,6 +1,6 @@
 # Competitor Analysis — Egyptian and International Pharmacy Software
 
-Supersedes §4 of [the software factory blueprint](../software-factory-blueprint.md), which was written without
+Supersedes §4 of [the software factory blueprint](software-factory-blueprint.md), which was written without
 sources. Everything here is either **observed** on a vendor page on the access date, or **vendor-claimed** and marked
 as unverified. Nothing here has been independently tested on a live competitor product.
 

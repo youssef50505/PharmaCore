@@ -47,7 +47,7 @@ backend/app/
 flowchart TD
     main["main.py"] --> api["api/"]
     api --> modules["modules/&lt;domain&gt;/api"]
-    modules --> logic["modules/&lt;domain&gt;/logic"]
+    modules --> logic["modules/&lt;domain&gt;/*_service.py"]
     logic --> models["models/ + schemas/"]
     logic --> shared["shared/"]
     logic --> core["core/"]
@@ -57,16 +57,16 @@ flowchart TD
 
 - `core/` and `shared/` **never import from `modules/`**. `core/` imports nothing else in the app.
 - `shared/` may import `core/` only; no `modules/`, no `api/`.
-- `modules/<a>` must not reach into `modules/<b>/logic` internals. Call a public function exported by
+- `modules/<a>` must not reach into another module's internals (its `*_service.py` helpers). Call a public function exported by
   `<b>` or move the common code to `shared/`.
-- Routers stay thin; business rules and money math live in `logic/` (see [accounting rules](../accounting-rules.md)).
+- Routers stay thin; business rules and money math live in the domain's `*_service.py` modules next to `api/` (see [accounting rules](../accounting-rules.md)).
 - Only `main.py` and `api/` know the full list of modules.
 
 ### Checklist: add a backend domain module
 
-1. Create `app/modules/<domain>/{__init__.py,api/,logic/}`.
+1. Create `app/modules/<domain>/{__init__.py,api/}` and the domain's `*_service.py` modules.
 2. Add models in `app/models/` and an Alembic migration (see [migrations](../migrations.md)); add schemas in `app/schemas/`.
-3. Put rules in `logic/` with no FastAPI imports; keep functions pure where possible.
+3. Put rules in `*_service.py` with no FastAPI imports; keep functions pure where possible.
 4. Write routers in `api/`, using the shared auth/permission dependencies; enforce branch scoping
    ([branch-scoping](branch-scoping.md)) and role checks ([roles](../security/roles-and-permissions.md)).
 5. Register the router in `app/api/` (the aggregator), not in `main.py` directly.

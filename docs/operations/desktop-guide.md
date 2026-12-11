@@ -89,7 +89,7 @@ End-user pharmacy PCs install a **single self-contained Windows NSIS installer**
    npm run build
    node ..\scripts\check-bundle-budget.mjs
    ```
-   Enforces the gzipped JS thresholds (entry <= 110 KB, largest chunk <= 130 KB, total <= 400 KB).
+   Enforces the gzipped JS thresholds (entry <= 110 KB, largest chunk <= 130 KB, first load <= 160 KB, total <= 415 KB, setup chunk <= 25 KB outside the total).
 4. **Compile, Test & Package Electron NSIS Installer**:
    ```powershell
    cd desktop
