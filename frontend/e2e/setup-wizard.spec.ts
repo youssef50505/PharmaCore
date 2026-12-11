@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { test, expect } from './fixtures';
 
 /**
@@ -10,7 +12,15 @@ test('first-run setup wizard bootstraps the pharmacy and signs the owner in', as
   const state = await (await request.get('/api/setup/state')).json().catch(() => null);
   test.skip(!state || state.needs_setup !== true, 'needs an empty database (run without PHARMACORE_DEMO_DATA)');
 
-  await page.addInitScript(() => localStorage.setItem('pharmacore_lang', 'en'));
+  // The first-run writes are guarded by a one-time code the server prints on its console (#1975). The test runs on the
+  // same machine as the server, so it reads the file that code is written to - the same way the person installing the
+  // server reads the console. Without it "Finish & start" answers 403 setup_token_required and the wizard never ends.
+  const tokenFile = fileURLToPath(new URL('../../backend/data/.setup_token', import.meta.url));
+  const setupCode = fs.readFileSync(tokenFile, 'utf8').trim();
+  await page.addInitScript((code) => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    sessionStorage.setItem('pharmacore_setup_code', code);  // the key SetupWizard reads (setupCode.ts)
+  }, setupCode);
   await page.goto('/');
 
   // wizard replaces the login screen on a fresh deployment
