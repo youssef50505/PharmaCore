@@ -658,6 +658,47 @@ html[data-accent="sapphire"].dark .border-teal-200\/70 { border-color: rgba(59, 
   .hist-table td { padding-left: 0.5rem; padding-right: 0.5rem; }
 }
 
+/* The invoice line as a two-line card on a till narrower than 1100px (#2696). The wide grid needs ~820px before it
+   scrolls sideways, and its batch/stock columns wrap a line onto three rows at 100%; a 1024 counter screen has
+   neither room nor rows to spare. The card is the same row - the same cells, the same inputs, the same classes - so
+   the layout lives here and the markup stays one. Cells in order: #, code, name, box, strip, tablet, price,
+   discount, total, batch, stock, actions. */
+@media (max-width: 1100px) {
+  /* two lines, six columns: #, name, box, strip, tablet, actions on the first; price under the name, then the
+     discount, the batch, the stock and the line total on the second. The columns are shared by both lines, so the
+     quantity fields sit directly above the numbers they change. */
+  .pos-card {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) repeat(5, auto);
+    align-items: center;
+    column-gap: 0.5rem;
+    min-height: 54px;
+    padding: 0.125rem 0.5rem 0.5rem;
+  }
+  .pos-card > * { display: block; min-width: 0; padding: 0; }
+  .pos-card > :nth-child(1) { grid-area: 1 / 1; font-size: 11px; }
+  .pos-card > :nth-child(2) { display: none; }
+  .pos-card > :nth-child(3) { grid-area: 1 / 2; }
+  .pos-card > :nth-child(3) > div { font-size: 13px; }
+  .pos-card > :nth-child(4) { grid-area: 1 / 3; }
+  .pos-card > :nth-child(5) { grid-area: 1 / 4; }
+  .pos-card > :nth-child(6) { grid-area: 1 / 5; }
+  .pos-card > :nth-child(12) { grid-area: 1 / 6; justify-self: end; }
+  .pos-card > :nth-child(4) input,
+  .pos-card > :nth-child(5) input,
+  .pos-card > :nth-child(6) input { width: 3.5rem; padding-top: 0.125rem; padding-bottom: 0.125rem; font-size: 0.75rem; }
+  .pos-card > :nth-child(7) { grid-area: 2 / 2; font-size: 11px; line-height: 1.25; color: #64748b; }
+  .pos-card > :nth-child(8) { grid-area: 2 / 3; }
+  .pos-card > :nth-child(8) > div { justify-content: flex-start; gap: 0.25rem; }
+  .pos-card > :nth-child(8) input { width: 3rem; padding-top: 0.125rem; padding-bottom: 0.125rem; border-radius: 0.375rem; font-size: 11px; }
+  .pos-card > :nth-child(8) input + input { width: 2.5rem; }
+  .pos-card > :nth-child(10) { grid-area: 2 / 4; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pos-card > :nth-child(11) { grid-area: 2 / 5; }
+  .pos-card > :nth-child(9) { grid-area: 2 / 6; justify-self: end; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .pos-card > :nth-child(12) svg { width: 0.875rem; height: 0.875rem; }
+  .pos-card-insert { background-color: #fffbeb; padding: 0.25rem 0.75rem; font-size: 11px; color: #b45309; }
+}
+
 /* The app's own zoom (#2693): the page is drawn with CSS `zoom` on the root, which scales every length but leaves the
    viewport units alone. `100dvh` inside a zoomed page is still the unzoomed window, so a screen pinned to the bottom of
    the window would hang past it - the sidebar footer and the tender bar were the two that did. Dividing by the zoom

@@ -45,8 +45,8 @@ test('1024: invoice table fits its card and keeps box/strip/tablet', async ({ pa
 
   // box, strip and tablet are all there: at this width the line is a card (#2696), so they are the three fields on
   // its first row rather than three table columns
-  const row = page.getByTestId('pos-cart-card').first();
-  await expect(row.getByRole('textbox')).toHaveCount(3);
+  const row = page.locator('[data-testid="pos-cart-scroller"] .pos-card').first();
+  await expect(row.locator('input[data-c="0"], input[data-c="1"], input[data-c="2"]')).toHaveCount(3);
 
   // and each one still takes a quantity
   for (const i of [0, 1, 2]) {
@@ -93,7 +93,7 @@ test('1024: a medicine sold by box, strip and tablet takes all three quantities'
   expect(put.ok()).toBeTruthy();
 
   await openPosWithLine(page, 1024, 768, target.name_en);
-  const row = page.getByTestId('pos-cart-card').first();
+  const row = page.locator('[data-testid="pos-cart-scroller"] .pos-card').first();
   const strip = row.locator('input').nth(1);
   const tablet = row.locator('input').nth(2);
   await expect(strip).toBeEnabled();
