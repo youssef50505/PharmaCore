@@ -96,7 +96,6 @@ export const POSTotalsCards: React.FC<Props> = ({
   const hideZeroFigures = useNarrowBand();
   const asBand = compact && legs.length < 2 && !collectAtDoor;
   if (asBand) {
-    const paidNow = numOr(amountPaid);
     return (
       <div
         data-testid="pos-totals-band"
@@ -143,9 +142,6 @@ export const POSTotalsCards: React.FC<Props> = ({
           )}
           {(!hideZeroFigures || lineDiscounts + invoiceDiscount + loyaltyDiscount !== 0) && (
             <span className="text-emerald-700">{t('discount')} <bdi dir="ltr" className="tabular-nums font-semibold">-{money(lineDiscounts + invoiceDiscount + loyaltyDiscount)}</bdi></span>
-          )}
-          {(!hideZeroFigures || (paidNow ?? 0) !== 0) && (
-            <span>{L('المدفوع', 'Paid')} <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{money(paidNow ?? 0)}</bdi></span>
           )}
         </div>
         {(overCap || overSubtotal) && (
