@@ -106,6 +106,28 @@ test.describe('the invoice toolbar stays in view (#1748)', () => {
     openedShiftId = null;
   });
 
+  // The band's measured payoff at the till's busiest size (#2535): with three lines the column has nothing to scroll,
+  // so the list never moves under the toolbar at all. Measured 346/346 at 1366x768 on the runner.
+  test('three lines fit at 1366x768 with nothing to scroll', async ({ page }) => {
+    await openPos(page, 1366, 768);
+    for (let i = 0; i < 3; i += 1) await addLine(page, distinctNames[i]);
+    const fit = await page.evaluate(() => {
+      const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement;
+      const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+      const column = card.parentElement as HTMLElement;
+      const t = toolbar.getBoundingClientRect();
+      const c = column.getBoundingClientRect();
+      return {
+        clientH: column.clientHeight, scrollH: column.scrollHeight,
+        toolbarTop: Math.round(t.top), toolbarBottom: Math.round(t.bottom),
+        columnTop: Math.round(c.top), columnBottom: Math.round(c.bottom),
+      };
+    });
+    expect(fit.scrollH, 'three lines should fit at 1366x768 without scrolling').toBeLessThanOrEqual(fit.clientH + 1);
+    expect(fit.toolbarTop, 'the toolbar is above the column').toBeGreaterThanOrEqual(fit.columnTop - 1);
+    expect(fit.toolbarBottom, 'the toolbar is clipped at the bottom').toBeLessThanOrEqual(fit.columnBottom + 1);
+  });
+
   for (const vp of VIEWPORTS) {
     test(`the toolbar is fully visible after ${vp.lines} lines at ${vp.width}x${vp.height}`, async ({ page }) => {
       await openPos(page, vp.width, vp.height);
