@@ -505,7 +505,9 @@ export const SuppliersPage: React.FC = () => {
             {lang === 'ar' ? 'الموردون' : 'Suppliers'}
           </div>
           <div className="text-xl xl:text-2xl font-extrabold text-teal-700 mt-1 tabular-nums">
-            {formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
+            {/* a dash until the supplier page lands: the count starts at 0, and a card that says "0 suppliers" for a
+                second on a shop with forty of them is a number the owner reads and believes */}
+            {loadingSuppliers ? '—' : formatNum(Math.max(suppliersTotal, suppliers.length), lang)}
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
             {lang === 'ar' ? `${formatNum(ordersTotal, lang)} أمر شراء مسجل` : `${formatNum(ordersTotal, lang)} total orders`}
@@ -525,7 +527,7 @@ export const SuppliersPage: React.FC = () => {
             onClick={() => setTab('suppliers')}
             className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${tab === 'suppliers' ? 'bg-teal-700 text-white' : 'text-slate-600'}`}
           >
-            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
+            {lang === 'ar' ? 'الموردون والمديونيات' : 'Suppliers & Payables'} ({loadingSuppliers ? '—' : formatNum(Math.max(suppliersTotal, suppliers.length), lang)})
           </button>
           <button
             onClick={() => setTab('prices')}
