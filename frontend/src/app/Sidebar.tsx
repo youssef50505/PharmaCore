@@ -194,7 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <aside
         data-collapsed={collapsed ? 'true' : 'false'}
         className={`sidebar-shell fixed lg:sticky lg:top-0 inset-y-0 start-0 z-50 h-screen lg:h-[calc(100dvh/var(--app-zoom,1))] w-[272px] max-w-[85vw] ${
-          collapsed ? 'lg:w-[74px]' : 'lg:w-64'
+          collapsed ? 'lg:w-[74px]' : 'lg:w-[268px]'
         } shrink-0 bg-slate-900 text-slate-200 border-e border-slate-800/80 flex flex-col transition-[transform,width] duration-200 ease-out shadow-2xl lg:shadow-none ${
           mobileOpen
             ? 'translate-x-0 pointer-events-auto'
