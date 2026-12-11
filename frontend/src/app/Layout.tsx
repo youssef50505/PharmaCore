@@ -180,7 +180,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="h-[calc(100dvh/var(--app-zoom,1))] overflow-hidden flex bg-slate-50 text-slate-900">
       <a
         href="#main-content"
         onClick={(e) => {
@@ -348,7 +348,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         )}
 
         {/* Page Content */}
-        <main id="main-content" tabIndex={-1} className="outline-none flex-1 p-4 lg:p-6 overflow-x-hidden max-w-[1600px] w-full mx-auto">
+        <main id="main-content" tabIndex={-1} className="outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
           <OfflineBanner />
           <LicenseBanner />
           {children}

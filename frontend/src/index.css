@@ -657,3 +657,10 @@ html[data-accent="sapphire"].dark .border-teal-200\/70 { border-color: rgba(59, 
   .hist-table th,
   .hist-table td { padding-left: 0.5rem; padding-right: 0.5rem; }
 }
+
+/* The app's own zoom (#2693): the page is drawn with CSS `zoom` on the root, which scales every length but leaves the
+   viewport units alone. `100dvh` inside a zoomed page is still the unzoomed window, so a screen pinned to the bottom of
+   the window would hang past it - the sidebar footer and the tender bar were the two that did. Dividing by the zoom
+   gives back the window's own height in the page's own units, so those screens stay exactly one screen tall. */
+:root { --app-zoom: 1; }
+.app-viewport-h { height: calc(100dvh / var(--app-zoom, 1)); }

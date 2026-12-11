@@ -31,23 +31,36 @@ import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
+import { isCompactViewport } from '@/modules/pos/lib/compact';
+import { effectiveViewport } from '@/shared/lib/zoom';
+import { useZoom } from '@/shared/hooks/useZoom';
 import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POSTotalsPanel';
 
-/** #2535: the register goes compact when the window cannot hold the full stack. Measured, not a round number:
- * at 1440x900 the full layout fits (520px of room for 483px of content) and stays exactly as approved; at 1366 the
- * chrome above the scroll area costs 42px more because the shortcut row wraps, so 1366x900 misses by about 5px too. */
+/** #2535: the register goes compact when the window cannot hold the full stack. The thresholds live in
+ * `pos/lib/compact.ts`; this hook feeds them the room the page really has, which shrinks when the app is zoomed in
+ * (#2693): a 1366x768 window at 150% is a 911x512 CSS-pixel register. */
 const COMPACT_QUERY = '(max-height: 899px), (max-width: 1399px) and (max-height: 949px)';
 function useCompactRegister(): boolean {
+  const zoom = useZoom();
   const [compact, setCompact] = React.useState(false);
   React.useEffect(() => {
     // jsdom and older engines have no matchMedia: the register then stays in its full layout, never broken
     if (typeof window.matchMedia !== 'function') return;
     const q = window.matchMedia(COMPACT_QUERY);
-    const sync = () => setCompact(q.matches);
+    const sync = () => {
+      // the query answers for the window as it is; the zoom shrinks the room without moving the query, so the zoomed
+      // size is measured too. At 100% the query alone decides, exactly as before.
+      const room = effectiveViewport(window.innerWidth, window.innerHeight, zoom);
+      setCompact(q.matches || (zoom > 100 && isCompactViewport(room.width, room.height)));
+    };
     sync();
     q.addEventListener('change', sync);
-    return () => q.removeEventListener('change', sync);
-  }, []);
+    window.addEventListener('resize', sync);
+    return () => {
+      q.removeEventListener('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [zoom]);
   return compact;
 }
 
@@ -145,6 +158,7 @@ type HeldNotice = { code: string; message_ar: string; message_en: string; blocki
 
 export const POSPage: React.FC = () => {
   const compactRegister = useCompactRegister();
+  const zoom = useZoom();
   const narrowHeader = useNarrowHeader();
   const {
     user,
@@ -1403,7 +1417,7 @@ export const POSPage: React.FC = () => {
 
 
   return (
-    <div className="flex h-[calc(100dvh-9.5rem)] min-h-0 flex-col gap-3 overflow-hidden">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       {/* A terminal on another major.minor version: the shell refuses the save, and the cashier hears it now. */}
       <VersionMismatchBanner />
       {/* Header */}
@@ -1433,6 +1447,10 @@ export const POSPage: React.FC = () => {
             </button>
           )}
         </div>
+        {/* #2693: at any zoom above 100% the register has fewer real pixels for the cart, and the cart is what the
+            cashier is looking at. The two decorative rows (the shortcut chips and the FEFO badge - the shortcuts are
+            printed on the table header anyway) give their room to the items. */}
+        {zoom <= 100 && (
         <div className="flex flex-wrap items-center gap-2">
           <button
                         onClick={() => { setShortageSeed({}); setShortageOpen(true); }}
@@ -1454,6 +1472,7 @@ export const POSPage: React.FC = () => {
             {t('fefoActive')}
           </div>
         </div>
+        )}
       </div>
 
       {currentShift !== undefined && !currentShift?.shift && (
@@ -1552,9 +1571,9 @@ export const POSPage: React.FC = () => {
         </div>
       ) : tab === 'register' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain pe-1 ${compactRegister ? (narrowHeader ? 'space-y-0.5' : 'space-y-1') : 'space-y-3'}`}>
+          <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${narrowHeader ? 'gap-0.5' : compactRegister ? 'gap-1' : 'gap-2'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
-          <div className={`bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
+          <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
               <input
                 ref={custRef}
@@ -1722,7 +1741,8 @@ export const POSPage: React.FC = () => {
           <ClinicalAlertsBanner alerts={clinicalAlerts} loading={clinicalLoading} notice={clinicalNotice} failed={clinicalCheckFailed} />
 
           {/* Invoice lines grid */}
-          <div data-testid="pos-invoice-card" className="bg-white rounded-2xl border border-slate-200 shadow-sm">
+          {/* #2696: the list takes every pixel between the header and the totals row instead of stopping at a cap. */}
+          <div data-testid="pos-invoice-card" className="flex min-h-0 flex-1 flex-col bg-white rounded-2xl border border-slate-200 shadow-sm">
             <div data-testid="pos-invoice-toolbar" className="sticky top-0 z-20 rounded-t-2xl px-4 py-2.5 bg-slate-700 text-white text-xs font-bold flex items-center justify-between shrink-0">
               {/* the header counts what the bill has on it, one row per medicine: a line of 1 strip + 3 tablets is
                   one item, not four. A count of units is a different figure and would need its own label (#2652) */}
@@ -1773,6 +1793,7 @@ export const POSPage: React.FC = () => {
             />
           </div>
 
+          </div>
           <POSControlledCapture cart={cart} rx={rx} setRx={setRx} />
 
           <POSInsurancePicker policies={eligiblePolicies} value={policyId} onChange={setPolicyId} total={policyTotal} selectRef={insuranceSelRef} compact={compactRegister} />
@@ -1815,9 +1836,6 @@ export const POSPage: React.FC = () => {
             legs={legs}
             setLegs={setLegs}
           />
-          {/* the region above the bar scrolls; this fade says so, and disappears when there is nothing left below */}
-          <div aria-hidden className="sticky bottom-0 -mt-3 h-6 bg-gradient-to-t from-slate-50 to-transparent pointer-events-none" />
-          </div>
 
           {idemRefusal && (
             <div className="px-3 pb-2">
