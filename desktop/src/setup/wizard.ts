@@ -7,7 +7,7 @@ import { SetupCompleteInput, SetupCompleteResult, SetupState } from '../shared/t
 import type { WindowManager } from '../window/windowManager';
 import { loadSqlite } from '../backup/sqliteBackup';
 import { requestEngineJson } from './engineApi';
-import { provisionOwner, ProvisionResult } from './provision';
+import { provisionOwner, readSetupToken, ProvisionResult } from './provision';
 import { SetupStateStore } from './firstRun';
 
 export interface WizardDeps {
@@ -93,7 +93,11 @@ export function buildSetupState(deps: Pick<WizardDeps, 'configStore' | 'appVersi
  */
 export function createSetupRunner(deps: WizardDeps): (input: SetupCompleteInput) => Promise<SetupCompleteResult> {
   let busy = false;
-  const provision = deps.provision ?? ((apiUrl, admin, backup) => provisionOwner(apiUrl, admin, backup));
+  const provision = deps.provision ?? ((apiUrl, admin, backup) => provisionOwner(
+    apiUrl, admin, backup, undefined,
+    // the engine wrote its one-time code into its own data folder; this process started that engine, so it can read it
+    readSetupToken(deps.configStore.getUserDataDirs().dataDir)
+  ));
 
   return async (input) => {
     if (busy) return { ok: false, step: 'config', code: 'busy', error: 'Setup is already running.' };

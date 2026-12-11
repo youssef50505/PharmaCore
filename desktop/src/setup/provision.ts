@@ -1,11 +1,33 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { SetupAdminInput } from '../shared/types';
 import { ApiResponse, requestEngineJson } from './engineApi';
+
+/** The file the engine writes its one-time setup code to, and prints on its console (#1975). Same name as
+ * `TOKEN_FILENAME` in backend/app/modules/auth/setup_token.py. */
+export const SETUP_TOKEN_FILENAME = '.setup_token';
+
+/**
+ * The code this machine's engine printed, or undefined when there is none.
+ *
+ * A missing file is a normal state, not an error: the engine deletes it the moment setup finishes, so a reinstall over
+ * existing data has none, and a build that predates the code never made one. The request then goes without the header
+ * and the engine's own answer decides - which is why this returns undefined instead of throwing.
+ */
+export function readSetupToken(dataDir: string): string | undefined {
+  try {
+    const code = fs.readFileSync(path.join(dataDir, SETUP_TOKEN_FILENAME), 'utf-8').trim();
+    return code === '' ? undefined : code;
+  } catch {
+    return undefined;
+  }
+}
 
 export type RequestFn = (
   baseUrl: string,
   method: 'GET' | 'POST' | 'PUT',
   pathName: string,
-  options?: { body?: unknown; token?: string; timeoutMs?: number }
+  options?: { body?: unknown; token?: string; setupToken?: string; timeoutMs?: number }
 ) => Promise<ApiResponse>;
 
 export interface ProvisionBackupSettings {
@@ -42,7 +64,8 @@ export async function provisionOwner(
   apiUrl: string,
   admin: SetupAdminInput,
   backup: ProvisionBackupSettings,
-  request: RequestFn = requestEngineJson
+  request: RequestFn = requestEngineJson,
+  setupToken?: string
 ): Promise<ProvisionResult> {
   let state: ApiResponse;
   try {
@@ -56,6 +79,8 @@ export async function provisionOwner(
   let created: ApiResponse;
   try {
     created = await request(apiUrl, 'POST', '/api/setup/bootstrap', {
+      // the engine refuses every first-run write until the code it printed is presented (#1975)
+      setupToken,
       body: {
         pharmacy_name_ar: admin.pharmacyNameAr,
         pharmacy_name_en: admin.pharmacyNameEn,
@@ -72,6 +97,14 @@ export async function provisionOwner(
   }
   if (created.status === 409) return { ok: true, code: 'already_set_up' };
   if (created.status === 422) return { ok: false, code: 'invalid', error: detailOf(created) };
+  if (created.status === 403 && (created.json as { code?: unknown } | null)?.code === 'setup_token_required') {
+    // the file was missing or stale: say which door refused, not "the engine answered 403"
+    return {
+      ok: false,
+      code: 'engine_error',
+      error: `${detailOf(created)} Look for the setup code in the engine console of this PC, or in ${SETUP_TOKEN_FILENAME} in its data folder.`,
+    };
+  }
   if (created.status !== 200) return { ok: false, code: 'engine_error', error: detailOf(created) };
 
   try {

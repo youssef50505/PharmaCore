@@ -11,7 +11,7 @@ export function requestEngineJson(
   baseUrl: string,
   method: 'GET' | 'POST' | 'PUT',
   pathName: string,
-  options: { body?: unknown; token?: string; timeoutMs?: number } = {}
+  options: { body?: unknown; token?: string; setupToken?: string; timeoutMs?: number } = {}
 ): Promise<ApiResponse> {
   return new Promise((resolve, reject) => {
     let url: URL;
@@ -32,6 +32,8 @@ export function requestEngineJson(
       headers['Content-Length'] = String(payload.length);
     }
     if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    // the engine's one-time setup code (#1975): required on the first-run writes, and never written to a log
+    if (options.setupToken) headers['X-Setup-Token'] = options.setupToken;
     const req = http.request(url, { method, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
