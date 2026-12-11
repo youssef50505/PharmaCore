@@ -729,6 +729,8 @@
 | `session_locked` | The work session is locked (401). |
 | `unlock_forbidden` | Only the person who locked the session can unlock it (403). |
 | `setup_already_done` | First-run setup was already completed (409). |
+| `setup_token_required` | First-run setup needs the one-time code printed on the server console (403). |
+| `setup_token_unreadable` | The setup code file exists but cannot be read (503). |
 | `settings_invalid` | Setup settings failed validation (422). |
 | `demo_reset_unavailable` | Demo reset is not available on this server (403). |
 | `invalid_credentials` | Wrong username or password (401). |

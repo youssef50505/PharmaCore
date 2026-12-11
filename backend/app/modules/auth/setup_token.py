@@ -166,6 +166,9 @@ def announce_setup_token(out=None) -> Optional[str]:
         return None
     line = ("First-run setup is open on this server. Setup code: %s  (needed once, on every setup write; "
             "it is deleted when setup finishes)" % code)
-    log.warning(line)
+    # The console line is the channel the installer reads. The log line is not: a log shipper carries it off this
+    # machine, so only the ends of the code are written there (#1975 review).
+    log.warning("First-run setup is open on this server. Setup code: %s...%s (masked; the full code is on the "
+                "console line and in %s)", code[:4], code[-4:], token_path())
     (out or print)(line)
     return code
