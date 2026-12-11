@@ -8,12 +8,14 @@
  * and the compact band is what fits in that. `isCompactViewport` below is the one place that answers it.
  */
 export const ZOOM_MIN = 100;
-export const ZOOM_MAX = 150;
+export const ZOOM_MAX = 120;
 export const ZOOM_STEP = 10;
 export const ZOOM_STORAGE_KEY = 'pharmacore_zoom_pct';
 
-/** A zoom level the app will use: a multiple of 10 between 100 and 150. Anything else is pulled to the nearest one.
- * The ceiling is decided after the layout takes the free space back (#2696); 150 is the top this app will ever offer. */
+/** A zoom level the app will use: a multiple of 10 between 100 and 130. Anything else is pulled to the nearest one.
+ * 130 is the ceiling for now, measured: at 150% on a 1366x768 till the invoice list has room for one row, because the
+ * register's own chrome and the tender bar already take most of a 512 CSS-pixel-tall layout. A bigger till needs the
+ * compact card row first (#2695), not a bigger multiplier (#2693). */
 export const clampZoom = (pct: number): number => {
   if (!Number.isFinite(pct)) return ZOOM_MIN;
   const stepped = Math.round(pct / ZOOM_STEP) * ZOOM_STEP;

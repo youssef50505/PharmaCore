@@ -20,13 +20,13 @@ describe('the zoom level (#2693)', () => {
     setZoom(ZOOM_MIN);
   });
 
-  it('stays between 100% and 150%, in steps of 10', () => {
+  it('stays between 100% and 120%, in steps of 10', () => {
     expect(clampZoom(50)).toBe(ZOOM_MIN);
     expect(clampZoom(0)).toBe(ZOOM_MIN);
     expect(clampZoom(-40)).toBe(ZOOM_MIN);
     expect(clampZoom(250)).toBe(ZOOM_MAX);
-    expect(ZOOM_MAX).toBe(150);
-    expect(clampZoom(126)).toBe(130);
+    expect(ZOOM_MAX).toBe(120);
+    expect(clampZoom(126)).toBe(120);
     expect(clampZoom(124)).toBe(120);
     expect(clampZoom(Number.NaN)).toBe(ZOOM_MIN);
     expect(ZOOM_STEP).toBe(10);
@@ -34,19 +34,17 @@ describe('the zoom level (#2693)', () => {
 
   it('steps one notch at a time and stops at both ends', () => {
     expect(stepZoom(100, 1)).toBe(110);
-    expect(stepZoom(140, 1)).toBe(150);
-    expect(stepZoom(150, 1)).toBe(150);
+    expect(stepZoom(110, 1)).toBe(120);
+    expect(stepZoom(120, 1)).toBe(120);
     expect(stepZoom(110, -1)).toBe(100);
     expect(stepZoom(100, -1)).toBe(100);
   });
 
   it('remembers the level on this machine and gives it back on the next open', () => {
     const s = store();
-    saveZoom(130, s);
-    expect(s.data[ZOOM_STORAGE_KEY]).toBe('130');
-    expect(readZoom(s)).toBe(130);
-    saveZoom(150, s);
-    expect(readZoom(s)).toBe(150);
+    saveZoom(120, s);
+    expect(s.data[ZOOM_STORAGE_KEY]).toBe('120');
+    expect(readZoom(s)).toBe(120);
     // a level the app cannot use reads as 100% instead of throwing or painting a broken page
     expect(readZoom(store({ [ZOOM_STORAGE_KEY]: 'nonsense' }))).toBe(ZOOM_MIN);
     expect(readZoom(store({ [ZOOM_STORAGE_KEY]: '900' }))).toBe(ZOOM_MAX);
@@ -54,32 +52,32 @@ describe('the zoom level (#2693)', () => {
   });
 
   it('the saved level comes back onto the page when the app starts', () => {
-    localStorage.setItem(ZOOM_STORAGE_KEY, '150');
-    expect(initZoom()).toBe(150);
-    expect(getZoom()).toBe(150);
-    expect(document.documentElement.style.zoom).toBe('1.5');
+    localStorage.setItem(ZOOM_STORAGE_KEY, '120');
+    expect(initZoom()).toBe(120);
+    expect(getZoom()).toBe(120);
+    expect(document.documentElement.style.zoom).toBe('1.2');
   });
 
   it('a storage that refuses to save does not stop the zoom from working', () => {
     const angry = { setItem: () => { throw new Error('quota'); }, getItem: () => { throw new Error('blocked'); } };
-    expect(() => saveZoom(130, angry)).not.toThrow();
-    expect(saveZoom(130, angry)).toBe(130);
+    expect(() => saveZoom(120, angry)).not.toThrow();
+    expect(saveZoom(120, angry)).toBe(120);
     expect(readZoom(angry)).toBe(ZOOM_MIN);
   });
 
   it('draws the page at the level, and the room it has shrinks with it', () => {
     expect(zoomFactor(100)).toBe(1);
-    expect(zoomFactor(130)).toBe(1.3);
+    expect(zoomFactor(130)).toBe(1.2);
     expect(effectiveViewport(1366, 768, 100)).toEqual({ width: 1366, height: 768 });
-    expect(effectiveViewport(1366, 768, 150)).toEqual({ width: 1366 / 1.5, height: 768 / 1.5 });
+    expect(effectiveViewport(1366, 768, 120)).toEqual({ width: 1366 / 1.2, height: 768 / 1.2 });
   });
 
   it('the register is compact at the zoomed size, which is the point of measuring it', () => {
     // 1366x768 is already compact at 100%; 1440x900 is not, and stays not until the zoom takes its room away
     expect(isCompactViewport(1366, 768)).toBe(true);
     expect(isCompactViewport(1440, 900)).toBe(false);
-    const at150 = effectiveViewport(1440, 900, 150);
-    expect(isCompactViewport(at150.width, at150.height)).toBe(true);
+    const at120 = effectiveViewport(1440, 900, 120);
+    expect(isCompactViewport(at120.width, at120.height)).toBe(true);
   });
 
   it('Ctrl + wheel changes the level, and a plain wheel does not', () => {
