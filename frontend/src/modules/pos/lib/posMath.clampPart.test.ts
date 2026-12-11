@@ -36,6 +36,16 @@ describe('clampPartCounts: the typed column wins', () => {
     expect(r.room).toBe(4);
   });
 
+  it('a strip that stays on the line is still subtracted from the room the box column gets', () => {
+    const m = med(); // 10 tablets a box, 1 tablet a strip
+    // 25 tablets: three boxes (30) do not fit, and the strip on the line takes one of the 25 before the boxes count
+    const r = clampPartCounts({ boxes: 0, strips: 1, tabs: 0 }, 'boxes', 3, m, 25);
+    expect(r.boxes).toBe(2);
+    expect(r.strips).toBe(1); // two boxes fitted, so the strip was never asked to give way
+    expect(r.room).toBe(24); // 25 minus the strip that stayed
+    expect(countsTablets(r, m)).toBe(21); // 2 x 10 + 1, inside the 25 the shelf has
+  });
+
   it('a pool of 0 never comes out negative and never lands above it', () => {
     const r = clampPartCounts({ boxes: 0, strips: 1, tabs: 0 }, 'boxes', 2, med(), 0);
     expect(r.boxes).toBe(0);
