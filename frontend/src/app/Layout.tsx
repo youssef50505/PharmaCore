@@ -180,7 +180,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-[calc(100dvh/var(--app-zoom,1))] flex bg-slate-50 text-slate-900">
       <a
         href="#main-content"
         onClick={(e) => {

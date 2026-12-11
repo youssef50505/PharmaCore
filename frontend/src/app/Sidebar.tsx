@@ -33,6 +33,8 @@ import {
 } from 'lucide-react';
 import { AuthUser, PageId } from '@/shared/types';
 import { localizeDigits } from '@/shared/i18n/i18n';
+import { setZoom, stepZoom, ZOOM_MAX, ZOOM_MIN } from '@/shared/lib/zoom';
+import { useZoom } from '@/shared/hooks/useZoom';
 
 export interface NavItem {
   id: PageId;
@@ -172,6 +174,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const displayName = user ? pick(user.full_name_en, user.full_name_ar) : '';
   const initials = userInitials(displayName);
+  const zoom = useZoom();
   const collapseLabel = collapsed
     ? lang === 'ar' ? 'توسيع القائمة الجانبية' : 'Expand sidebar'
     : lang === 'ar' ? 'طي القائمة الجانبية' : 'Collapse sidebar';
@@ -190,7 +193,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Responsive Sidebar: Off-canvas drawer on <lg, sticky collapsible rail on >=lg */}
       <aside
         data-collapsed={collapsed ? 'true' : 'false'}
-        className={`sidebar-shell fixed lg:sticky lg:top-0 inset-y-0 start-0 z-50 h-screen lg:h-dvh w-[272px] max-w-[85vw] ${
+        className={`sidebar-shell fixed lg:sticky lg:top-0 inset-y-0 start-0 z-50 h-screen lg:h-[calc(100dvh/var(--app-zoom,1))] w-[272px] max-w-[85vw] ${
           collapsed ? 'lg:w-[74px]' : 'lg:w-64'
         } shrink-0 bg-slate-900 text-slate-200 border-e border-slate-800/80 flex flex-col transition-[transform,width] duration-200 ease-out shadow-2xl lg:shadow-none ${
           mobileOpen
@@ -219,6 +222,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* #2693: the staff who cannot read this bar should not have to hunt in the View menu. A- / A+ with the level
+              they are on, in the header so it stays reachable at any zoom and on every page. */}
+          <div className="hidden lg:flex items-center gap-0.5 rounded-lg bg-slate-800/60 p-0.5 shrink-0" role="group" aria-label={lang === 'ar' ? 'حجم الواجهة' : 'Interface size'}>
+            <button
+              type="button"
+              onClick={() => setZoom(stepZoom(zoom, -1))}
+              disabled={zoom <= ZOOM_MIN}
+              title={lang === 'ar' ? 'تصغير الواجهة' : 'Make the interface smaller'}
+              aria-label={lang === 'ar' ? 'تصغير الواجهة' : 'Zoom out'}
+              data-testid="zoom-out"
+              className="flex items-center justify-center w-7 h-7 rounded-md text-[11px] font-bold text-slate-300 hover:text-white hover:bg-slate-700 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              A-
+            </button>
+            <span data-testid="zoom-level" aria-live="polite" className="px-0.5 text-[10px] font-bold text-slate-300 tabular-nums">
+              {localizeDigits(String(zoom), lang)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoom(stepZoom(zoom, 1))}
+              disabled={zoom >= ZOOM_MAX}
+              title={lang === 'ar' ? 'تكبير الواجهة' : 'Make the interface bigger'}
+              aria-label={lang === 'ar' ? 'تكبير الواجهة' : 'Zoom in'}
+              data-testid="zoom-in"
+              className="flex items-center justify-center w-7 h-7 rounded-md text-[11px] font-bold text-slate-300 hover:text-white hover:bg-slate-700 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              A+
+            </button>
           </div>
 
           {/* Desktop Collapse / Expand Toggle */}
