@@ -59,15 +59,18 @@ describe('a quantity this tab cannot take (#2538)', () => {
     localStorage.setItem('pharmacore_lang', 'en');
   });
 
-  it('clamps to the 36 whole boxes the shelf still has with one strip already on the line, and says how much that is', async () => {
+  it('takes all 37 boxes the shelf has and lets the strip on the line give way to the box column (#2683)', async () => {
     stubServer();
     await renderPOS();
     await scan('111');
     const boxes = await screen.findByLabelText(/ - boxes$/);
     fireEvent.change(boxes, { target: { value: '99' } });
-    // 3,700 tablets on the shelf, one strip (10) already on the line: 36 whole boxes is what is left
-    await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('36'));
-    expect(await screen.findByText(/Exceeds available non-expired stock/)).toBeInTheDocument();
+    // 3,700 tablets on the shelf. The scan left one strip on the line; the column the cashier typed in wins, so the
+    // strip gives way and all 37 boxes fit instead of 36 and a strip nobody asked for.
+    await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('37'));
+    expect(((await screen.findByLabelText(/ - strips$/)) as HTMLInputElement).value).toBe('0');
+    // and the toast names the number the field landed on, not a bare "exceeds available stock"
+    expect(await screen.findByText(/Only 37 box\(es\) available, so the quantity was cut to what the shelf has\./)).toBeInTheDocument();
   });
 
   it('lets an empty line take all 37 boxes, so the clamp is not an off-by-one', async () => {
@@ -90,8 +93,8 @@ describe('a quantity this tab cannot take (#2538)', () => {
     await scan('111');
     const boxes = await screen.findByLabelText(/ - boxes$/);
     fireEvent.change(boxes, { target: { value: '99' } });
-    // 700 tablets less the 10 already on the line leaves 6 whole boxes: a number the cashier can act on
-    await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('6'));
+    // 700 tablets are this tab's, and the strip the scan left on the line gives way to the box column: 7 whole boxes
+    await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('7'));
     // and the reason names the tab that is holding the rest
     expect(await screen.findByText(/another tab|other tab/i)).toBeInTheDocument();
   });
