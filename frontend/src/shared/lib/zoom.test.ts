@@ -3,7 +3,6 @@ import {
   ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_STORAGE_KEY,
   clampZoom, effectiveViewport, getZoom, initZoom, installZoomShortcuts, readZoom, saveZoom, setZoom, stepZoom, zoomFactor,
 } from './zoom';
-import { isCompactViewport } from '@/modules/pos/lib/compact';
 
 const store = (initial: Record<string, string> = {}) => {
   const data = { ...initial };
@@ -72,12 +71,12 @@ describe('the zoom level (#2693)', () => {
     expect(effectiveViewport(1366, 768, 110)).toEqual({ width: 1366 / 1.1, height: 768 / 1.1 });
   });
 
-  it('the register is compact at the zoomed size, which is the point of measuring it', () => {
-    // 1366x768 is already compact at 100%; 1440x900 is not, and stays not until the zoom takes its room away
-    expect(isCompactViewport(1366, 768)).toBe(true);
-    expect(isCompactViewport(1440, 900)).toBe(false);
+  it('the room it reports is the size the register measures its own layout against', () => {
+    // the compact decision itself belongs to the register (modules/pos/lib/compact.ts); what shared owes it is the
+    // viewport the page really has, and 1440x900 at 110% is the 1309x818 the register sees
     const at110 = effectiveViewport(1440, 900, 110);
-    expect(isCompactViewport(at110.width, at110.height)).toBe(true);
+    expect(Math.round(at110.width)).toBe(1309);
+    expect(Math.round(at110.height)).toBe(818);
   });
 
   it('Ctrl + wheel changes the level, and a plain wheel does not', () => {
