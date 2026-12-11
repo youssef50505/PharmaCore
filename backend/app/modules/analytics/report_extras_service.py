@@ -24,8 +24,8 @@ from app.modules.finance.payroll_paid import (employer_insurance_parts, employer
 from app.modules.finance import ledger as finance_ledger
 from app.modules.finance.accounting import pct_change, sale_effects, totals
 from app.core.errors import ApiError
-from app.models import (AccountingPeriodClose, Expense, Medicine, MedicineBatch, PurchaseOrder, Sale, SaleItem,
-                            SaleReturn, SaleReturnItem, Shift, ShiftHandover, SupplierCreditNote, User)
+from app.models import (AccountingPeriodClose, Expense, Medicine, MedicineBatch, Sale, SaleItem,
+                            SaleReturn, SaleReturnItem, Shift, ShiftHandover, User)
 from app.core.permissions import can_see_profit, effective_roles
 from app.shared.services import D, build_excel_report, build_pdf_report, money_float, money_round, tablets_per_box_expr
 from app.shared.values import line_net_after_discount, refund_net_by_sale_item
@@ -174,21 +174,23 @@ def profit_loss(db: Session, month: Optional[str], branch_id: Optional[int], cur
 
 
 NOT_FROZEN = "not_frozen_at_close"
+NOT_RECORDED_TODAY = "not_recorded_today"
 
 
 def _closed_comparison(db: Session, month: str, branch_id: Optional[int], live_tax, live_input_vat,
                        live_net_payable) -> Optional[dict]:
     """The figures a closed month was closed with, beside what the same month computes to today (#1889).
 
-    A close stores six figures on `AccountingPeriodClose.summary` and nothing else, so a rule fix that moves the
-    month's tax leaves the filed return saying one thing and today's calculation another, with nobody able to see it.
-    This compares the one figure both sides hold - the month's net output tax, frozen as `tax_net` - and says so
-    plainly about the rest.
+    A rule fix that moves the month's tax leaves the filed return saying one thing and today's calculation another,
+    with nobody able to see it. This compares the three figures a VAT return is filed on - output tax, input VAT and
+    the payable - against the copies the close stored, and names the ones it cannot compare.
 
-    What the close did not freeze is named, never blank and never zero: a difference printed as 0.00 for a figure
-    nobody compared is a reassurance that is worse than no check at all (#1889). `None` is "cannot compare", and
-    `reason` says why: `not_frozen_at_close` for a figure the close never stored, `branch_view` for a branch slice of
-    a close that is shop-wide.
+    The output tax has been frozen since the close existed (`tax_net`); the input VAT and the payable joined it in
+    #1889, so a month closed before that still cannot compare them. What the close did not freeze is named, never
+    blank and never zero: a difference printed as 0.00 for a figure nobody compared is a reassurance that is worse
+    than no check at all. `None` is "cannot compare", and `reason` says why: `not_frozen_at_close` for a figure the
+    close never stored, `branch_view` for a branch slice of a close that is shop-wide, `not_recorded_today` for a
+    month whose input VAT nobody entered.
     """
     row = db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == month).first()
     if row is None:
@@ -208,12 +210,23 @@ def _closed_comparison(db: Session, month: str, branch_id: Optional[int], live_t
         figures.append({"key": "output_vat", "frozen": money_float(frozen_tax), "today": money_float(live_tax),
                         "difference": money_float(D(str(live_tax)) - D(str(frozen_tax))), "comparable": True,
                         "reason": None})
-    # input VAT and the payable were never part of the freeze: both are compared against nothing, and the sheet says
-    # so instead of printing the day's figure as if it had been filed (#1889, the #1878 case)
-    figures.append({"key": "input_vat", "frozen": None, "today": live_input_vat, "difference": None,
-                    "comparable": False, "reason": NOT_FROZEN})
-    figures.append({"key": "net_vat_payable", "frozen": None, "today": live_net_payable, "difference": None,
-                    "comparable": False, "reason": NOT_FROZEN})
+    # input VAT and the payable are frozen with the month since #1889. A month closed before that stored only the
+    # output tax, so its two figures are named as not frozen rather than printed as if they had been filed.
+    for key, live in (("input_vat", live_input_vat), ("net_vat_payable", live_net_payable)):
+        frozen = summary.get(key)
+        if frozen is None or live is None:
+            figures.append({"key": key,
+                            "frozen": None if frozen is None else money_float(frozen),
+                            "today": None if live is None else money_float(live), "difference": None,
+                            "comparable": False,
+                            "reason": NOT_FROZEN if frozen is None else NOT_RECORDED_TODAY})
+        elif branch_id:
+            figures.append({"key": key, "frozen": money_float(frozen), "today": money_float(live),
+                            "difference": None, "comparable": False, "reason": "branch_view"})
+        else:
+            figures.append({"key": key, "frozen": money_float(frozen), "today": money_float(live),
+                            "difference": money_float(D(str(live)) - D(str(frozen))), "comparable": True,
+                            "reason": None})
     return {"month": month, "closed_on": row.closed_at.isoformat() if row.closed_at else None,
             "closed_by": row.closed_by, "figures": figures}
 
@@ -291,31 +304,12 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
                      "net_tax": money_float(dt["tax"])})
     # input VAT: one figure per receipt, on the receipt's own day, from the same split the ledger books for "Goods
-    # received" (finance/ledger.py, `receipt_tax_splits`). Summing the order's whole tax onto the order's first
-    # receipt day moved a month that had already been reported as soon as the rest of the order arrived (#1967).
-    input_vat, orders_in_month = finance_ledger.purchase_input_vat(db, first, last, branch_id)
-    # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
-    # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
-    # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
-    input_vat_gross = input_vat
-    notes_applied = 0
-    for n in db.query(SupplierCreditNote).all():
-        day = n.created_at.date() if n.created_at else None
-        if not (day and first <= day <= last and n.tax_amount):
-            continue
-        if branch_id:
-            # the batch's branch; an older note with no batch falls back to its order's branch (see ledger._note_branch)
-            branch_of_note = None
-            if n.batch_id:
-                b = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
-                branch_of_note = b.branch_id if b else None
-            if branch_of_note is None and n.purchase_order_id:
-                po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
-                branch_of_note = po.branch_id if po else None
-            if branch_of_note != branch_id:
-                continue
-        input_vat -= D(n.tax_amount)
-        notes_applied += 1
+    # received" (finance/ledger.py, `receipt_tax_splits`), with the supplier's credit notes in the month taken off.
+    # Summing the order's whole tax onto the order's first receipt day moved a month that had already been reported as
+    # soon as the rest of the order arrived (#1967). One function for the return and the close (#1889).
+    vat_in = finance_ledger.input_vat_for_month(db, first, last, branch_id)
+    input_vat, input_vat_gross = vat_in["input_vat"], vat_in["gross"]
+    orders_in_month, notes_applied = vat_in["orders"], vat_in["notes"]
     days_total = money_float(input_vat)
     # Zero input VAT has three causes and the paper may not pick one of them (#2281): no purchase was recorded at all
     # (nobody entered anything - a gap, and the figure is `null`, not 0.00), the month's orders were recorded with no

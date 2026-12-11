@@ -19,7 +19,7 @@ from app.models import (Branch, ClaimSettlement, ClaimSettlementAllocation, Cust
                         OpeningBalance, PurchaseOrder, Sale, SaleClaim, SaleReturn, Shift, ShiftHandover, StatutorySettlement,
                         SupplierCreditNote, SupplierPayment, StockMovement, User)
 from app.core import clock
-from app.modules.finance.accounting import ZERO, sale_effects
+from app.modules.finance.accounting import ZERO, sale_effects, totals
 from app.modules.finance.payroll_paid import employer_insurance_parts, withheld_parts
 from app.modules.purchasing.purchases_service import po_received_value, po_tax_share, tax_proportion
 from app.shared.pack_cost import tablets_per_box
@@ -328,6 +328,51 @@ def purchase_input_vat(db: Session, first: date, last: date, branch_id: Optional
                 orders.add(po.id)
                 total += tax
     return total, len(orders)
+
+
+def input_vat_for_month(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> dict:
+    """The month's input VAT, with the two counts that say why it is zero (#2281).
+
+    Goods received carry the supplier's tax on the day each receipt happened (`purchase_input_vat`); goods that went
+    back to the supplier take their share of that tax with them, so the supplier's credit notes in the month come off
+    it. One function, because the close freezes this figure and the VAT return prints it: two implementations would
+    freeze one number and file another (#1889)."""
+    gross, orders = purchase_input_vat(db, first, last, branch_id)
+    input_vat = gross
+    notes_applied = 0
+    for n in db.query(SupplierCreditNote).all():
+        day = n.created_at.date() if n.created_at else None
+        if not (day and first <= day <= last and n.tax_amount):
+            continue
+        if branch_id:
+            # the batch's branch; an older note with no batch falls back to its order's branch (see _note_branch)
+            branch_of_note = None
+            if n.batch_id:
+                b = db.query(MedicineBatch).filter(MedicineBatch.id == n.batch_id).first()
+                branch_of_note = b.branch_id if b else None
+            if branch_of_note is None and n.purchase_order_id:
+                po = db.query(PurchaseOrder).filter(PurchaseOrder.id == n.purchase_order_id).first()
+                branch_of_note = po.branch_id if po else None
+            if branch_of_note != branch_id:
+                continue
+        input_vat -= D(n.tax_amount)
+        notes_applied += 1
+    return {"input_vat": money_round(input_vat), "gross": money_round(gross),
+            "orders": orders, "notes": notes_applied}
+
+
+def vat_figures(db: Session, first: date, last: date, branch_id: Optional[int] = None) -> dict:
+    """The three figures a VAT return is filed on: the output tax, the input VAT and the payable.
+
+    Frozen into the month's close, so a month that was already filed can be compared with what it computes to today
+    instead of silently changing under a rule fix (#1889). One function for both readers: the return prints these
+    numbers and the close stores them."""
+    lo = datetime.combine(first, datetime.min.time())
+    hi = datetime.combine(last + timedelta(days=1), datetime.min.time())
+    output = money_round(D(totals(sale_effects(db, lo, hi, branch_id))["tax"]))
+    input_vat = input_vat_for_month(db, first, last, branch_id)["input_vat"]
+    return {"output_vat": output, "input_vat": input_vat,
+            "net_vat_payable": money_round(output - input_vat)}
 
 
 def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:

@@ -130,20 +130,38 @@ class VatClosedComparison(unittest.TestCase):
                             if p["month"] == self.month)["summary"]["tax_net"]
         self.assertEqual(stored_after, stored_before, "the close was rewritten")
 
-    def test_input_vat_is_named_as_not_frozen_and_never_shown_as_zero(self):
-        """The close never stored input VAT, so there is nothing to compare it to. `frozen` is null - not 0 - and the
-        reason names it, or the sheet would print a reassuring 0.00 for a figure nobody checked."""
+    def test_input_vat_is_compared_when_the_close_stored_it_and_named_when_it_did_not(self):
+        """The close stores the input VAT and the payable with the output tax since #1889, so all three are compared.
+
+        A month closed before that has nothing to compare them to: `frozen` is null - not 0 - and the reason names it,
+        or the sheet would print a reassuring 0.00 for a figure nobody checked."""
         inp = self.figure("input_vat")
-        self.assertFalse(inp["comparable"])
-        self.assertIsNone(inp["frozen"])
-        self.assertIsNone(inp["difference"])
-        self.assertEqual(inp["reason"], "not_frozen_at_close")
-        # today's figure is still there to read, and it is the month's real input VAT, not a zero
+        self.assertTrue(inp["comparable"], inp)
+        self.assertEqual(inp["frozen"], 96.0)
+        self.assertEqual(inp["difference"], 0.0, "nothing has moved since the close")
         self.assertEqual(inp["today"], self.closed_report["input_vat"])
-        self.assertEqual(inp["today"], 96.0)
         payable = self.figure("net_vat_payable")
-        self.assertFalse(payable["comparable"])
-        self.assertIsNone(payable["frozen"])
+        self.assertTrue(payable["comparable"], payable)
+        self.assertEqual(payable["difference"], 0.0)
+
+        # a month closed before the freeze: the same report, without the two keys the old close never wrote
+        import json as _json
+        from app.models import AccountingPeriodClose
+        with SessionLocal() as db:
+            row = db.query(AccountingPeriodClose).filter(AccountingPeriodClose.month == self.month).first()
+            summary = _json.loads(row.summary)
+            summary.pop("input_vat", None)
+            summary.pop("net_vat_payable", None)
+            row.summary = _json.dumps(summary)
+            db.commit()
+        old = self.ok(self.c.get(f"/api/reports/vat?month={self.month}", headers=self.h))
+        before = self.figure("input_vat", old)
+        self.assertFalse(before["comparable"], before)
+        self.assertIsNone(before["frozen"])
+        self.assertIsNone(before["difference"])
+        self.assertEqual(before["reason"], "not_frozen_at_close")
+        self.assertEqual(before["today"], 96.0)
+        self.assertFalse(self.figure("net_vat_payable", old)["comparable"])
 
     def test_a_branch_view_is_not_compared_to_a_shop_wide_close(self):
         """The close froze the shop's month. A branch slice subtracted from it would print a difference that belongs to
