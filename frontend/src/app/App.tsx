@@ -1,9 +1,10 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AppProvider, useApp } from '@/shared/state/AppContext';
 import { LoginView } from '@/modules/auth/components/LoginView';
-import { SetupWizard } from '@/modules/dashboard/components/SetupWizard';
 import { apiRequest } from '@/shared/api/api';
 import { Layout } from '@/app/Layout';
+// The setup screens run once in a machine's life, before the first account exists, so they are not first-load code.
+const SetupWizard = lazy(() => import('@/modules/dashboard/components/SetupWizard').then((m) => ({ default: m.SetupWizard })));
 const DashboardPage = lazy(() => import('@/modules/dashboard/pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const MedicinesPage = lazy(() => import('@/modules/catalog/pages/MedicinesPage').then((m) => ({ default: m.MedicinesPage })));
 const POSPage = lazy(() => import('@/modules/pos/pages/POSPage').then((m) => ({ default: m.POSPage })));
@@ -67,7 +68,13 @@ const AppRouter: React.FC = () => {
         </div>
       );
     }
-    return needsSetup ? <SetupWizard /> : <LoginView demoMode={demoMode} />;
+    return needsSetup ? (
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-slate-950">
+        <div className="w-8 h-8 border-4 border-teal-700 border-t-transparent rounded-full animate-spin" />
+      </div>}>
+        <SetupWizard />
+      </Suspense>
+    ) : <LoginView demoMode={demoMode} />;
   }
 
   // route chunks load on demand; the fallback keeps the layout chrome in place

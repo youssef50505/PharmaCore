@@ -51,6 +51,16 @@ const TOTAL_MAX_KB = 415;
 // growth but fails if a PR doubles the entry cost.
 const FIRST_LOAD_MAX_KB = 160;
 const FIRST_LOAD_PREFIXES = ['index-', 'vendor-', 'shared-', 'icons-', 'rolldown-runtime-'];
+// The first-run setup screens are not part of the app a shop runs. They exist before there is an account: the owner
+// opens them once, on the day the machine is installed, and never again. Counting them in TOTAL_MAX_KB would make
+// every other PR pay for a screen nobody in the daily path loads, and the answer to that was going to be raising the
+// total again - which is how this line got to 415.
+//
+// This is ONE named chunk with its own cap, not a class of exemptions. `SetupWizard-` is the chunk Vite emits for the
+// lazily imported wizard; if it is missing the check fails, so the exclusion cannot quietly widen. Every other chunk
+// is still summed into the total, and adding a second exemption needs a written decision, not a line here.
+const SETUP_CHUNK_PREFIX = 'SetupWizard-';
+const SETUP_CHUNK_MAX_KB = 25;
 
 const assets = join(dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist', 'assets');
 const files = readdirSync(assets).filter((f) => f.endsWith('.js'));
@@ -60,11 +70,13 @@ if (files.length === 0) {
 }
 
 let total = 0;
+let setupChunk = 0;
 let fail = 0;
 const rows = [];
 for (const f of files) {
   const kb = gzipSync(readFileSync(join(assets, f))).length / 1024;
-  total += kb;
+  if (f.startsWith(SETUP_CHUNK_PREFIX)) setupChunk += kb;
+  else total += kb;
   rows.push([f, kb]);
 }
 rows.sort((a, b) => b[1] - a[1]);
@@ -87,6 +99,13 @@ if (total > TOTAL_MAX_KB) {
   console.error(`TOTAL OVER BUDGET: ${total.toFixed(1)} KB (max ${TOTAL_MAX_KB})`);
   fail = 1;
 }
+if (!setupChunk) {
+  console.error(`no ${SETUP_CHUNK_PREFIX}*.js chunk in the build: the setup wizard must stay a lazy chunk of its own`);
+  fail = 1;
+} else if (setupChunk > SETUP_CHUNK_MAX_KB) {
+  console.error(`SETUP CHUNK OVER BUDGET: ${setupChunk.toFixed(1)} KB (max ${SETUP_CHUNK_MAX_KB})`);
+  fail = 1;
+}
 const firstLoad = rows.filter(([f]) => FIRST_LOAD_PREFIXES.some((p) => f.startsWith(p))).reduce((a, [, kb]) => a + kb, 0);
 if (firstLoad > FIRST_LOAD_MAX_KB) {
   console.error(`FIRST LOAD OVER BUDGET: index+vendor+shared+icons is ${firstLoad.toFixed(1)} KB (max ${FIRST_LOAD_MAX_KB})`);
@@ -94,4 +113,5 @@ if (firstLoad > FIRST_LOAD_MAX_KB) {
 }
 console.log(`first load ${firstLoad.toFixed(1)} KB (max ${FIRST_LOAD_MAX_KB})`);
 console.log(`entry ${entry ? entry[1].toFixed(1) : '?'} KB (max ${ENTRY_MAX_KB}), heaviest ${heaviest[1].toFixed(1)} KB (max ${CHUNK_MAX_KB}), total ${total.toFixed(1)} KB (max ${TOTAL_MAX_KB})`);
+console.log(`setup chunk (outside the total, own cap) ${setupChunk.toFixed(1)} KB (max ${SETUP_CHUNK_MAX_KB})`);
 process.exit(fail);

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, DatabaseBackup, FileUp, Loader2, ShieldCheck } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
+import { getSetupCode, setSetupCode, setupHeaders } from '@/modules/dashboard/components/setupCode';
 import { useApp } from '@/shared/state/AppContext';
 import { formatSize, formatNum } from '@/shared/i18n/i18n';
 import { DialogBox } from '@/shared/ui/DialogBox';
@@ -25,17 +26,20 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const guard = useSubmitGuard();
+  // The code the server printed in its console (#1975). Nothing here loads until it is entered.
+  const [code, setCode] = useState(getSetupCode());
+  const [codeReady, setCodeReady] = useState(!!getSetupCode());
 
   const load = async () => {
     try {
-      setBackups(await apiRequest<BackupFile[]>('/api/setup/backups'));
+      setBackups(await apiRequest<BackupFile[]>('/api/setup/backups', { headers: setupHeaders() }));
     } catch (e: any) {
       if (isRefusal(e, 'setup_already_done')) { window.location.reload(); return; }
       setBackups([]);
     }
   };
 
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if (codeReady) load(); }, [codeReady]);
 
   const upload = (file: File) => guard(async () => {
     setBusy(true);
@@ -44,7 +48,7 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const rep = await apiRequest<UploadReport>('/api/setup/restore-upload', { method: 'POST', body: fd });
+      const rep = await apiRequest<UploadReport>('/api/setup/restore-upload', { method: 'POST', headers: setupHeaders(), body: fd });
       setUploaded(rep);
       load();
     } catch (e: any) {
@@ -60,7 +64,7 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     setError('');
     try {
       await apiRequest(`/api/setup/restore/${encodeURIComponent(filename)}`, {
-        method: 'POST', body: JSON.stringify({ confirm: filename }),
+        method: 'POST', headers: setupHeaders(), body: JSON.stringify({ confirm: filename }),
       });
       setDone(true);
       setConfirming(null);
@@ -88,8 +92,54 @@ export const FirstRunRestore: React.FC<{ onBack: () => void }> = ({ onBack }) =>
     );
   }
 
+  const codeField = (
+    <label className="block">
+      <span className="block text-sm font-semibold text-slate-300 mb-1">
+        {ar ? 'كود الإعداد (من كونسول السيرفر)' : 'Setup code (from the server console)'}
+      </span>
+      <div className="flex gap-2">
+        <input
+          value={code}
+          onChange={(e) => { setCode(e.target.value); setSetupCode(e.target.value); }}
+          dir="ltr"
+          autoComplete="off"
+          spellCheck={false}
+          className="flex-1 rounded-xl bg-slate-800 border border-slate-700 text-white px-4 py-2.5 font-mono focus:outline-none focus:border-teal-500"
+        />
+        {!codeReady && (
+          <button
+            type="button"
+            onClick={() => { setSetupCode(code); setCodeReady(true); }}
+            disabled={!code.trim()}
+            className="px-4 py-2.5 rounded-xl bg-teal-600 text-white font-bold disabled:opacity-50"
+          >
+            {ar ? 'متابعة' : 'Continue'}
+          </button>
+        )}
+      </div>
+      <span className="block text-xs text-slate-400 mt-1">
+        {ar
+          ? 'الكود بيظهر مرة واحدة في كونسول السيرفر أول ما يقوم، ومحتاج مرة واحدة بس.'
+          : 'The code is printed once in the server console when the server starts, and it is needed once.'}
+      </span>
+    </label>
+  );
+
+  if (!codeReady) {
+    return (
+      <div className="space-y-4" data-testid="first-run-restore">
+        <p className="text-slate-400 text-sm">
+          {ar ? 'قبل ما ترفع نسخة أو تسترجع، اكتب كود الإعداد اللي ظهر في كونسول السيرفر.'
+              : 'Before uploading or restoring, enter the setup code printed in the server console.'}
+        </p>
+        {codeField}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4" data-testid="first-run-restore">
+      {codeField}
       <p className="text-slate-400 text-sm">
         {ar ? 'عندك نسخة احتياطية من PharmaCore على جهاز تاني؟ ارفعها هنا واسترجعها بدل ما تبدأ من الصفر.'
             : 'Have a PharmaCore backup from another machine? Upload it here and restore it instead of starting empty.'}

@@ -13,10 +13,11 @@ from sqlalchemy.orm import Session
 import app.core.database as _dbm
 from app.core import clock
 from app.core.concurrency import advisory_write_lock
-from app.core.database import SessionLocal, WRITE_LOCK, Base
+from app.core.database import WRITE_LOCK, Base
 from app.core.errors import ApiError
 from app.core.security import hash_password, log_audit
 from app.models import Branch, SystemSetting, User
+from app.modules.auth.setup_token import consume_setup_token
 from app.modules.platform import seed as seed_mod
 from app.modules.platform.backups import (ENC_SUFFIX, UnrestorableBackup, backup_kind, inspect_backup,
                                          list_backup_files)
@@ -106,6 +107,7 @@ def bootstrap_setup(payload: SetupPayload, db: Session) -> dict:
         log_audit(db, "SETUP_COMPLETED", "settings",
                   details=f"first-run wizard: branch '{branch.name_en}', owner '{owner.username}'", user=owner)
         db.commit()
+    consume_setup_token()  # the account exists: the code has done its job and must not outlive it
     return {"status": "ok"}
 
 
@@ -185,7 +187,7 @@ def restore_first_run(filename: str, payload: SetupRestoreConfirm, db: Session) 
         _setup_open(db)
         safety_path = restore_snapshot_file(db, safe_name)
     # End every session inside the restored database and audit there, as the admin restore does.
-    fresh = SessionLocal()
+    fresh = _dbm.SessionLocal()  # read at call time: a module-level name pins the engine bound at import (#2499)
     try:
         try:
             fresh.execute(User.__table__.update().values(token_version=User.__table__.c.token_version + 1))
@@ -197,6 +199,7 @@ def restore_first_run(filename: str, payload: SetupRestoreConfirm, db: Session) 
         fresh.commit()
     finally:
         fresh.close()
+    consume_setup_token()  # the restored database carries its own accounts: setup is over
     # The uploaded snapshot may come from an older build: bring it up to this code before anyone signs in.
     upgraded, note = upgrade_restored_schema()
     return {

@@ -12,7 +12,8 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_setup_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'setup.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi.testclient import TestClient
+from app.modules.auth.setup_token import TOKEN_HEADER, ensure_setup_token  # the one-time setup code (#1975)  # noqa: E402
 
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -48,7 +49,7 @@ class SetupWizardTests(unittest.TestCase):
         self.assertTrue(r.json()["demo_mode"])  # suite sets PHARMACORE_DEMO_DATA=1
 
     def test_02_bootstrap_creates_branch_owner_settings(self):
-        r = self.client.post("/api/setup/bootstrap", json=PAYLOAD)
+        r = self.client.post("/api/setup/bootstrap", json=PAYLOAD, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 200, r.text)
         db = SessionLocal()
         try:
@@ -75,13 +76,13 @@ class SetupWizardTests(unittest.TestCase):
         self.assertFalse(r.json()["needs_setup"])
 
     def test_05_bootstrap_locks_itself_after_first_run(self):
-        r = self.client.post("/api/setup/bootstrap", json=PAYLOAD)
+        r = self.client.post("/api/setup/bootstrap", json=PAYLOAD, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertEqual(r.status_code, 409)
         self.assertEqual(r.json()["detail"], "setup_already_done")
 
     def test_06_bootstrap_validates_settings(self):
         bad = dict(PAYLOAD, tax_rate="abc")
-        r = self.client.post("/api/setup/bootstrap", json=bad)
+        r = self.client.post("/api/setup/bootstrap", json=bad, headers={TOKEN_HEADER: ensure_setup_token() or ""})
         self.assertIn(r.status_code, (409, 422))  # 409 here: setup already done in this db
 
     def test_07_demo_reset_refused_when_demo_mode_off(self):
