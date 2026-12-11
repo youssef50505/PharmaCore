@@ -39,9 +39,17 @@ def list_medicines(
 
 
 @router.get("/api/medicines/{medicine_id}/image")
-def get_medicine_image(medicine_id: int, db: Session = Depends(get_db)):
+def get_medicine_image(medicine_id: int, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_user)):
+    """A box photo. Signed in, like every other read of the catalogue: without the token an anonymous
+    walk of /api/medicines/1..N/image tells anyone on the network which medicines this shop stocks.
+    The screen fetches it with the bearer token and shows the bytes from an object URL (MedImage).
+
+    `private`: the answer is the same for everyone, but a shared proxy or a shared pharmacy PC must not
+    keep a copy keyed only by the URL. The URL carries ?v=<stamp>, so a replaced photo is a new URL and
+    the browser cache cannot serve the old picture."""
     content, mime = medicines_service.get_medicine_image(db, medicine_id)
-    return Response(content=content, media_type=mime, headers={"Cache-Control": "public, max-age=86400"})
+    return Response(content=content, media_type=mime, headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.put("/api/medicines/{medicine_id}/image")
