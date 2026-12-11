@@ -48,3 +48,38 @@ describe('POSSalesHistoryTable payment column', () => {
     expect(screen.getByText('Insurance')).toBeInTheDocument();
   });
 });
+
+// #2393: a returned invoice read "completed" in the history with no amount. The row now says how much came back.
+describe('POSSalesHistoryTable refund column', () => {
+  // the issue's own measurement: INV-2026-1065, 400.00 paid, a full return that posted 68.00
+  const issueSale = (o: Record<string, unknown> = {}) => sale({
+    invoice_number: 'INV-2026-1065', total_amount: 400, amount_paid: 400,
+    refund: { state: 'full', count: 1, amount: 68 }, ...o,
+  });
+
+  it('says a fully returned invoice is refunded, and shows the money that came back', () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    view([issueSale()]);
+    expect(screen.queryByText('مكتملة')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sale-status')).toHaveTextContent('مرتجع كامل');
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent(/٦٨٫٠٠/);
+  });
+  it('says the same in English', () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    view([issueSale()]);
+    expect(screen.getByTestId('sale-status')).toHaveTextContent('Fully refunded');
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent('68.00');
+  });
+  it('marks a partly returned invoice as partial, with the part that came back', () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    view([issueSale({ refund: { state: 'partial', count: 2, amount: 40 } })]);
+    expect(screen.getByTestId('sale-status')).toHaveTextContent('Partially refunded');
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent('40.00');
+  });
+  it('leaves an invoice with no return reading completed, with no refund line', () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    view([sale({ refund: { state: 'none', count: 0, amount: 0 } })]);
+    expect(screen.getByTestId('sale-status')).toHaveTextContent('Completed');
+    expect(screen.queryByTestId('refund-amount')).not.toBeInTheDocument();
+  });
+});
