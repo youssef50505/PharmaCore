@@ -255,7 +255,7 @@ const CompactRow = React.memo(function CompactRow({
       data-testid="pos-cart-card"
       onClick={() => setSelRow(idx)}
       onFocus={() => setSelRow(idx)}
-      className={`px-2 py-0.5 ${isSel ? 'bg-teal-50' : line.short ? 'bg-rose-50' : 'hover:bg-slate-50'} cursor-pointer`}
+      className={`min-h-[54px] overflow-hidden px-2 pb-2 pt-0.5 ${isSel ? 'bg-teal-50' : line.short ? 'bg-rose-50' : 'hover:bg-slate-50'} cursor-pointer`}
     >
       <div className="flex items-center gap-2">
         <span className="w-4 shrink-0 text-center text-[11px] text-slate-400">{idx + 1}</span>
@@ -312,7 +312,7 @@ const CompactRow = React.memo(function CompactRow({
           </button>
         </div>
       </div>
-      <div className="flex items-center gap-2.5 ps-6 text-[11px] text-slate-500">
+      <div className="flex min-h-[18px] flex-wrap items-center gap-x-2.5 gap-y-0 ps-6 text-[11px] leading-tight text-slate-500">
         <span className="tabular-nums">
           {money(unitPrice(line.medicine, 'box'))}
           {stripsOk(line.medicine) && <span className="text-slate-400"> / {money(unitPrice(line.medicine, 'strip'))}</span>}
