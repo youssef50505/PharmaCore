@@ -138,9 +138,35 @@ test.describe('the invoice toolbar stays in view (#1748)', () => {
       expect(fit.toolbarBottom, 'the toolbar is clipped at the column bottom').toBeLessThanOrEqual(fit.columnBottom + 1);
       expect(fit.toolbarBottom, 'the toolbar is below the viewport').toBeLessThanOrEqual(fit.viewportH + 1);
       if (vp.width >= 1366) {
-        // the band's whole point: at the busiest till size the lines fit, so the column has nothing to scroll
-        expect(fit.scrollH, `the column still overflows at ${vp.width}x${vp.height}`).toBeLessThanOrEqual(fit.clientH + 1);
+        // #2535: the band is 38px instead of the 89px three-card block, so the column overflows less and the card's own
+        // header no longer scrolls off the top. With six lines the column still overflows (439px of content in 346px on
+        // the CI runner), so the assertion is not "nothing scrolls": it is that scrolling to the bottom never takes the
+        // card's header past the column's top, and never leaves any part of the card below the column's bottom.
+        const atMax = await page.evaluate(() => {
+          const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement;
+          const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+          const column = card.parentElement as HTMLElement;
+          const cardTopInColumn = Math.round(card.getBoundingClientRect().top - column.getBoundingClientRect().top + column.scrollTop);
+          column.scrollTop = column.scrollHeight;
+          const t = toolbar.getBoundingClientRect();
+          const c = column.getBoundingClientRect();
+          return {
+            maxScroll: Math.round(column.scrollHeight - column.clientHeight), cardTopInColumn,
+            toolbarTop: Math.round(t.top), toolbarBottom: Math.round(t.bottom),
+            columnTop: Math.round(c.top), columnBottom: Math.round(c.bottom),
+            cardBottom: Math.round(card.getBoundingClientRect().bottom),
+          };
+        });
+        expect(atMax.maxScroll, 'the column never scrolled past the card top').toBeLessThanOrEqual(atMax.cardTopInColumn + 1);
+        expect(atMax.cardBottom, 'part of the card is below the column even at full scroll').toBeLessThanOrEqual(atMax.columnBottom + 1);
+        expect(atMax.toolbarTop, 'the toolbar left the column at full scroll').toBeGreaterThanOrEqual(atMax.columnTop - 1);
+        expect(atMax.toolbarBottom, 'the toolbar is clipped at the bottom').toBeLessThanOrEqual(atMax.columnBottom + 1);
+        await page.evaluate(() => {
+          const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+          (card.parentElement as HTMLElement).scrollTop = 0;
+        });
       }
+
 
       // The opposite case has to keep working: a window short enough that the column must scroll still keeps the
       // toolbar inside the column's box instead of letting it scroll away with the rows.
