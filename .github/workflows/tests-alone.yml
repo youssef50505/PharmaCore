@@ -98,6 +98,7 @@ jobs:
             started=$(date +%s)
             if PHARMACORE_TEST_PG="postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/$db" \
                PYTHONUNBUFFERED=1 \
+               PHARMACORE_TEST_STALL_DUMP_SECONDS=120 \
                python -m pytest "$f" -q -s --timeout=300 --timeout-method=signal \
                > "$out/$(basename "$f").log" 2>&1; then
               rm -f "$out/$(basename "$f").log"
