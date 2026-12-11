@@ -261,16 +261,84 @@ def _remittance_entries(db: Session, lo: datetime, hi: datetime, branch_id: Opti
     return out
 
 
+def _receipt_movements(db: Session, po_ids: list) -> dict:
+    """The stock movements that record each order's receipts, oldest first (#2150)."""
+    receipts: dict = {}
+    if not po_ids:
+        return receipts
+    for m in (db.query(StockMovement)
+              .filter(StockMovement.movement_type == "purchase", StockMovement.reference_type == "PO",
+                      StockMovement.reference_id.in_(po_ids))
+              .order_by(StockMovement.created_at, StockMovement.id).all()):
+        receipts.setdefault(m.reference_id, []).append(m)
+    return receipts
+
+
+def receipt_tax_splits(po, moves) -> list:
+    """One row per receipt of an order: its day, the value it brought, and the share of the order's input VAT that
+    lands with it.
+
+    The order's VAT is split by value across its receipts, each one carrying the difference so they together carry
+    exactly the order's tax (the proportion the receipt loads on the supplier balance, #1878). A movement with no cost
+    stamp cannot be dated by value and is dropped; an order with no receipt movement at all has no rows, and its
+    caller keeps the single figure on the order's own date.
+
+    The ledger's "Goods received" entry and the VAT report both read this one function: a month cannot get one tax
+    figure from the books and another from the return (#1967)."""
+    pairs = [(m, _movement_value(m)) for m in moves]
+    pairs = [(m, v) for m, v in pairs if v != ZERO]
+    if not pairs:
+        return []
+    whole = sum((v for _, v in pairs), ZERO)
+    tax_total = _dec(po_tax_share(po))
+    out = []
+    cum = ZERO
+    for m, v in pairs:
+        tax = tax_proportion(tax_total, cum + v, whole) - tax_proportion(tax_total, cum, whole)
+        cum += v
+        out.append((m.created_at.date(), v, tax))
+    return out
+
+
+def purchase_input_vat(db: Session, first: date, last: date, branch_id: Optional[int]) -> tuple:
+    """The input VAT of a month, and how many orders had a receipt in it: each receipt carries its own share, on its
+    own day (#1967).
+
+    Input VAT belongs to the month the goods arrived in, not the month the order was written or first delivered: an
+    order delivered in two months carries part of its tax in each, so a month that was already reported does not move
+    when the rest of the order arrives. An order with no receipt movement to read (older rows, seeded demo data)
+    keeps the single figure on its own date, exactly as `_purchase_entries` books it."""
+    pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
+    if branch_id:
+        pq = pq.filter(PurchaseOrder.branch_id == branch_id)
+    pos = pq.all()
+    receipts = _receipt_movements(db, [p.id for p in pos])
+    total = ZERO
+    orders: set = set()
+    for po in pos:
+        splits = receipt_tax_splits(po, receipts.get(po.id, []))
+        if not splits:
+            day = po.received_date or po.order_date
+            if day and first <= day <= last:
+                orders.add(po.id)
+                total += _dec(po_tax_share(po))
+            continue
+        for day, _value, tax in splits:
+            if first <= day <= last:
+                orders.add(po.id)
+                total += tax
+    return total, len(orders)
+
+
 def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[int]) -> list[dict]:
     """Goods received, with the supplier's input VAT when the order carries it.
 
     One entry per receipt, dated on the day the receipt happened (#2150). The order's own date is not the event's
     date: a second delivery in December used to be booked on the order's first receipt day in November, moving a
     month the owner had already closed and reported. The receipt posts a StockMovement carrying both its day and the
-    value it brought, so the entry follows the movement; the order's VAT is split by value across the receipts, each
-    one carrying the difference so they together carry exactly the order's tax (the proportion the receipt loads on
-    the supplier balance, #1878). An order with no receipt movement to read (older rows, seeded demo data) keeps the
-    single entry on its own date, exactly as before.
+    value it brought, so the entry follows the movement; the order's VAT is split by value across the receipts by
+    `receipt_tax_splits`, the same split the VAT report reads (#1967). An order with no receipt movement to read
+    (older rows, seeded demo data) keeps the single entry on its own date, exactly as before.
     """
     out: list[dict] = []
     pq = db.query(PurchaseOrder).options(joinedload(PurchaseOrder.items)).filter(
@@ -278,17 +346,10 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
     if branch_id:
         pq = pq.filter(PurchaseOrder.branch_id == branch_id)
     pos = pq.all()
-    receipts: dict = {}
-    if pos:
-        for m in (db.query(StockMovement)
-                  .filter(StockMovement.movement_type == "purchase", StockMovement.reference_type == "PO",
-                          StockMovement.reference_id.in_([p.id for p in pos]))
-                  .order_by(StockMovement.created_at, StockMovement.id).all()):
-            receipts.setdefault(m.reference_id, []).append(m)
+    receipts = _receipt_movements(db, [p.id for p in pos])
     for po in pos:
-        moves = [(m, _movement_value(m)) for m in receipts.get(po.id, [])]
-        moves = [(m, v) for m, v in moves if v != ZERO]  # a row with no cost stamp cannot be dated by value
-        if not moves:
+        splits = receipt_tax_splits(po, receipts.get(po.id, []))
+        if not splits:
             day = po.received_date or po.order_date
             if day and first <= day <= last:
                 v = _dec(po_received_value(po))
@@ -301,13 +362,7 @@ def _purchase_entries(db: Session, first: date, last: date, branch_id: Optional[
                                   [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else
                                   [("1200", v, ZERO), ("2000", ZERO, v)]))
             continue
-        whole = sum((v for _, v in moves), ZERO)
-        tax_total = _dec(po_tax_share(po))  # the order's tax for the goods that arrived, as the payable carries it
-        cum = ZERO
-        for m, v in moves:
-            tax = tax_proportion(tax_total, cum + v, whole) - tax_proportion(tax_total, cum, whole)
-            cum += v
-            day = m.created_at.date()
+        for day, v, tax in splits:
             if first <= day <= last:
                 out.append(_entry(day, "purchases", f"Goods received {po.po_number}",
                                   [("1200", v, ZERO), ("2100", tax, ZERO), ("2000", ZERO, v + tax)] if tax else

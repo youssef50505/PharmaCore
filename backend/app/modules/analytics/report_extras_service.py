@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session, joinedload
 from decimal import Decimal
 from app.modules.analytics.report_export import pct_of
 from app.modules.analytics.reports_figures import margin_pct
-from app.modules.purchasing.purchases_service import po_tax_share
 from app.core.monthcheck import check_year_month
 from app.modules.finance.payroll_paid import (employer_insurance_parts, employer_insurance_total, paid_payroll,
                                                   withheld_parts, withheld_total)
@@ -291,20 +290,10 @@ def vat_report(db: Session, month: Optional[str], branch_id: Optional[int], curr
                      "zero_rated_sales": money_float(part["zero"]),
                      "tax_collected": money_float(dt["sales_tax"]), "tax_refunded": money_float(dt["refund_tax"]),
                      "net_tax": money_float(dt["tax"])})
-    # input VAT: same source and day rule as the ledger's "Goods received" entry (finance/ledger.py)
-    input_vat = Decimal("0")
-    received_orders = 0
-    pq = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(("received", "partial")))
-    if branch_id:
-        pq = pq.filter(PurchaseOrder.branch_id == branch_id)
-    orders_in_month = 0
-    for po in pq.all():
-        day = po.received_date or po.order_date
-        if day and first <= day <= last:
-            orders_in_month += 1
-            if po.tax_amount:
-                # the tax of the goods that arrived, the rule the ledger and the payable use (#1878)
-                input_vat += po_tax_share(po)
+    # input VAT: one figure per receipt, on the receipt's own day, from the same split the ledger books for "Goods
+    # received" (finance/ledger.py, `receipt_tax_splits`). Summing the order's whole tax onto the order's first
+    # receipt day moved a month that had already been reported as soon as the rest of the order arrived (#1967).
+    input_vat, orders_in_month = finance_ledger.purchase_input_vat(db, first, last, branch_id)
     # goods that went back to the supplier took their share of that tax with them: the credit note carries it and the
     # payable drops by it, so it is no longer input VAT this pharmacy paid. A note belongs to the branch of the batch
     # it took the stock from, the same rule the ledger uses, or one branch's return would net off another's order.
