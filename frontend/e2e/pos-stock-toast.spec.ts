@@ -47,7 +47,11 @@ test('typing more boxes than in stock clamps with one toast and no React render 
       .catch(() => null);
     await boxes.fill('99999');
     await clamp;
-    await expect(page.getByText('Exceeds available non-expired stock').first()).toBeVisible({ timeout: 20_000 });
+    // #2683: the toast names the number the field landed on, in the unit the cashier typed, instead of a bare
+    // "exceeds available stock". The number itself is the seed's business, the sentence is the contract.
+    await expect(
+      page.getByText(/Only \d+ box\(es\) available, so the quantity was cut to what the shelf has\./).first(),
+    ).toBeVisible({ timeout: 20_000 });
     expect(errors.filter((e) => /while rendering a different component/.test(e))).toEqual([]);
   } finally {
     if (opened !== null) {
