@@ -317,6 +317,10 @@ class ReturnApprovalRequest(Base):
     reason = Column(String(255), default="")
     lines = Column(Text, nullable=False)  # JSON list of the return lines as the till sent them
     total = Column(Money, nullable=False)  # what leaves the drawer: the whole refund of an invoice-less return, the cash part of a sale-linked one
+    # The two figures beside the cash, so the owner signs the whole return and not only the drawer leg (#2041). The
+    # limit is on the return's value; the cash is the additional check. NULL on the rows written before this existed.
+    refund_value = Column(Money, nullable=True)  # the return's whole value when it was asked for
+    debt_cancelled = Column(Money, nullable=True)  # the part of it that settles a customer's balance instead of leaving the drawer
     requested_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     status = Column(String(20), default="pending", index=True)  # pending, approved, rejected
     decided_by = Column(Integer, ForeignKey("users.id"), nullable=True)
