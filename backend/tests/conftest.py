@@ -143,18 +143,20 @@ def pytest_make_collect_report(collector):
 @pytest.fixture(scope="module", autouse=True)
 def _module_env(request):
     delta = _MODULE_ENV.get(str(request.path), {})
-    saved = {k: os.environ.get(k) for k in delta}
+    # Snapshot every PHARMACORE_* value on entry, not only the keys this module changed at import. A module that
+    # pops a flag at run time - the empty-database class pops PHARMACORE_DEMO_DATA in setUpClass - used to leave
+    # every module after it without the flag, and the damage surfaced in an unrelated file ("no accounts yet", a
+    # None user) where nothing pointed at the module that caused it. Restore the process as it was on entry.
+    entry = {k: v for k, v in os.environ.items() if k.startswith("PHARMACORE_")}
     for k, v in delta.items():
         if v is None:
             os.environ.pop(k, None)
         else:
             os.environ[k] = v
     yield
-    for k, v in saved.items():
-        if v is None:
-            os.environ.pop(k, None)
-        else:
-            os.environ[k] = v
+    for k in [k for k in os.environ if k.startswith("PHARMACORE_") and k not in entry]:
+        os.environ.pop(k, None)  # a flag the module invented at run time does not outlive it
+    os.environ.update(entry)
 
 
 @pytest.fixture(scope="module", autouse=True)
