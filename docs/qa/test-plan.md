@@ -109,7 +109,7 @@ Run once per release candidate, in this order. `A` = automated (CI or one comman
 
 | # | Item | Status |
 |---|---|---|
-| RG-24 | P&L vs trial balance for a month that contains a drawer variance and an expense | N (#1416, #1421) |
+| RG-24 | P&L vs trial balance for a month that contains a drawer variance and an expense (P&L net -30.00 against ledger -30.00, drawer_variance 8.00 as its own line, difference 0.00, at `c42e9ddd`) | A + M (#1565) |
 | RG-25 | Shift drawer: expected vs counted, variance booked exactly once | A + M |
 | RG-26 | Customer debt: card balance = statement total = ledger receivable | A + M |
 | RG-27 | Supplier payable = aging total = ledger payable | A + M |
@@ -132,6 +132,19 @@ Run once per release candidate, in this order. `A` = automated (CI or one comman
 |---|---|---|
 | RG-35 | Nightly backup lands off-machine, encrypted, and the owner can list it | A + M |
 | RG-36 | Restore into a clean install: data back, old passwords work, sessions dead | M |
+
+### 5.7 Production mode (what a customer's install actually runs)
+
+| # | Item | How | Status |
+|---|---|---|---|
+| RG-37 | Built frontend served as built, backend under uvicorn without reload, PostgreSQL, no `PHARMACORE_DEMO_DATA`, `PHARMACORE_STRICT_CONFIG=1` | CI `compose-smoke` - not a required check yet (#1539) | N (#1539) |
+| RG-38 | Migrations from empty to head, then the app boots against the migrated database | `alembic upgrade head` on a clean PostgreSQL, then `/api/health` and one login | A |
+| RG-39 | Arabic PDF and Excel export open with real data, piaster amounts intact, on the production configuration | day sheet export, both formats, after a real sale and return | A + M |
+| RG-40 | A full write day on the production stack: login, medicine, batch, sale, return, drawer cash-out, close short, day sheet, trial balance, P&L | scripted against the production configuration (#1539) | A (#1539) |
+
+A page that renders is not a page that works. RG-37 and RG-40 prove the write path - a sale that
+reaches the ledger, a return that reverses it, a drawer that closes short and books the shortage -
+not a 200 on a GET.
 
 ## 6. Defect severity
 
