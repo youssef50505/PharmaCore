@@ -132,6 +132,26 @@ export const POSTotalsCards: React.FC<Props> = ({
           </span>
           <span className="text-lg font-black text-teal-700 tabular-nums whitespace-nowrap">{money(amountDue)}</span>
         </div>
+        {setLegs && hasCart && (
+          <button
+            type="button"
+            onClick={() => setLegs([{ method: paymentMethod, amount: '' }, { method: paymentMethod === 'cash' ? 'card' : 'cash', amount: '' }])}
+            className="text-[13px] font-bold text-teal-700 cursor-pointer whitespace-nowrap"
+            title={L('تقسيم الدفع على أكتر من وسيلة', 'Split payment across more than one method')}
+          >
+            {L('تقسيم الدفع', 'Split payment')}
+          </button>
+        )}
+        {paymentMethod === 'credit' && hasCart && !selectedCustomer && (
+          <p data-testid="credit-needs-customer" className="w-full text-[13px] font-bold text-rose-700">
+            {L('البيع الآجل محتاج عميل مسجل: اختار العميل الأول.', 'A credit sale needs a registered customer: pick the customer first.')}
+          </p>
+        )}
+        {paymentMethod === 'credit' && hasCart && selectedCustomer && (
+          <p data-testid="credit-note" className="w-full text-[13px] font-bold text-amber-900">
+            {L('المدفوع دلوقتي هو المقدم. الباقي يتحسب دين على العميل لحد ما يسدده.', 'What is paid now is the down payment. The rest goes on the customer account as debt.')}
+          </p>
+        )}
         <div className="ms-auto flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[13px] text-slate-600">
           <span>{L('الإجمالي', 'Gross')} <bdi dir="ltr" className="tabular-nums font-semibold text-slate-800">{money(grossSubtotal)}</bdi></span>
           {(!hideZeroFigures || taxAmount !== 0) && (
@@ -150,16 +170,6 @@ export const POSTotalsCards: React.FC<Props> = ({
               ? L('الخصم أكبر من قيمة الفاتورة', 'Discount is bigger than the invoice')
               : L(`الخصم ${formatPct(discountPct, lang)} أعلى من المسموح (${formatPct(cap, lang)}). محتاج موافقة صيدلي/مدير.`, `Discount ${formatPct(discountPct, lang)} is above your limit (${formatPct(cap, lang)}). A pharmacist/manager must approve.`)}
           </div>
-        )}
-        {paymentMethod === 'credit' && hasCart && !selectedCustomer && (
-          <p data-testid="credit-needs-customer" className="w-full text-[13px] font-bold text-rose-700">
-            {L('البيع الآجل محتاج عميل مسجل: اختار العميل الأول.', 'A credit sale needs a registered customer: pick the customer first.')}
-          </p>
-        )}
-        {paymentMethod === 'credit' && hasCart && selectedCustomer && (
-          <p data-testid="credit-note" className="w-full text-[13px] font-bold text-amber-900">
-            {L('المدفوع دلوقتي هو المقدم. الباقي يتحسب دين على العميل لحد ما يسدده.', 'What is paid now is the down payment. The rest goes on the customer account as debt.')}
-          </p>
         )}
         {selectedCustomer && selectedCustomer.loyalty_points > 0 && (
           <div className="w-full flex items-center gap-2 text-[13px] font-semibold text-teal-800">
