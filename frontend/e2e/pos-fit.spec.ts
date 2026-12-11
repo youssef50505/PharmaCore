@@ -121,9 +121,12 @@ test.describe('the register fits a counter screen', () => {
     }));
     expect(m.overflowX).toBe('auto');                          // the card can still scroll as a last resort
     expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth + 1); // but on a 1024 counter screen it does not need to
-    // box, strip and tablet are how the cashier sells; they stay. The invoice-only columns go.
-    const heads = await page.locator('thead th').evaluateAll((ths) =>
-      ths.filter((t) => (t as HTMLElement).offsetParent !== null).map((t) => (t as HTMLElement).innerText.trim()).filter(Boolean));
-    expect(heads).toEqual(['#', 'الكود', 'الصنف', 'علبة', 'شريط', 'قرص', 'السعر', 'الإجمالي']);
+    // box, strip and tablet are how the cashier sells; they stay, as the three fields on the line's first row
+    // (#2696: at this width the line is a card, not a grid, so there is no header row to read them off)
+    const units = page.getByTestId('pos-cart-scroller').getByRole('textbox');
+    await expect(units).toHaveCount(3);
+    for (const label of [/ - العلبة$/, / - الشريط$/, / - القرص$/]) {
+      await expect(page.getByLabel(label).first()).toBeVisible();
+    }
   });
 });

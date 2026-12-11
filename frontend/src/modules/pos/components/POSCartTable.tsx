@@ -83,6 +83,7 @@ const CartRow = React.memo(function CartRow({
   // refuse, which is how a cashier reads 40 boxes and gets 0 (#2024)
   const pool = poolFor ?? poolTablets;
   const { lang, pick, money } = useApp();
+  const sel = (e: React.FocusEvent<HTMLInputElement>) => e.target.select();
   const L = (ar: string, en: string) => (lang === 'ar' ? ar : en);
   return (
     <Fragment>
@@ -108,7 +109,7 @@ const CartRow = React.memo(function CartRow({
           inputMode="numeric"
           aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('العلب', 'boxes')}`}
           value={line.boxes}
-          onFocus={(e) => e.target.select()}
+          onFocus={sel}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'boxes', v); }}
           {...(isLast && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
           data-r={idx} data-c={0} onKeyDown={(e) => navCell(e, idx)}
@@ -123,7 +124,7 @@ const CartRow = React.memo(function CartRow({
           disabled={!stripsOk(line.medicine)}
           aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('الشرائط', 'strips')}`}
           value={line.strips}
-          onFocus={(e) => e.target.select()}
+          onFocus={sel}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'strips', v); }}
           {...(isLast && stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
           data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
@@ -141,7 +142,7 @@ const CartRow = React.memo(function CartRow({
           disabled={!tabletsOk(line.medicine)}
           aria-label={`${pick(line.medicine.name_en, line.medicine.name_ar)} - ${L('الأقراص', 'tabs')}`}
           value={line.tabs}
-          onFocus={(e) => e.target.select()}
+          onFocus={sel}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'tabs', v); }}
           data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
           title={tabletsOk(line.medicine) ? undefined : L('الشريط فيه قرص واحد بس - عدّل عدد الأقراص في الشريط من شاشة الأدوية لو المفروض يتباع بالقرص', 'This strip holds a single tablet. Set tablets per strip on the Medicines screen to sell by tablet.')}
@@ -173,7 +174,7 @@ const CartRow = React.memo(function CartRow({
             inputMode="decimal"
             title={L('خصم بالقيمة', 'Discount (EGP)')}
             value={line.discount}
-            onFocus={(e) => e.target.select()}
+            onFocus={sel}
             onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscount(line.lid, v); }}
             data-r={idx} data-c={3} onKeyDown={(e) => navCell(e, idx)}
             className="w-16 text-center py-1 rounded-lg border border-slate-300"
@@ -183,7 +184,7 @@ const CartRow = React.memo(function CartRow({
             inputMode="decimal"
             title={L('خصم %', 'Discount %')}
             value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
-            onFocus={(e) => e.target.select()}
+            onFocus={sel}
             onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscountPct(line.lid, v); }}
             data-r={idx} data-c={4} onKeyDown={(e) => navCell(e, idx)}
             className="w-14 text-center py-1 rounded-lg border border-slate-300"
@@ -250,6 +251,7 @@ const CompactRow = React.memo(function CompactRow({
   const name = pick(line.medicine.name_en, line.medicine.name_ar);
   const left = pool(line.medicine) - lineTabs(line);
   const field = 'w-14 text-center py-0.5 rounded-lg border border-slate-300 font-bold text-xs';
+  const sel = (e: React.FocusEvent<HTMLInputElement>) => e.target.select();
   return (
     <div
       data-testid="pos-cart-card"
@@ -263,7 +265,7 @@ const CompactRow = React.memo(function CompactRow({
             lines tall in the grid, and the cashier reads the name and the quantity, not the barcode */}
         <div
           className="min-w-0 flex-1 truncate font-bold text-slate-900 text-[13px]"
-          title={`${line.medicine.strength || ''}${line.medicine.requires_prescription ? ' • Rx' : ''} · ${line.medicine.barcode}`}
+          title={line.medicine.barcode}
         >
           {name}
         </div>
@@ -272,7 +274,7 @@ const CompactRow = React.memo(function CompactRow({
           inputMode="numeric"
           aria-label={`${name} - ${L('العلب', 'boxes')}`}
           value={line.boxes}
-          onFocus={(e) => e.target.select()}
+          onFocus={sel}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'boxes', v); }}
           {...(isLast && !stripsOk(line.medicine) ? { 'data-first-qty': '1' } : {})}
           data-r={idx} data-c={0} onKeyDown={(e) => navCell(e, idx)}
@@ -283,7 +285,7 @@ const CompactRow = React.memo(function CompactRow({
           inputMode="numeric"
           aria-label={`${name} - ${L('الشرائط', 'strips')}`}
           value={line.strips}
-          onFocus={(e) => e.target.select()}
+          onFocus={sel}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'strips', v); }}
           data-r={idx} data-c={1} onKeyDown={(e) => navCell(e, idx)}
           className={field}
@@ -293,7 +295,7 @@ const CompactRow = React.memo(function CompactRow({
           inputMode="numeric"
           aria-label={`${name} - ${L('الأقراص', 'tablets')}`}
           value={line.tabs}
-          onFocus={(e) => e.target.select()}
+          onFocus={sel}
           onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setPart(line.lid, 'tabs', v); }}
           data-r={idx} data-c={2} onKeyDown={(e) => navCell(e, idx)}
           className={field}
@@ -324,7 +326,7 @@ const CompactRow = React.memo(function CompactRow({
             aria-label={`${name} - ${L('الخصم', 'discount')}`}
             title={L('خصم بالقيمة', 'Discount (EGP)')}
             value={line.discount}
-            onFocus={(e) => e.target.select()}
+            onFocus={sel}
             onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscount(line.lid, v); }}
             data-r={idx} data-c={3} onKeyDown={(e) => navCell(e, idx)}
             className="w-12 text-center py-0.5 rounded-md border border-slate-300 text-[11px]"
@@ -335,7 +337,7 @@ const CompactRow = React.memo(function CompactRow({
             aria-label={`${name} - ${L('الخصم %', 'discount %')}`}
             title={L('خصم %', 'Discount %')}
             value={lineGross(line) > 0 ? Number(((line.discount / lineGross(line)) * 100).toFixed(1)) : 0}
-            onFocus={(e) => e.target.select()}
+            onFocus={sel}
             onChange={(e) => { const v = numOr(e.target.value); if (v !== null) setLineDiscountPct(line.lid, v); }}
             data-r={idx} data-c={4} onKeyDown={(e) => navCell(e, idx)}
             className="w-10 text-center py-0.5 rounded-md border border-slate-300 text-[11px]"

@@ -43,11 +43,12 @@ test('1024: invoice table fits its card and keeps box/strip/tablet', async ({ pa
   const box = await page.getByTestId('pos-cart-scroller').evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
   expect(box.sw).toBeLessThanOrEqual(box.cw + 1);
 
-  // box, strip and tablet are all there
-  expect(await visibleHeads(page)).toEqual(['#', 'الكود', 'الصنف', 'علبة', 'شريط', 'قرص', 'السعر', 'الإجمالي']);
+  // box, strip and tablet are all there: at this width the line is a card (#2696), so they are the three fields on
+  // its first row rather than three table columns
+  const row = page.getByTestId('pos-cart-card').first();
+  await expect(row.getByRole('textbox')).toHaveCount(3);
 
   // and each one still takes a quantity
-  const row = page.locator('tbody tr').first();
   for (const i of [0, 1, 2]) {
     const input = row.locator('input').nth(i);
     await expect(input).toBeVisible();
@@ -92,7 +93,7 @@ test('1024: a medicine sold by box, strip and tablet takes all three quantities'
   expect(put.ok()).toBeTruthy();
 
   await openPosWithLine(page, 1024, 768, target.name_en);
-  const row = page.locator('tbody tr').first();
+  const row = page.getByTestId('pos-cart-card').first();
   const strip = row.locator('input').nth(1);
   const tablet = row.locator('input').nth(2);
   await expect(strip).toBeEnabled();
