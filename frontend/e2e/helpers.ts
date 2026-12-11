@@ -59,3 +59,33 @@ export async function cashierMedicineNamesOrFail(
   expect(names.length, 'الصيدلية ملهاش أدوية في الـseed').toBeGreaterThan(0);
   return names;
 }
+
+/**
+ * A medicine the till can sell by the box, with room for `boxes` boxes on the shelf right now.
+ *
+ * POS-UI-02 types a box count and reads it back, so the item it types on has to have the room to hold that number. The
+ * first name in the till's list can be the branch's last box, and the register then cuts the typed quantity for a
+ * reason that has nothing to do with the screen under test: the spec reports "expected 2, received 0" and reads as a
+ * lost keystroke (#2685). It is not - the shelf was short, and the shelf is the seed's business, not the cart's.
+ */
+export async function tillMedicineWithRoom<T = any>(
+  request: APIRequestContext,
+  branchId: number,
+  boxes: number,
+  headers?: Record<string, string>,
+): Promise<any> {
+  const meds = await cashierMedicines<any>(request, branchId, headers);
+  const roomInBoxes = (m: any) => {
+    const perBox = Math.max(1, m.strips_per_box || 1) * Math.max(1, m.tablets_per_strip || 1);
+    const pool = m.available_tablets ?? (m.available_quantity || 0) * perBox;
+    return Math.floor(pool / perBox);
+  };
+  const best = meds
+    .filter((m) => m.name_en && roomInBoxes(m) >= boxes)
+    .sort((a, b) => roomInBoxes(b) - roomInBoxes(a))[0];
+  expect(
+    best,
+    `مفيش دوا في الـseed فيه ${boxes} علب متاحة على الرف، فالتست مش هيقيس اللي هو عايز يقيسه`,
+  ).toBeTruthy();
+  return best;
+}
