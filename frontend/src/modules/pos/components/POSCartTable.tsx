@@ -396,7 +396,9 @@ export const POSCartTable: React.FC<Props> = ({
   if (compact) {
     return (
       <div data-testid="pos-cart-scroller" className="min-h-0 flex-1 overflow-auto rounded-b-2xl">
-        <div className="divide-y divide-slate-100">
+        {/* 4px between the cards and a darker rule: the two lines of a card have to read as one line, not as a line
+            and a stray row above the next name */}
+        <div className="space-y-1 divide-y divide-slate-200">
           {cart.length === 0 && <div className="py-8 text-center text-slate-400">{t('emptyCart')}</div>}
           {insertAt === 0 && searchOpen && (
             <div className="bg-amber-50 px-3 py-1 text-[11px] text-amber-700">{L('اختار الصنف الجديد...', 'Pick the new item...')}</div>
