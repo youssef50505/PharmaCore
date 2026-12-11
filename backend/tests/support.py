@@ -66,10 +66,19 @@ def move_calendar(day) -> None:
     suite_globals = clock.now.__globals__
     anchor = suite_globals.get("_CLOCK_ANCHOR")
     if anchor is None:  # a direct unittest run, with no conftest: pin the clock module itself
-        clock.today = lambda: day  # noqa: E731
-        clock.now = lambda: datetime(day.year, day.month, day.day, 11, 0, 0)  # noqa: E731
+        _pin_clock_module(clock, day)
         return
     suite_globals["_CLOCK_ANCHOR"] = anchor.replace(year=day.year, month=day.month, day=day.day)
+
+
+def _pin_clock_module(clock, day) -> None:
+    """Pin a clock module to `day`, for a run with no conftest anchor to move (a direct unittest run).
+
+    `today()` has to stay a reader of `now()` at call time, exactly as `app/core/clock.py` defines it:
+    every test that dates a write with `mock.patch("app.core.clock.now", ...)` moves the day through
+    `now()`, and a `today = lambda: day` constant made those patches silently do nothing (#2144)."""
+    clock.now = lambda: datetime(day.year, day.month, day.day, 11, 0, 0)  # noqa: E731
+    clock.today = lambda: clock.now().date()  # noqa: E731
 
 
 def app_now() -> datetime:
