@@ -39,8 +39,9 @@ PUBLIC = {
     # nothing, is size-capped and rate-limited. Open because the page can crash on the login screen.
     ("POST", "/api/monitoring/client-event"),
 }
-# open on purpose, but only for reading, never for changing data
-PUBLIC_PREFIXES_GET = ("/api/medicines/{medicine_id}/image",)
+# no GET path is open on purpose any more: the medicine box photo used to be, and it let an
+# anonymous walk of /api/medicines/1..N/image count the catalogue. It needs a session now.
+PUBLIC_PREFIXES_GET: tuple[str, ...] = ()
 METHODS = ("get", "post", "put", "patch", "delete")
 
 

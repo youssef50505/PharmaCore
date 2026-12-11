@@ -46,7 +46,6 @@ PUBLIC = {
     ("GET", "/api/setup/backups"): "first-run restore lists local backups; refuses once any user exists",
     ("POST", "/api/setup/restore-upload"): "first-run restore upload; refuses once any user exists",
     ("POST", "/api/setup/restore/{filename}"): "first-run restore; typed confirmation, refuses once any user exists",
-    ("GET", "/api/medicines/{medicine_id}/image"): "<img> tags send no auth header; serves public product images only",
     ("POST", "/api/diagnostics/inbox"): "support-drop receiver; 404 unless PHARMACORE_DIAGNOSTICS_INBOX_DIR is set, and then it only stores a fixed-shape bundle, reads nothing",
     ("POST", "/api/monitoring/client-event"): "page crash report; 204 and nothing at all unless error reporting is on, stores nothing, 16 KB cap, 30 a minute; open because the login screen can crash before a token exists",
 }

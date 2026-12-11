@@ -211,12 +211,18 @@ class MedicinesMatrix(unittest.TestCase):
         self.assertTrue(listing)
         self.assertTrue(all("purchase_price" not in m and "margin_percent" not in m for m in listing))
 
-    def test_med_24_image_endpoint_is_readable_without_login(self):
-        """Documents current behavior: the box photo is served unauthenticated (images are not sensitive)."""
+    def test_med_24_image_endpoint_needs_a_session(self):
+        """The box photo is a catalogue read, so it needs a session like every other one. Without a
+        token the answer is 401, and an anonymous walk of /1..N/image learns nothing about the shop."""
         m = self.new().json()
         self.c.put(f"/api/medicines/{m['id']}/image", headers=self.h["admin"], json={"data_url": PNG})
-        r = self.c.get(f"/api/medicines/{m['id']}/image")
+        anon = self.c.get(f"/api/medicines/{m['id']}/image")
+        self.assertEqual(anon.status_code, 401)
+        self.assertNotIn("image/png", anon.headers.get("content-type", ""))
+        r = self.c.get(f"/api/medicines/{m['id']}/image", headers=self.h["admin"])
         self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/png"))
+        self.assertEqual(r.content[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(r.headers["cache-control"], "private, max-age=86400")
 
     # ---- search / filters
     def test_med_30_search_arabic_spellings_and_english_case(self):
@@ -361,7 +367,7 @@ class MedicinesMatrix(unittest.TestCase):
         m = self.new().json()
         self.c.put(f"/api/medicines/{m['id']}/image", headers=self.h["admin"], json={"data_url": PNG})
         self.assertEqual(self.c.delete(f"/api/medicines/{m['id']}/image", headers=self.h["admin"]).json(), {"image_url": ""})
-        self.assertEqual(self.c.get(f"/api/medicines/{m['id']}/image").status_code, 404)
+        self.assertEqual(self.c.get(f"/api/medicines/{m['id']}/image", headers=self.h["admin"]).status_code, 404)
 
     def test_med_62_image_on_missing_medicine_404_and_non_object_body(self):
         self.assertEqual(self.c.put("/api/medicines/99999999/image", headers=self.h["admin"], json={"data_url": PNG}).status_code, 404)

@@ -15,9 +15,19 @@ export function getStoredToken(): string | null {
   return localStorage.getItem('pharmacore_token');
 }
 
+/** Fired on the window when the stored token changes: sign-in, sign-out, switch user.
+ *  Anything that fetched with the old token (a medicine picture, a stream) listens for it and
+ *  fetches again instead of staying broken until the screen is reloaded. */
+export const TOKEN_CHANGED_EVENT = 'pharmacore:token-changed';
+
 export function setStoredToken(token: string | null) {
   if (token) localStorage.setItem('pharmacore_token', token);
   else localStorage.removeItem('pharmacore_token');
+  try {
+    window.dispatchEvent(new Event(TOKEN_CHANGED_EVENT));
+  } catch {
+    // no window (a test in a bare context): nobody is listening, and the token is stored either way
+  }
 }
 
 // The person this screen shows. Sent on every call so the server can refuse a write when another
