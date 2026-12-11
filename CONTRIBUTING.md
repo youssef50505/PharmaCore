@@ -28,6 +28,18 @@ See [docs/FACTORY.md](docs/FACTORY.md) for how work moves from issue to release,
     PostgreSQL jobs (`postgres-suite`, `postgres-migration-drill`, `postgres-api-soak`) and `e2e` run on every push
     but are not required yet.
 
+## Arabic message register
+
+Error messages and screen copy are **Egyptian colloquial**, not Modern Standard Arabic. That is the product's voice,
+and it is deliberate: measured on main (2026-12-08) the colloquial markers dominate the catalogue by an order of
+magnitude - «مش» 253, «مفيش» 156, «اللي» 91, «حاجة» 29, «دلوقتي» 28, «عشان» 25, «كده» 23 - against «يجب» 13,
+«لا يمكن» 21, «يرجى» 3, «يتطلب» 1, across `frontend/src` and `backend/app`.
+
+Headings, labels and document titles are formal («إيصال مرتجع»); sentences a person reads at the counter are
+colloquial («الإيصال الإلكتروني مقبول من الإعدادات، الورقة دي مش فاتورة إلكترونية»). That split is the rule, not a
+contradiction. Write a new message in the register of the screen it appears on, and do not start a rewrite of the
+catalogue: it is 400+ lines in two trees, and a half-finished pass leaves the product in two registers at once.
+
 ## Branch names
 
 `feat/<topic>`, `fix/<topic>`, `docs/<topic>`, `test/<topic>`, `ux/<topic>`.
@@ -71,3 +83,21 @@ move prove itself.
 ## Security
 
 Do not open public issues for vulnerabilities and never commit secrets, `.env` files or database files. See [docs/security-production.md](docs/security-production.md).
+
+## Release gates
+
+Three rules decide whether a release may go out. They are gates, not preferences: a release that breaks one is
+held, however small the change looks.
+
+1. **A new error code ships in all three tabs at once.** `backend/app/core/error_codes.py` (the diagnostic),
+   `frontend/src/shared/api/errorMessages.ts` (the line the cashier reads) and `docs/architecture/api-overview.md`
+   (the contract). A code in the first and third but not the second reaches the counter as an English wall, and
+   the person at the counter cannot tell the customer what is wrong.
+2. **The terminal's version gate and the server's `version` field ship together, the server first.** `/api/health`
+   announces `version` (and does so in the 503 as well). A gate that reaches a terminal before the servers it talks
+   to announce a version stops every LAN terminal, because a missing version reads as "blocked" by design - the
+   outage the gate exists to prevent, inverted.
+3. **The client and the engine are built from the same commit.** `backend/tests/test_version_consistency.py`
+   refuses drift (backend equal to frontend, the desktop may carry `X.Y.Z-rcN`), `auto-release.yml` tags from
+   `desktop/package.json`, and `desktop-release.yml` refuses a tag that does not match. A LAN terminal must also
+   run the same release as the server it is pointed at.
