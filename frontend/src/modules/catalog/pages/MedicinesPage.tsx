@@ -722,10 +722,11 @@ export const MedicinesPage: React.FC = () => {
       {/* Add / Edit Medicine Modal */}
       {reviewOpen && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col">
+          <DialogBox onClose={() => setReviewOpen(false)} labelledBy="barcode-review-title"
+            className="bg-white rounded-2xl w-full max-w-2xl max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between p-4 border-b border-slate-200">
               <div>
-                <h3 className="font-bold text-slate-800">{pick('Barcodes to review', 'باركودات تحتاج مراجعة')}</h3>
+                <h3 id="barcode-review-title" className="font-bold text-slate-800">{pick('Barcodes to review', 'باركودات تحتاج مراجعة')}</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {pick(`${review?.count ?? 0} medicine(s) whose barcode fails the GS1 check digit`,
                     `${review?.count ?? 0} دواء باركوده مش مطابق لرقم التحقق (GS1)`)}
@@ -766,7 +767,7 @@ export const MedicinesPage: React.FC = () => {
                 </div>
               ))}
             </div>
-          </div>
+          </DialogBox>
         </div>
       )}
 
