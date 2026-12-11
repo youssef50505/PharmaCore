@@ -125,7 +125,7 @@ test.describe('the register fits a counter screen', () => {
     // (#2696: at this width the line is a card, not a grid, so there is no header row to read them off)
     const units = page.getByTestId('pos-cart-scroller').getByRole('textbox');
     await expect(units).toHaveCount(3);
-    for (const label of [/ - العلبة$/, / - الشريط$/, / - القرص$/]) {
+    for (const label of [/ - العلب$/, / - الشرائط$/, / - الأقراص$/]) {
       await expect(page.getByLabel(label).first()).toBeVisible();
     }
   });
