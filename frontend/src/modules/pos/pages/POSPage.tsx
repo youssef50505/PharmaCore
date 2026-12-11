@@ -40,6 +40,21 @@ import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POST
  * `pos/lib/compact.ts`; this hook feeds them the room the page really has, which shrinks when the app is zoomed in
  * (#2693): a 1366x768 window at 150% is a 911x512 CSS-pixel register. */
 const COMPACT_QUERY = '(max-height: 899px), (max-width: 1399px) and (max-height: 949px)';
+/** #2696: below this width the invoice grid's columns do not fit and the list scrolls sideways, so the lines become
+ *  cards. Measured at 1024: the grid needs 741px in a 696px list; the cards need 696 and no scrolling. */
+const NARROW_TILL_QUERY = '(max-width: 1100px)';
+function useNarrowTill(): boolean {
+  const [narrow, setNarrow] = React.useState(false);
+  React.useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(NARROW_TILL_QUERY);
+    const sync = () => setNarrow(q.matches);
+    sync();
+    q.addEventListener('change', sync);
+    return () => q.removeEventListener('change', sync);
+  }, []);
+  return narrow;
+}
 function useCompactRegister(): boolean {
   const zoom = useZoom();
   const [compact, setCompact] = React.useState(false);
@@ -158,6 +173,7 @@ type HeldNotice = { code: string; message_ar: string; message_en: string; blocki
 
 export const POSPage: React.FC = () => {
   const compactRegister = useCompactRegister();
+  const narrowTill = useNarrowTill();
   const zoom = useZoom();
   const narrowHeader = useNarrowHeader();
   const {
@@ -1778,6 +1794,10 @@ export const POSPage: React.FC = () => {
             <POSCartTable
               nearExpiryDays={Number(shop.near_expiry_days) || 60}
               poolFor={poolFor}
+              // #2696: the card row only where the wide grid cannot fit at all - a till narrower than 1100px, where the
+              // grid's batch and stock columns are 45px past the right edge and the list scrolls sideways to reach
+              // them. At 1366 the grid is the layout that was approved, and the card does not add rows there.
+              compact={narrowTill}
               cart={cartPriced}
               quotes={quotes}
               searchOpen={searchOpen}
