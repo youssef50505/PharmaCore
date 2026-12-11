@@ -213,6 +213,11 @@ from sqlalchemy.exc import OperationalError as _OperationalError  # noqa: E402
 import app.core.database as _db  # noqa: E402
 
 LOCK_TIMEOUT = os.environ.get("PHARMACORE_TEST_LOCK_TIMEOUT", "15s")
+# A bound has to be one PostgreSQL enforces itself, on the connection the DDL actually runs on. lock_timeout was
+# believed to be enough until a shard sat 83 minutes inside do_execute on a DROP TABLE waiting for a session that
+# was idle in transaction: a bound that does not fire is not a bound (#2678). statement_timeout aborts the statement
+# whatever it is waiting for, and the failure names the blockers either way.
+DDL_TIMEOUT = os.environ.get("PHARMACORE_TEST_DDL_TIMEOUT", "180s")
 SCHEMA_STATS = {"drop_all": 0, "create_all": 0, "ddl_waits_failed": 0, "disposals": 0, "terminated_backends": 0}
 
 
@@ -238,7 +243,7 @@ _TERMINATE_STALE = os.environ.get("PHARMACORE_TEST_TERMINATE_STALE_BACKENDS", "1
 # `pharmacore_suite_*` is the sharded suite, `pharmacore_alone_*` is the tests-alone lane (one file per process,
 # one fresh database per file). Both are this repo's own throwaway databases and both need the cleanup below: the
 # pattern used to name only the suite, so on the alone lane the guard quietly did nothing, a leaked idle-in-transaction
-# session was never terminated, and the next schema reset waited on it with no bound (#2678).
+# session was never terminated, and the next schema reset waited on it with no bound (#2681).
 SUITE_DATABASE = _re.compile(r"^pharmacore_(?:suite|alone)_[A-Za-z0-9_]+$")
 
 
@@ -321,19 +326,98 @@ def lock_blockers() -> str:
 
 
 def _bounded_ddl(fn, what: str):
-    """Run one DDL call with the bounded lock wait, and name the holder when the bound is hit."""
+    """Run one DDL call with the bounded wait, and name the holder when the bound is hit."""
     started = _time.time()
     try:
         return fn()
     except _OperationalError as exc:
         lowered = str(exc).lower()
-        if "lock timeout" in lowered or "canceling statement due to lock timeout" in lowered:
+        if "lock timeout" in lowered or "statement timeout" in lowered:
             SCHEMA_STATS["ddl_waits_failed"] += 1
             raise AssertionError(
-                f"{what} waited {_time.time() - started:.1f}s for a lock and gave up "
-                f"(lock_timeout={LOCK_TIMEOUT}). Blocked by: {lock_blockers()}"
+                f"{what} waited {_time.time() - started:.1f}s for the database and gave up "
+                f"(lock_timeout={LOCK_TIMEOUT}, statement_timeout={DDL_TIMEOUT}). Blocked by: {lock_blockers()}"
             ) from exc
         raise
+
+
+def _ddl_connection():
+    """A connection PostgreSQL will abort the DDL into after DDL_TIMEOUT, or None where there is nothing to bound.
+
+    The reset runs on it, so the bound is the server's and does not depend on the cleanup having worked: the leak
+    that hangs a reset may be one this suite is not allowed to terminate (#2678). The connection is a plain pooled
+    one, exactly what the DDL would have used before: an AUTOCOMMIT connection made SQLAlchemy's own savepoints
+    fail inside create_all, which this does not need and cannot afford.
+    """
+    if not _PG_URL:
+        return None
+    conn = _db.engine.connect()
+    try:
+        conn.exec_driver_sql(f"SET statement_timeout = '{DDL_TIMEOUT}'")
+    except Exception:  # a database that does not know the setting is not a reason to fail a reset
+        conn.close()
+        return None
+    return conn
+
+
+def _bind_for_bounded_ddl(args, kwargs, conn):
+    """(args, kwargs) that run the DDL on `conn`, whether the caller passed its bind positionally or by name.
+
+    `metadata.drop_all(engine)` and `metadata.drop_all(bind=engine)` are both common, and adding a `bind` keyword to
+    the first raises "got multiple values for argument 'bind'" - which is how this replacement first landed.
+    """
+    if args:
+        return (conn,) + tuple(args[1:]), kwargs
+    return args, {**kwargs, "bind": conn}
+
+
+def _run_bounded_ddl(fn, args, kwargs, what: str):
+    """Run one DDL call on a connection that carries the server-side bound.
+
+    Only this suite's own shard database is rebound. A test that builds its own engine or connection keeps it: the
+    bound is for the resets this conftest owns, not for somebody else's database.
+
+    The DDL runs on a connection this function owns, so it commits it when it is done (an Engine bind would have
+    committed it too) and leaves nothing half-applied when it is not. The bound itself is a session setting on a
+    pooled connection: it is cleared and committed away before the connection goes home, and a connection whose
+    reset fails is invalidated instead of being returned carrying a timeout nobody can trace (#2678).
+    """
+    bound = args[0] if args else kwargs.get("bind")
+    if bound is not None and bound is not _db.engine:
+        return _bounded_ddl(lambda: fn(*args, **kwargs), what)
+    try:
+        conn = _ddl_connection()
+    except Exception:  # a pool that will not hand out a connection is the caller's failure to raise, not ours
+        conn = None
+    if conn is None:
+        return _bounded_ddl(lambda: fn(*args, **kwargs), what)
+    args, kwargs = _bind_for_bounded_ddl(args, kwargs, conn)
+    try:
+        try:
+            result = _bounded_ddl(lambda: fn(*args, **kwargs), what)
+        except BaseException:
+            _settle_ddl_connection(conn, commit=False)
+            raise
+        _settle_ddl_connection(conn, commit=True)
+        return result
+    finally:
+        conn.close()
+
+
+def _settle_ddl_connection(conn, commit: bool) -> None:
+    """Commit or roll back the DDL, clear the bound, and make sure the connection does not go home dirty."""
+    try:
+        if commit:
+            conn.commit()
+        else:
+            conn.rollback()
+        conn.exec_driver_sql("SET statement_timeout = '0'")
+        conn.commit()  # a rollback would take the cleared setting with it
+    except Exception:
+        try:
+            conn.invalidate()
+        except Exception:
+            pass
 
 
 def _bound_the_ddl(metadata) -> None:
@@ -343,13 +427,14 @@ def _bound_the_ddl(metadata) -> None:
 
     def drop_all(*args, **kwargs):
         SCHEMA_STATS["drop_all"] += 1
-        # Clear a leaked session before asking for the exclusive lock, not after waiting for it (#1374).
+        # Clear a leaked session before asking for the exclusive lock, not after waiting for it (#1374), and keep a
+        # server-side bound for the case where the cleanup is not allowed to touch the session that holds it (#2678).
         terminate_stale_backends()
-        return _bounded_ddl(lambda: real_drop_all(*args, **kwargs), "metadata.drop_all")
+        return _run_bounded_ddl(real_drop_all, args, kwargs, "metadata.drop_all")
 
     def create_all(*args, **kwargs):
         SCHEMA_STATS["create_all"] += 1
-        return _bounded_ddl(lambda: real_create_all(*args, **kwargs), "metadata.create_all")
+        return _run_bounded_ddl(real_create_all, args, kwargs, "metadata.create_all")
 
     metadata.drop_all = drop_all
     metadata.create_all = create_all

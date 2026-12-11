@@ -39,7 +39,7 @@ on:
 # lane keeps every check that can catch a bad change in minutes, at the same wall time (~10 minutes, set by the
 # py3.12 shards): secret-scan, migration-head, dependency-audit, backend py3.12 (4 shards, the required
 # context), frontend, frontend-tests, desktop, desktop-resilience, e2e, postgres suite (4 shards),
-# postgres-migration-drill, compose-smoke and guards (the money-zero guard, which reads frontend/src) - 18 jobs
+# postgres-migration-drill, ddl-bound, compose-smoke and guards (the money-zero guard, which reads frontend/src) - 18 jobs
 # instead of 27. The full matrix runs on every push to
 # main and nightly.
 #
@@ -835,6 +835,52 @@ jobs:
           PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_suite_${{ matrix.shard }} \
             PHARMACORE_TEST_STALL_DUMP_SECONDS=600 PYTHONUNBUFFERED=1 \
             python -m pytest $files -v -rA -s --timeout=300 --timeout-method=signal
+
+  ddl-bound:
+    # The DDL bound in tests/conftest.py is measured here, in its own job against its own database, and never inside
+    # a shard. The first version of the measurement dropped the whole schema and took every module after it down with
+    # "relation branches does not exist": a test that can drop a schema must not share one with 1500 other tests
+    # (#2678). The database is named so the stale-backend guard never treats it as a shard.
+    name: ddl bound (own database)
+    needs: [tip-guard, changes]
+    if: needs.tip-guard.outputs.is_tip == 'true' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.run_all == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pharmacore
+          POSTGRES_DB: pharmacore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - run: pip install -r backend/requirements-dev.txt
+      - name: Create this job's own database
+        # PGPASSWORD stays out of the pytest step's env for the same reason as the shards: the suite asserts that a
+        # passwordless connection leaves the environment untouched.
+        run: PGPASSWORD=pharmacore psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE pharmacore_ddl_bound"
+      - name: The DDL bound, measured
+        working-directory: backend
+        # -s and --timeout for the same reasons as the shards: a dump written to stderr must reach the log, and a hung
+        # test has to become its own named failure instead of eating the job's budget.
+        run: |
+          PHARMACORE_TEST_PG=postgresql+psycopg2://postgres:pharmacore@127.0.0.1:5432/pharmacore_ddl_bound \
+            PYTHONUNBUFFERED=1 python -m pytest tests/test_ddl_bound.py -v -rA -s --timeout=300 --timeout-method=signal
+
 
   postgres-migration-drill:
     # The alembic drills: a fresh database, a populated one whose bad row must refuse the upgrade and
