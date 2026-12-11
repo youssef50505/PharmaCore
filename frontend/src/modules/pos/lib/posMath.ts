@@ -277,6 +277,10 @@ export interface ClampedCounts extends PartCounts {
   lim: number;
   /** tablets the typed column may take when the shelf cut it; undefined when nothing was cut */
   room?: number;
+  /** strips that were on the line and were removed to make room for the column the cashier typed in */
+  freedStrips: number;
+  /** tablets that were on the line and were removed the same way */
+  freedTabs: number;
 }
 
 /** Tablets a line's three columns add up to. */
@@ -311,6 +315,8 @@ export const clampPartCounts = (
   const othersOf = (b: PartCounts) => countsTablets(b, m) - b[key] * unit;
   let out: PartCounts = { ...base, [key]: v };
   let room: number | undefined;
+  let freedStrips = 0;
+  let freedTabs = 0;
   if (countsTablets(out, m) > pool) {
     room = Math.max(0, pool - othersOf(base));
     let landed = Math.max(0, Math.floor(room / unit));
@@ -325,9 +331,13 @@ export const clampPartCounts = (
         landed = landedFreed;
         room = roomFreed;
         out = freed;
+        // what the cashier is losing, so the till can say it: a strip taken off the line is a smaller sale than the
+        // one they were building (#2683)
+        freedStrips = base.strips;
+        freedTabs = base.tabs;
       }
     }
     out = { ...out, [key]: landed };
   }
-  return { boxes: out.boxes, strips: out.strips, tabs: out.tabs, overLim, lim, room };
+  return { boxes: out.boxes, strips: out.strips, tabs: out.tabs, overLim, lim, room, freedStrips, freedTabs };
 };

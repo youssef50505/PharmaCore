@@ -69,8 +69,10 @@ describe('a quantity this tab cannot take (#2538)', () => {
     // strip gives way and all 37 boxes fit instead of 36 and a strip nobody asked for.
     await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('37'));
     expect(((await screen.findByLabelText(/ - strips$/)) as HTMLInputElement).value).toBe('0');
-    // and the toast names the number the field landed on, not a bare "exceeds available stock"
+    // and the toast names the number the field landed on, not a bare "exceeds available stock", and says the strip
+    // that was on the line was taken off to make room: the cashier is selling less than the line they were building
     expect(await screen.findByText(/Only 37 box\(es\) available, so the quantity was cut to what the shelf has\./)).toBeInTheDocument();
+    expect(screen.getByText(/The 1 strip\(s\) that were on the line were removed to make room for the box\./)).toBeInTheDocument();
   });
 
   it('lets an empty line take all 37 boxes, so the clamp is not an off-by-one', async () => {

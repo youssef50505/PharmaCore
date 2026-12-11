@@ -19,6 +19,17 @@ describe('clampPartCounts: the typed column wins', () => {
     expect(countsTablets(r, m)).toBe(10);
   });
 
+  it('reports the strip it took off the line, so the till can say the sale got smaller', () => {
+    const m = med();
+    const r = clampPartCounts({ boxes: 0, strips: 1, tabs: 0 }, 'boxes', 2, m, 10);
+    expect(r.freedStrips).toBe(1);
+    expect(r.freedTabs).toBe(0);
+    // and when nothing had to give way, nothing is reported
+    const clean = clampPartCounts({ boxes: 0, strips: 1, tabs: 0 }, 'boxes', 2, m, 500);
+    expect(clean.freedStrips).toBe(0);
+    expect(clean.freedTabs).toBe(0);
+  });
+
   it('exactly one box on the shelf and a full strip on the line -> 1 box, 0 strips', () => {
     const m = med({ strips_per_box: 1, tablets_per_strip: 10 }); // 10 tablets a box, 10 a strip
     const r = clampPartCounts({ boxes: 0, strips: 1, tabs: 0 }, 'boxes', 2, m, 10);

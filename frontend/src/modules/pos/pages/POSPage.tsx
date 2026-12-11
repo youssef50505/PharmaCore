@@ -359,10 +359,10 @@ export const POSPage: React.FC = () => {
   const clampPart = (l: CartLine, part: Part, raw: number) => {
     const c = clampPartCounts(l, part, raw, l.medicine, poolFor(l.medicine));
     const next = { ...l, boxes: c.boxes, strips: c.strips, tabs: c.tabs } as CartLine;
-    const { overLim, lim, room } = c;
+    const { overLim, lim, room, freedStrips, freedTabs } = c;
     const maxDisc = lineGross(next);
     // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
-    return { line: { ...next, discount: Math.min(next.discount, maxDisc), short: undefined } as CartLine, overLim, lim, room };
+    return { line: { ...next, discount: Math.min(next.discount, maxDisc), short: undefined } as CartLine, overLim, lim, room, freedStrips, freedTabs };
   };
 
   // refresh stock numbers of restored lines once the medicine list is loaded, and put the cashier's last typed
@@ -690,13 +690,26 @@ export const POSPage: React.FC = () => {
           const landed = r.line[part];
           const unitWord = part === 'boxes' ? L('علبة', 'box(es)') : part === 'strips' ? L('شريط', 'strip(s)') : L('قرص', 'tablet(s)');
           const heldHere = holdElsewhere(l.medicine.id).tabs > 0;
+          // a strip or tablets taken off the line to make room for the column the cashier typed in is a smaller sale
+          // than the one they were building, so the till says it happened (#2683)
+          const freedWords = r.freedStrips > 0
+            ? L(
+                ` والشريط اللي كان على السطر (${N(r.freedStrips)}) اتشال عشان العلبة تاخد مكانه.`,
+                ` The ${N(r.freedStrips)} strip(s) that were on the line were removed to make room for the box.`,
+              )
+            : r.freedTabs > 0
+              ? L(
+                  ` والأقراص اللي كانت على السطر (${N(r.freedTabs)}) اتشالت عشان الشريط ياخد مكانها.`,
+                  ` The ${N(r.freedTabs)} tablet(s) that were on the line were removed to make room for the strip.`,
+                )
+              : '';
           later(
             heldHere
               ? shortStockWords(l.medicine, r.room)
               : landed > 0
                 ? L(
-                    `المتاح ${N(landed)} ${unitWord} بس، والكمية اتقصرت على المتاح في المخزون.`,
-                    `Only ${N(landed)} ${unitWord} available, so the quantity was cut to what the shelf has.`,
+                    `المتاح ${N(landed)} ${unitWord} بس، والكمية اتقصرت على المتاح في المخزون.${freedWords}`,
+                    `Only ${N(landed)} ${unitWord} available, so the quantity was cut to what the shelf has.${freedWords}`,
                   )
                 : L(
                     'مفيش كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
