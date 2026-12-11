@@ -45,6 +45,7 @@ if os.environ.get("PHARMACORE_TEST_ANCHOR"):  # longevity check: PHARMACORE_TEST
 _CLOCK_REAL_NOW = _clock_mod.now
 _CLOCK_REAL_TODAY = _clock_mod.today
 _CLOCK_REAL0 = _CLOCK_REAL_NOW()
+_CLOCK_ORIGINAL = _CLOCK_ANCHOR  # what every module starts from, put back after each one
 
 
 def _frozen_now():
@@ -65,15 +66,25 @@ def _freeze_business_clock(request):
     # Re-apply before every module: modules that importlib.reload(app.core.clock) (the clock's
     # own contract tests) would otherwise undo the freeze for the rest of the process. A module
     # can opt out with REAL_CLOCK = True (the clock's own tests need the real functions).
+    #
+    # And put the anchor back after every module. `support.move_calendar` moves the one anchor every
+    # module shares, on purpose, and a module that moves it to another day and finishes leaves it moved
+    # for the rest of the process: a later module that read `clock.today()` at import time then writes
+    # dates the moved clock calls "in the future" (test_day_sheet_expense_date failed that way after
+    # test_verified_einvoice, issue #2647). Restoring here makes each module start where conftest says.
+    global _CLOCK_ANCHOR
     if getattr(request.module, "REAL_CLOCK", False):
         # the clock's own contract tests: hand them the real functions, freeze again after
         _clock_mod.now = _CLOCK_REAL_NOW
         _clock_mod.today = _CLOCK_REAL_TODAY
         yield
+        _CLOCK_ANCHOR = _CLOCK_ORIGINAL
         _apply_frozen_clock()
         return
     _apply_frozen_clock()
     yield
+    _CLOCK_ANCHOR = _CLOCK_ORIGINAL
+    _apply_frozen_clock()
 
 _DEFAULT_BACKUPS = _SESSION_TMP / "backups"
 _DEFAULT_BACKUPS.mkdir(parents=True, exist_ok=True)
