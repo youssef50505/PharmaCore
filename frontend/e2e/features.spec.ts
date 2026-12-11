@@ -71,7 +71,10 @@ async function refundWholeSale(page: Page) {
   await page.getByRole('button', { name: 'Confirm return' }).click();
 
   await expect(page.getByText('Return saved', { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText('Refunded', { exact: true }).first()).toBeVisible();
+  // the row says the invoice is fully back, with the money beside it: "Refunded" alone read as "completed" before
+  // #2393, and a fully returned invoice keeps status completed, so the badge is read from the refund
+  await expect(page.getByTestId('sale-status').filter({ hasText: 'Fully refunded' }).first()).toBeVisible();
+  await expect(page.getByTestId('refund-amount').first()).toBeVisible();
 }
 
 test('supplier statement opens and deactivate rules are enforced', async ({ page }) => {
