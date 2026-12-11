@@ -78,11 +78,22 @@ describe('POSSalesHistoryTable refund column', () => {
     expect(screen.getByTestId('sale-status')).toHaveTextContent('Partially refunded');
     expect(screen.getByTestId('refund-amount')).toHaveTextContent('40.00');
   });
-  it('does not claim a paid amount a refund went over (a credit return cancels debt, it is not money handed back)', () => {
+  it('never says a refund came out of a payment it went over, and names the gap instead', () => {
+    // refund 68.00 on an invoice whose customer paid 46.00: printing "68.00 of 46.00" reads as a broken record
     localStorage.setItem('pharmacore_lang', 'en');
-    view([issueSale({ amount_paid: 40, refund: { state: 'full', count: 1, amount: 68 } })]);
-    expect(screen.getByTestId('refund-amount')).toHaveTextContent('Refund EGP 68.00');
-    expect(screen.getByTestId('refund-amount')).not.toHaveTextContent('of');
+    view([issueSale({ total_amount: 46, amount_paid: 46, refund: { state: 'full', count: 1, amount: 68 } })]);
+    const line = screen.getByTestId('refund-amount');
+    expect(line).toHaveTextContent('Refund EGP 68.00');
+    expect(line).toHaveTextContent('more than the EGP 46.00');
+    expect(line).not.toHaveTextContent(' of ');
+    expect(line.querySelector('svg')).not.toBeNull(); // the warning marker, not only the words
+  });
+  it('keeps the "of" wording in Arabic for a refund that fits inside the payment', () => {
+    localStorage.setItem('pharmacore_lang', 'ar');
+    view([issueSale()]);
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent(/مرتجع/);
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent(/من/);
+    expect(screen.getByTestId('refund-amount').querySelector('svg')).toBeNull();
   });
   it('leaves an invoice with no return reading completed, with no refund line', () => {
     localStorage.setItem('pharmacore_lang', 'en');

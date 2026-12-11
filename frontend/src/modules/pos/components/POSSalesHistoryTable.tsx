@@ -1,5 +1,5 @@
 import React from 'react';
-import { Printer, FileDown, RotateCcw } from 'lucide-react';
+import { Printer, FileDown, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { formatDate } from '@/shared/i18n/i18n';
@@ -82,10 +82,14 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                   : s.status === 'completed'
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-rose-100 text-rose-700';
-              // what the customer actually handed over, so the refund reads as a part of it: "refund 68.00 of 400.00"
-              // says 68 came back out of 400 instead of reading as a wrong number on a 400 invoice (#2393, #2387)
+              // What the customer actually handed over: the payment net of the change, which is what a refund is a part
+              // of. "Refund 68.00 of 400.00" says 68 came back out of 400 instead of reading as a wrong number on a 400
+              // invoice (#2393). When more came back than he paid - a credit return that cancelled debt, or a row
+              // written before #2387 - the row must not claim "of" a figure the refund went over: it prints the amount
+              // and names the gap instead.
               const paid = Math.max(0, (s.amount_paid || 0) - (s.change_amount || 0));
-              const showPaid = refund !== null && paid >= refund.amount;
+              const refundBasis = paid > 0 ? paid : Math.max(0, s.total_amount || 0);
+              const overPaid = refund !== null && refund.amount > refundBasis + 0.005;
 
               const viewLabel = L('طباعة الإيصال', 'View / Print Receipt');
               const pdfLabel = L('تحميل PDF', 'Download PDF');
@@ -116,12 +120,22 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                     >
                       {statusText}
                     </span>
-                    {refund && (
-                      <div className="mt-1 text-[11px] font-semibold text-slate-600" data-testid="refund-amount">
-                        {L('مرتجع', 'Refund')} {money(refund.amount)}
-                        {showPaid && <> {L('من', 'of')} {money(paid)}</>}
-                      </div>
-                    )}
+                    {refund &&
+                      (overPaid ? (
+                        <div
+                          className="mt-1 text-[11px] font-semibold text-amber-700"
+                          data-testid="refund-amount"
+                          title={L('المرتجع أكبر من اللي اتدفع على الفاتورة', 'The refund is larger than what was paid on this invoice')}
+                        >
+                          <TriangleAlert className="inline w-3 h-3 me-1 align-[-2px]" aria-hidden="true" />
+                          {L('مرتجع', 'Refund')} {money(refund.amount)} —{' '}
+                          {L('أكثر من المدفوع', 'more than the')} {money(refundBasis)}
+                        </div>
+                      ) : (
+                        <div className="mt-1 text-[11px] font-semibold text-slate-600" data-testid="refund-amount">
+                          {L('مرتجع', 'Refund')} {money(refund.amount)} {L('من', 'of')} {money(refundBasis)}
+                        </div>
+                      ))}
                   </td>
                   <td className="px-4 py-3 text-end">
                     <div className="inline-flex items-center gap-1.5">
@@ -143,7 +157,9 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                       >
                         <FileDown className="w-4 h-4" />
                       </button>
-                      {s.status === 'completed' && canReturn && (
+                      {/* a fully returned invoice has nothing left to take back: the server refuses the return, so the
+                          button must not offer it (#2393) */}
+                      {s.status === 'completed' && refundState !== 'full' && canReturn && (
                         <button
                           type="button"
                           onClick={() => onReturn(s)}

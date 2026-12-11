@@ -138,6 +138,12 @@ test('the history row says what came back, and out of what', async ({ page, requ
   await expect(fullRow.getByTestId('sale-status')).toHaveText('مرتجع كامل');
   await expect(fullRow.getByTestId('refund-amount')).toContainText(AR(Number(full.total_amount)));
 
+  // an invoice that is fully back has nothing left to take back: no return button, or the till offers a return the
+  // server will refuse. A partly returned one still offers it.
+  const returnButton = (row: ReturnType<typeof rowOf>) => row.getByRole('button', { name: 'مرتجع مُصرَّح' });
+  await expect(returnButton(fullRow)).toHaveCount(0);
+  await expect(returnButton(partialRow)).toHaveCount(1);
+
   // an invoice nobody returned still reads «مكتملة», with no refund line
   const untouched = await sell(request, t, [b]);
   await page.reload();
