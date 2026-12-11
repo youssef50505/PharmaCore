@@ -29,13 +29,13 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
       - name: Read the text back out of the PDF (poppler)
-        run: |
-          for attempt in 1 2 3; do
-            if sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils; then break; fi
-            echo "apt attempt $attempt failed; retrying in 20s"
-            sleep 20
-          done
-          sudo apt-get install -y -qq poppler-utils
+        # The install does not trust the runner image's apt index. Image build 20261207.23.1 shipped an index
+        # without poppler-utils: apt-get update reported success in 1.6s instead of the usual 6.2s, every
+        # apt-get install answered "Unable to locate package", and no number of retries could help (#2645, #2668).
+        # The script reads the release indexes off the mirrors, fetches the .deb set and its dependencies, installs
+        # them with dpkg, and falls back to apt only if that path fails. When the package is on no mirror it stops
+        # with an error naming the codename and the mirrors it asked, instead of a fourth identical retry.
+        run: bash scripts/ci/install-poppler.sh
       - run: pip install -r backend/requirements-dev.txt
       - name: shard ${{ matrix.shard }} of 4
         working-directory: backend
