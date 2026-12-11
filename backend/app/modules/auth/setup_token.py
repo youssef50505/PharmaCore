@@ -8,6 +8,7 @@ The code is generated on this machine, printed to the server console (so whoever
 nobody who merely browses to it can), required on every write under /api/setup, and deleted the moment setup finishes:
 after the first account exists there is nothing left to protect with it, and the routes refuse anyway."""
 import hmac
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -23,6 +24,8 @@ from app.models import User
 
 TOKEN_FILENAME = ".setup_token"
 TOKEN_HEADER = "X-Setup-Token"
+
+logger = logging.getLogger(__name__)
 
 
 def token_path() -> Path:
@@ -111,9 +114,13 @@ def require_setup_token(
         raise ApiError(409, "setup_already_done", "setup_already_done")
     try:
         expected = ensure_setup_token() or ""
-    except SetupTokenUnreadable as exc:
-        # Said plainly and without the value: the owner has to fix the file, not guess.
-        raise ApiError(503, "setup_token_unreadable", str(exc),
+    except SetupTokenUnreadable:
+        # The sentence is ours and the exception goes to the log only: its text names paths inside this machine, and
+        # a screen is not the place for that. The owner has to fix the file, not guess what the server complained about.
+        logger.exception("the setup code file exists but could not be read")
+        raise ApiError(503, "setup_token_unreadable",
+                       "The setup code file exists but cannot be read, so there is no code to compare. Fix its "
+                       "permissions or delete it and restart the server to print a new code.",
                        detail_ar=("ملف كود الإعداد موجود بس مش مقروء، فمفيش كود يتقارن. صلّح صلاحياته أو امسحه "
                                   "وشغّل السيرفر تاني عشان يطبع كود جديد."))
     if not x_setup_token or not expected or not hmac.compare_digest(x_setup_token.strip(), expected):
