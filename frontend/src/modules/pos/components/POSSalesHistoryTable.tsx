@@ -1,5 +1,5 @@
 import React from 'react';
-import { Printer, FileDown, RotateCcw } from 'lucide-react';
+import { Printer, FileDown, RotateCcw, TriangleAlert } from 'lucide-react';
 import { useApp } from '@/shared/state/AppContext';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { formatDate } from '@/shared/i18n/i18n';
@@ -18,6 +18,12 @@ const HISTORY_PAY_LABELS: Record<string, { ar: string; en: string }> = {
 const STATUS_LABELS: Record<string, { ar: string; en: string }> = {
   completed: { ar: 'مكتملة', en: 'Completed' },
   refunded: { ar: 'مستردة', en: 'Refunded' },
+};
+
+// A returned invoice is not "completed" on the paper trail: the row says how much of it came back (#2393).
+const REFUND_LABELS: Record<string, { ar: string; en: string }> = {
+  partial: { ar: 'مرتجع جزئي', en: 'Partially refunded' },
+  full: { ar: 'مرتجع كامل', en: 'Fully refunded' },
 };
 
 export interface POSSalesHistoryTableProps {
@@ -60,7 +66,30 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
               const payInfo = HISTORY_PAY_LABELS[s.payment_method];
               const payText = payInfo ? L(payInfo.ar, payInfo.en) : s.payment_method;
               const statusInfo = STATUS_LABELS[s.status];
-              const statusText = statusInfo ? L(statusInfo.ar, statusInfo.en) : s.status;
+              // what came back on this invoice, when the server sent it: a sale with returns keeps status "completed"
+              // (only the old whole-invoice refund flips it), so the badge is read from the refund, not the status
+              const refund = s.refund && s.refund.count > 0 ? s.refund : null;
+              const refundState = refund ? (refund.state === 'full' ? 'full' : 'partial') : null;
+              const statusText = refundState
+                ? L(REFUND_LABELS[refundState].ar, REFUND_LABELS[refundState].en)
+                : statusInfo
+                  ? L(statusInfo.ar, statusInfo.en)
+                  : s.status;
+              const statusClass = refundState === 'full'
+                ? 'bg-rose-100 text-rose-700'
+                : refundState === 'partial'
+                  ? 'bg-amber-100 text-amber-800'
+                  : s.status === 'completed'
+                    ? 'bg-emerald-100 text-emerald-800'
+                    : 'bg-rose-100 text-rose-700';
+              // What the customer actually handed over: the payment net of the change, which is what a refund is a part
+              // of. "Refund 68.00 of 400.00" says 68 came back out of 400 instead of reading as a wrong number on a 400
+              // invoice (#2393). When more came back than he paid - a credit return that cancelled debt, or a row
+              // written before #2387 - the row must not claim "of" a figure the refund went over: it prints the amount
+              // and names the gap instead.
+              const paid = Math.max(0, (s.amount_paid || 0) - (s.change_amount || 0));
+              const refundBasis = paid > 0 ? paid : Math.max(0, s.total_amount || 0);
+              const overPaid = refund !== null && refund.amount > refundBasis + 0.005;
 
               const viewLabel = L('طباعة الإيصال', 'View / Print Receipt');
               const pdfLabel = L('تحميل PDF', 'Download PDF');
@@ -86,12 +115,27 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                   <td className="px-4 py-3 text-end font-bold">{money(s.total_amount)}</td>
                   <td className="px-4 py-3 text-center">
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        s.status === 'completed' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
-                      }`}
+                      data-testid="sale-status"
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${statusClass}`}
                     >
                       {statusText}
                     </span>
+                    {refund &&
+                      (overPaid ? (
+                        <div
+                          className="mt-1 text-[11px] font-semibold text-amber-700"
+                          data-testid="refund-amount"
+                          title={L('المرتجع أكبر من اللي اتدفع على الفاتورة', 'The refund is larger than what was paid on this invoice')}
+                        >
+                          <TriangleAlert className="inline w-3 h-3 me-1 align-[-2px]" aria-hidden="true" />
+                          {L('مرتجع', 'Refund')} {money(refund.amount)} —{' '}
+                          {L('أكثر من المدفوع', 'more than the')} {money(refundBasis)}
+                        </div>
+                      ) : (
+                        <div className="mt-1 text-[11px] font-semibold text-slate-600" data-testid="refund-amount">
+                          {L('مرتجع', 'Refund')} {money(refund.amount)} {L('من', 'of')} {money(refundBasis)}
+                        </div>
+                      ))}
                   </td>
                   <td className="px-4 py-3 text-end">
                     <div className="inline-flex items-center gap-1.5">
@@ -113,7 +157,9 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                       >
                         <FileDown className="w-4 h-4" />
                       </button>
-                      {s.status === 'completed' && canReturn && (
+                      {/* a fully returned invoice has nothing left to take back: the server refuses the return, so the
+                          button must not offer it (#2393) */}
+                      {s.status === 'completed' && refundState !== 'full' && canReturn && (
                         <button
                           type="button"
                           onClick={() => onReturn(s)}
