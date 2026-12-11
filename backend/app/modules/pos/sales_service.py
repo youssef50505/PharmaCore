@@ -88,6 +88,40 @@ def hide_cost(data: dict) -> dict:
     return data
 
 
+def refund_totals(db: Session, sale_ids: Sequence[int]) -> dict:
+    """{sale id: (returns, money)} for these invoices: how many returns each carries and what they paid back.
+
+    One grouped query for the whole page, not one per invoice: the history asks for up to 200 rows at a time and
+    a per-row read would put a query behind every badge (#2393).
+    """
+    ids = [int(i) for i in sale_ids if i is not None]
+    if not ids:
+        return {}
+    rows = (db.query(SaleReturn.sale_id, func.count(SaleReturn.id),
+                     func.coalesce(func.sum(SaleReturn.refund_amount), 0.0))
+            .filter(SaleReturn.sale_id.in_(ids))
+            .group_by(SaleReturn.sale_id)
+            .all())
+    return {sale_id: (int(count), D(amount)) for sale_id, count, amount in rows}
+
+
+def refund_view(items: Sequence[dict], returns: int, amount) -> dict:
+    """What came back on this invoice, in the words the history row needs (#2393).
+
+    `amount` is the money the returns posted - the sum of `sale_returns.refund_amount` - not the invoice total and
+    not the payment: a full return can give back less than the customer handed over (his line's share of the bill,
+    the part that cancelled debt, the insurer's part), and the row has to show the figure that actually left the
+    drawer. Whether the invoice is *fully* back is read from the goods instead of the money: every line's tablets
+    came back. Money would call an invoice with one cheap line still on the shelf "full".
+    """
+    if not returns:
+        return {"state": "none", "count": 0, "amount": 0.0}
+    line_tablets = sum(int(it.get("line_tablets") or 0) for it in items)
+    back_tablets = sum(int(it.get("returned_tablets") or 0) for it in items)
+    full = bool(line_tablets) and back_tablets >= line_tablets
+    return {"state": "full" if full else "partial", "count": int(returns), "amount": money_float(D(amount))}
+
+
 def receipt_identities(db: Session, sales: Sequence[Sale]) -> dict:
     """The shop identity each of these sales was issued under, read from the row frozen when the sale was written.
 
@@ -1088,7 +1122,15 @@ def list_sales(response: Response, branch_id: Optional[int], status: str, limit:
     # one read of the settings and one of the frozen identity rows for the whole page: a reprint from the history
     # prints the number each invoice was issued under, not the one the terminal opened with (#2429)
     identities = receipt_identities(db, rows)
-    return [serialize_sale(s, current_user, shop=identities[s.id]) for s in rows]
+    # what came back on each of these invoices, in one query for the page (#2393)
+    refunds = refund_totals(db, [s.id for s in rows])
+    out = []
+    for s in rows:
+        data = serialize_sale(s, current_user, shop=identities[s.id])
+        returns, amount = refunds.get(s.id, (0, Decimal("0")))
+        data["refund"] = refund_view(data["items"], returns, amount)
+        out.append(data)
+    return out
 
 
 def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[str] = None):

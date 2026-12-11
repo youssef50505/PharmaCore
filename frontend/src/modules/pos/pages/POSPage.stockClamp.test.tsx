@@ -75,6 +75,21 @@ describe('a quantity this tab cannot take (#2538)', () => {
     expect(screen.getByText(/The 1 strip\(s\) that were on the line were removed to make room for the box\./)).toBeInTheDocument();
   });
 
+  it('speaks the clamp in Arabic, with the number and the strip it took off the line (#2683)', async () => {
+    // the cashier in an Egyptian pharmacy reads Arabic, and the e2e that pins this sentence drives the English till
+    localStorage.setItem('pharmacore_lang', 'ar');
+    stubServer();
+    await renderPOS();
+    await scan('111');
+    const boxes = await screen.findByLabelText(/ - العلب$/);
+    fireEvent.change(boxes, { target: { value: '99' } });
+    // the same 37 boxes the English test reads, in Arabic-Indic digits (formatNum uses ar-EG)
+    await waitFor(() => expect((boxes as HTMLInputElement).value).toBe('37'));
+    expect(await screen.findByText(/المتاح ٣٧ علبة بس، والكمية اتقصرت على المتاح في المخزون\./)).toBeInTheDocument();
+    // and the sentence that says the strip the scan left on the line was taken off to make room
+    expect(screen.getByText(/والشريط اللي كان على السطر \(١\) اتشال عشان العلبة تاخد مكانه\./)).toBeInTheDocument();
+  });
+
   it('lets an empty line take all 37 boxes, so the clamp is not an off-by-one', async () => {
     stubServer();
     await renderPOS();

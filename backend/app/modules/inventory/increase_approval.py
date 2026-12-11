@@ -56,6 +56,50 @@ def assess(db: Session, batch, quantity: int) -> dict:
     }
 
 
+def assess_shelf(db: Session, baseline: int, quantity: int) -> dict:
+    """The same assessment against the medicine's whole shelf instead of one batch (#2298).
+
+    A new lot and an increase on an existing lot are the same shelf jump, so the door that opens a lot cannot be the
+    one door the limit does not see.
+    """
+    pct = limit_pct(get_settings_dict(db))
+    current = D(baseline or 0)
+    increase = D(quantity)
+    over = bool(pct) and increase * 100 > current * pct
+    return {
+        "current_quantity": float(current),
+        "new_quantity": float(current + increase),
+        "increase": float(increase),
+        "increase_pct": float((increase * 100 / current).quantize(Decimal("0.01"))) if current else None,
+        "limit_pct": None if pct is None else float(pct),
+        "over_limit": over,
+    }
+
+
+def refuse_if_needed_for_shelf(db: Session, user: User, baseline: int, quantity: int,
+                               allow_large: bool = False) -> dict:
+    """`refuse_if_needed`, with the medicine's shelf as the baseline and the same two refusals."""
+    a = assess_shelf(db, baseline, quantity)
+    if a["over_limit"] and not has_role(user, "admin"):
+        if allow_large:
+            raise ApiError(
+                403,
+                "stock_increase_needs_owner",
+                f"زيادة {a['increase']:.0f} على رصيد {a['current_quantity']:.0f} أكبر من الحد ({a['limit_pct']:.0f}%)، "
+                f"والموافقة عليها للمالك بس. "
+                f"(An increase over the owner's {a['limit_pct']:.0f}% limit can only be approved by the owner.)",
+            )
+        raise ApiError(
+            422,
+            "stock_increase_needs_approval",
+            f"زيادة {a['increase']:.0f} على رصيد {a['current_quantity']:.0f} أكبر من الحد ({a['limit_pct']:.0f}%). "
+            f"الزيادة اللي من غير مستند محتاجة موافقة المالك. "
+            f"(Adding {a['increase']:.0f} to {a['current_quantity']:.0f} is over the owner's "
+            f"{a['limit_pct']:.0f}% limit for stock with no document behind it; the owner has to approve it.)",
+        )
+    return a
+
+
 def refuse_if_needed(db: Session, user: User, batch, quantity: int, allow_large: bool = False) -> dict:
     """The assessment, and the refusal when the increase is over the limit. Nothing is written on a refusal.
 

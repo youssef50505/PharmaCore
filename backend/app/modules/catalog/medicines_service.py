@@ -22,6 +22,7 @@ from app.models.base import local_now
 from app.core.permissions import can_see_cost, has_role
 from app.schemas import MAX_MONEY
 from app.modules.catalog import price_change_guard
+from app.modules.inventory import stock_increase
 from app.modules.catalog.importing.normalize import internal_barcode, product_key, normalize_header, parse_decimal
 from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
@@ -504,25 +505,13 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
             batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                     MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                     MedicineBatch.status == "active").first())
-            if batch:
-                # add in SQL, not on the object: a sale committed between this transaction's read and its
-                # write would otherwise be overwritten with an absolute number
-                db.execute(
-                    update(MedicineBatch)
-                    .where(MedicineBatch.id == batch.id)
-                    .values(quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty)
-                )
-            else:
-                batch = MedicineBatch(
-                    medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry, quantity=qty,
-                    initial_quantity=qty, purchase_price=med.purchase_price, selling_price=med.selling_price,
-                    status="expired" if expiry <= clock.today() else "active")
-                db.add(batch)
-                db.flush()
-            db.add(StockMovement(
-                medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-                **movement_cost(med.purchase_price, med), reference_type="CSV_STOCK",
-                reason="Opening stock from CSV import", user_id=current_user.id))
+            # one door for stock with no document behind it: the owner's limit, the movement and the review line
+            # live in increase_stock, not in this loop (#2298)
+            stock_increase.increase_stock(
+                db, user=current_user, medicine=med, branch_id=branch_id, quantity=qty, source="csv_import",
+                batch=batch, batch_number=number, expiry_date=expiry, reference_type="CSV_STOCK",
+                reason="Opening stock from CSV import",
+            )
             stock_units += qty
         log_audit(db, "OPENING_STOCK_IMPORTED", "medicine", details=f"CSV import: {stock_units} units in {len(lots)} batches.",
                   user=current_user, severity="warning")
@@ -1108,6 +1097,10 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
     ).first():
         raise ApiError(400, "batch_duplicate", _lot_date_taken(payload.batch_number, payload.expiry_date, adding=True))
 
+    # A new lot is stock appearing with no document behind it, exactly like the manual screen: it answers the same
+    # owner limit, measured on the medicine's whole shelf, before anything is written (#2298).
+    verdict = stock_increase.refuse_over_shelf(db, current_user, med, payload.branch_id, payload.quantity)
+
     batch = MedicineBatch(
         medicine_id=payload.medicine_id,
         branch_id=payload.branch_id,
@@ -1125,6 +1118,7 @@ def _add_medicine_batch_locked(db: Session, current_user: User, payload: BatchCr
     )
     db.add(batch)
     db.flush()
+    stock_increase.review_line(db, current_user, batch, verdict, "batch_create")
     if payload.selling_price is not None:
         price_change_guard.apply_to_batch(
             db, batch, money_round(D(payload.selling_price)), approved=payload.approve_price_change,

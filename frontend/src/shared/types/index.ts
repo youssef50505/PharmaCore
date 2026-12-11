@@ -141,6 +141,10 @@ export interface SaleRecord {
   /** insurance split of the invoice; null when the sale was not insured */
   insurance?: { company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number; company_share: number; customer_share: number; outstanding: number } | null;
   status: string;
+  /** what came back on this invoice: the money the returns posted (the sum of `sale_returns.refund_amount`) and
+   *  whether every line came back, so the history row can say "partially refunded 68.00" instead of "completed"
+   *  (#2393). Absent on payloads that do not carry it, such as the checkout answer. */
+  refund?: { state: 'none' | 'partial' | 'full'; count: number; amount: number } | null;
   loyalty_points_earned: number;
   loyalty_points_redeemed: number;
   notes: string;
