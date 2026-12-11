@@ -1,7 +1,7 @@
 <!doctype html>
 <html dir="rtl" lang="ar">
 <head>
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zAVEntCWwR2frfdmc5Rd1FZxWKIIlD9bV/VP+BelOCc='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-c7QZLgDQwcCpIkCSZq6SJXucHgckKyp9T2lbUV4DL+k='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PharmaCore ERP</title>
@@ -31,7 +31,7 @@
     button.primary { background:var(--teal); border-color:var(--teal); color:#042f2b; font-weight:600; }
     button:disabled { opacity:.55; cursor:default; }
     .nav { display:flex; justify-content:space-between; margin-top:24px; }
-    .msg { min-height:1.4em; margin-top:10px; font-size:13px; color:var(--warn); }
+    .msg { min-height:1.4em; margin-top:10px; font-size:13px; color:var(--warn); white-space:pre-line; }
     .msg.ok { color:#5eead4; }
     .msg.bad { color:var(--danger); }
     ul.lan { list-style:none; padding:0; margin:8px 0; }
@@ -190,22 +190,77 @@
         'branch name is required': 'اسم الفرع مطلوب',
         'owner name is required': 'اسم المالك مطلوب'
       };
-      function friendlyError(e) {
-        var raw = String(e && e.message || e);
+      /* #1719 failure copy: begin */
+      // The setup screen is the first thing a shop sees, and often the only guidance it has. Every failure the
+      // runner can hand back gets a sentence that says what happened and what to do next; the engine's own words
+      // (an errno, a stack line) stay on a second line for support, never as the headline.
+      var FOLDER_ERR = {
+        EACCES: ['المجلد ده مش قابل للكتابة. اختار مجلد تاني أو صلّح صلاحياته.', 'This folder cannot be written to. Choose another folder, or fix its permissions.'],
+        EPERM: ['المجلد ده مش قابل للكتابة. اختار مجلد تاني أو صلّح صلاحياته.', 'This folder cannot be written to. Choose another folder, or fix its permissions.'],
+        EROFS: ['المجلد على قرص للقراءة بس. اختار مجلد على قرص تقدر تكتب عليه.', 'That folder is on a read-only disk. Choose a folder on a disk you can write to.'],
+        ENOSPC: ['مفيش مساحة كفاية على القرص اللي فيه المجلد. فرّغ مساحة أو اختار قرص تاني.', 'There is not enough free space on that disk. Free some space or choose another disk.'],
+        ENOTDIR: ['المسار ده مش مجلد. اختار مجلد صحيح.', 'That path is not a folder. Choose a real folder.'],
+        ENOENT: ['مش لاقيين المسار ده. اختار مجلد موجود أو اعمل واحد جديد.', 'That path does not exist. Choose an existing folder or create one.'],
+      };
+      var WIZ_TEXT = {
+        folder_generic: ['المجلد ده مش صالح للنسخ الاحتياطي. اختار مجلد تاني.', 'That folder cannot hold backups. Choose another folder.'],
+        account_invalid: ['البيانات اللي اتدخلت مش مقبولة. راجع الاسم وكلمة المرور وحاول تاني.', 'The details entered were not accepted. Check the name and the password and try again.'],
+        account_engine: ['المحرك مش متاح، فمقدرناش نعمل حساب المالك. اضغط "ابدأ التشغيل" تاني؛ لو اتكرر ابعت السجل للدعم.', 'The engine is not reachable, so the owner account could not be created. Press Finish to try again; if it repeats, send us the log.'],
+        account_owner: ['لازم حساب مالك للصيدلية الجديدة. كمّل بيانات المالك في الصفحة اللي قبل دي.', 'A new pharmacy needs an owner account. Fill in the owner details on the previous page.'],
+        server: ['عنوان السيرفر مش صحيح. اكتبه بالشكل http://192.168.1.10:8000 وحاول تاني.', 'That server address is not valid. Write it as http://192.168.1.10:8000 and try again.'],
+        busy: ['الإعداد شغال بالفعل. استنى لحد ما يخلص.', 'Setup is already running. Wait for it to finish.'],
+        generic: ['مقدرناش نكمّل الإعداد. جرّب تاني؛ لو اتكرر ابعت السطور اللي تحت للدعم.', 'Setup could not finish. Try again; if it repeats, send the lines below to support.'],
+      };
+      function bil(c) { return c[0] + ' / ' + c[1]; }
+      function errnoOf(raw) {
+        var m = /\b(EACCES|EPERM|EROFS|ENOSPC|ENOTDIR|ENOENT)\b/.exec(raw);
+        return m ? m[1] : '';
+      }
+      // The sentence, then the engine's own line under it: one line, cut short, so the screen never turns into a log.
+      function withDetail(sentence, raw) {
+        var detail = String(raw || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean).join(' | ');
+        if (!detail || sentence.indexOf(detail) !== -1) return sentence;
+        return sentence + '\n' + detail.slice(0, 160);
+      }
+      function friendlyError(e, r) {
+        var raw = String(e && e.message || e || '');
+        var code = r && r.code;
+        var step = r && r.step;
+        // An engine that will not start: the shell already wrote the pharmacist's copy (title, what happened, the
+        // log path). Show that, not "the engine exited with code 1".
+        if (step === 'engine' && r && r.failure) {
+          var f = r.failure;
+          var head = f.title.ar + ' / ' + f.title.en + ' — ' + f.summary.ar + ' / ' + f.summary.en;
+          return f.logFile ? head + '\n' + 'السجل / Log: ' + f.logFile : head;
+        }
+        // A first start that is merely slow keeps its own message, with the retry path.
         var slow = raw.match(/did not respond on .+?\. Check logs at (.+)$/);
         if (slow) return 'المحرك احتاج وقتًا أطول من المعتاد لأول تشغيل. اضغط "ابدأ التشغيل" للمحاولة مرة أخرى؛ إن تكرر، افتح السجل: ' + slow[1] + ' / The engine took too long on its first start. Press Finish to retry; if it repeats, see the log: ' + slow[1];
+        // A field the IPC validator refused: say which one in the reader's language.
         var m = raw.match(/InvalidIpcArgument: (.+)$/);
-        if (!m) return raw;
-        var detail = m[1];
-        var ar = IPC_ERROR_AR[detail];
-        return ar ? ar + ' / ' + detail : 'تحقق من البيانات المدخلة / Check the entered data: ' + detail;
+        if (m) {
+          var ar = IPC_ERROR_AR[m[1]];
+          return ar ? ar + ' / ' + m[1] : bil(WIZ_TEXT.account_invalid) + '\n' + m[1].slice(0, 160);
+        }
+        if (step === 'backup' || code === 'folder_unusable') {
+          return withDetail(bil(FOLDER_ERR[errnoOf(raw)] || WIZ_TEXT.folder_generic), raw);
+        }
+        if (step === 'account') {
+          if (code === 'admin_required') return bil(WIZ_TEXT.account_owner);
+          if (code === 'invalid') return withDetail(bil(WIZ_TEXT.account_invalid), raw);
+          return withDetail(bil(WIZ_TEXT.account_engine), raw);
+        }
+        if (code === 'bad_server') return withDetail(bil(WIZ_TEXT.server), raw);
+        if (code === 'busy') return bil(WIZ_TEXT.busy);
+        return withDetail(bil(WIZ_TEXT.generic), raw);
       }
+      /* #1719 failure copy: end */
       function finish() {
         setBusy(true); msg('جارٍ التجهيز، قد يستغرق دقيقة… / Setting up, this can take a minute…');
         bridge.setup.complete(gather()).then(function (r) {
           if (r && r.ok) { msg('تم / Done', 'ok'); return; }
           setBusy(false);
-          msg(friendlyError((r && r.error) || 'فشل الإعداد / Setup failed'), 'bad');
+          msg(friendlyError(r && r.error, r), 'bad');
           if (r && r.step && NAMES[r.step] !== undefined && r.step !== 'engine') show(NAMES[r.step]);
         }).catch(function (e) { setBusy(false); msg(friendlyError(e), 'bad'); });
       }
