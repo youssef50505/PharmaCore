@@ -286,6 +286,8 @@ SPECIFIC_CODES: dict[str, str] = {
     "csv_negative_values": "Negative prices and stock values are not allowed in the CSV (400).",
     "csv_price_too_large": "A CSV medicine price exceeds the supported money limit (400).",
     "medicine_barcode_taken": "Another medicine already uses this barcode (400).",
+    "medicine_barcode_required": "A new medicine needs the barcode printed on its pack, or the owner says the pack has none (400).",
+    "barcode_review_action_invalid": "A barcode review answer is neither kept nor replaced (400).",
     "medicine_changed_elsewhere": "The medicine changed after the editor loaded it (412, ETag mismatch).",
     "quantity_invalid": "Quantity or unit is not valid for the medicine (400).",
     "discount_exceeds_line": "Item discount is more than the line subtotal (400).",

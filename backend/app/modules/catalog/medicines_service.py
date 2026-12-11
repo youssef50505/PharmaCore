@@ -22,7 +22,7 @@ from app.models.base import local_now
 from app.core.permissions import can_see_cost, has_role
 from app.schemas import MAX_MONEY
 from app.modules.catalog import price_change_guard
-from app.modules.catalog.importing.normalize import normalize_header, parse_decimal
+from app.modules.catalog.importing.normalize import internal_barcode, product_key, normalize_header, parse_decimal
 from app.modules.catalog.importing.schema import HEADER_ALIASES
 from app.schemas.catalog_inventory import MAX_UNITS, BatchCreate, BatchExpiryCorrect, MedicineCreate, MedicineUpdate
 from app.shared.search import escape_like, fold_match, normalize_digits, normalize_query, strip_invisible
@@ -669,6 +669,13 @@ def create_medicine(db: Session, current_user: User, payload: MedicineCreate) ->
 def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCreate) -> dict:
     # Store barcodes as ASCII digits: scanners send ASCII, so an Arabic-Indic barcode would never scan.
     barcode = normalize_digits(payload.barcode).strip()
+    if payload.barcode_kind == "in_store":
+        # A pack with no printed barcode: the server generates one from the importer's own EAN-13 prefix-2 generator,
+        # never a random number shaped like a manufacturer's GTIN (#1737).
+        barcode = _in_store_barcode(db, payload, barcode)
+    elif not barcode:
+        raise ApiError(400, "medicine_barcode_required",
+                       "A printed barcode is required. Choose 'no barcode on the pack' to have one generated.")
     _check_create_payload(db, payload, barcode)
     med = _medicine_from_payload(payload, barcode)
     db.add(med)
@@ -679,6 +686,80 @@ def _create_medicine_locked(db: Session, current_user: User, payload: MedicineCr
     _commit_new_medicine(db)
     db.refresh(med)
     return _with_price_warning(med, serialize_medicine(med))
+
+
+def _in_store_barcode(db: Session, payload: MedicineCreate, typed: str) -> str:
+    """The in-store code for a pack that carries none: deterministic from the product, unique in the catalogue.
+
+    A typed code wins: the pharmacist may have scanned the pack's own in-store sticker. Otherwise the seed is the same
+    product key the importer uses, so re-adding the same product gives the same code."""
+    if typed:
+        return typed
+    seed = product_key(payload.name_en, payload.name_ar, payload.strength, payload.dosage_form,
+                       payload.package_size, payload.manufacturer) or payload.name_en
+    attempt = 0
+    code = internal_barcode(seed, attempt)
+    while _barcode_taken(db, code):
+        attempt += 1
+        code = internal_barcode(seed, attempt)
+    return code
+
+
+def barcodes_failing_check_digit(db: Session) -> dict:
+    """Medicines whose barcode claims to be a GTIN but fails the GS1 check digit - a review, never a rewrite (#1737).
+
+    The old add-medicine form invented a barcode shaped like an Egyptian GTIN (622 prefix) without computing the check
+    digit, so these codes are almost certainly not on any pack. They are listed for the owner to resolve because a
+    wrong barcode may already be printed on a shelf label: rewriting it here would break the label and the recall trail.
+    A real printed GTIN always passes, so a code that fails is either mistyped or generated.
+    """
+    from app.modules.catalog.importing.normalize import gs1_check_digit
+
+    suspects = []
+    query = db.query(Medicine).filter(Medicine.barcode.isnot(None), Medicine.barcode_reviewed_at.is_(None))
+    for med in query.all():
+        code = (med.barcode or "").strip()
+        if not code.isdigit() or len(code) not in (8, 12, 13, 14):
+            continue  # not a GTIN shape: a supplier's own code, nothing to check
+        if gs1_check_digit(code[:-1]) == int(code[-1]):
+            continue
+        suspects.append({"id": med.id, "name_en": med.name_en, "name_ar": med.name_ar,
+                         "barcode": code, "barcode_kind": getattr(med, "barcode_kind", "printed"),
+                         "starts_with_egypt_prefix": code.startswith("622")})
+    return {"count": len(suspects), "medicines": suspects}
+
+
+def resolve_barcode_review(db: Session, current_user: User, medicine_id: int, action: str) -> dict:
+    """The owner's answer on one flagged barcode: keep the number, or replace it with a generated in-store one (#1737).
+
+    Neither path rewrites silently: "kept" records the decision and leaves the code exactly as it is (it may already be
+    on a shelf label), and "replaced" goes through the same in_store generation as the add form. Both are audited with
+    who and when, and the medicine drops out of the review list either way.
+    """
+    if action not in ("kept", "replaced"):
+        raise ApiError(400, "barcode_review_action_invalid", "Action must be 'kept' or 'replaced'.")
+    with WRITE_LOCK:
+        med = db.query(Medicine).filter(Medicine.id == medicine_id).with_for_update().first()
+        if not med:
+            raise ApiError(404, "medicine_not_found", "Medicine not found.")
+        before = med.barcode
+        if action == "replaced":
+            if getattr(med, "barcode_kind", "printed") == "in_store":
+                pass  # already an in-store code: nothing to regenerate, the decision is what is recorded
+            else:
+                payload = MedicineCreate(name_en=med.name_en, name_ar=med.name_ar, barcode="", barcode_kind="in_store",
+                                         purchase_price=med.purchase_price, selling_price=med.selling_price)
+                med.barcode = _in_store_barcode(db, payload, "")
+                med.barcode_kind = "in_store"
+        med.barcode_reviewed_at = clock.now()
+        med.barcode_review_action = action
+        log_audit(db, "MEDICINE_BARCODE_REVIEWED", "medicine", str(med.id),
+                  f"{action} {before}" + (f" -> {med.barcode}" if action == "replaced" else ""), user=current_user)
+        db.commit()
+        db.refresh(med)
+        return {"id": med.id, "barcode": med.barcode, "barcode_kind": getattr(med, "barcode_kind", "printed"),
+                "barcode_reviewed_at": med.barcode_reviewed_at.isoformat() if med.barcode_reviewed_at else None,
+                "barcode_review_action": med.barcode_review_action}
 
 
 def _check_create_payload(db: Session, payload: MedicineCreate, barcode: str) -> None:
@@ -703,6 +784,7 @@ def _medicine_from_payload(payload: MedicineCreate, barcode: str) -> Medicine:
         brand_name=strip_invisible(payload.brand_name).strip(),
         active_ingredient=payload.active_ingredient.strip(),
         barcode=barcode,
+        barcode_kind=payload.barcode_kind,
         category=payload.category.strip(),
         manufacturer=payload.manufacturer.strip(),
         dosage_form=payload.dosage_form.strip(),
