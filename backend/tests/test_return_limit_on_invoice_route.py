@@ -2,8 +2,9 @@
 
 `cash_out_approval_threshold` was checked in `create_return_invoice` (POST /api/returns) and nowhere in `create_return`
 (POST /api/sales/{id}/returns), the route the counter uses with the invoice in hand: a pharmacist refunded 500.00 with
-the limit at 100.00, the drawer paid it, and no approval request existed. The gate is on what leaves the drawer: the
-refund less the insurer's part and the part that cancels a customer's debt."""
+the limit at 100.00, the drawer paid it, and no approval request existed. The gate is on the return's whole value, with
+the cash that leaves the drawer as a second check (#2041): the part that cancels a customer's debt and the insurer's
+part do not leave the drawer, but they are money given up all the same."""
 import os
 import sys
 import tempfile
@@ -137,23 +138,29 @@ class ReturnLimitOnInvoiceRouteTests(unittest.TestCase):
         self.assertFalse(r.json().get("pending"))
         self.assertEqual(self.returns_of(sale), 1)
 
-    def test_a_credit_return_that_only_cancels_debt_moves_no_cash_so_it_is_not_held(self):
+    def test_a_credit_return_that_only_cancels_debt_is_held_at_its_value(self):
+        """500.00 of debt cancelled and 0.00 out of the drawer is still 500.00 the shop gives up (#2041)."""
         sale = self.sell(customer_id=self.customer(), payment_method="credit", amount_paid=0)
-        r = self.ret(self.pharm, sale)  # 500.00 of debt cancelled, 0.00 out of the drawer
+        r = self.ret(self.pharm, sale)  # 500.00 of debt cancelled, 0.00 out of the drawer, limit 100.00
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertFalse(r.json().get("pending"), r.json())
-        self.assertEqual(self.returns_of(sale), 1)
+        self.assertTrue(r.json().get("pending"), r.json())
+        self.assertEqual(r.json()["refund_value"], 500.0)
+        self.assertEqual(r.json()["total"], 0.0, "no cash leaves the drawer on this one")
+        self.assertEqual(self.returns_of(sale), 0, "the debt is still owed until the owner decides")
 
-    def test_an_insured_return_is_gated_on_the_customer_share(self):
+    def test_an_insured_return_is_gated_on_its_whole_value(self):
+        """A 500.00 return with 450.00 on the insurer's claim is a 500.00 return, not a 50.00 one (#2041)."""
         cust = self.customer()
         co = self.c.post("/api/insurance/companies", headers=self.admin, json={"name_en": "LimitCo", "default_coverage_pct": 0}).json()["id"]
         pol = self.c.post(f"/api/customers/{cust}/policies", headers=self.admin,
                           json={"company_id": co, "member_no": "L1", "coverage_pct": 90}).json()["id"]
         sale = self.sell(customer_id=cust, insurance_policy_id=pol)  # 500.00: the insurer owes 450.00, the customer paid 50.00
-        r = self.ret(self.pharm, sale)  # 450.00 comes off the claim, only 50.00 leaves the drawer: under the 100.00 limit
+        r = self.ret(self.pharm, sale)  # 450.00 comes off the claim and only 50.00 leaves the drawer, but the return is worth 500.00
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertFalse(r.json().get("pending"), r.json())
-        self.assertEqual(self.returns_of(sale), 1)
+        self.assertTrue(r.json().get("pending"), r.json())
+        self.assertEqual(r.json()["refund_value"], 500.0)
+        self.assertEqual(r.json()["total"], 50.0, "only the customer's share would leave the drawer")
+        self.assertEqual(self.returns_of(sale), 0, "nothing is returned before the owner decides")
 
     def test_a_held_insured_return_does_not_touch_the_claim(self):
         cust = self.customer()

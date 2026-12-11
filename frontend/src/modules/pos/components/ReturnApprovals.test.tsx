@@ -49,6 +49,14 @@ describe('ReturnApprovals', () => {
     expect(screen.getByText(/Waiting for the owner|مستني المالك/)).toBeTruthy();
   });
 
+
+  it('shows the owner the value, the cash and the debt he is signing', async () => {
+    setup('admin', [{ ...PENDING, total: 68, refund_value: 268, cash_out: 68, debt_cancelled: 200 }]);
+    expect(await screen.findByText(/268/)).toBeTruthy();
+    expect(screen.getByText(/cash out|كاش من الدرج/)).toBeTruthy();
+    expect(screen.getByText(/debt cancelled|دين بيتلغي/)).toBeTruthy();
+  });
+
   it('renders nothing when there is nothing waiting', async () => {
     setup('admin', []);
     await waitFor(() => expect(screen.queryByTestId('return-approvals')).toBeNull());
