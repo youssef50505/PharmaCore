@@ -49,9 +49,13 @@ test('typing more boxes than in stock clamps with one toast and no React render 
     await clamp;
     // #2683: the toast names the number the field landed on, in the unit the cashier typed, instead of a bare
     // "exceeds available stock". The number itself is the seed's business, the sentence is the contract.
-    await expect(
-      page.getByText(/Only \d+ box\(es\) available, so the quantity was cut to what the shelf has\./).first(),
-    ).toBeVisible({ timeout: 20_000 });
+    const toast = page.getByText(/Only \d+ box\(es\) available, so the quantity was cut to what the shelf has\./).first();
+    await expect(toast).toBeVisible({ timeout: 20_000 });
+    // and the number in the sentence is the number the column is showing. This spec drives the English till (its nav
+    // and column labels are English locators), so the Arabic sentence is not reached here; the figure is the part that
+    // has to agree in both languages, and it is checked against the field rather than against the words.
+    const landed = await boxes.inputValue();
+    expect(await toast.innerText()).toContain(landed);
     expect(errors.filter((e) => /while rendering a different component/.test(e))).toEqual([]);
   } finally {
     if (opened !== null) {
