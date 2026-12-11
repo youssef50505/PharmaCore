@@ -35,9 +35,10 @@ runs every gate below and prints a PASS/FAIL summary at the end (exit code 0 onl
 
 Pages are code-split per route (`React.lazy` in App.tsx), so the entry chunk is what a login pays for and each page loads on demand. `scripts/check-bundle-budget.mjs` runs after the build in verify.sh and fails when any of these move past the budget (gzipped JS, ~15% headroom over the sizes when the budget was set):
 
-- entry chunk: 110 KB (was 326 KB before splitting, 93 KB after)
-- largest chunk: 130 KB (currently the recharts chart chunk at 97.5 KB, loads only with the reports page)
-- all JS combined: 410 KB (400 -> 450 on 2026-11-30 at 397 KB; 450 -> 455 on 2026-12-01 for the owner-approved Arabic localization batch; 455 -> 465 -> 480 -> 500 during the sprint, then back to 400 on 2026-12-05 with the chart replacement, which left ~41 KB of headroom; that headroom was spent in three days, so main sat at 399.4 KB and every UI PR failed on the total alone, and 400 -> 410 on 2026-12-08 unblocks the queue)
+- entry chunk: 110 KB
+- largest chunk: 130 KB
+- first load (index + vendor + shared + icons + runtime): 160 KB
+- all JS combined: 415 KB. The first-run setup screens (`SetupWizard-*`) are **excluded from the total by name** and carry their own 25 KB cap, because they only exist before the first account does; if that chunk is missing from the build the check fails, so the exclusion cannot widen. A second exemption needs a written decision, not a line in the file. The history of every raise is in the comments of `scripts/check-bundle-budget.mjs`.
 
 To change a threshold, edit the constants at the top of `scripts/check-bundle-budget.mjs` and justify the change in the PR.
 ### Visual regression baselines

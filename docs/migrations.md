@@ -18,7 +18,7 @@ python -m alembic revision -m "add x to y"   # revision جديد (بتكتبه �
 1. عدّل الـ model، وبعدين اكتب revision فيه `op.add_column` / `op.alter_column` (على SQLite الـ batch mode شغال تلقائيا).
 2. كل revision لازم يتجرب على قاعدة فاضية وعلى نسخة من قاعدة قديمة. خد نسخة احتياطية قبل ما تطبقه على بيانات حقيقية.
 3. تحويل أعمدة الفلوس من Float إلى Numeric اتنفذ في `0011_money_numeric` و`0012_money_numeric_rest` (شوف تحت). سجل الموافقة على التحويل مش جوه الريبو، وأي تعديل جديد على أعمدة الفلوس محتاج موافقة المالك زي الأول.
-4. `main.py` مبقاش بيضيف أعمدة ولا فهارس. عند الإقلاع `app/core/schema_guard.py` بيفحص بس: لو قاعدة موجودة ناقصها عمود من الـ models، أو الـ revision فيها مختلف عن الأحدث، التطبيق **بيرفض يشتغل** برسالة واضحة بدل ما يفشل في أول استعلام. الحل: نسخة احتياطية ثم `python -m app.safe_upgrade` (الديسكتوب بيعملها لوحده قبل التشغيل). أي عمود جديد = model + revision، في مكان واحد.
+4. `main.py` مبقاش بيضيف أعمدة ولا فهارس. عند الإقلاع `app/core/schema_guard.py` بيفحص بس: لو قاعدة موجودة ناقصها عمود من الـ models، أو الـ revision فيها مختلف عن الأحدث، التطبيق **بيرفض يشتغل** برسالة واضحة بدل ما يفشل في أول استعلام. الحل: نسخة احتياطية ثم `python -m app.modules.platform.safe_upgrade` (الديسكتوب بيعملها لوحده قبل التشغيل). أي عمود جديد = model + revision، في مكان واحد.
 5. الـ baseline مفيهوش downgrade. الرجوع بنسخة احتياطية.
 
 الاختبار: `backend/tests/test_migrations.py` (رأس واحد، والترقية بتعمل كل الجداول).
@@ -56,7 +56,7 @@ API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا
 قبل كده دفعة المورد النقدية ماكانش ليها فرع، فكانت بتنقص درج **كل** الفروع وتقفيلة اليوم. دلوقتي `supplier_payments.branch_id` (nullable، فيه index) بيحدد الدرج اللي الفلوس خرجت منه.
 
 ### قبل التطبيق على بيانات حقيقية
-- خد نسخة احتياطية الأول (`python -m app.safe_upgrade` بياخدها لوحده).
+- خد نسخة احتياطية الأول (`python -m app.modules.platform.safe_upgrade` بياخدها لوحده).
 - الـ migration بتنسخ الفرع من فرع اللي دفع (`users.branch_id`). لو في دفعة اللي دفعها ملوش فرع، **بتقف قبل أي تغيير** وتطبع أرقام الدفعات، وتغيّر فرع المستخدم وتعيد التشغيل.
 - الصفوف القديمة اللي فرعها فاضي (لو اتضافت قبل الـ backfill) بتفضل بتتحسب في كل الفروع لحد ما تتعبّى.
 
@@ -72,15 +72,15 @@ API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا
 
 ```bash
 # Docker: قبل docker compose up -d بالنسخة الجديدة
-docker compose run --rm api python -m app.safe_upgrade --check   # بيقول فين قاعدة البيانات، ومبيغيرش حاجة
-docker compose run --rm api python -m app.safe_upgrade           # نسخة احتياطية ثم upgrade
+docker compose run --rm api python -m app.modules.platform.safe_upgrade --check   # بيقول فين قاعدة البيانات، ومبيغيرش حاجة
+docker compose run --rm api python -m app.modules.platform.safe_upgrade           # نسخة احتياطية ثم upgrade
 docker compose up -d --build
 
 # من غير Docker (من فولدر backend)
-python -m app.safe_upgrade
+python -m app.modules.platform.safe_upgrade
 ```
 
-اللي بيعمله `app/safe_upgrade.py`:
+اللي بيعمله `backend/app/modules/platform/safe_upgrade.py`:
 1. لو قاعدة البيانات محدّثة: يقول كده ويخرج (مفيش نسخة احتياطية).
 2. قاعدة موجودة وفيها بيانات: **بياخد نسخة احتياطية الأول** في `backups` (نفس نسخة زرار «نسخ احتياطي»، متشفرة لو `PHARMACORE_BACKUP_KEY` متظبط). لو النسخة فشلت بيقف ومبيغيرش حاجة.
 3. قاعدة اتعملت بالتطبيق نفسه وعمرها ما اتعلّمت بـ Alembic (حالة أي نشر قديم، وصفحة صحة النظام بتقول لها `not_tracked` يعني "مفيش حاجة معلقة" وده مش حقيقي): بتتعلّم على `0001_baseline` الأول. الـ revisions اللي بعد الـ baseline بتتأكد من الموجود قبل ما تضيف، فده آمن على قاعدة موجودة.

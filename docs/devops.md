@@ -22,6 +22,8 @@ The **Windows desktop app (Electron installer)** is the main product: a pharmacy
 | Container images | `ghcr-publish.yml` | After a release, the api and web images are built from the tag and pushed to GHCR as `ghcr.io/<owner>/<repo>/api` and `/web`, tagged with the release and `latest`. Pull with `docker pull`. |
 | Staging | `staging.yml` | Every push to main: builds the compose stack, waits for `/api/health`, runs `deploy/smoke.sh`, keeps the logs as an artifact, tears it down. The path to a real staging host is one repository variable; see `docs/operations/staging.md`. |
 | Coverage | `ci.yml` (backend job) | The backend job writes a coverage summary into the run's job summary and its log. Reported, never enforced: no threshold turns main red. |
+| Identity guard | `main-validation.yml` | Every push to main: `backend/scripts/check_commit_authors.py` fails the push if a commit carries an author email outside the three developers' five addresses (see AGENTS.md). |
+| Long soaks and drills | `soak.yml`, `desktop-soak.yml`, `perf-load.yml`, `tests-alone.yml`, `covmap.yml`, `poppler-probe.yml`, `stuck-run-watchdog.yml` | Scheduled/on-demand checks that are not part of the PR lane: long-running soak and load runs, every test file run alone, a coverage map, a PDF toolchain probe, and a watchdog for stuck workflow runs. |
 
 ## Environments
 

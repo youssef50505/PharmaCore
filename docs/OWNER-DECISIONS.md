@@ -6,22 +6,18 @@ date and the answer.
 
 ## Open
 
-### 1. LICENSE (ترخيص الكود)
+### 1. LICENSE (ترخيص الكود) — Answered
 
-Question: does the repository get a proprietary "All rights reserved" notice (private commercial product,
-no permission to copy or redistribute), or does it stay without a license file?
-Why it matters: a pharmacy that receives the installer and the source has no stated terms without it, and
-"no license" legally means nobody may use it, which is the wrong default for a paying customer.
-Default if unanswered: keep the repo private with no LICENSE file and hand customers a written contract instead.
+Answered `2026-11-30`: the repository is public and carries **GPL-3.0** (`LICENSE`), and the README has the
+Code signing policy section that SignPath requires. The license question no longer blocks anything; the open
+part is whether PharmaCore is also sold as closed software, which GPL-3.0 does not allow for the same code.
 
-### 2. Windows code-signing certificate (شهادة توقيع الويندوز)
+### 2. Windows code-signing certificate (شهادة توقيع الويندوز) — Answered
 
-Question: buy an OV/EV code-signing certificate (roughly $200-400 a year) before the first paying pharmacy,
-or ship the installer unsigned?
-Why it matters: unsigned `PharmaCore-ERP-Setup-*.exe` shows the blue "Windows protected your PC" SmartScreen
-warning, which reads as a virus warning to a pharmacist.
-Default if unanswered: ship unsigned, publish the SHA-256 checksum from the release workflow, and put the
-"More info -> Run anyway" step in the install guide. Options and costs: [desktop-release.md](operations/desktop-release.md).
+Answered `2026-11-30`: free signing through **SignPath Foundation** for the GPL-3.0 project, not a paid OV/EV
+certificate. Until the SignPath secrets are set the installer ships unsigned, with the SHA-256 in the release
+notes and the "More info -> Run anyway" step in the install guide
+([desktop-release.md](operations/desktop-release.md)).
 
 ### 3. Default theme palette (لون الواجهة الافتراضي) — Answered
 
@@ -37,13 +33,16 @@ code path stays untested until someone supplies them.
 Default if unanswered: build behind a settings flag, off by default, and enable it per pharmacy once the
 credentials arrive.
 
-### 5. Where installed apps get updates (مكان تحديثات التطبيق)
+### 5. Where installed apps get updates (مكان تحديثات التطبيق) — pending owner decision
 
 Question: make the repository public, or publish release files to a separate public "releases only" repository?
-Why it matters: this repository is private, and GitHub does not serve release files of a private repository
-to anyone who is not signed in. The installed app checks `releases/latest/download/latest.yml`, so every
-pharmacy gets "update server unreachable" until the feed is public. Releases marked pre-release (`-rc1`) are
-also skipped by `releases/latest`, so the first candidate is installed by hand anyway.
+Why it matters: GitHub does not serve release files of a private repository to anyone who is not signed in. The
+installed app checks `releases/latest/download/latest.yml`, so every pharmacy gets "update server unreachable"
+until the feed is public. Releases marked pre-release (`-rc1`) are also skipped by `releases/latest`, so the first
+candidate is installed by hand anyway.
+Status: on `2026-12-06` the owner asked for the repository to stay **private**. That request is still pending and
+this item stays open until he decides. If the repository does go private, GitHub stops serving release files to
+anyone not signed in and the update check goes with it.
 Default if unanswered: no automatic update notice. Send each new installer to the pharmacies directly from the
 GitHub Release (download it as the owner and share it).
 

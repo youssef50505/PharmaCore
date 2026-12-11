@@ -11,12 +11,12 @@ See [docs/FACTORY.md](docs/FACTORY.md) for how work moves from issue to release,
 3. CI must be green (backend tests, frontend build, vitest, e2e) before merging. The Vercel check can fail for commit-author permission reasons and is not a code problem, see [docs/deployment-vercel.md](docs/deployment-vercel.md).
 4. Every behaviour change comes with a test. Bug fixes come with a test that fails without the fix.
 5. Do not change repository settings, branch rules or automation as part of a code PR.
-6. Money: money columns are `Numeric` (`Money`/`Price` in `app/models.py`) and money maths goes through the `Decimal` helpers in `app/services.py`. A schema change on money columns needs owner approval first.
-7. Permissions: add rules in `app/permissions.py` only, never inline `if role == ...` in a router.
+6. Money: money columns are `Numeric` (`Money`/`Price` in `backend/app/models/base.py`) and money maths goes through the `Decimal` helpers in `backend/app/shared/services.py`. A schema change on money columns needs owner approval first.
+7. Permissions: add rules in `backend/app/core/permissions.py` only, never inline `if role == ...` in a router.
 8. Every user-visible string needs Arabic and English. Check the Arabic page in a real browser (RTL, digits, signs).
 9. Version: one number for the whole product. `backend/app/main.py` (`version=`), `frontend/package.json` and
    `desktop/package.json` move together, and `backend/tests/test_version_consistency.py` fails if they drift.
-   The current version is 2.0.0.
+   The current version is 2.0.13 (check `frontend/package.json`; the three files move together).
    An **API-contract change** - a field that becomes required, a renamed field, a changed response shape - bumps
    `minor`, never `patch`. A LAN terminal compares `major.minor` with the server's `/api/health` `version` and
    refuses the till's writes across a minor difference (`desktop/src/server/versionGate.ts`). A `patch` release is

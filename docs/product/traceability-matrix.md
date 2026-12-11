@@ -1,7 +1,7 @@
 # FR / NFR Traceability Matrix
 
 Requirement → module → test, for every functional (FR-01..FR-20) and non-functional (NFR-01..NFR-10)
-requirement in [the software factory blueprint](../software-factory-blueprint.md).
+requirement in [the software factory blueprint](software-factory-blueprint.md).
 
 **Snapshot:** `main` @ `2026-11-28` (updated after Phase 1 commercial desktop hardening). Counts below reflect the current suite; re-run the check in
 [Keeping this current](#keeping-this-current) before quoting them.
