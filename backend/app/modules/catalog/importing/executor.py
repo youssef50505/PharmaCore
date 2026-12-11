@@ -9,9 +9,10 @@ from decimal import Decimal
 from app.core import clock
 from app.core.errors import ApiError
 from app.core.permissions import has_role
-from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement
+from app.models import Branch, CatalogImportRun, Medicine, MedicineBatch, MedicinePriceHistory, StockMovement, User
 from app.modules.catalog.importing.planner import Plan
 from app.modules.catalog.price_change_guard import apply as guard_apply
+from app.modules.inventory import stock_increase
 from app.modules.inventory.recall_service import is_recalled
 from app.shared.services import ledger_row, money_float, money_for_column, movement_cost
 
@@ -66,8 +67,10 @@ def _branch_id(db: Session, user) -> int:
     return first.id if first else 1
 
 
-def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: CatalogImportRun, user_id) -> int:
+def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: CatalogImportRun, user_id, user=None) -> int:
     """One batch and one stock movement per lot, the same records the Add medicine screen writes."""
+    if user is None:  # a caller that only holds the id (the race test drives this directly): the guard needs the row
+        user = db.query(User).filter(User.id == user_id).first()
     units = 0
     today = clock.today()
     for n, lot in enumerate(lots, start=1):
@@ -83,25 +86,12 @@ def _write_lots(db: Session, med: Medicine, lots: list, branch_id: int, run: Cat
         batch = (db.query(MedicineBatch).filter(MedicineBatch.medicine_id == med.id, MedicineBatch.branch_id == branch_id,
                                                 MedicineBatch.batch_number == number, MedicineBatch.expiry_date == expiry,
                                                 MedicineBatch.status == "active").first())
-        if batch:  # the same lot is already on the shelf: add to it instead of opening a twin
-            # add in SQL, not on the object: a sale committed between this transaction's read and its
-            # write would otherwise be overwritten with an absolute number
-            db.execute(
-                update(MedicineBatch)
-                .where(MedicineBatch.id == batch.id)
-                .values(quantity=MedicineBatch.quantity + qty, initial_quantity=MedicineBatch.initial_quantity + qty)
-            )
-        else:
-            batch = MedicineBatch(
-                medicine_id=med.id, branch_id=branch_id, batch_number=number, expiry_date=expiry,
-                quantity=qty, initial_quantity=qty, purchase_price=med.purchase_price or 0.0, selling_price=med.selling_price,
-                status="expired" if expiry <= today else "active")
-            db.add(batch)
-            db.flush()
-        db.add(StockMovement(
-            medicine_id=med.id, batch_id=batch.id, branch_id=branch_id, movement_type="adjustment_in", **ledger_row(med, qty),
-            **movement_cost(med.purchase_price or 0.0, med), reference_type="catalog_import", reference_id=run.id,
-            reason="Opening stock from catalog import", user_id=user_id))
+        # one door for stock with no document behind it (#2298): the limit, the movement and the review line
+        stock_increase.increase_stock(
+            db, user=user, medicine=med, branch_id=branch_id, quantity=qty, source="catalog_import",
+            batch=batch, batch_number=number, expiry_date=expiry, reference_type="catalog_import",
+            reference_id=run.id, reason="Opening stock from catalog import",
+        )
         units += qty
     return units
 
@@ -148,7 +138,7 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 stats["official_prices"] += 1
             if it.lots:
                 stats["opening_batches"] += len(it.lots)
-                stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id)
+                stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id, user)
             continue
         if it.action != "update":
             continue
@@ -174,7 +164,7 @@ def execute(db: Session, plan: Plan, run: CatalogImportRun, user) -> dict:
                 stats["updated"] += 1
         if it.lots:
             stats["opening_batches"] += len(it.lots)
-            stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id)
+            stats["opening_units"] += _write_lots(db, med, it.lots, branch_id, run, user_id, user)
             if not it.changes and not it.price:
                 stats["updated"] += 1
     return stats
