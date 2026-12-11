@@ -1,6 +1,6 @@
 import { test, expect, Page, APIRequestContext } from './fixtures';
 import { addItem } from './posSearch';
-import { cashierMedicineNamesOrFail } from './helpers';
+import { tillMedicineWithRoom } from './helpers';
 
 // POS UI click-through (area 6, UI angle). Every control on the register, History and Returns tabs,
 // in English and Arabic, light and dark, at 1366x768 and a phone width. Requires the demo database.
@@ -21,8 +21,10 @@ const api = async (request: APIRequestContext) => {
     openedShiftId = (await r.json()).id;
   }
   ownerHeaders = owner;
-  // every line this spec adds comes from the till's own branch list, never a name typed by hand (#2333)
-  tillName = (await cashierMedicineNamesOrFail(request, adm.user.branch_id, owner))[0];
+  // every line this spec adds comes from the till's own branch list, never a name typed by hand (#2333), and it has to
+  // have room for the two boxes POS-UI-02 types: an item with one box left is a shelf problem the cart is right to cut
+  // down, and the spec then blames the keystroke for it (#2685)
+  tillName = (await tillMedicineWithRoom(request, adm.user.branch_id, 2, owner)).name_en;
   return owner;
 };
 
@@ -69,13 +71,27 @@ test.describe('POS UI clicks', () => {
     expect(e.filter((x) => !/favicon|404/.test(x))).toEqual([]);
   });
 
-  test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page }) => {
+  test('POS-UI-02 cart: add, edit quantity, discount, remove, clear (F8)', async ({ page }, testInfo) => {
     await openPos(page, 'en', 'light');
     await addItem(page, tillName);
     await expect(page.getByText('Invoice items (1)')).toBeVisible();
     const boxes = page.getByLabel(/ - boxes$/).first();
     await boxes.fill('2');
-    await expect(page.getByLabel(/ - boxes$/).first()).toHaveValue('2');
+    // A number the shelf cut comes back with a toast that names the number and the open invoices that hold it (#2683,
+    // #2538). When the box column does not hold 2, that toast is the first thing to read, so it is captured here
+    // instead of leaving a bare "expected '2', received '0'" that reads as a lost keystroke.
+    await expect(boxes, 'the box column did not keep the number the cashier typed').toHaveValue('2', { timeout: 5_000 })
+      .catch(async (err) => {
+        const toasts = await page.locator('[role=alert]').allInnerTexts();
+        const draft = await page.evaluate(() => { try { return localStorage.getItem('pharmacore_pos_tabs_v2'); } catch { return null; } });
+        const fields = await page.locator('input[aria-label$="boxes"], input[aria-label$="strips"], input[aria-label$="tablets"]')
+          .evaluateAll((els) => els.map((e) => ({ label: e.getAttribute('aria-label'), value: (e as HTMLInputElement).value })));
+        await testInfo.attach('pos-ui-02-box-column.json', {
+          body: JSON.stringify({ typed: '2', toasts, fields, draft }, null, 2),
+          contentType: 'application/json',
+        });
+        throw err;
+      });
     await page.getByTitle('Discount %').first().fill('10');
     await page.getByRole('button', { name: /Hold F6/ }).isVisible();
     await page.locator('button:has(svg.lucide-trash-2)').first().click();

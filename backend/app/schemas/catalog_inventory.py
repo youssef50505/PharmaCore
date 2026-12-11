@@ -14,6 +14,8 @@ def _barcode_printable_ascii(v):
     other non-ASCII symbols saved a code no scanner can type, so the medicine was unfindable and its twin with the
     real digits passed the unique index. Arabic-Indic digits are fine (the service stores them as ASCII)."""
     from app.shared.search import normalize_digits
+    if v == "":
+        return v  # empty means "no printed barcode": the service generates one or refuses (#1737)
     if v is not None and not _BARCODE_OK.fullmatch(normalize_digits(v)):
         raise ValueError("barcode must be visible ASCII characters without spaces")
     return v
@@ -38,7 +40,9 @@ class MedicineCreate(_Base):
     name_ar: str = Field(min_length=1, max_length=160)
     brand_name: str = Field(default="", max_length=120)
     active_ingredient: str = Field(default="", max_length=180)
-    barcode: str = Field(min_length=1, max_length=80)
+    # Empty is allowed on create only with barcode_kind="in_store": the server then generates the code (#1737).
+    barcode: str = Field(default="", max_length=80)
+    barcode_kind: Literal['printed', 'in_store'] = 'printed'
     category: str = Field(default="General", max_length=80)
     manufacturer: str = Field(default="", max_length=120)
     dosage_form: str = Field(default="Tablet", max_length=60)
@@ -60,7 +64,7 @@ class MedicineCreate(_Base):
     branch_id: Optional[int] = None
 
     _trim_names = field_validator("name_en", "name_ar", mode="after")(_strip_required_visible)
-    _trim_barcode = field_validator("barcode", mode="after")(_strip_required)
+    _trim_barcode = field_validator("barcode", mode="after")(lambda v: (v or "").strip())
     _barcode_ascii = field_validator("barcode", mode="after")(_barcode_printable_ascii)
 
 

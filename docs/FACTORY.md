@@ -71,7 +71,7 @@ The required checks that block a merge are listed in CONTRIBUTING.md.
 Releases are automatic once the version number changes:
 
 1. A normal PR changes the version in three files together: `backend/app/main.py`, `frontend/package.json`, `desktop/package.json`. A test fails if they differ.
-2. That PR merges. When the checks on `main` are green, `auto-release.yml` tags `vX.Y.Z` and `desktop-release.yml` builds the Windows installer, installs it on a clean machine, and only then publishes the GitHub Release.
+2. That PR merges. When the checks on `main` are green, `auto-release.yml` starts the build for that version and `desktop-release.yml` builds the Windows installer, installs it on a clean machine, and only then tags `vX.Y.Z` and publishes the GitHub Release. A build that fails leaves no tag behind, so the same version is retried on the next green `main`.
 3. Installed apps update themselves.
 
 So **a version-bump PR is a release.** It is merged only after the owner says yes. To pause releases at any time: GitHub -> repo Settings -> Secrets and variables -> Actions -> Variables -> add `AUTO_RELEASE_PAUSED` = `true`. Delete it to resume.
