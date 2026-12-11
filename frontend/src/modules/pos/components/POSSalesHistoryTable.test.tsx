@@ -62,19 +62,27 @@ describe('POSSalesHistoryTable refund column', () => {
     view([issueSale()]);
     expect(screen.queryByText('مكتملة')).not.toBeInTheDocument();
     expect(screen.getByTestId('sale-status')).toHaveTextContent('مرتجع كامل');
+    // the amount and what the customer paid, in one look: 68 back out of 400, not a wrong number on a 400 invoice
     expect(screen.getByTestId('refund-amount')).toHaveTextContent(/٦٨٫٠٠/);
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent(/٤٠٠٫٠٠/);
   });
   it('says the same in English', () => {
     localStorage.setItem('pharmacore_lang', 'en');
     view([issueSale()]);
     expect(screen.getByTestId('sale-status')).toHaveTextContent('Fully refunded');
-    expect(screen.getByTestId('refund-amount')).toHaveTextContent('68.00');
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent('Refund EGP 68.00 of EGP 400.00');
   });
   it('marks a partly returned invoice as partial, with the part that came back', () => {
     localStorage.setItem('pharmacore_lang', 'en');
     view([issueSale({ refund: { state: 'partial', count: 2, amount: 40 } })]);
     expect(screen.getByTestId('sale-status')).toHaveTextContent('Partially refunded');
     expect(screen.getByTestId('refund-amount')).toHaveTextContent('40.00');
+  });
+  it('does not claim a paid amount a refund went over (a credit return cancels debt, it is not money handed back)', () => {
+    localStorage.setItem('pharmacore_lang', 'en');
+    view([issueSale({ amount_paid: 40, refund: { state: 'full', count: 1, amount: 68 } })]);
+    expect(screen.getByTestId('refund-amount')).toHaveTextContent('Refund EGP 68.00');
+    expect(screen.getByTestId('refund-amount')).not.toHaveTextContent('of');
   });
   it('leaves an invoice with no return reading completed, with no refund line', () => {
     localStorage.setItem('pharmacore_lang', 'en');

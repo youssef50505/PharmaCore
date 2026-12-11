@@ -82,6 +82,10 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                   : s.status === 'completed'
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-rose-100 text-rose-700';
+              // what the customer actually handed over, so the refund reads as a part of it: "refund 68.00 of 400.00"
+              // says 68 came back out of 400 instead of reading as a wrong number on a 400 invoice (#2393, #2387)
+              const paid = Math.max(0, (s.amount_paid || 0) - (s.change_amount || 0));
+              const showPaid = refund !== null && paid >= refund.amount;
 
               const viewLabel = L('طباعة الإيصال', 'View / Print Receipt');
               const pdfLabel = L('تحميل PDF', 'Download PDF');
@@ -115,6 +119,7 @@ export const POSSalesHistoryTable: React.FC<POSSalesHistoryTableProps> = ({
                     {refund && (
                       <div className="mt-1 text-[11px] font-semibold text-slate-600" data-testid="refund-amount">
                         {L('مرتجع', 'Refund')} {money(refund.amount)}
+                        {showPaid && <> {L('من', 'of')} {money(paid)}</>}
                       </div>
                     )}
                   </td>
