@@ -235,11 +235,18 @@ def _dispose_engine():
 # environment is pointed at it by mistake; and never our own backend, never a session that is doing work -
 # only sessions that are idle, idle in transaction included.
 _TERMINATE_STALE = os.environ.get("PHARMACORE_TEST_TERMINATE_STALE_BACKENDS", "1") != "0"
-SUITE_DATABASE = _re.compile(r"^pharmacore_suite_[A-Za-z0-9_]+$")
+# `pharmacore_suite_*` is the sharded suite, `pharmacore_alone_*` is the tests-alone lane (one file per process,
+# one fresh database per file). Both are this repo's own throwaway databases and both need the cleanup below: the
+# pattern used to name only the suite, so on the alone lane the guard quietly did nothing, a leaked idle-in-transaction
+# session was never terminated, and the next schema reset waited on it with no bound (#2678).
+SUITE_DATABASE = _re.compile(r"^pharmacore_(?:suite|alone)_[A-Za-z0-9_]+$")
 
 
 def may_terminate_stale_backends(database) -> bool:
-    """Whether this database is one we are allowed to clean up. Pure, so it is provable without PostgreSQL."""
+    """Whether this database is one we are allowed to clean up. Pure, so it is provable without PostgreSQL.
+
+    Only this repo's own throwaway databases match: a bare `pharmacore`, `postgres`, `template1`, or anything with a
+    space or a semicolon in it is never touched."""
     return bool(database) and bool(SUITE_DATABASE.match(str(database)))
 
 

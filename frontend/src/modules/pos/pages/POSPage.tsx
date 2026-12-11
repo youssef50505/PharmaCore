@@ -77,6 +77,7 @@ import { HeldInvoicesPanel, HeldInvoiceRow } from '@/modules/pos/components/Held
 import { ShortageModal } from '@/modules/inventory/components/ShortageModal';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
 import {
+  clampPartCounts,
   computeTotals,
   lineGross,
   lineTabs,
@@ -374,27 +375,15 @@ export const POSPage: React.FC = () => {
   // price refusal. The line's medicine object is swapped for the fresh one, and the quantity the cashier typed has to
   // meet the new shelf instead of the one it was clamped against - otherwise a line clamped to zero stays at zero
   // while the row shows stock, and the till refuses a sale it is displaying (#2577).
+  // Per-line ceilings and the shelf clamp live in posMath (#2683): the column the cashier typed in wins, and the
+  // smaller units on the line give way to it before the typed column is cut.
   const clampPart = (l: CartLine, part: Part, raw: number) => {
-    let v = Math.max(0, Math.floor(raw || 0));
-    // Per-line limits: strips up to one box, tablets up to one strip
-    const lim = part === 'strips' ? Math.max(1, l.medicine.strips_per_box || 1) : part === 'tabs' ? Math.max(1, l.medicine.tablets_per_strip || 1) : Infinity;
-    let overLim = false;
-    if (v > lim) {
-      v = lim;
-      overLim = true;
-    }
-    let next = { ...l, [part]: v } as CartLine;
-    let room: number | undefined;
-    if (overStock(next)) {
-      const unit = unitSize(l.medicine, part === 'boxes' ? 'box' : part === 'strips' ? 'strip' : 'tablet');
-      const others = lineTabs(l) - l[part] * unit;
-      room = Math.max(0, poolFor(l.medicine) - others);
-      v = Math.max(0, Math.floor(room / unit));
-      next = { ...l, [part]: v } as CartLine;
-    }
+    const c = clampPartCounts(l, part, raw, l.medicine, poolFor(l.medicine));
+    const next = { ...l, boxes: c.boxes, strips: c.strips, tabs: c.tabs } as CartLine;
+    const { overLim, lim, room, freedStrips, freedTabs } = c;
     const maxDisc = lineGross(next);
     // the quantities are the cashier's now: the stock figure the cart was resumed with no longer describes it
-    return { line: { ...next, discount: Math.min(next.discount, maxDisc), short: undefined } as CartLine, overLim, lim, room };
+    return { line: { ...next, discount: Math.min(next.discount, maxDisc), short: undefined } as CartLine, overLim, lim, room, freedStrips, freedTabs };
   };
 
   // refresh stock numbers of restored lines once the medicine list is loaded, and put the cashier's last typed
@@ -719,7 +708,36 @@ export const POSPage: React.FC = () => {
         }
         if (r.room !== undefined) {
           // the clamp is never silent: the cashier sees the number it landed on and the reason for it (#2538)
-          later(shortStockWords(l.medicine, r.room), STOCK_REFUSAL_MS);
+          const landed = r.line[part];
+          const unitWord = part === 'boxes' ? L('علبة', 'box(es)') : part === 'strips' ? L('شريط', 'strip(s)') : L('قرص', 'tablet(s)');
+          const heldHere = holdElsewhere(l.medicine.id).tabs > 0;
+          // a strip or tablets taken off the line to make room for the column the cashier typed in is a smaller sale
+          // than the one they were building, so the till says it happened (#2683)
+          const freedWords = r.freedStrips > 0
+            ? L(
+                ` والشريط اللي كان على السطر (${N(r.freedStrips)}) اتشال عشان العلبة تاخد مكانه.`,
+                ` The ${N(r.freedStrips)} strip(s) that were on the line were removed to make room for the box.`,
+              )
+            : r.freedTabs > 0
+              ? L(
+                  ` والأقراص اللي كانت على السطر (${N(r.freedTabs)}) اتشالت عشان الشريط ياخد مكانها.`,
+                  ` The ${N(r.freedTabs)} tablet(s) that were on the line were removed to make room for the strip.`,
+                )
+              : '';
+          later(
+            heldHere
+              ? shortStockWords(l.medicine, r.room)
+              : landed > 0
+                ? L(
+                    `المتاح ${N(landed)} ${unitWord} بس، والكمية اتقصرت على المتاح في المخزون.${freedWords}`,
+                    `Only ${N(landed)} ${unitWord} available, so the quantity was cut to what the shelf has.${freedWords}`,
+                  )
+                : L(
+                    'مفيش كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
+                    'No stock left in that unit. Use the smaller unit (strip or tablet) instead.',
+                  ),
+            STOCK_REFUSAL_MS,
+          );
           // a line this tab cannot sell at all is not left on screen as a row of zeros
           if (lineTabs(r.line) <= 0) emptied = true;
         }

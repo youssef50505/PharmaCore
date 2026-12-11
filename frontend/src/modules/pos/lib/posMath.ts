@@ -265,3 +265,79 @@ export function splitLineDiscount(l: PosLine, quoted?: { unit: Unit; quantity: n
     return { medicine_id: l.medicine.id, quantity: x.q, discount_amount: Math.min(Math.max(0, d), g), unit: x.u, unit_price: x.p };
   });
 }
+
+/** The three quantity columns of one cart line. */
+export type PartKey = 'boxes' | 'strips' | 'tabs';
+export interface PartCounts { boxes: number; strips: number; tabs: number }
+
+export interface ClampedCounts extends PartCounts {
+  /** the per-unit ceiling (strips in a box, tablets in a strip) cut the typed number */
+  overLim: boolean;
+  /** that ceiling, so the message the cashier sees can name it */
+  lim: number;
+  /** tablets the typed column may take when the shelf cut it; undefined when nothing was cut */
+  room?: number;
+  /** strips that were on the line and were removed to make room for the column the cashier typed in */
+  freedStrips: number;
+  /** tablets that were on the line and were removed the same way */
+  freedTabs: number;
+}
+
+/** Tablets a line's three columns add up to. */
+export const countsTablets = (q: PartCounts, m: MedicineItem) =>
+  q.boxes * tabsPerBox(m) + q.strips * Math.max(1, m.tablets_per_strip || 1) + q.tabs;
+
+const unitOfKey = (m: MedicineItem, key: PartKey) =>
+  unitSize(m, key === 'boxes' ? 'box' : key === 'strips' ? 'strip' : 'tablet');
+
+/**
+ * The stock clamp for one typed quantity (#2683). The column the cashier typed in wins: when the shelf cannot hold the
+ * typed number, the smaller units already on the line give way to it before the typed column is cut.
+ *
+ * Without that, a line the register opened by itself as one strip (a medicine sold by strips is added as 1 strip, not
+ * 1 box) refuses the box the cashier asks for: the shelf has one box left, the strip on the line leaves room for zero
+ * boxes, and the field lands on 0 - the last box in the branch becomes unsellable and nothing on screen says why.
+ */
+export const clampPartCounts = (
+  q: PartCounts, key: PartKey, raw: number, m: MedicineItem, pool: number,
+): ClampedCounts => {
+  const unit = unitOfKey(m, key);
+  const lim = key === 'strips'
+    ? Math.max(1, m.strips_per_box || 1)
+    : key === 'tabs' ? Math.max(1, m.tablets_per_strip || 1) : Infinity;
+  let v = Math.max(0, Math.floor(raw || 0));
+  let overLim = false;
+  if (v > lim) {
+    v = lim;
+    overLim = true;
+  }
+  const base: PartCounts = { boxes: q.boxes, strips: q.strips, tabs: q.tabs };
+  const othersOf = (b: PartCounts) => countsTablets(b, m) - b[key] * unit;
+  let out: PartCounts = { ...base, [key]: v };
+  let room: number | undefined;
+  let freedStrips = 0;
+  let freedTabs = 0;
+  if (countsTablets(out, m) > pool) {
+    room = Math.max(0, pool - othersOf(base));
+    let landed = Math.max(0, Math.floor(room / unit));
+    // the typed column wins: the smaller units on this line give way to it first
+    const smaller: PartKey[] = key === 'boxes' ? ['strips', 'tabs'] : key === 'strips' ? ['tabs'] : [];
+    if (landed < v && smaller.length > 0) {
+      const freed: PartCounts = { ...base };
+      for (const s of smaller) freed[s] = 0;
+      const roomFreed = Math.max(0, pool - othersOf(freed));
+      const landedFreed = Math.max(0, Math.floor(roomFreed / unit));
+      if (landedFreed > landed) {
+        landed = landedFreed;
+        room = roomFreed;
+        out = freed;
+        // what the cashier is losing, so the till can say it: a strip taken off the line is a smaller sale than the
+        // one they were building (#2683)
+        freedStrips = base.strips;
+        freedTabs = base.tabs;
+      }
+    }
+    out = { ...out, [key]: landed };
+  }
+  return { boxes: out.boxes, strips: out.strips, tabs: out.tabs, overLim, lim, room, freedStrips, freedTabs };
+};

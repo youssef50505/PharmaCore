@@ -48,6 +48,12 @@ _AR_STATUS_NAMES = {
 # trailing period where the router omits one). tests/test_error_i18n.py scans the
 # covered routers and fails when a static detail is missing here.
 EXACT: dict[str, str] = {
+    # A new medicine without the barcode printed on its pack, and a barcode-review answer that is neither of the
+    # two the screen offers (#1737). The pack's own number is the thing the pharmacist has in hand.
+    "A printed barcode is required. Choose 'no barcode on the pack' to have one generated.":
+        "باركود العلبة المطبوع مطلوب. لو العلبة مفيهاش باركود اختار «مفيش باركود على العلبة» ويتولّد كود داخلي.",
+    "Action must be 'kept' or 'replaced'.":
+        "الرد على مراجعة الباركود لازم يكون «احتفظ بيه» أو «بدّله بكود داخلي».",
     # A refusal the server used to send as the text of its own exception (`str(exc)`): the driver, pg_dump or a
     # library message reached the pharmacist. The sentence is fixed here, and the exception goes to the server log.
     "Another sale took this stock at the same moment. Check the quantity and try again.":
