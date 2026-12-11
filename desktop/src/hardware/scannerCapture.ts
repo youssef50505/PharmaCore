@@ -21,6 +21,9 @@ export interface ScannerInput {
   key: string;
   type: string;
   isAutoRepeat?: boolean;
+  control?: boolean;
+  meta?: boolean;
+  alt?: boolean;
 }
 
 export interface ScannerCaptureTarget {
@@ -96,6 +99,11 @@ export class ScannerCapture {
     const key = input.key;
     const looksLikePayload = PRINTABLE_KEY.test(key);
     const isEnd = key === 'Enter' || key === 'Tab' || key === 'NumpadEnter';
+
+    // A held modifier means the operator is asking the application for something, not aiming a barcode at it.
+    // The payload test is a character-class test, and Ctrl+Plus is the printable "+": swallowing it here ate the
+    // View menu's zoom accelerator, so the keyboard could not zoom the till while capture was on (#2671).
+    if (input.control || input.meta || input.alt) return;
 
     if (!looksLikePayload && !isEnd) return;
 

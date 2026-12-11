@@ -119,7 +119,58 @@ test.describe('the invoice toolbar stays in view (#1748)', () => {
         expect(m!.cardScrollable, 'the card grew its own scrollbar').toBe(false);
       }
 
-      // and it stays pinned when the column itself scrolls, as long as the card is still on screen
+      // #2535: the compact band exists so the register fits at the till's real sizes. Where it fits, the assertion is
+      // the fit itself: the toolbar is inside the column and inside the viewport, and the column has nothing to scroll.
+      const fit = await page.evaluate(() => {
+        const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement;
+        const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+        const column = card.parentElement as HTMLElement;
+        const t = toolbar.getBoundingClientRect();
+        const c = column.getBoundingClientRect();
+        return {
+          clientH: column.clientHeight, scrollH: column.scrollHeight,
+          toolbarTop: Math.round(t.top), toolbarBottom: Math.round(t.bottom),
+          columnTop: Math.round(c.top), columnBottom: Math.round(c.bottom),
+          viewportH: window.innerHeight,
+        };
+      });
+      expect(fit.toolbarTop, 'the toolbar is above the column').toBeGreaterThanOrEqual(fit.columnTop - 1);
+      expect(fit.toolbarBottom, 'the toolbar is clipped at the column bottom').toBeLessThanOrEqual(fit.columnBottom + 1);
+      expect(fit.toolbarBottom, 'the toolbar is below the viewport').toBeLessThanOrEqual(fit.viewportH + 1);
+      if (vp.width >= 1366) {
+        // #2535: the band is 38px instead of the 89px three-card block, so the column overflows less and the card's own
+        // header no longer scrolls off the top. With six lines the column still overflows (439px of content in 346px on
+        // the CI runner), so the assertion is not "nothing scrolls": it is that scrolling to the bottom never takes the
+        // card's header past the column's top, and never leaves any part of the card below the column's bottom.
+        const atMax = await page.evaluate(() => {
+          const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement;
+          const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+          const column = card.parentElement as HTMLElement;
+          const cardTopInColumn = Math.round(card.getBoundingClientRect().top - column.getBoundingClientRect().top + column.scrollTop);
+          column.scrollTop = column.scrollHeight;
+          const t = toolbar.getBoundingClientRect();
+          const c = column.getBoundingClientRect();
+          return {
+            maxScroll: Math.round(column.scrollHeight - column.clientHeight), cardTopInColumn,
+            toolbarTop: Math.round(t.top), toolbarBottom: Math.round(t.bottom),
+            columnTop: Math.round(c.top), columnBottom: Math.round(c.bottom),
+            cardBottom: Math.round(card.getBoundingClientRect().bottom),
+          };
+        });
+        expect(atMax.maxScroll, 'the column never scrolled past the card top').toBeLessThanOrEqual(atMax.cardTopInColumn + 1);
+        expect(atMax.cardBottom, 'part of the card is below the column even at full scroll').toBeLessThanOrEqual(atMax.columnBottom + 1);
+        expect(atMax.toolbarTop, 'the toolbar left the column at full scroll').toBeGreaterThanOrEqual(atMax.columnTop - 1);
+        expect(atMax.toolbarBottom, 'the toolbar is clipped at the bottom').toBeLessThanOrEqual(atMax.columnBottom + 1);
+        await page.evaluate(() => {
+          const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
+          (card.parentElement as HTMLElement).scrollTop = 0;
+        });
+      }
+
+
+      // The opposite case has to keep working: a window short enough that the column must scroll still keeps the
+      // toolbar inside the column's box instead of letting it scroll away with the rows.
+      await page.setViewportSize({ width: vp.width, height: 520 });
       const pinned = await page.evaluate(() => {
         const toolbar = document.querySelector('[data-testid="pos-invoice-toolbar"]') as HTMLElement;
         const card = document.querySelector('[data-testid="pos-invoice-card"]') as HTMLElement;
@@ -129,14 +180,14 @@ test.describe('the invoice toolbar stays in view (#1748)', () => {
         const t = toolbar.getBoundingClientRect();
         const c = column.getBoundingClientRect();
         return {
-          scrollTop: Math.round(column.scrollTop), cardTopInColumn,
+          scrollTop: Math.round(column.scrollTop), clientH: column.clientHeight, scrollH: column.scrollHeight,
           toolbarTop: Math.round(t.top), toolbarBottom: Math.round(t.bottom),
           columnTop: Math.round(c.top), columnBottom: Math.round(c.bottom),
           cardBottom: Math.round(card.getBoundingClientRect().bottom),
         };
       });
-      expect(pinned.scrollTop, 'the column never scrolled past the card top').toBeGreaterThan(pinned.cardTopInColumn);
-      expect(pinned.cardBottom, 'the card left the screen: nothing to pin against').toBeGreaterThan(pinned.columnTop + 40);
+      expect(pinned.scrollH, 'a 520px window must make the column scroll, or this guard proves nothing').toBeGreaterThan(pinned.clientH + 1);
+      expect(pinned.scrollTop, 'the column did not scroll at all').toBeGreaterThan(0);
       expect(pinned.toolbarTop, 'the toolbar scrolled away with the column').toBeGreaterThanOrEqual(pinned.columnTop - 1);
       expect(pinned.toolbarBottom, 'the toolbar is clipped at the bottom').toBeLessThanOrEqual(pinned.columnBottom + 1);
     });
