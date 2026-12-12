@@ -152,3 +152,68 @@ class InterruptedRestoreOnPostgresTests(unittest.TestCase):
             with self.assertRaises(SchemaOutOfDate):
                 assert_schema_current()
         eng.dispose()
+
+
+class RestoreIncompleteRouteTests(unittest.TestCase):
+    """The endpoint the security screen reads: what it answers, and who may ask."""
+
+    @classmethod
+    def setUpClass(cls):
+        from fastapi.testclient import TestClient
+
+        from app.core.database import Base, SessionLocal, engine
+        from app.main import app
+        from app.modules.platform.seed import seed_database
+
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            seed_database(db)
+        finally:
+            db.close()
+        cls.client = TestClient(app)
+        cls.dir = Path(tempfile.mkdtemp(prefix="route_backups_"))
+        cls._orig = backups._backup_dir
+        backups._backup_dir = lambda: cls.dir
+
+    @classmethod
+    def tearDownClass(cls):
+        backups._backup_dir = cls._orig
+        from app.core.database import engine
+
+        engine.dispose()
+
+    def login(self, user: str, password: str) -> dict:
+        from app.core import security as sec
+
+        sec.clear_failed_logins(f"login:{user}")
+        r = self.client.post("/api/auth/login", json={"username": user, "password": password})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+    def test_no_unfinished_restore_answers_null(self):
+        backups.clear_restore_marker()
+        r = self.client.get("/api/security/restore-incomplete", headers=self.login("admin", "admin123"))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNone(r.json())
+
+    def test_an_unfinished_restore_names_the_snapshot_to_bring_back(self):
+        backups.mark_restore_started("pre_restore_safety_9.dump", "pharmacore_backup_9.dump")
+        try:
+            r = self.client.get("/api/security/restore-incomplete", headers=self.login("admin", "admin123"))
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
+            self.assertEqual(body["safety_backup"], "pre_restore_safety_9.dump")
+            self.assertEqual(body["snapshot"], "pharmacore_backup_9.dump")
+            self.assertTrue(body["started_at"])
+        finally:
+            backups.clear_restore_marker()
+
+    def test_only_the_owner_may_ask(self):
+        backups.mark_restore_started("pre_restore_safety_9.dump", "pharmacore_backup_9.dump")
+        try:
+            r = self.client.get("/api/security/restore-incomplete", headers=self.login("cashier", "cash123"))
+            self.assertEqual(r.status_code, 403, r.text)
+        finally:
+            backups.clear_restore_marker()
