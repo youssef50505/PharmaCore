@@ -128,9 +128,13 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
     # Only the columns the totals and the daily series need: loading whole Sale rows made
     # the all-time report hydrate every sale as an ORM object (seconds at 200k sales).
     # Net of refunds on the refund day (accounting.sale_effects); all-time uses an open window.
-    fig = net_figures(sale_effects(
-        db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id))
+    effects = sale_effects(db, period_start or datetime(1970, 1, 1), period_end or datetime(2100, 1, 1), branch_id)
+    fig = net_figures(effects)
     total_sales, total_profit, n_sales = fig["sales"], fig["profit"], fig["count"]
+    # The tax the shop only collects, and the same sales without it. The summary's total is gross of tax on purpose
+    # (net_figures says so), while the per-medicine table, the category chart and the ledger are net of it: the page
+    # shows both figures, so it has to show this too or a reader comparing them has nothing to explain the gap.
+    tax_collected = acct_totals(effects)["tax"]
 
     most_sold, least_sold, highest_profit = medicine_leaders(db, scope)
     result = {
@@ -139,6 +143,8 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
             "total_profit": money_float(total_profit),
             "total_transactions": n_sales,
             "avg_ticket": money_float(total_sales / D(n_sales)) if n_sales else 0.0,
+            "tax_collected": money_float(tax_collected),
+            "sales_excluding_tax": money_float(D(total_sales) - D(tax_collected)),
         },
         "most_sold": most_sold,
         "least_sold": least_sold,
