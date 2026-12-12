@@ -294,7 +294,7 @@ export const LedgerPage: React.FC = () => {
               {tb.carried_forward && (
                 <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
                   {pick(`Brought forward from ${tb.carried_forward_from}: the opening column is what the account held then, and the balance column is where it ends.`,
-                        `مرحّل من ${tb.carried_forward_from}: عمود الافتتاحي هو رصيد الحساب ساعتها، وعمود الرصيد هو اللي بينتهي عليه.`)}
+                        `مرحّل من ${formatDate(tb.carried_forward_from, lang)}: عمود الافتتاحي هو رصيد الحساب ساعتها، وعمود الرصيد هو اللي بينتهي عليه.`)}
                 </p>
               )}
               {tb.opening_balances_recorded && tb.opening_included === false && !tb.carried_forward && (
