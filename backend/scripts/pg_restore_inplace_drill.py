@@ -31,6 +31,7 @@ PostgreSQL database and the schema is at alembic head, so a restore is never com
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -52,6 +53,32 @@ OWNER_PASSWORD = "Drill-owner-pass-2026"
 def fail(message: str) -> None:
     print("FAIL", message)
     raise SystemExit(1)
+
+
+def setup_headers() -> dict:
+    """The first-run code this server printed, when it is still waiting for its first account (#1975).
+
+    A fresh database answers /api/setup/bootstrap with 403 setup_token_required, so without this header the drill
+    cannot build its pharmacy on a clean database at all - the CI job `postgres-restore-inplace` ran red on exactly
+    that. Once an owner exists the code is gone and the header is empty, which is the normal second run.
+    """
+    try:
+        from app.core.database import DATA_DIR
+
+        code = (Path(DATA_DIR) / ".setup_token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return {}
+    return {"X-Setup-Token": code} if code else {}
+
+
+def check_pg_tools() -> None:
+    """pg_dump/pg_restore on PATH before anything is written: the app's backup route answers 500 backup_failed
+    without them, and a bare 500 hides why."""
+    missing = [tool for tool in ("pg_dump", "pg_restore") if shutil.which(tool) is None]
+    if missing:
+        fail(f"{', '.join(missing)} not found on PATH: the app's backup and restore routes would answer "
+             "500 backup_failed. Install postgresql-client with the same major version as the server, "
+             "or put that directory first on PATH (PG_BIN).")
 
 
 def check_target() -> str:
@@ -84,7 +111,7 @@ def build_pharmacy(c) -> str:
     login = c.post("/api/auth/login", json={"username": OWNER, "password": OWNER_PASSWORD})
     if login.status_code != 200:
         fresh = True
-        boot = c.post("/api/setup/bootstrap", json={
+        boot = c.post("/api/setup/bootstrap", headers=setup_headers(), json={
             "pharmacy_name_ar": "صيدلية التجربة", "pharmacy_name_en": "In-place Drill Pharmacy",
             "branch_name_ar": "الرئيسي", "branch_name_en": "Main",
             "owner_username": OWNER, "owner_full_name_ar": "المالك", "owner_full_name_en": "Owner",
@@ -237,6 +264,7 @@ def main() -> int:
     if "--base-url" in sys.argv:
         base_url = sys.argv[sys.argv.index("--base-url") + 1]
     url = check_target()
+    check_pg_tools()
     c = api(base_url)
     print("engine:", base_url or "in-process ASGI app")
     token = build_pharmacy(c)

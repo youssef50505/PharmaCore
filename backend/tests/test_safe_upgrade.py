@@ -221,3 +221,83 @@ class SafeUpgradeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LockConflictTests(unittest.TestCase):
+    """A live pharmacy writing during the upgrade must not turn the update into a deadlock.
+
+    Measured on a 285 MB database: 0012_money_numeric_rest holds ACCESS EXCLUSIVE on sales/sale_items for 73s, and a
+    sale landing at that moment deadlocked the migration (40P01) and aborted the whole upgrade. The run now sets a
+    lock_timeout and retries, and this is the classification it retries on.
+    """
+
+    class FakePgError(Exception):
+        def __init__(self, sqlstate=None, message="boom"):
+            super().__init__(message)
+            self.sqlstate = sqlstate
+
+    def err(self, sqlstate=None, message="boom"):
+        from sqlalchemy.exc import OperationalError
+
+        return OperationalError("ALTER TABLE sales ...", {}, self.FakePgError(sqlstate, message))
+
+    def test_lock_timeout_and_deadlock_are_retryable(self):
+        for state in ("55P03", "40P01"):
+            self.assertTrue(su._is_lock_conflict(self.err(state)), state)
+        self.assertTrue(su._is_lock_conflict(self.err(None, "canceling statement due to lock timeout")))
+        self.assertTrue(su._is_lock_conflict(self.err(None, "deadlock detected")))
+
+    def test_a_real_data_error_is_not_retried(self):
+        self.assertFalse(su._is_lock_conflict(self.err("23505", "duplicate key value violates unique constraint")))
+        self.assertFalse(su._is_lock_conflict(RuntimeError("Refusing to drop the VAT treatment columns")))
+
+    def test_a_lock_conflict_is_retried_and_the_second_try_commits(self):
+        """The retry itself: one deadlock, then the same upgrade runs again and commits."""
+        from unittest import mock
+
+        from alembic.config import Config
+
+        class FakeConn:
+            def __init__(self):
+                self.sql = []
+                self.committed = False
+
+            def exec_driver_sql(self, statement):
+                self.sql.append(statement)
+
+            def commit(self):
+                self.committed = True
+
+            def rollback(self):
+                pass
+
+            def close(self):
+                pass
+
+        conn = FakeConn()
+        conns = []
+
+        def connect():
+            fresh = FakeConn()
+            conns.append(fresh)
+            return fresh
+
+        calls = []
+
+        def flaky(cfg, revision):
+            calls.append(revision)
+            if len(calls) == 1:
+                raise self.err("40P01", "deadlock detected")
+
+        cfg = Config()
+        with mock.patch.object(su._dbm, "engine", mock.Mock(connect=connect)), \
+                mock.patch.object(su.command, "upgrade", flaky), \
+                mock.patch.object(su.time, "sleep", lambda s: None):
+            lines = []
+            su._upgrade_postgres(cfg, out=lines.append)
+
+        self.assertEqual(calls, ["head", "head"])
+        self.assertEqual(len(conns), 2)
+        self.assertTrue(conns[1].committed)
+        self.assertTrue(any("lock_timeout" in s for s in conns[0].sql))
+        self.assertTrue(any("Attempt 1 of 3" in line for line in lines), lines)
