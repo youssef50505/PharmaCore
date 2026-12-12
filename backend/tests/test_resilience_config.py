@@ -51,7 +51,7 @@ class ShutdownTests(unittest.TestCase):
         import asyncio
         from app import main
         disposed = []
-        real_dispose = main.engine.dispose
+        real_dispose = database.engine.dispose
         finished = []
 
         async def slow_loop():
@@ -64,13 +64,13 @@ class ShutdownTests(unittest.TestCase):
 
         orig_sched = main._backup_scheduler
         main._backup_scheduler = slow_loop
-        main.engine.dispose = lambda *a, **k: (disposed.append(bool(finished)), real_dispose(*a, **k))[1]
+        database.engine.dispose = lambda *a, **k: (disposed.append(bool(finished)), real_dispose(*a, **k))[1]
         try:
             with TestClient(app):
                 pass
         finally:
             main._backup_scheduler = orig_sched
-            main.engine.dispose = real_dispose
+            database.engine.dispose = real_dispose
         self.assertEqual(finished, [True], "the background task must finish its cleanup before shutdown completes")
         self.assertEqual(disposed, [True], "the engine is disposed after the tasks have stopped")
 
