@@ -1,15 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { scanBox, type ScanResult } from '../lib/scanBox';
 
-type Props = { lang: string; onResult: (r: ScanResult) => void };
+type Props = {
+  lang: string;
+  /** What the form already holds. A field with text in it is never overwritten by a scan (#1738). */
+  current?: { name?: string; nameAr?: string; active?: string; strength?: string; qty?: string };
+  onResult: (r: ScanResult) => void;
+};
 
-/** "Scan the box" row for the Add Medicine form: camera or photo, then fills name, active ingredient, strength and count. */
-export const ScanBox: React.FC<Props> = ({ lang, onResult }) => {
+/**
+ * "Scan the box" row for the Add Medicine form: camera or photo, then a review of what was read before anything is
+ * written. The pharmacist accepts or discards, and accepted values only fill fields that are still empty (#1738).
+ */
+export const ScanBox: React.FC<Props> = ({ lang, current, onResult }) => {
   const ar = lang === 'ar';
   const [cam, setCam] = useState(false);
   const [busy, setBusy] = useState(false);
   const [count, setCount] = useState(0);
   const [msg, setMsg] = useState('');
+  const [pending, setPending] = useState<ScanResult | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -22,9 +31,15 @@ export const ScanBox: React.FC<Props> = ({ lang, onResult }) => {
     setMsg(ar ? 'بقرا النص... (أول مرة بياخد وقت أطول)' : 'Reading the text... (the first scan takes longer)');
     try {
       const r = await scanBox(src, w, h);
-      onResult(r);
       const found = [r.name, r.nameAr, r.active, r.strength, r.qty].filter(Boolean).length;
-      setMsg(found ? (ar ? 'اتملّت الخانات. راجعها وصحّح لو فيه غلط.' : 'Fields filled. Check them and fix anything wrong.') : (ar ? 'مقدرتش أقرا حاجة. جرّب صورة أوضح.' : 'Could not read anything. Try a clearer photo.'));
+      if (!found) {
+        setPending(null);
+        setMsg(ar ? 'مقدرتش أقرا حاجة. جرّب صورة أوضح.' : 'Could not read anything. Try a clearer photo.');
+        return;
+      }
+      // Nothing is written until the pharmacist accepts: the scan is a suggestion, not an edit.
+      setPending(r);
+      setMsg(ar ? 'دي اللي قريته. راجعها ووافق قبل ما تتكتب.' : 'This is what I read. Review it and accept before it is written.');
     } catch (e: any) {
       setMsg((ar ? 'فشلت القراءة: ' : 'Scan failed: ') + (e?.message || ''));
     } finally {
@@ -72,7 +87,7 @@ export const ScanBox: React.FC<Props> = ({ lang, onResult }) => {
       <div className="flex items-center gap-3">
         <div className="flex-1">
           <div className="text-xs font-semibold text-slate-700">{ar ? 'سكان للعلبة (اختياري)' : 'Scan the box (optional)'}</div>
-          <div className="text-[11px] text-slate-400">{ar ? 'بيملّا الاسم والمادة الفعالة والتركيز والعدد. الباقي بإيدك.' : 'Fills name, active ingredient, strength and count. You fill the rest.'}</div>
+          <div className="text-[11px] text-slate-400">{ar ? 'بيقرا الاسم والمادة الفعالة والتركيز والعدد. الخانات اللي فيها كتابة مش بتتغيّر.' : 'Reads name, active ingredient, strength and count. Fields you already filled are never changed.'}</div>
         </div>
         <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { onFile(e.target.files?.[0]); e.target.value = ''; }} />
         <button type="button" disabled={busy || cam} onClick={openCam} className="px-3 py-2 rounded-xl bg-teal-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer">
@@ -97,6 +112,59 @@ export const ScanBox: React.FC<Props> = ({ lang, onResult }) => {
         </div>
       )}
       {msg && <div className="text-[11px] text-slate-600" role="status">{msg}</div>}
+      {pending && (() => {
+        type Row = { key: 'name' | 'nameAr' | 'active' | 'strength' | 'qty'; label: string; value: string; conf?: number };
+        const rows = [
+          { key: 'name', label: ar ? 'الاسم بالإنجليزي' : 'Name (English)', value: pending.name, conf: pending.conf.name },
+          { key: 'nameAr', label: ar ? 'الاسم بالعربي' : 'Name (Arabic)', value: pending.nameAr },
+          {
+            key: 'active',
+            // Say which line it came from: an explicit "contains" read is not the same claim as an inferred one.
+            label: pending.activeSource
+              ? (ar ? `المادة الفعالة · ${pending.activeSource === 'contains' ? 'من سطر contains' : 'من سطر المادة'}` : `Active ingredient · from ${pending.activeSource} line`)
+              : (ar ? 'المادة الفعالة' : 'Active ingredient'),
+            value: pending.active,
+            conf: pending.conf.active,
+          },
+          { key: 'strength', label: ar ? 'التركيز' : 'Strength', value: pending.strength },
+          { key: 'qty', label: ar ? 'العدد' : 'Count', value: pending.qty },
+        ] as Row[];
+        const shown = rows.filter((r) => r.value);
+        const writes = shown.filter((r) => !(current?.[r.key] || '').trim()).length;
+        return (
+          <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2" data-testid="scan-preview">
+            <div className="text-[11px] font-semibold text-slate-700">{ar ? 'اللي قريته من الصورة' : 'What I read from the photo'}</div>
+            <table className="w-full text-[11px]">
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={String(r.key)} className="border-t border-slate-100">
+                    <td className="py-1 pe-2 text-slate-500 whitespace-nowrap">{r.label}</td>
+                    <td className="py-1 pe-2 font-semibold text-slate-800">{r.value}</td>
+                    <td className="py-1 pe-2 text-slate-400 whitespace-nowrap">
+                      {r.conf != null ? (ar ? `دقة ${Math.round(r.conf)}%` : `${Math.round(r.conf)}% sure`) : ''}
+                    </td>
+                    <td className="py-1 text-end whitespace-nowrap">
+                      {(current?.[r.key] || '').trim()
+                        ? <span className="text-amber-700">{ar ? 'سايبه — فيه كتابة' : 'Kept — already filled'}</span>
+                        : <span className="text-teal-700">{ar ? 'هيتكتب' : 'Will fill'}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={() => { onResult(pending); setPending(null); setMsg(ar ? 'اتكتبت الخانات الفاضية بس.' : 'Only the empty fields were filled.'); }}
+                className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-[11px] font-bold cursor-pointer">
+                {writes > 0 ? (ar ? `وافق واملأ ${writes}` : `Accept and fill ${writes}`) : (ar ? 'تمام، مفيش جديد' : 'OK, nothing new')}
+              </button>
+              <button type="button" onClick={() => { setPending(null); setMsg(ar ? 'اتلغى. النموذج زي ما هو.' : 'Discarded. The form is unchanged.'); }}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold cursor-pointer">
+                {ar ? 'اتجاهل' : 'Discard'}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
