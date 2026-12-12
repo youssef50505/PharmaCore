@@ -4,13 +4,13 @@ The seed wrote the category in English ("Analgesics"), so an Arabic screen showe
 and the form. This rewrites only the rows that still hold one of the canonical English names, exactly; a category a
 pharmacy typed itself is left untouched, and so is any row whose name differs even by case.
 
-Revision ID: 0102_arabic_medicine_categories
+Revision ID: 0103_arabic_medicine_categories
 Revises: 0100_return_request_value
 """
 from alembic import op
 
-revision = '0102_arabic_medicine_categories'
-down_revision = '0101_settlement_reversal'
+revision = '0103_arabic_medicine_categories'
+down_revision = '0102_notification_unread_unique'
 branch_labels = None
 depends_on = None
 
