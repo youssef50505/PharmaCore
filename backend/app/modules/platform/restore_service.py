@@ -155,7 +155,11 @@ def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
             pg_dump_to(safety_path)
             safety_path = encrypt_backup(safety_path)
             saved = safety_path.name
+            # On disk before the live database is touched: a power cut here leaves no answer to read, and the safety
+            # copy's name would otherwise exist only in the response that never came.
+            backups.mark_restore_started(saved, plain_source.name)
             pg_restore_from(plain_source)
+            backups.clear_restore_marker()
         except RuntimeError as exc:
             # A restore that stops half way leaves the database in an unknown state: tell the owner where the way back is.
             note = f" The database as it was before this restore is saved as {saved}." if saved else " Nothing was changed."
@@ -174,6 +178,7 @@ def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
         if live_path.exists():
             consistent_backup(live_path, safety_path)
             safety_path = encrypt_backup(safety_path)
+            backups.mark_restore_started(safety_path.name, plain_source.name)
         db.close()
         engine.dispose()
         # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
@@ -184,4 +189,5 @@ def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
                 except OSError:
                     pass
         consistent_backup(plain_source, live_path)
+        backups.clear_restore_marker()
     return safety_path
