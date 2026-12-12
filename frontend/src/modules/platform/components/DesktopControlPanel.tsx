@@ -97,7 +97,6 @@ export const DesktopControlPanel: React.FC = () => {
   const [calibration, setCalibration] = useState<DesktopPrinterCalibration | null>(null);
   const [savingCalibration, setSavingCalibration] = useState(false);
   const [printingCalibration, setPrintingCalibration] = useState(false);
-  const [scannerCapturing, setScannerCapturing] = useState(false);
   const [scannerReading, setScannerReading] = useState<{
     event: DesktopScannerScanEvent;
     diagnostics: DesktopScannerDiagnostics | null;
@@ -359,25 +358,6 @@ export const DesktopControlPanel: React.FC = () => {
     }
   };
 
-  const handleToggleScannerCapture = async () => {
-    if (!bridge) return;
-    const next = !scannerCapturing;
-    try {
-      const res = await bridge.setScannerCapture(next);
-      if (res.ok) {
-        setScannerCapturing(next);
-        notify(
-          next
-            ? L('بدأ التقاط الباركود — امسح عبوة الآن', 'Scanner capture started — scan a pack now')
-            : L('تم إيقاف التقاط الباركود', 'Scanner capture stopped')
-        );
-      } else {
-        notify(res.error || L('تعذر تشغيل التقاط الباركود', 'Failed to start scanner capture'), 'error');
-      }
-    } catch (err: any) {
-      notify(err?.message || L('تعذر تشغيل التقاط الباركود', 'Failed to start scanner capture'), 'error');
-    }
-  };
 
   const handleOpenCashDrawer = async () => {
     setOpeningDrawer(true);
@@ -1072,24 +1052,15 @@ export const DesktopControlPanel: React.FC = () => {
             </div>
 
             <div className="border-t border-slate-200/80 pt-3 space-y-2">
+              {/* Capture is not offered as a switch: while it is on, the shell stops every printable keystroke
+                  before the page sees it, so the cashier's keyboard goes dead. The till does not need it either -
+                  a burst in a quantity cell is recognised in the page (pos/lib/scanIntake.ts) and the search box
+                  opens before the second character of a scan lands. Read-out below stays for support. */}
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleToggleScannerCapture}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold cursor-pointer ${
-                    scannerCapturing
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'border border-slate-200 bg-white hover:bg-slate-50 text-slate-700'
-                  }`}
-                >
-                  {scannerCapturing
-                    ? L('إيقاف التقاط الباركود', 'Stop scanner capture')
-                    : L('بدء التقاط الباركود', 'Start scanner capture')}
-                </button>
                 <span className="text-[11px] text-slate-500">
                   {L(
-                    'يقرأ باركود GS1 ثنائي الأبعاد حتى لو كان المؤشر خارج خانة البحث',
-                    'Captures a GS1 2D scan even when the search field is not focused'
+                    'القراءة اللي تحت بتتعرض لما شاشة البيع تستقبل باركود. مفيش زرار لتشغيل الالتقاط لأن الالتقاط بيوقف الكيبورد كله وقت ما يكون شغال.',
+                    'The reading below appears when the till receives a barcode. There is no capture switch: while capture is on, the whole keyboard stops reaching the page.'
                   )}
                 </span>
               </div>
