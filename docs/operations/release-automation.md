@@ -18,6 +18,28 @@ repository variables are empty (so `AUTO_RELEASE_PAUSED` was not the method used
 and that day's memory timeline has no entry. The evidence settles two things: it was a deliberate settings change,
 and it came before the incident below, so the incident is not the reason.
 
+## How releases still shipped while it was off (12 December 2026)
+
+The workflow being off did not stop releases, and that is the part most likely to be misread later as "the release
+path was broken for five days". It was not: `desktop-release.yml` also triggers on `push: tags: v*`, so a tag pushed
+by hand builds, verifies and publishes exactly like an Auto Release dispatch. Every release in the window came that
+way, and the runs say so:
+
+| release | run | trigger |
+| --- | --- | --- |
+| v2.0.11 | dispatched by hand against `main` | `workflow_dispatch` |
+| v2.0.12 | [48381523937](https://github.com/youssef50505/PharmaCore/actions/runs/48381523937) | `push` (tag) |
+| v2.0.13 | [48620485983](https://github.com/youssef50505/PharmaCore/actions/runs/48620485983) | `push` (tag) |
+| v2.0.14 | [48865320717](https://github.com/youssef50505/PharmaCore/actions/runs/48865320717) | `push` (tag) |
+
+So the difference between off and on is not "no release" against "a release": it is **who pushes the tag**. With the
+workflow off, a person does it by hand after noticing that a version bump merged. With it on, Auto Release dispatches
+and `desktop-release.yml` creates the tag itself inside `publish-release`, after `verify-install`, at the commit that
+was built (#2571) - so nobody has to remember, and a build that will not start leaves no tag behind.
+
+The gate in "What a gate needs" above (items 1 and 2) is met by #2571 (`519c41798`) and guarded by
+`backend/tests/test_release_workflow_order.py`, which is why the workflow was re-enabled on 12 December.
+
 ## The v2.0.9 failure, for the record
 
 - Tag `v2.0.9` points at `12470b24` (2026-12-07 19:15:09Z). The tag push at 19:24:16Z created
