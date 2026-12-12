@@ -93,9 +93,13 @@ def _tablets_per_box(db: Session, medicine_ids=None) -> dict:
     return {r.id: tablets_per_box(r) for r in rows}
 
 
-def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
-    """Revenue, profit and units sold per medicine, net of refunds on the refund day."""
-    totals_by_med = _medicine_totals(db, scope)
+def medicine_rows(db: Session, scope: _Scope, totals_by_med: dict = None) -> list[dict]:
+    """Revenue, profit and units sold per medicine, net of refunds on the refund day.
+
+    `totals_by_med` lets a caller that already ran `_medicine_totals` reuse them: the all-time query behind them
+    scans every sale line, and the analytics page used to run it twice."""
+    if totals_by_med is None:
+        totals_by_med = _medicine_totals(db, scope)
     tpb_by_med = _tablets_per_box(db, list(totals_by_med))
     rows = []
     for mid, t in totals_by_med.items():
@@ -112,9 +116,9 @@ def medicine_rows(db: Session, scope: _Scope) -> list[dict]:
     return rows
 
 
-def medicine_leaders(db: Session, scope: _Scope, n: int = 8) -> tuple[list, list, list]:
+def medicine_leaders(db: Session, scope: _Scope, n: int = 8, totals_by_med: dict = None) -> tuple[list, list, list]:
     """Most sold, least sold and highest profit medicines (n each): the same rows as medicine_rows."""
-    rows = medicine_rows(db, scope)
+    rows = medicine_rows(db, scope, totals_by_med)
     most = sorted(rows, key=lambda r: r["units_sold"], reverse=True)[:n]
     least = sorted(rows, key=lambda r: r["units_sold"])[:n]
     highest = sorted(rows, key=lambda r: round(r["profit"], 2), reverse=True)[:n]
