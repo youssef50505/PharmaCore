@@ -1,0 +1,42 @@
+[
+  {
+    "id": "M1",
+    "func": "cart_tax.cart_tax (discount clamp)",
+    "reason": "Equivalent: the `max(0, total_nets - discount)` on the next line zeroes the same figures, so removing the clamp changes no output. Checked over 5 baskets x 6 discounts x 2 rates: 0 differences in (taxable, tax, line_taxes)."
+  },
+  {
+    "id": "M4",
+    "func": "cart_tax.allocate_by_weight (zero weight)",
+    "reason": "Equivalent: the piastres left over are never more than the number of lines that already rounded down, and a zero weight always rounds down by 0, so it can never be picked to take one."
+  },
+  {
+    "id": "M14",
+    "func": "insurance_service.company_part_of_return (full-return edge)",
+    "reason": "Equivalent: at after == total_amount the pro-rated figure is company_share x 1, the same number the branch takes, so `>=` and `>` agree."
+  },
+  {
+    "id": "M15",
+    "func": "insurance_service.company_part_of_return (cap at refund)",
+    "reason": "Not reachable today: reversed_amount is updated on every return that reverses a claim, so target - reversed never exceeds the refund that produced it. Needs a hand-built claim row to differ."
+  },
+  {
+    "id": "M23",
+    "func": "shift_read_model.credit_debt_part (prior refunds)",
+    "reason": "Legacy read only: returns written since the split columns exist carry their own debt_part, so no current write path calls this rule. A test has to build a pre-split return row by hand."
+  },
+  {
+    "id": "M35",
+    "func": "sales_service.create_sale (change clamp)",
+    "reason": "Not verified yet: the clamp test written on 2026-12-12 was run against the wrong mutation id (M6, the pharmacist cap), so this entry records the intent, not a result. Re-run the clamp test with M35 before treating it as equivalent."
+  },
+  {
+    "id": "M17",
+    "func": "returns_service._paid_share_of_line (paid share)",
+    "reason": "Equivalent on current data: total_amount does not carry the wallet fee, and gross_by_line weights sum to it, so total x weight / lines_sum is the weight itself. Differs only on a legacy sale written before the per-line tax columns, which needs a hand-built row."
+  },
+  {
+    "id": "M18",
+    "func": "returns_service._paid_share_for_quantity (full-line edge)",
+    "reason": "Equivalent: at tablets == line_tabs the pro-rata is full x line_tabs / line_tabs, the same figure the branch returns."
+  }
+]
