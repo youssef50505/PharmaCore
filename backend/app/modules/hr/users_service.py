@@ -11,6 +11,7 @@ from app.core.concurrency import PRECONDITION_DETAIL, if_match_ok, make_etag
 from app.core.errors import ApiError
 from app.models import Branch, SalaryHistory, Sale, User
 from app.core.permissions import (
+    MERGED_ROLES,
     OVERRIDE_KEYS,
     OWNER_ROLES,
     PAGE_PREFIX,
@@ -41,6 +42,17 @@ def employment_view(u: User, viewer: User) -> dict:
         "contract_end_date": u.contract_end_date.isoformat() if u.contract_end_date else None,
         "contract_notes": u.contract_notes or "",
     }
+
+
+def canonical_role(role: str) -> str:
+    """The role a retired name was merged into, so an older client or an import still works.
+
+    "cashier", "shift_manager" and "inventory_manager" were merged into the four roles at startup, and every
+    endpoint answers to them through ROLE_ALIASES. The create and edit paths were the one place that did not:
+    a payload carrying "cashier" was refused with "Unknown role", which says nothing about what to send instead.
+    """
+    name = (role or "").strip().lower()
+    return MERGED_ROLES.get(name, name)
 
 
 _USER_EDITABLE = ("full_name_en", "full_name_ar", "email", "phone", "role", "branch_id", "salary", "shift_schedule", "weekly_off",
@@ -163,6 +175,9 @@ def update_user_locked(user_id, payload, db, current_user, if_match):
     if not if_match_ok(if_match, user_etag(u)):
         raise ApiError(412, "user_changed_elsewhere", PRECONDITION_DETAIL)
     data = payload.model_dump(exclude_unset=True)
+    if "role" in data:
+        # an edit carrying a retired role name lands on the role it was merged into, same as create
+        data["role"] = canonical_role(data["role"])
     _check_user_edit_allowed(db, u, data, current_user)
     _check_employment_edit(u, data, current_user)
     pwd = data.pop("password", None)
@@ -275,7 +290,9 @@ def list_users(db: Session, current_user: User, limit: int, offset: int) -> list
 def create_user(db: Session, payload, current_user: User) -> dict:
     if db.query(User).filter(func.lower(User.username) == payload.username.strip().lower()).first():
         raise ApiError(400, "username_taken", "Username already exists.")
-    if not valid_role(payload.role):
+    sent_role = (payload.role or "").strip().lower()
+    role = canonical_role(payload.role)
+    if not valid_role(role):
         raise ApiError(400, "role_invalid", "Unknown role.")
     if payload.branch_id is not None:
         br = db.query(Branch).filter(Branch.id == payload.branch_id).first()
@@ -297,12 +314,12 @@ def create_user(db: Session, payload, current_user: User) -> dict:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد نسبة تأمينات الشركة.")
         if payload.allowance:
             raise ApiError(403, "owner_only", "فقط المالك يقدر يحدد البدل.")
-        if payload.role in ("admin", "owner"):
+        if role in ("admin", "owner"):
             raise ApiError(403, "owner_only", "فقط المالك يقدر ينشئ حساب مالك.")
         if branch_id is not None and branch_id != current_user.branch_id:
             raise ApiError(403, "branch_forbidden", "تقدر تنشئ موظفين في فرعك فقط.")
         branch_id = current_user.branch_id
-    elif payload.role not in ("admin", "owner") and branch_id is None:
+    elif role not in ("admin", "owner") and branch_id is None:
         # Owner decision: a non-admin account must always belong to a branch.
         raise ApiError(400, "branch_required", "يجب اختيار الفرع لهذا الدور قبل إنشاء الحساب.")
     u = User(
@@ -312,7 +329,9 @@ def create_user(db: Session, payload, current_user: User) -> dict:
         full_name_ar=payload.full_name_ar.strip(),
         email=payload.email.strip(),
         phone=payload.phone.strip(),
-        role=payload.role,
+        role=role,
+        # the retired name the payload carried, kept so the merge stays reversible (same column the startup merge uses)
+        previous_role=sent_role if sent_role != role else None,
         branch_id=branch_id,
         salary=money_for_column(User.salary, D(payload.salary)),
         insured_salary=money_for_column(User.insured_salary, D(payload.insured_salary)) if payload.insured_salary is not None else None,
