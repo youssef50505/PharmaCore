@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { AppProvider, useApp } from '@/shared/state/AppContext';
 import { LoginView } from '@/modules/auth/components/LoginView';
 import { apiRequest } from '@/shared/api/api';
+import { loadCatalogue } from '@/shared/api/catalogue';
 import { Layout } from '@/app/Layout';
 // The setup screens run once in a machine's life, before the first account exists, so they are not first-load code.
 const SetupWizard = lazy(() => import('@/modules/dashboard/components/SetupWizard').then((m) => ({ default: m.SetupWizard })));
@@ -35,7 +36,7 @@ const AdvancesPage = lazy(() => import('@/modules/hr/pages/AdvancesPage').then((
 const RotaPage = lazy(() => import('@/modules/hr/pages/RotaPage').then((m) => ({ default: m.RotaPage })));
 
 const AppRouter: React.FC = () => {
-  const { user, authLoading, page } = useApp();
+  const { user, authLoading, page, branches, selectedBranchId } = useApp();
   // First-run gate: a fresh production database has no users, so the wizard replaces the login screen.
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   // Fail closed: the demo tiles carry well-known credentials (admin/admin123), so they stay
@@ -51,6 +52,15 @@ const AppRouter: React.FC = () => {
       })
       .catch(() => setNeedsSetup(false)); // unreachable state endpoint: fall back to the login screen
   }, [user]);
+
+  // Start the catalogue at sign-in, not when the till opens. The cashier's first scan used to wait for every
+  // page of it; the till now joins a load that is usually already finished. Failures are ignored here: the till
+  // asks for the same list itself and reports its own error.
+  useEffect(() => {
+    if (!user) return;
+    const branch = selectedBranchId || user.branch_id || branches[0]?.id;
+    if (branch) loadCatalogue(branch).catch(() => {});
+  }, [user?.id, selectedBranchId, branches.length]);
 
   if (authLoading) {
     return (

@@ -11,7 +11,8 @@ import {
   AlertTriangle,
   ClipboardList,
 } from 'lucide-react';
-import { apiRequest, fetchAllMedicines } from '@/shared/api/api';
+import { apiRequest } from '@/shared/api/api';
+import { loadCatalogue } from '@/shared/api/catalogue';
 import { IdempotencyBanner, refusalOf, IdempotencyRefusalKind } from '@/shared/ui/IdempotencyBanner';
 import { qrToDataURL } from '@/shared/lib/qrCode';
 import ReceiptEtaNotice, { etaNoticeText } from '../components/ReceiptEtaNotice';
@@ -200,6 +201,8 @@ export const POSPage: React.FC = () => {
   const activeBranchId = selectedBranchId || user?.branch_id || branches[0]?.id || 1;
   const [tab, setTab] = useState<'register' | 'history' | 'return'>('register');
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
+  // The item list is what makes a scan find its product, so the screen says plainly when it is still coming.
+  const [catalogueLoading, setCatalogueLoading] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
   const [recentCusts, setRecentCusts] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
@@ -465,9 +468,11 @@ export const POSPage: React.FC = () => {
   const loadData = async () => {
     const mine = ++loadSeq.current;
     refreshShift();
+    setCatalogueLoading(true);
     try {
       const [meds, custs, sales, recent] = await Promise.all([
-        fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`),
+        // Shared with the sign-in prefetch: whatever is already in hand, or the load already running.
+        loadCatalogue<MedicineItem>(activeBranchId),
         apiRequest<any[]>('/api/customers?limit=1000'),
         apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
         apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
@@ -479,6 +484,8 @@ export const POSPage: React.FC = () => {
       setRecentCusts(recent);
     } catch (err: any) {
       if (mine === loadSeq.current) notify(err.message, 'error');
+    } finally {
+      if (mine === loadSeq.current) setCatalogueLoading(false);
     }
   };
 
@@ -1198,7 +1205,7 @@ export const POSPage: React.FC = () => {
       // the catalogue moved under the cart: re-read it and put the new price on the line, so the cashier
       // sees what the till now charges instead of pressing F9 into the same refusal
       if (err?.code === 'price_changed') {
-        const fresh = await fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`).catch(() => null);
+        const fresh = await loadCatalogue<MedicineItem>(activeBranchId, { force: true }).catch(() => null);
         if (fresh) {
           setMedicines(fresh);
           setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
@@ -1354,7 +1361,8 @@ export const POSPage: React.FC = () => {
           notify(`${L('اتحدّثت أسعار', 'Prices changed')}: ${list}`, 'info');
           // the cart came back priced from today's catalogue, so the screen's copy has to move with it: a line left
           // on the price the till loaded this morning is a figure the cashier quotes and F9 then refuses
-          fetchAllMedicines<MedicineItem>(`branch_id=${activeBranchId}`)
+          // force: the resumed cart was re-priced, so this read must not answer from a list already in hand
+          loadCatalogue<MedicineItem>(activeBranchId, { force: true })
             .then((fresh) => {
               setMedicines(fresh);
               setCart((c) => c.map((l) => ({ ...l, medicine: fresh.find((m) => m.id === l.medicine.id) || l.medicine })));
@@ -1587,6 +1595,12 @@ export const POSPage: React.FC = () => {
         </div>
       ) : tab === 'register' ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
+          {catalogueLoading && medicines.length === 0 && (
+            // A cashier who scans into an empty list sees "not found" and blames the barcode. Say what is happening.
+            <div data-testid="pos-catalogue-loading" role="status" className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
+              {L('بيحمّل قائمة الأصناف… استنى لحظة قبل ما تبيع', 'Loading the item list… hold on before selling')}
+            </div>
+          )}
           <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${narrowHeader ? 'gap-0.5' : compactRegister ? 'gap-1' : 'gap-2'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
