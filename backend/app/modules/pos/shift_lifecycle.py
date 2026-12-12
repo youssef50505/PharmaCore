@@ -18,9 +18,9 @@ from app.core.permissions import (
     can_see_shift_figures,
     is_owner,
 )
-from app.core.security import log_audit
+from app.core.security import in_own_branch, log_audit
 from app.models import (
-    CashOutRequest, Register, ReturnApprovalRequest, Shift, ShiftCorrection, ShiftHandover,
+    Branch, CashOutRequest, Register, ReturnApprovalRequest, Shift, ShiftCorrection, ShiftHandover,
     ShiftMember, User, WorkSession,
 )
 from app.modules.auth.sessions import close_session, shared_mode_on
@@ -243,6 +243,12 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
     if not can_close_shift(current_user):
         raise ApiError(403, "shift_open_forbidden", "Permission denied. You do not have permission to open a shift.")
     bid = resolve_branch(current_user, payload.branch_id, db)
+    # A deactivated branch takes no new drawer from anyone, owner included: reaching every branch means every
+    # branch that is still trading. This used to fall out of the per-user branch check below, which the owner
+    # bypasses, so it is stated here instead of being a side effect (#1725).
+    if not db.query(Branch.id).filter(Branch.id == bid, Branch.is_active == True).first():  # noqa: E712
+        raise ApiError(400, "branch_inactive",
+                       "هذا الفرع موقوف. لا يمكن فتح وردية فيه. (The branch is deactivated; a shift cannot open in it.)")
     with WRITE_LOCK:
         # WRITE_LOCK only covers one process; on PostgreSQL with several workers two opens could both pass the
         # "no open shift" check, so serialize per branch with a transaction-scoped advisory lock too.
@@ -257,7 +263,10 @@ def open_shift(db: Session, current_user: User, payload: ShiftOpen):
         for u in staff:
             if not u.is_active:
                 raise ApiError(400, "staff_inactive", f"{u.username} is deactivated.")
-            if u.branch_id and u.branch_id != bid:
+            # The opener is one of these rows, and the owner reaches every branch everywhere else: he may open a
+            # drawer in a branch his account is not assigned to (#1725). A staff member still opens only in the
+            # branch he belongs to, and nobody may add staff from another branch to this drawer.
+            if u.branch_id and u.branch_id != bid and not (u.id == current_user.id and in_own_branch(current_user, bid)):
                 raise ApiError(400, "staff_wrong_branch", f"{u.username} belongs to another branch.")
         busy = (
             db.query(ShiftMember, Shift).join(Shift, Shift.id == ShiftMember.shift_id)

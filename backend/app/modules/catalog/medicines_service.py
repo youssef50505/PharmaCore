@@ -333,6 +333,33 @@ def _canonical_headers(fieldnames) -> dict:
     return resolved
 
 
+def _ignored_headers(fieldnames) -> list:
+    """The columns in the file the quick import does not read, by the name the file used.
+
+    A column nobody reads used to disappear in silence: a pharmacist uploaded a file whose only price column was
+    `official_price`, the answer said `updated: 1`, and no price moved (#2349). The catalogue importer has reported
+    these as `columns_ignored` since it was written; this path uses the same name for the same fact, and only that
+    name. A column the quick import does read under another spelling is not ignored, so the list stays honest.
+    """
+    by_key = {normalize_header(alias): canonical
+              for canonical, aliases in HEADER_ALIASES.items() for alias in aliases}
+    stock = {normalize_header(h) for headers in _CSV_STOCK_HEADERS.values() for h in headers}
+    ignored, seen = [], set()
+    for raw in fieldnames or []:
+        header = (raw or "").strip()
+        if not header or header in seen:
+            continue
+        norm = normalize_header(header)
+        if norm in stock or by_key.get(norm) in _QUICK_IMPORT_FIELDS:
+            continue
+        seen.add(header)
+        ignored.append(header)
+    return ignored
+
+
+_QUICK_IMPORT_FIELDS = frozenset({"barcode", "name_en", "name_ar", "purchase_price", "selling_price", "min_stock"})
+
+
 def _pack_locked_by_stock(db: Session, medicine_id: int) -> bool:
     """True when a batch of this medicine still holds tablets - boxes or loose ones.
 
@@ -345,7 +372,7 @@ def _pack_locked_by_stock(db: Session, medicine_id: int) -> bool:
     ).first() is not None
 
 
-def _read_import_csv(data: bytes) -> tuple[list[dict], dict]:
+def _read_import_csv(data: bytes) -> tuple[list[dict], dict, list]:
     """(rows, the canonical columns the file provided).
 
     Each row keeps its own headers and also answers to the canonical name, so a file written as "strips per box"
@@ -359,6 +386,7 @@ def _read_import_csv(data: bytes) -> tuple[list[dict], dict]:
     reader = csv.DictReader(io.StringIO(raw))
     header = {(h or "").strip() for h in (reader.fieldnames or [])}
     resolved = _canonical_headers(reader.fieldnames)
+    ignored_headers = _ignored_headers(reader.fieldnames)
     if not {"barcode", "name_en"} <= (header | set(resolved)):
         raise ApiError(400, "csv_columns_missing", "CSV must have the columns barcode and name_en in its first row.")
     rows = []
@@ -368,7 +396,7 @@ def _read_import_csv(data: bytes) -> tuple[list[dict], dict]:
             if canonical not in row or not (row.get(canonical) or "").strip():
                 row[canonical] = row.get(actual)
         rows.append(row)
-    return rows, resolved
+    return rows, resolved, ignored_headers
 
 
 def _pack_values(row: dict, idx: int, existing) -> tuple[int, int]:
@@ -519,7 +547,7 @@ def _write_opening_stock(db: Session, lots: list, current_user: User) -> int:
 
 
 def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, add_stock_to_existing: bool = False) -> dict:
-    rows, provided = _read_import_csv(data)
+    rows, provided, ignored_headers = _read_import_csv(data)
     known = _known_medicines(db, rows)
     # a file with no strip columns imports medicines that can only be sold by the box: the answer says so instead of
     # returning a silent 200 that leaves the pharmacist with a dead strip field and no explanation
@@ -608,7 +636,8 @@ def _import_medicines_csv_locked(db: Session, current_user: User, data: bytes, a
     stock_units = _write_opening_stock(db, lots, current_user)
     log_audit(db, "MEDICINES_IMPORTED", "medicine", details=f"CSV import: {created} created, {updated} updated, {reactivated} reactivated.", user=current_user)
     db.commit()
-    result = {"created": created, "updated": updated, "reactivated": reactivated}
+    result = {"created": created, "updated": updated, "reactivated": reactivated,
+              "columns_ignored": ignored_headers}
     if pack_warnings:
         result["warnings"] = pack_warnings
     if lots or stock_skipped:  # the answer keeps its old shape unless the file had opening-stock columns with quantities
