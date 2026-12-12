@@ -782,8 +782,17 @@ def create_return(db: Session, current_user: User, sale_id: int, payload: SaleRe
             raise ApiError(400, "sale_not_completed", "Only completed sales can have returns.")
         refuse_while_with_driver(sale.order_type, sale.delivery_status)
         refuse_unremitted_delivery_cash(db, sale)
-        refund_shift = (_refund_drawer(db, sale.branch_id, approved_by, current_user) if approved_by is not None
-                        else require_open_shift(db, sale.branch_id, current_user))
+        try:
+            refund_shift = (_refund_drawer(db, sale.branch_id, approved_by, current_user) if approved_by is not None
+                            else require_open_shift(db, sale.branch_id, current_user))
+        except ApiError as exc:
+            # The drawer that took the money is in the sale's branch, and this user works in another one: opening a
+            # shift here would not help, so say where the refund has to be made instead (#1726).
+            if exc.code == "shift_required" and current_user.branch_id and sale.branch_id != current_user.branch_id:
+                raise ApiError(409, "return_wrong_branch",
+                               "return_wrong_branch: this sale was made in another branch. The refund has to come "
+                               "out of the drawer that took the money, in that branch.")
+            raise
 
         # The money moves today, so today's month is the one that has to be open. A return recorded into a closed
         # month used to change that month's ledger silently, while every other money path refuses with 409
