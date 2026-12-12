@@ -6,6 +6,7 @@ policy never moves an old invoice."""
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from decimal import Decimal
@@ -289,7 +290,13 @@ def _insurer_movements(db: Session, company_id: int, start: Optional[datetime], 
     settled = sum((D(v) for (v,) in db.query(ClaimSettlementAllocation.amount)
                    .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
                    .filter(ClaimSettlement.company_id == company_id, *window(ClaimSettlement.created_at))), Decimal("0"))
-    return {"claimed": claims, "reversed": reversed_, "settled": settled}
+    # a reversed settlement takes its money back off the period the reversal happened in, not off the period the
+    # cheque was banked in: that month's statement was filed with the money in it (#1981)
+    unsettled = sum((D(v) for (v,) in db.query(ClaimSettlementAllocation.amount)
+                     .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+                     .filter(ClaimSettlement.company_id == company_id, ClaimSettlement.reversed_at.isnot(None),
+                             *window(ClaimSettlement.reversed_at))), Decimal("0"))
+    return {"claimed": claims, "reversed": reversed_, "settled": settled - unsettled}
 
 
 def _claims_at(db: Session, claim_ids: list, end: Optional[datetime]) -> dict:
@@ -309,7 +316,10 @@ def _claims_at(db: Session, claim_ids: list, end: Optional[datetime]) -> dict:
           .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
           .filter(ClaimSettlementAllocation.claim_id.in_(claim_ids)))
     if end is not None:
-        sq = sq.filter(ClaimSettlement.created_at <= end)
+        sq = sq.filter(ClaimSettlement.created_at <= end,
+                       or_(ClaimSettlement.reversed_at.is_(None), ClaimSettlement.reversed_at > end))
+    else:
+        sq = sq.filter(ClaimSettlement.reversed_at.is_(None))
     for cid, v in sq:
         sett[cid] += D(v)
     return {cid: (rev[cid], sett[cid]) for cid in claim_ids}
@@ -384,6 +394,10 @@ def settlement_out(s: ClaimSettlement) -> dict:
     return {"id": s.id, "company_id": s.company_id, "amount": money_float(D(s.amount)), "method": s.method, "reference": s.reference or "",
             "note": s.note or "", "created_at": s.created_at.isoformat() if s.created_at else None,
             "branch_id": s.branch_id, "shift_id": s.shift_id,
+            # a reversed settlement is history, not a deletion: the page shows it struck through with the reason (#1981)
+            "reversed": s.reversed_at is not None,
+            "reversed_at": s.reversed_at.isoformat() if s.reversed_at else None, "reversed_by": s.reversed_by,
+            "reversal_reason": s.reversal_reason or "",
             "allocations": [{"claim_id": a.claim_id, "amount": money_float(D(a.amount))} for a in s.allocations]}
 
 
@@ -428,14 +442,82 @@ def settle(db: Session, company_id: int, payload, user: User) -> dict:
         db.add(s)
         db.flush()
         left = amount
+        touched = []
         for c in open_claims:
             if left <= 0:
                 break
             take = min(left, claim_outstanding(c))
-            c.settled_amount = money_float(D(c.settled_amount) + take)
             db.add(ClaimSettlementAllocation(settlement_id=s.id, claim_id=c.id, amount=money_float(take)))
+            touched.append(c.id)
             left -= take
+        db.flush()  # the allocation rows must be there before the claim's figure is rebuilt from them
+        _resync_settled(db, touched)
         log_audit(db, "CLAIM_SETTLED", "insurance_company", str(company_id), f"{money_float(amount):.2f} EGP from {company.name_en}", user=user)
+        db.commit()
+        db.refresh(s)
+        return settlement_out(s)
+
+
+def _live_settled(db: Session, claim_ids: list) -> dict:
+    """Each claim's settled figure, read from its live allocation rows: the allocations of settlements still standing.
+
+    The claim's `settled_amount` used to be an increment - `settled_amount + take` - and nothing could take a take
+    back. The rows are the record; the column is rebuilt from them on every write, so a reversal takes the money off
+    the claim exactly the way the settlement put it on (#1981)."""
+    if not claim_ids:
+        return {}
+    rows = (db.query(ClaimSettlementAllocation.claim_id, func.sum(ClaimSettlementAllocation.amount))
+            .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+            .filter(ClaimSettlementAllocation.claim_id.in_(claim_ids), ClaimSettlement.reversed_at.is_(None))
+            .group_by(ClaimSettlementAllocation.claim_id).all())
+    return {cid: D(v) for cid, v in rows}
+
+
+def _resync_settled(db: Session, claim_ids: list) -> None:
+    live = _live_settled(db, claim_ids)
+    for cid in claim_ids:
+        claim = db.get(SaleClaim, cid)
+        if claim is not None:
+            claim.settled_amount = money_float(live.get(cid, Decimal("0")))
+
+
+def reverse_settlement(db: Session, company_id: int, settlement_id: int, payload, user: User) -> dict:
+    """Take a settlement back: a cheque that bounced, a transfer that came back, a figure entered twice.
+
+    The row stays and is marked with the day, the person and the reason - deleting it would erase the evidence of what
+    the shop believed, and a payment that happened on a date is part of that date's history. What moves is what the
+    settlement moved: its allocations stop counting, so the claim's settled figure (rebuilt from the live rows) goes
+    back up, and the ledger gets the mirror of the settlement's own entry on the day of the reversal - 1110 back up and
+    the bank/drawer back down - in the same transaction as the mark, so a reversal cannot leave a struck row with the
+    money still banked (#1981)."""
+    _require_owner(user)
+    reason = (getattr(payload, "reason", "") or "").strip()
+    if not reason:
+        raise ApiError(400, "settlement_reason_required", "Give a reason for reversing this settlement.")
+    with WRITE_LOCK:  # one writer at a time: a reversal racing a settlement cannot rebuild the same claim twice
+        s = (db.query(ClaimSettlement)
+             .filter(ClaimSettlement.id == settlement_id, ClaimSettlement.company_id == company_id)
+             .with_for_update().populate_existing().first())
+        if not s:
+            raise ApiError(404, "settlement_not_found", "No such settlement for this company.")
+        if s.reversed_at is not None:
+            raise ApiError(409, "settlement_already_reversed", "This settlement was already reversed.")
+        if s.shift_id is not None:
+            drawer = db.get(Shift, s.shift_id)
+            if drawer is not None and drawer.status != "open":
+                # the cash was counted into a drawer that has since closed: taking it back out silently would leave the
+                # till short with nothing to explain it. The owner reopens that drawer first, so the shortage is seen.
+                raise ApiError(409, "settlement_drawer_closed",
+                               f"The drawer of shift #{s.shift_id} is closed; reopen it before reversing this cash settlement.")
+        claim_ids = [a.claim_id for a in s.allocations]
+        s.reversed_at = clock.now()
+        s.reversed_by = user.id
+        s.reversal_reason = reason[:255]
+        db.flush()
+        _resync_settled(db, claim_ids)
+        log_audit(db, "CLAIM_SETTLEMENT_REVERSED", "insurance_company", str(company_id),
+                  f"settlement #{s.id} of {money_float(D(s.amount)):.2f} EGP reversed: {reason[:200]}",
+                  user=user, severity="warning")
         db.commit()
         db.refresh(s)
         return settlement_out(s)

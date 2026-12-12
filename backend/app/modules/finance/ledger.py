@@ -525,13 +525,28 @@ def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id
     showing the claim as owed - the debt paid and both branches wrong about it."""
     out: list[dict] = []
     window = (ClaimSettlement.created_at >= lo, ClaimSettlement.created_at < hi)
+    # a reversal is its own entry, on its own day: the settlement's entry stays in the month the money was banked in,
+    # and the mirror goes in the month it was taken back (#1981). Both are read from the row, so the two legs cannot
+    # be posted one without the other.
+    rwindow = (ClaimSettlement.reversed_at >= lo, ClaimSettlement.reversed_at < hi)
+
+    def mirrored(lines: list) -> list:
+        return [(account, credit, debit) for account, debit, credit in lines]
+
     if branch_id is None:
         for st in db.query(ClaimSettlement).filter(*window).all():
             a = _dec(st.amount)
             out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}",
                               [(money_account(st.method), a, ZERO), ("1110", ZERO, a)]))
+        for st in db.query(ClaimSettlement).filter(*rwindow).all():
+            a = _dec(st.amount)
+            out.append(_entry(st.reversed_at.date(), "claim_settlements", f"Company settlement #{st.id} reversed",
+                              [("1110", a, ZERO), (money_account(st.method), ZERO, a)]))
         return out
-    for st in db.query(ClaimSettlement).filter(*window, ClaimSettlement.branch_id == branch_id).all():
+
+    def branch_lines(st) -> list:
+        """One settlement in this branch's books: the money in, the receivable down for this branch's own claims (and
+        for the rows written before allocations existed), and the clearing account for another branch's claims."""
         own = foreign = ZERO
         for al in db.query(ClaimSettlementAllocation).filter(ClaimSettlementAllocation.settlement_id == st.id).all():
             claim_branch = (db.query(Sale.branch_id).join(SaleClaim, SaleClaim.sale_id == Sale.id)
@@ -547,20 +562,32 @@ def _claim_settlement_entries(db: Session, lo: datetime, hi: datetime, branch_id
             lines.append(("1110", ZERO, own + unnamed))
         if foreign:
             lines.append(("1150", ZERO, foreign))
-        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}", lines))
-    rows = (db.query(ClaimSettlementAllocation, ClaimSettlement, Sale)
-            .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
-            .join(SaleClaim, SaleClaim.id == ClaimSettlementAllocation.claim_id)
-            .join(Sale, Sale.id == SaleClaim.sale_id)
-            .filter(*window, Sale.branch_id == branch_id, ClaimSettlement.branch_id != branch_id).all())
-    per_settlement: dict = {}
-    for al, st, _sale in rows:
-        prev = per_settlement.get(st.id)
-        per_settlement[st.id] = (st, (prev[1] if prev else ZERO) + _dec(al.amount))
-    for sid, (st, amount) in per_settlement.items():
-        out.append(_entry(st.created_at.date(), "claim_settlements",
-                          f"Company settlement #{st.id} collected in branch {st.branch_id}",
-                          [("1150", amount, ZERO), ("1110", ZERO, amount)]))
+        return lines
+
+    for st in db.query(ClaimSettlement).filter(*window, ClaimSettlement.branch_id == branch_id).all():
+        out.append(_entry(st.created_at.date(), "claim_settlements", f"Company settlement #{st.id}", branch_lines(st)))
+    for st in db.query(ClaimSettlement).filter(*rwindow, ClaimSettlement.branch_id == branch_id).all():
+        out.append(_entry(st.reversed_at.date(), "claim_settlements", f"Company settlement #{st.id} reversed",
+                          mirrored(branch_lines(st))))
+    def foreign_side(stamp, label: str) -> None:
+        """The other branch's half: the claim is this branch's, the money arrived elsewhere."""
+        rows = (db.query(ClaimSettlementAllocation, ClaimSettlement, Sale)
+                .join(ClaimSettlement, ClaimSettlement.id == ClaimSettlementAllocation.settlement_id)
+                .join(SaleClaim, SaleClaim.id == ClaimSettlementAllocation.claim_id)
+                .join(Sale, Sale.id == SaleClaim.sale_id)
+                .filter(*stamp, Sale.branch_id == branch_id, ClaimSettlement.branch_id != branch_id).all())
+        per_settlement: dict = {}
+        for al, st, _sale in rows:
+            prev = per_settlement.get(st.id)
+            per_settlement[st.id] = (st, (prev[1] if prev else ZERO) + _dec(al.amount))
+        for _sid, (st, amount) in per_settlement.items():
+            day = st.created_at.date() if stamp is window else st.reversed_at.date()
+            lines = [("1150", amount, ZERO), ("1110", ZERO, amount)]
+            out.append(_entry(day, "claim_settlements", f"Company settlement #{st.id} {label} {st.branch_id}",
+                              lines if stamp is window else mirrored(lines)))
+
+    foreign_side(window, "collected in branch")
+    foreign_side(rwindow, "reversed, collected in branch")
     return out
 
 

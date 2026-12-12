@@ -524,6 +524,11 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^This customer already has an active policy with this company \(policy #(\d+)\)\. Edit that one, or switch it off first\.$"), "العميل عنده وثيقة نشطة بالفعل مع الشركة دي (وثيقة #{0}). عدّل الوثيقة الموجودة أو وقّفها الأول."),
     (re.compile(r"^A drawer can only be named for a cash settlement\.$"), "الصندوق بيتحدد للدفعة الكاش بس."),
     (re.compile(r"^The named drawer is not open\.$"), "الصندوق اللي اخترته مش مفتوح."),
+    # a settlement taken back (#1981): the reason, the missing row, the second attempt, the closed drawer
+    (re.compile(r"^Give a reason for reversing this settlement\.$"), "اكتب سبب عكس التسوية دي."),
+    (re.compile(r"^No such settlement for this company\.$"), "مفيش تسوية بالرقم ده للشركة دي."),
+    (re.compile(r"^This settlement was already reversed\.$"), "التسوية دي اتعكست بالفعل."),
+    (re.compile(r"^The drawer of shift #(.+?) is closed; reopen it before reversing this cash settlement\.$"), "صندوق وردية #{0} مقفول؛ افتحه تاني قبل ما تعكس الدفعة الكاش دي."),
     # the returns path (#1710): the medicine, how many are coming back and how many can, in Arabic digits
     (re.compile(r"^Cannot return (\d+) tablets of (.+): only (\d+) left to return\.$"), "{1}: مينفعش ترجّع {d0} حبة. اللي لسه ممكن يترجع من الفاتورة دي {d2} حبة بس."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),
