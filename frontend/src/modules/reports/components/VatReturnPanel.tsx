@@ -8,6 +8,7 @@ import { formatNum } from '@/shared/i18n/i18n';
 import { printPage } from '@/shared/lib/print';
 import { isOwnerRole } from '@/shared/lib/roles';
 import { LoadError } from '@/shared/ui/LoadError';
+import { MonthField } from '@/shared/ui/MonthField';
 
 /**
  * The monthly VAT return (#2077): the paper a pharmacy hands the tax authority.
@@ -274,11 +275,10 @@ export const VatReturnPanel: React.FC = () => {
               {pick('Month open', 'شهر مفتوح')}
             </span>
           )}
-          <input
-            type="month"
-            aria-label={pick('Month', 'الشهر')}
+          <MonthField
+            ariaLabel={pick('Month', 'الشهر')}
             value={month}
-            onChange={(e) => e.target.value && setMonth(e.target.value)}
+            onChange={(v) => v && setMonth(v)}
             className="px-3 py-2 rounded-xl border border-slate-200 text-xs"
             data-testid="vat-month"
           />
