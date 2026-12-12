@@ -25,6 +25,11 @@ from app.models.base import Money, Price, local_now
 
 class Notification(Base):
     __tablename__ = "notifications"
+    # One UNREAD alert per (category, title, branch), enforced at the database too: the app's check cannot see a second
+    # worker's insert, and two workers scanning at the same moment wrote the same alert twice (#2423). The index covers
+    # unread rows only, because a read alert that is still true is raised again - a plain unique index would refuse it.
+    __table_args__ = (Index("ux_notifications_unread_alert", "category", "title_en", text("coalesce(branch_id, -1)"),
+                            unique=True, sqlite_where=text("is_read = 0"), postgresql_where=text("is_read = false")),)
 
     id = Column(Integer, primary_key=True, index=True)
     title_en = Column(String(180), nullable=False)

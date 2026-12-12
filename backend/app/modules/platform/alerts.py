@@ -9,6 +9,8 @@ import time
 from datetime import date, timedelta
 from typing import Optional
 
+from sqlalchemy.dialects.postgresql import insert as _pg_insert
+from sqlalchemy.dialects.sqlite import insert as _sqlite_insert
 from sqlalchemy.orm import Session, joinedload
 
 from decimal import Decimal
@@ -103,8 +105,19 @@ def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message
         if not once:
             existing.message_en, existing.message_ar, existing.severity = message_en, message_ar, severity
         return False
-    db.add(Notification(title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
-                        category=category, severity=severity, branch_id=branch_id))
+    values = dict(title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
+                  category=category, severity=severity, branch_id=branch_id)
+    # Written with ON CONFLICT DO NOTHING, not with a plain INSERT: the read above cannot see a second worker's insert,
+    # so both workers used to write the row and every alert was stored twice per scan cycle (#2423). The unique index
+    # on the unread alert is what makes the second write a no-op; `rowcount` says whether this call added anything.
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        res = db.execute(_pg_insert(Notification).values(**values).on_conflict_do_nothing())
+        return (res.rowcount or 0) > 0  # -1 is "unknown" on some drivers, never "added"
+    if dialect == "sqlite":
+        res = db.execute(_sqlite_insert(Notification).values(**values).on_conflict_do_nothing())
+        return (res.rowcount or 0) > 0  # -1 is "unknown" on some drivers, never "added"
+    db.add(Notification(**values))
     return True
 
 
