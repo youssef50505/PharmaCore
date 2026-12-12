@@ -29,7 +29,8 @@ def missing_columns(engine) -> list[str]:
 
 
 def _revisions(engine):
-    """(revision stored in the database or None when never tracked, newest revision in backend/migrations)."""
+    """(revision stored in the database or None when never tracked, newest revision in backend/migrations,
+    every revision this build ships)."""
     from pathlib import Path
 
     from alembic.config import Config
@@ -39,20 +40,22 @@ def _revisions(engine):
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
     cfg = Config()
     cfg.set_main_option("script_location", str(root / "migrations"))
-    head = ScriptDirectory.from_config(cfg).get_current_head()
+    script = ScriptDirectory.from_config(cfg)
+    head = script.get_current_head()
+    known = {rev.revision for rev in script.walk_revisions()}
     try:
         with engine.connect() as conn:
             row = conn.execute(text("SELECT version_num FROM alembic_version")).first()
     except Exception:
         row = None
-    return (row[0] if row else None), head
+    return (row[0] if row else None), head, known
 
 
 def schema_is_behind(engine) -> bool:
     """True when columns are missing or the stored Alembic revision differs from head (same test as the start-up guard)."""
     if missing_columns(engine):
         return True
-    current, head = _revisions(engine)
+    current, head, _known = _revisions(engine)
     return current is not None and current != head
 
 
@@ -64,8 +67,19 @@ def assert_schema_current() -> None:
     if missing:
         shown = ", ".join(missing[:10]) + (f" and {len(missing) - 10} more" if len(missing) > 10 else "")
         problems.append(f"missing columns: {shown}")
-    current, head = _revisions(engine)
+    current, head, known = _revisions(engine)
     if current is not None and current != head:
+        if current not in known:
+            # The database was migrated by a build that ships migrations this one does not have. It is newer, not
+            # older, and safe_upgrade refuses it, so the old message sent the operator to the one command that
+            # cannot help. "Can't locate revision" is the wording the desktop shell matches for its newer screen.
+            raise SchemaOutOfDate(
+                f"Can't locate revision {current}: this database is newer than this version of PharmaCore "
+                f"(the newest revision this version knows is {head}). It was migrated by a newer version of the "
+                "app, or its revision was set by hand. Nothing was changed. Install the newer version again, or "
+                "restore the backup taken before that update. Do not run `python -m app.safe_upgrade`: it refuses "
+                "a newer database and changes nothing. See docs/migrations.md."
+            )
         problems.append(f"database revision {current} differs from the newest one, {head}")
     if problems:
         raise SchemaOutOfDate(
