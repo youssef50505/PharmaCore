@@ -151,6 +151,13 @@ class CiWorkflow(unittest.TestCase):
                 self.assertIn("requirements-dev.txt", job,
                               f"CI job '{name}' runs pytest without installing backend/requirements-dev.txt")
 
+    def test_the_desktop_job_checks_the_packaging_manifest(self):
+        """The Windows installer is only built on a tag, on a Windows runner, so every path electron-builder
+        reads is unproven on a pull request: a renamed icon or a moved NSIS include merges green and fails at
+        release time. The manifest check runs in the desktop job instead."""
+        job = self.jobs()["desktop"]
+        self.assertIn("verify-packaging-manifest.mjs", job, "the desktop job must check the packaging manifest")
+
     def test_every_job_is_bounded_and_the_token_is_read_only(self):
         self.assertRegex(CI, r"(?m)^permissions:\n\s+contents: read")
         for name, job in self.jobs().items():

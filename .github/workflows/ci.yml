@@ -507,12 +507,16 @@ jobs:
       - name: Run desktop unit tests (Vitest)
         working-directory: desktop
         run: npm test
-      - name: Verify desktop compiled entrypoints & packaging assets
+      - name: Verify desktop compiled entrypoints & packaging manifest
+        # electron-builder only reads these paths at release time, on a Windows runner, from a tag. A renamed
+        # asset or a moved NSIS include would be merged green and found when somebody tags a release; the
+        # manifest check below runs on every pull request instead.
         working-directory: desktop
         run: |
           test -f dist/main.js
           test -f dist/preload.js
           test -f scripts/ensure-electron.cjs
+          node scripts/verify-packaging-manifest.mjs
 
   installer-unsigned:
     # The Windows installer is built here, unsigned, on every change to the desktop app or to the deploy files.
