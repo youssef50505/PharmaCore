@@ -37,6 +37,24 @@ class Notification(Base):
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=True)
     created_at = Column(DateTime, default=local_now, index=True)
 
+    __table_args__ = (
+        # An unread alert exists once, and the database says so (#2423). The service used to SELECT before it
+        # INSERTed, so two workers scanning at the same time both found nothing and both wrote the row: the dashboard
+        # counter and the exported report then printed the same alert twice. The predicate covers unread rows only -
+        # a read alert may legitimately be raised again by a later scan.
+        # `coalesce(branch_id, 0)` because a shop-wide alert has no branch, and a unique index treats two NULLs as
+        # two different values: without it the alert the owner sees most (payables, opening stock) would still be
+        # stored once per worker. Branch ids start at 1, so 0 is the "no branch" slot and never collides with one.
+        # The predicate covers the alert-rule categories only: an event notification repeats by design (a failed
+        # login names the username, an automatic check-out names the person) and its writer dedupes it itself, so
+        # folding those into one row per branch would hide the second person from the owner.
+        Index("uq_notifications_unread_alert", "category", "title_en", text("coalesce(branch_id, 0)"), unique=True,
+              sqlite_where=text("is_read = 0 AND category IN ('low_stock','expiry','payables_overdue',"
+                                "'shift_difference','opening_stock')"),
+              postgresql_where=text("is_read = false AND category IN ('low_stock','expiry','payables_overdue',"
+                                    "'shift_difference','opening_stock')")),
+    )
+
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"

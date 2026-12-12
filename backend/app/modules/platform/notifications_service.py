@@ -12,14 +12,15 @@ from app.modules.platform.alerts import (
     MUTABLE_CATEGORIES,
     get_muted,
     scan_alerts,
-    scan_if_due,
     set_muted,
     visible_notifications as _visible_notifications,
 )
 
 
 def notifications_list(unread_only: bool, category: Optional[str], branch_id: Optional[int], db: Session, current_user: User) -> list:
-    scan_if_due(db)
+    """The bell. A read, and only a read (#2423): it used to run `scan_if_due` first, so a GET wrote alerts, a retried
+    or prefetched GET created them, and two workers reading the same bell stored every alert once each. The rules now
+    run on their own tick in main.py, and `POST /api/notifications/scan` is the explicit way to ask for them."""
     q = _visible_notifications(db, current_user, branch_id).order_by(Notification.created_at.desc(), Notification.id.desc())
     if unread_only:
         q = q.filter(Notification.is_read == False)

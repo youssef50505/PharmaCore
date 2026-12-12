@@ -28,6 +28,7 @@ from app.core.security import (
 from app.models import Notification, User
 from app.modules.auth import session_hooks
 from app.shared.services import get_settings_dict
+from app.modules.platform.notification_write import insert_notification_once
 
 
 PIN_RE = re.compile(r"[0-9]{4,8}")
@@ -149,14 +150,14 @@ def switch_user_flow(payload: SwitchRequest, request: Request, db: Session, curr
             # The throttle just kicked in for this person: tell the owner once per lockout.
             who = target.full_name_en if target else f"#{payload.user_id}"
             who_ar = target.full_name_ar if target else f"#{payload.user_id}"
-            db.add(Notification(
-                title_en="Repeated wrong PIN on the shared computer",
-                title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
-                message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
-                message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
-                category="security",
-                severity="warning",
-            ))
+            insert_notification_once(db, dict(
+            title_en="Repeated wrong PIN on the shared computer",
+            title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
+            message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
+            message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
+            category="security",
+            severity="warning",
+        ))
         db.commit()
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
         raise ApiError(403, "pin_or_password_wrong", "Wrong PIN or password.")
