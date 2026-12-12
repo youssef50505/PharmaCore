@@ -73,7 +73,16 @@ MONEY_PATHS = (
     # stock
     r"/api/inventory/adjust",
     r"/api/inventory/stocktake",
+    # the count document and the correction it makes: the create, the scan that fills it, the apply that writes the
+    # shelf, and the two answers that stop it from being applied. A count is how stock moves without a sale.
+    r"/api/inventory/counts",
+    r"/api/inventory/counts/\d+/(?:scan|apply|cancel|reject)",
     r"/api/inventory/counts/\d+/approve",
+    # a catalogue import creates the batches the shelf is read from, so the same import sent twice is the same stock
+    r"/api/catalog/import/[^/]+/apply",
+    r"/api/medicines/import/csv",
+    # dispensing a controlled drug takes stock out and records the sale it left on
+    r"/api/controlled/dispensing",
     r"/api/branches/transfers",
     r"/api/transfers/ship",
     r"/api/transfers/\d+/receive",
@@ -88,7 +97,6 @@ MONEY_PATHS = (
     r"/api/shifts/\d+/cash-out",
     r"/api/cash-out-requests/\d+/(?:approve|reject)",
     # the books
-    r"/api/ledger/opening-balances",
     r"/api/ledger/opening-balances/parties",
     r"/api/ledger/opening-balances/parties/correct",
     r"/api/ledger/statutory-dues/settlements",
@@ -101,7 +109,13 @@ MONEY_PATHS = (
     # insurance money
     r"/api/insurance/companies/\d+/settlements",
 )
-PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS) + r")$")
+# POSTs that are not money but flip a state: the same send twice does not leave the same row, it reverses the first.
+# A retry after a dropped answer is exactly how a check-in becomes a check-out. The key is what makes the retry answer
+# like the first attempt instead of toggling the person back out (#2380).
+STATE_FLIP_PATHS = (
+    r"/api/attendance/toggle",
+)
+PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS + STATE_FLIP_PATHS) + r")$")
 
 
 def _begin(user_id: int, key: str, path: str, body_hash: str):
