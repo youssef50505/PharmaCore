@@ -4,8 +4,10 @@ Measured on ec5e7860: `POST /api/customers/{id}/payments` was not in the middlew
 `Idempotency-Key` header was ignored there and a double submit recorded two payments. The only protection was a key
 inside the request body, and a body key is not the contract: a client that follows the header standard got nothing.
 
-Three things are held down here: the list covers the money routes and only them, two simultaneous requests with one
-key leave one document, and a request that died while running does not lock its key forever.
+Two things are held down here: two simultaneous requests with one key leave one document, and a request that died
+while running does not lock its key forever. Whether every money route is in the list is not decided here any more -
+`test_idempotency_route_coverage.py` reads the app's own route table for that, because a hand-written copy of the list
+could not fail when a route was added and forgotten (#2373).
 """
 import os
 import sys
@@ -24,44 +26,10 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core import clock  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.core.idempotency import PATHS, STALE_RUNNING  # noqa: E402
+from app.core.idempotency import STALE_RUNNING  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Customer, CustomerPayment, IdempotencyKey  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
-
-
-class IdempotencyPathCoverage(unittest.TestCase):
-    """The list itself: money POSTs are in it, everything else is out."""
-
-    COVERED = [
-        "/api/suppliers/payments", "/api/suppliers/4/returns",
-        "/api/purchases", "/api/purchases/9/receive", "/api/purchases/9/approve", "/api/purchases/9/cancel",
-        "/api/customers/7/payments", "/api/customers/7/write-off",
-        "/api/sales", "/api/sales/12/refund", "/api/sales/12/returns", "/api/sales/12/delivery/remit",
-        "/api/returns", "/api/return-approval-requests/3/approve", "/api/return-approval-requests/3/reject",
-        "/api/inventory/adjust", "/api/inventory/stocktake", "/api/inventory/counts/2/approve",
-        "/api/branches/transfers", "/api/transfers/ship", "/api/transfers/5/receive", "/api/expirations/8/action",
-        "/api/medicines/batches",
-        "/api/shifts/open", "/api/shifts/3/close", "/api/shifts/3/reopen", "/api/shifts/3/corrections",
-        "/api/shifts/3/handover", "/api/shifts/3/cash-out",
-        "/api/cash-out-requests/6/approve", "/api/cash-out-requests/6/reject",
-        "/api/ledger/opening-balances", "/api/ledger/opening-balances/parties",
-        "/api/ledger/opening-balances/parties/correct", "/api/ledger/statutory-dues/settlements",
-        "/api/advances", "/api/advances/settle", "/api/advances/2/cancel", "/api/advances/2/skip",
-        "/api/payroll/run", "/api/finance/expenses",
-        "/api/insurance/companies/3/settlements",
-    ]
-
-    def test_every_money_post_is_covered(self):
-        missing = [path for path in self.COVERED if not PATHS.match(path)]
-        self.assertEqual(missing, [], f"these money POSTs ignore the Idempotency-Key header: {missing}")
-
-    def test_routes_that_move_nothing_stay_out(self):
-        # a list that matches everything protects nothing: it would store an answer for a login and hold a key on a
-        # read. The documents here carry no figure.
-        for path in ["/api/auth/login", "/api/held-invoices", "/api/suppliers", "/api/medicines",
-                     "/api/customers", "/api/purchases/9/../receive", "/api/sales/12"]:
-            self.assertFalse(PATHS.match(path), f"{path} does not create money, stock or a money document")
 
 
 class IdempotencyUnderConcurrency(unittest.TestCase):
