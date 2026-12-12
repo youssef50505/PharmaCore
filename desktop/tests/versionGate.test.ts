@@ -98,6 +98,25 @@ describe('versionMismatchMessage', () => {
     expect(m).not.toMatch(/\bX\b/);
     expect(m).toContain('مش معلن');
   });
+
+  // The same gate refuses a return, a refund and a payment on an account. A cashier holding a customer who wants
+  // their money back must not be told to update the program "so you can sell".
+  it('money the till gives back is told what it is refused for', () => {
+    const ahead = versionMismatchMessage('2.1.0', '2.0.10', 'money');
+    expect(ahead).toContain('2.1.0');
+    expect(ahead).toContain('2.0.10');
+    expect(ahead).toContain('حدّث البرنامج');
+    expect(ahead).toContain('مرتجع');
+    expect(ahead).not.toContain('عشان تقدر تبيع');
+
+    const behind = versionMismatchMessage('2.0.10', '2.1.0', 'money');
+    expect(behind).toContain('لتحديث السيرفر');
+    expect(behind).toContain('مرتجع');
+    expect(behind).not.toContain('عشان تقدر تبيع');
+
+    // the sale sentence is the one the shell stores in its snapshot: it does not move when a second purpose is added
+    expect(versionMismatchMessage('2.1.0', '2.0.10')).toContain('عشان تقدر تبيع');
+  });
 });
 
 describe('wiring', () => {
@@ -136,7 +155,13 @@ describe('wiring', () => {
 
   it('the till writes are refused at the proxy, which is where every cashier write passes', () => {
     const loopback = fs.readFileSync(path.join(DESKTOP_ROOT, 'src', 'server', 'loopback.ts'), 'utf-8');
-    expect(loopback).toContain("new Set(['/api/sales', '/api/returns'])");
+    // every path the till uses to move money or stock, in both directions - not just the two documents the gate
+    // started with: the return screen posts a return against an invoice, and a refund is a path of its own
+    expect(loopback).toContain('/^\\/api\\/sales$/,');
+    expect(loopback).toContain('/^\\/api\\/returns$/');
+    expect(loopback).toContain('/^\\/api\\/sales\\/\\d+\\/returns$/');
+    expect(loopback).toContain('/^\\/api\\/sales\\/\\d+\\/refund$/');
+    expect(loopback).toContain('/^\\/api\\/customers\\/\\d+\\/payments$/');
     expect(loopback).toContain('client_version_mismatch');
     expect(loopback).toContain("snap?.state === 'version_mismatch' && isTillWrite(");
   });

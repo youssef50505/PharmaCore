@@ -51,16 +51,22 @@ export function compareServerVersion(declared: string | undefined, clientVersion
 }
 
 /**
- * The one Arabic sentence the counter sees when selling is refused, and the line the terminal shows while it is
+ * The one Arabic sentence the counter sees when a write is refused, and the line the terminal shows while it is
  * only a warning. It names both numbers and says who can fix it.
+ *
+ * `kind` is which of the till's documents is being refused. A sale is what the gate was written for, and its sentence
+ * is unchanged. A return, a refund or a payment on a customer's account is money the other way, and it is refused by
+ * the same gate (loopback.ts): telling that cashier "update so you can sell" would send them to fix the wrong thing
+ * when what they are holding is a customer asking for their money back.
  *
  * "مسؤول النظام" is deliberate, not a slip for the product's usual "المدير": whoever can update a shared LAN
  * server is not always the pharmacy owner, and the sentence has to point at the person who can fix it. Do not
  * "correct" it to المدير - the wording is a decision, not a typo.
  */
-export function versionMismatchMessage(serverVersion: string | null, clientVersion: string): string {
+export function versionMismatchMessage(serverVersion: string | null, clientVersion: string, kind: 'sale' | 'money' = 'sale'): string {
   const client = typeof clientVersion === 'string' && clientVersion.trim() ? clientVersion.trim() : '—';
   const server = typeof serverVersion === 'string' ? serverVersion.trim() : '';
+  const sale = kind === 'sale';
   if (!server) {
     return `السيرفر مش معلن إصداره، فمش ممكن نتأكد إنه متوافق مع البرنامج (${client}). حدّث السيرفر أو كلّم مسؤول النظام.`;
   }
@@ -69,12 +75,16 @@ export function versionMismatchMessage(serverVersion: string | null, clientVersi
   if (order > 0) {
     // the server is ahead: this terminal is what moves, and the administrator stays an option because the cashier
     // may not be the one who can update it
-    return `السيرفر على إصدار ${server} والبرنامج على إصدار ${client}. حدّث البرنامج عشان تقدر تبيع، أو كلّم مسؤول النظام.`;
+    return sale
+      ? `السيرفر على إصدار ${server} والبرنامج على إصدار ${client}. حدّث البرنامج عشان تقدر تبيع، أو كلّم مسؤول النظام.`
+      : `السيرفر على إصدار ${server} والبرنامج على إصدار ${client}. حدّث البرنامج عشان تقدر تسجّل مرتجع أو دفع، أو كلّم مسؤول النظام.`;
   }
   if (order < 0) {
     // the program is ahead of its server: the terminal is fine, and telling the cashier to update it would send
     // them to do nothing while the shop stays shut
-    return `البرنامج على إصدار ${client} والسيرفر على إصدار ${server}. كلّم مسؤول النظام لتحديث السيرفر عشان تقدر تبيع.`;
+    return sale
+      ? `البرنامج على إصدار ${client} والسيرفر على إصدار ${server}. كلّم مسؤول النظام لتحديث السيرفر عشان تقدر تبيع.`
+      : `البرنامج على إصدار ${client} والسيرفر على إصدار ${server}. كلّم مسؤول النظام لتحديث السيرفر عشان تقدر تسجّل مرتجع أو دفع.`;
   }
   return `البرنامج والسيرفر على إصدارين مختلفين (${server} و${client}). كلّم مسؤول النظام.`;
 }
