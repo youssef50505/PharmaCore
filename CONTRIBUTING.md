@@ -28,6 +28,16 @@ See [docs/FACTORY.md](docs/FACTORY.md) for how work moves from issue to release,
     PostgreSQL jobs (`postgres-suite`, `postgres-migration-drill`, `postgres-api-soak`) and `e2e` run on every push
     but are not required yet.
 
+11. A guard on a money path covers **every** route that does the same thing, not the one whose name is obvious.
+    To a cashier, `POST /api/sales` and `POST /api/sales/{id}/returns` are the same act - money and stock move in one
+    direction or the other - and so are `POST /api/returns`, `.../refund`, `.../delivery/remit` and
+    `/api/customers/{id}/payments`. Both guards are built that way: the LAN version gate
+    (`desktop/src/server/loopback.ts`) and the idempotency list (`backend/app/core/idempotency.py`). The version gate
+    missed the return-against-an-invoice path until 2026-12-12, so a terminal on an incompatible build could not sell
+    but could still refund money out of the drawer. A new route that moves money, stock or the document behind them
+    goes into both lists in the same PR, and `backend/tests/test_idempotency_route_coverage.py` fails when it is
+    missing from the second one.
+
 ## Arabic message register
 
 Error messages and screen copy are **Egyptian colloquial**, not Modern Standard Arabic. That is the product's voice,

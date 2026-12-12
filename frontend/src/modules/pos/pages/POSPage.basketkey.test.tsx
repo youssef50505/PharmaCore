@@ -46,7 +46,7 @@ function stubServer(opts: { dropFirst?: number } = {}) {
 
 const renderPOS = async () => {
   render(<AppProvider><POSPage /></AppProvider>);
-  await screen.findByRole('button', { name: /فاتورة جديدة/ });
+  await screen.findAllByRole('button', { name: /فاتورة جديدة/ });
 };
 
 const scan = async (code: string) => {
@@ -87,11 +87,14 @@ describe('the till\'s Idempotency-Key follows the basket', () => {
     await renderPOS();
     await scan('111');
     await complete(server, 1);
-    // the sale may have been saved and the answer lost: the cart stays, and the till is told to check the list
+    // the sale may have been saved and the answer lost: the cart is frozen and the till asks the one question it can
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
     expect(server.keys).toHaveLength(1);
+    await screen.findByTestId('pos-unconfirmed-sale');
 
-    // the pharmacist checks the list, sees the invoice, clears the cart and rings a different basket
+    // the pharmacist checks the list, sees the invoice, answers the question, and rings a different basket
+    fireEvent.click(await screen.findByTestId('unconfirmed-landed'));
+    await waitFor(() => expect(screen.queryByTestId('pos-unconfirmed-sale')).toBeNull());
     await scan('222');
     await complete(server, 2);
     expect(server.keys[1]).not.toBe(server.keys[0]);
@@ -105,11 +108,13 @@ describe('the till\'s Idempotency-Key follows the basket', () => {
     await screen.findByText(/Cannot reach the server|مشكلة في الاتصال/);
     expect(server.keys).toHaveLength(1);
 
-    // the window closes and reopens: the draft comes back looking unsent
+    // the window closes and reopens: the draft comes back with the question still open, not as an unsent cart
     cleanup();
     await renderPOS();
     await screen.findByLabelText(/Ibuprofen - الشرائط/);
-    await complete(server, 2);
+    // "it did not" re-sends the basket the draft restored, under the key the draft kept
+    fireEvent.click(await screen.findByTestId('unconfirmed-not-recorded'));
+    await waitFor(() => expect(server.keys).toHaveLength(2));
     // the server has seen this key before, so it answers with the sale it already recorded instead of a second one
     expect(server.keys[1]).toBe(server.keys[0]);
   });

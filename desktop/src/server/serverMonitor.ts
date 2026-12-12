@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { probeHealth, readHealth, type ProbeFn } from './discovery';
 import { compareServerVersion, versionMismatchMessage, versionNoteMessage, type VersionVerdict } from './versionGate';
+import { serverDegradedMessage, serverOfflineMessage } from './stateMessages';
 
 /**
  * Watches the LAN server for a POS terminal and says in one word whether the counter can sell:
@@ -113,6 +114,8 @@ export class ServerMonitor extends EventEmitter {
     this.snap.state = 'unknown';
     this.snap.consecutiveFailures = 0;
     this.snap.detail = '';
+    this.snap.noteAr = '';
+    this.snap.noteEn = '';
     this.snap.latencyMs = null;
     this.snap.since = this.now();
   }
@@ -174,7 +177,7 @@ export class ServerMonitor extends EventEmitter {
     } else if (verdict.isPharmaCore) {
       this.snap.lastOkAt = at; // the process is alive; only its database is not
       this.snap.consecutiveFailures = 0;
-      this.transition('degraded', 'database unavailable', res.latencyMs);
+      this.transition('degraded', 'database unavailable', res.latencyMs, serverDegradedMessage());
     } else {
       const detail = res.error ?? (res.status ? `not a PharmaCore server (HTTP ${res.status})` : 'no answer');
       this.snap.latencyMs = null;
@@ -187,7 +190,9 @@ export class ServerMonitor extends EventEmitter {
   private applyFailure(detail: string): void {
     this.snap.consecutiveFailures += 1;
     this.snap.detail = detail;
-    if (this.snap.consecutiveFailures >= this.offlineAfter) this.transition('offline', detail, null);
+    // The counter's own sentence travels with the state, the way the version sentence does: the page has one place to
+    // read it from, and a terminal on an older build of the page still shows nothing it has to invent.
+    if (this.snap.consecutiveFailures >= this.offlineAfter) this.transition('offline', detail, null, serverOfflineMessage());
   }
 
   private transition(state: ServerState, detail: string, latencyMs: number | null, note: { ar: string; en: string } | null = null): void {

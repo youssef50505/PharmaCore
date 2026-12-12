@@ -29,7 +29,13 @@ const api = async (request: APIRequestContext) => {
 };
 
 async function openPos(page: Page, lang: 'en' | 'ar', theme: 'light' | 'dark', user = 'cashier', pw = 'cash123') {
-  await page.addInitScript(([l, t]) => { localStorage.setItem('pharmacore_lang', l); localStorage.setItem('pharmacore_theme', t); }, [lang, theme]);
+  // The register keeps an unconfirmed sale in the draft on purpose: a cashier whose power went out must come back to
+  // the question, not to an open cart. That state belongs to the shop, not to a test, so each test starts without it.
+  await page.addInitScript(([l, t]) => {
+    localStorage.setItem('pharmacore_lang', l);
+    localStorage.setItem('pharmacore_theme', t);
+    localStorage.removeItem('pharmacore_pos_tabs_v2');
+  }, [lang, theme]);
   await page.goto('/');
   await page.locator('input[type="text"]').first().fill(user);
   await page.locator('input[type="password"]').first().fill(pw);

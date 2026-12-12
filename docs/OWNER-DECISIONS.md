@@ -67,6 +67,20 @@ environment-variable step in the LAN server setup guide for multi-device install
 
 ## Answered / not a decision
 
+- **Offline sale queue** (`2026-12-12`): **no** for now. A till that loses the server cannot record a sale at all -
+  there is no local queue and nothing is uploaded later; the Idempotency-Key is what keeps a retry from becoming a
+  second sale. An offline queue is a project, not a fix: local numbering per terminal, conflict settlement, and a
+  policy for invoices that are held on the till. What stands in its place today is the early warning (the counter
+  shows the server's own state, `/_pharmacore/server-state`) and the frozen cart on an unconfirmed sale. Tracked as a
+  design issue, not a defect.
+- **Refusing a server that declares no version** (#2440) (`2026-12-12`): **deferred**. `unknown` stays a pass until
+  no v2.0.10 server is left in the field. One pharmacy with an old engine and an internal network would be stopped
+  outright the day the rule flips, and the rule cannot tell that case from a real mismatch.
+- **Per-branch invoice numbering** (`2026-12-12`): **not now**. The invoice number is one global counter
+  (`INV-YYYY-NNNN`, `backend/app/shared/services.py::next_sequence_number`). Numbering per branch means rewriting the
+  sequence of a database that already holds real invoices, with a migration and a reprint problem on every old
+  receipt. Recorded as a deferred decision with its reason, not as a defect.
+
 - **Default theme palette** (`2026-11-28`): keep **Clinical Teal (`#0f766e`)** + Obsidian Dark as the launch default, and allow switching to **Pharmacy Emerald (`#047857`)** or **Medical Sapphire (`#1d4ed8`)** in Settings (`pharmacore_accent` / `data-accent`).
 - **Cashier role merged into assistant** (old-repo PR #44): already implemented in this repository.
   `backend/app/core/permissions.py` retires `cashier`, `shift_manager` and `inventory_manager` into the four

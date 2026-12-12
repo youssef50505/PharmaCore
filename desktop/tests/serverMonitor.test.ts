@@ -51,6 +51,35 @@ describe('ServerMonitor', () => {
     for (let i = 0; i < 3; i++) expect((await monitor.checkNow()).state).toBe('degraded');
   });
 
+  // The cashier's screen has one place to read the sentence from, and it is this snapshot. Until it carried one for
+  // these two states, the page had nothing to show: a terminal with internet and a dead server said nothing at all,
+  // and the cashier learned at the end of the cart, with the customer waiting.
+  it('carries the cashier sentence when the server is offline, and clears it when it is back', async () => {
+    const { monitor } = make([NOBODY, NOBODY, OK]);
+    await monitor.checkNow();
+    const down = await monitor.checkNow();
+    expect(down.state).toBe('offline');
+    expect(down.noteAr).toContain('السيرفر مش متاح');
+    expect(down.noteEn).toContain('unreachable');
+    // it says the two things a cashier must act on: nothing can be recorded, and the cart is not lost
+    expect(down.noteAr).toContain('مفيش بيع ولا مرتجع');
+    expect(down.noteAr).toContain('محفوظة');
+
+    const back = await monitor.checkNow();
+    expect(back.state).toBe('online');
+    expect(back.noteAr).toBe('');
+    expect(back.noteEn).toBe('');
+  });
+
+  it('carries the cashier sentence when the database is the part that is down', async () => {
+    const { monitor } = make([OK, DB_DOWN, DB_DOWN]);
+    await monitor.checkNow();
+    const snap = await monitor.checkNow();
+    expect(snap.state).toBe('degraded');
+    expect(snap.noteAr).toContain('قاعدة بياناته');
+    expect(snap.noteAr).toContain('مفيش بيع');
+  });
+
   it('something that is not PharmaCore on that address counts as offline', async () => {
     const { monitor } = make([ROUTER, ROUTER]);
     await monitor.checkNow();
