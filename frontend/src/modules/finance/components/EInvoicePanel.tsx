@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Receipt, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Receipt, RefreshCw, AlertTriangle, FileDown } from 'lucide-react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { formatNum } from '@/shared/i18n/i18n';
+import { formatDate } from '@/shared/i18n/dateFormat';
 import { isOwnerRole } from '@/shared/lib/roles';
 import { arCountPhrase, AR_HOURS, AR_RECEIPTS_STUCK, AR_TRIES } from '@/shared/i18n/arabicCount';
 
@@ -22,23 +24,28 @@ export const EInvoicePanel: React.FC = () => {
   const tr = (en: string, arText: string) => (ar ? arText : en);
   const [status, setStatus] = useState<any>(null);
   const [items, setItems] = useState<any[]>([]);
+  const [pending, setPending] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const owner = isOwnerRole(user?.role);
 
   const load = useCallback(async (isStale: () => boolean = () => false) => {
     const qs = selectedBranchId ? `?branch_id=${selectedBranchId}` : '';
     try {
-      const [s, q] = await Promise.all([
+      const [s, q, ev] = await Promise.all([
         apiRequest<any>(`/api/einvoice/status${qs}`),
         apiRequest<any>(`/api/einvoice/queue${qs}${qs ? '&' : '?'}limit=50`),
+        // The EPTTS outbox is the record of what was handed to EDA; only the owner may read or close it, so a
+        // non-owner panel does not even ask (the endpoint answers 403 for those roles).
+        owner ? apiRequest<any>('/api/eptts/events?status=pending&limit=200') : Promise.resolve({ items: [] }),
       ]);
       if (isStale()) return;
       setStatus(s);
       setItems(q.items || []);
+      setPending(ev.items || []);
     } catch (e: any) {
       if (!isStale()) notify(e.message, 'error');
     }
-  }, [selectedBranchId, notify]);
+  }, [selectedBranchId, notify, owner]);
 
   useEffect(() => {
     let stale = false;
@@ -66,6 +73,27 @@ export const EInvoicePanel: React.FC = () => {
     try {
       await apiRequest(path, { method: 'POST' });
       notify(done, 'success');
+      await load();
+    } catch (e: any) {
+      notify(e.message, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Close the EPTTS outbox for the events on screen. This is the record a tax inspector reads, and there is no
+   *  un-mark in the API, so it asks first and names the count it is about to close. */
+  const markExported = async () => {
+    const ids = pending.map((e: any) => e.id);
+    if (!ids.length) return;
+    const ask = ar
+      ? `تعلّم ${formatNum(ids.length, 'ar')} حدث كمصدّر لـEDA؟ ده بيسجلهم كمتبعتين ومفيش رجوع من هنا.`
+      : `Mark ${ids.length} event(s) as handed to EDA? This records them as sent, and there is no undo here.`;
+    if (!window.confirm(ask)) return;
+    setBusy(true);
+    try {
+      const res = await apiRequest<{ marked: number }>('/api/eptts/events/exported', { method: 'POST', body: JSON.stringify({ event_ids: ids }) });
+      notify(ar ? `اتعلّم ${formatNum(res.marked, 'ar')} حدث كمصدّر لـEDA.` : `Marked ${res.marked} event(s) as handed to EDA.`, 'success');
       await load();
     } catch (e: any) {
       notify(e.message, 'error');
@@ -203,6 +231,56 @@ export const EInvoicePanel: React.FC = () => {
           </tbody>
         </table>
       </div>
+      {owner && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2" aria-label={tr('Pack reporting to EDA', 'إبلاغ هيئة الدواء (EDA) عن الصرف')}>
+          <div className="flex flex-wrap items-center gap-2">
+            <h4 className="font-bold text-xs text-slate-900">{tr('Pack reporting to EDA (EPTTS)', 'إبلاغ هيئة الدواء (EDA) عن الصرف')}</h4>
+            <span className="text-[11px] text-slate-600">
+              {pending.length
+                ? tr(`${pending.length} dispense/return event(s) are not marked as handed to EDA yet.`, `${formatNum(pending.length, 'ar')} حدث صرف/مرتجع لسه ماتعلّمش إنه اترفع على EDA.`)
+                : tr('Every dispense and return event is marked as handed to EDA.', 'كل أحداث الصرف والمرتجع متعلّمة كمصدّرة لـEDA.')}
+            </span>
+            <button type="button" disabled={busy || pending.length === 0} onClick={markExported}
+              className="ms-auto px-3 py-2 min-h-10 rounded-xl border border-slate-200 bg-white text-xs font-bold flex items-center gap-2 cursor-pointer hover:bg-slate-50 disabled:opacity-50">
+              <FileDown className="w-4 h-4" aria-hidden="true" />
+              {tr(`Mark ${pending.length} as handed to EDA`, `علّم ${formatNum(pending.length, 'ar')} كمصدّرة لـEDA`)}
+            </button>
+          </div>
+          {pending.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="text-slate-500">
+                  <tr>
+                    <th scope="col" className="px-2 py-1 text-start">{tr('Serial', 'السيريال')}</th>
+                    <th scope="col" className="px-2 py-1 text-start">{tr('GTIN', 'GTIN')}</th>
+                    <th scope="col" className="px-2 py-1 text-start">{tr('Batch', 'التشغيلة')}</th>
+                    <th scope="col" className="px-2 py-1 text-end">{tr('Units', 'الوحدات')}</th>
+                    <th scope="col" className="px-2 py-1 text-start">{tr('When', 'الوقت')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {pending.slice(0, 10).map((e: any) => (
+                    <tr key={e.id}>
+                      <td className="px-2 py-1 font-mono" dir="ltr">{e.serial}</td>
+                      <td className="px-2 py-1 font-mono text-slate-500" dir="ltr">{e.gtin}</td>
+                      <td className="px-2 py-1 text-slate-500" dir="ltr">{e.batch || '-'}</td>
+                      <td className="px-2 py-1 text-end">{formatNum(e.units, lang)}</td>
+                      <td className="px-2 py-1 text-slate-500">{formatDate(e.occurred_at, lang, true)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {pending.length > 10 && (
+                <p className="px-2 pt-1 text-[11px] text-slate-500">{tr(`and ${pending.length - 10} more, all included in the mark.`, `و${formatNum(pending.length - 10, 'ar')} غيرهم، كلهم داخلين في التعليم.`)}</p>
+              )}
+            </div>
+          )}
+          <p className="text-[11px] text-slate-500">
+            {tr('The app does not send this to EDA: the list is the record of what you handed over, kept for the tax inspection.',
+                'البرنامج مابيبعتش ده لـEDA: الليستة دي سجل اللي اترفع، ومحفوظة للتفتيش الضريبي.')}
+          </p>
+        </div>
+      )}
     </section>
   );
 };
