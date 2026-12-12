@@ -11,7 +11,13 @@ import type { MedicineItem } from '@/shared/types';
 export interface PriceRow {
   supplier_id: number; supplier_name_en: string; supplier_name_ar: string; medicine_id: number; medicine_name_en: string; medicine_name_ar: string;
   unit_price: number; lead_days: number; min_order_qty: number; updated_at: string | null;
+  /** The pack the box price is for, and the same money per tablet: the only basis two pack sizes compare on. */
+  tablets_per_box?: number | null; unit_price_per_tablet?: number | null;
 }
+
+/** A per-tablet price keeps its third and fourth digit: 1.067 is not 1.07, and that gap is the whole point. */
+const perTablet = (v: number | null | undefined, lang: string): string =>
+  v == null ? '' : Number(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: 3, maximumFractionDigits: 4 });
 
 /** Per supplier price list: what each supplier charges, how fast they deliver and their minimum order. */
 export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: string; name_ar: string; is_active?: boolean }[]; medicines: MedicineItem[] }> = ({ suppliers, medicines }) => {
@@ -95,13 +101,14 @@ export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: s
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">
             <thead className="bg-slate-50"><tr>
-              <th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Unit price', 'سعر الوحدة')}</th><th className={th}>{pick('Delivery days', 'أيام التوصيل')}</th><th className={th}>{pick('Minimum order', 'أقل كمية')}</th><th className={th}></th>
+              <th className={th}>{pick('Medicine', 'الدواء')}</th><th className={th}>{pick('Unit price', 'سعر الوحدة')}</th><th className={th}>{pick('Per tablet', 'سعر القرص')}</th><th className={th}>{pick('Delivery days', 'أيام التوصيل')}</th><th className={th}>{pick('Minimum order', 'أقل كمية')}</th><th className={th}></th>
             </tr></thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((r) => (
                 <tr key={r.medicine_id}>
                   <td className={`${td} font-medium`}>{pick(r.medicine_name_en, r.medicine_name_ar)}</td>
                   <td className={`${td} tabular-nums`}>{money(r.unit_price)}</td>
+                  <td className={`${td} tabular-nums text-slate-500`} title={r.tablets_per_box ? pick(`${r.tablets_per_box} tablets per box`, `${r.tablets_per_box} قرص في العلبة`) : undefined}>{perTablet(r.unit_price_per_tablet, lang)}</td>
                   <td className={`${td} tabular-nums`}>{formatNum(r.lead_days, lang)}</td>
                   <td className={`${td} tabular-nums`}>{formatNum(r.min_order_qty, lang)}</td>
                   <td className="px-3 py-2.5 whitespace-nowrap space-x-2 rtl:space-x-reverse">
@@ -120,7 +127,7 @@ export const SupplierPricesPanel: React.FC<{ suppliers: { id: number; name_en: s
 
 /** Under a PO line: who quotes this medicine, cheapest first. "Use" copies that price to the line. */
 export const QuoteHint: React.FC<{ medicineId: string; onUse: (price: number) => void }> = ({ medicineId, onUse }) => {
-  const { pick, money } = useApp();
+  const { pick, money, lang } = useApp();
   const [quotes, setQuotes] = useState<PriceRow[]>([]);
   useEffect(() => {
     setQuotes([]);
@@ -134,7 +141,9 @@ export const QuoteHint: React.FC<{ medicineId: string; onUse: (price: number) =>
     <div className="col-span-12 flex flex-wrap gap-2 text-[11px] text-slate-600" aria-label={pick('Supplier quotes', 'عروض الموردين')}>
       {quotes.slice(0, 4).map((q, i) => (
         <button key={q.supplier_id} type="button" onClick={() => onUse(q.unit_price)} className={`px-2 py-1 rounded-lg border cursor-pointer ${i === 0 ? 'border-emerald-300 bg-emerald-50 text-emerald-800 font-bold' : 'border-slate-200 bg-white'}`}>
-          {pick(q.supplier_name_en, q.supplier_name_ar)}: {money(q.unit_price)} · {pick(`${q.lead_days}d`, `${q.lead_days} يوم`)}
+          {pick(q.supplier_name_en, q.supplier_name_ar)}: {money(q.unit_price)}
+          {q.unit_price_per_tablet != null && <> · {perTablet(q.unit_price_per_tablet, lang)}/{pick('tablet', 'قرص')}</>}
+          {' '}· {pick(`${q.lead_days}d`, `${q.lead_days} يوم`)}
         </button>
       ))}
     </div>
