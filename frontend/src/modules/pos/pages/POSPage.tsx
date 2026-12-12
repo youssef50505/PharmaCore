@@ -265,6 +265,9 @@ export const POSPage: React.FC = () => {
   // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
   const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
+  // A sale that failed because the server could not be reached stays on the screen until the cashier answers it:
+  // a toast is gone in three seconds, and this is the message of the day that must not be missed.
+  const [saleFailure, setSaleFailure] = useState<string | null>(null);
   // An unsettled answer about this sale: the first call is still running, the key already belongs to a recorded
   // invoice, or nobody knows whether it was saved. It stays on screen beside the button, because pressing that
   // button again is the wrong move in two of the three states.
@@ -1329,13 +1332,13 @@ export const POSPage: React.FC = () => {
         headers: { 'Idempotency-Key': saleKey },
         body: JSON.stringify(saleBody),
       });
+      setSaleFailure(null);
       await afterSaleRecorded(sale);
     } catch (err: any) {
-      notify(err.message, 'error');
+      const status = Number(err?.status || 0);
       // The answer never arrived: the request may already be on the server. The proxy says when it is certain the
       // request never left (`maybe_recorded: false`); otherwise a dropped link, a timeout or a 5xx is exactly the
       // case where the sale may exist, and the cart is frozen with the question rather than left editable.
-      const status = Number(err?.status || 0);
       const neverLeft = err?.detail?.maybe_recorded === false;
       const maybeRecorded = !neverLeft && !err?.recorded
         && (!status || status >= 500 || err?.code === 'idempotency_outcome_unknown');
@@ -1348,6 +1351,13 @@ export const POSPage: React.FC = () => {
       if (refusal) {
         setIdemRefusal({ kind: refusal.kind, message: refusal.message });
         if (refusal.kind !== 'in-progress') await Promise.all([loadData(), refreshGlobal()]).catch(() => undefined);
+      } else if (!maybeRecorded) {
+        // The server answered and the sale did not go through, and no other panel speaks for this answer. A toast
+        // would be gone in three seconds while the cashier is looking at the customer or the drawer, so it stays on
+        // the screen, with the cart untouched, until the cashier retries or dismisses it.
+        setSaleFailure(err?.message || L('تعذر إتمام البيع', 'Could not complete the sale'));
+      } else {
+        notify(err.message, 'error');
       }
       // the catalogue moved under the cart: re-read it and put the new price on the line, so the cashier
       // sees what the till now charges instead of pressing F9 into the same refusal
@@ -2010,6 +2020,35 @@ export const POSPage: React.FC = () => {
                   {heldBlocking
                     ? L('أكّد: كمّل بالسعر الحالي', 'Confirm: continue at this price')
                     : L('تمام، شوفت', 'Got it')}
+                </button>
+              </div>
+            )}
+            {saleFailure && (
+              <div
+                role="alert"
+                data-testid="pos-sale-failure"
+                className="shrink-0 rounded-xl border-2 border-rose-300 bg-rose-50 px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
+              >
+                <span className="font-extrabold text-rose-800">{saleFailure}</span>
+                <span className="text-rose-700">
+                  {L('الفاتورة ما اتحفظتش. السلة زي ما هي — دوس «جرّب تاني» لما الشبكة ترجع.',
+                    'The invoice was not saved. The cart is untouched - press "Try again" when the network is back.')}
+                </span>
+                <button
+                  type="button"
+                  data-testid="pos-sale-failure-retry"
+                  onClick={() => { setSaleFailure(null); tryCompleteSale(); }}
+                  className="ms-auto px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer"
+                >
+                  {L('جرّب تاني', 'Try again')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="pos-sale-failure-dismiss"
+                  onClick={() => setSaleFailure(null)}
+                  className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer"
+                >
+                  {L('اقفل', 'Dismiss')}
                 </button>
               </div>
             )}
