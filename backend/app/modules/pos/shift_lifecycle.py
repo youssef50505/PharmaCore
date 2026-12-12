@@ -138,6 +138,30 @@ def open_shift_for(db: Session, branch_id: int, current_user: User, lock: bool =
                    "More than one drawer is open in this branch. Work from a drawer you are a member of, or close one.")
 
 
+def ensure_drawer_session(db: Session, shift: Shift, user: User) -> int:
+    """The open work session this sale belongs to, opening one for the cashier when there is none.
+
+    A sale is never refused for a missing session: the drawer guard has already passed and the till must sell. But
+    the row has to carry the session that was counting at the counter - the login token can lack the `sid` claim, and
+    a cashier who is not a member of the shift has no session in it - so the first sale opens one for them and
+    `Sale.session_id` is never null. The shift's members and the by-person attribution are left as they are."""
+    from app.models import WorkSession
+    sid = current_session_id()
+    if sid:
+        row = (db.query(WorkSession)
+               .filter(WorkSession.id == sid, WorkSession.user_id == user.id, WorkSession.status == "open")
+               .first())
+        if row:
+            return row.id
+    row = (db.query(WorkSession)
+           .filter(WorkSession.user_id == user.id, WorkSession.status == "open")
+           .order_by(WorkSession.id.desc()).first())
+    if row:
+        return row.id
+    from app.modules.auth.sessions import open_session  # local: auth imports the shift service
+    return open_session(db, user, reason="shift", now=clock.now()).id
+
+
 def list_registers(db: Session, current_user: User, branch_id: Optional[int]) -> list:
     """The drawers of a branch with the shift open on each one. A branch that never added one gets "Main"."""
     bid = resolve_branch(current_user, branch_id, db)

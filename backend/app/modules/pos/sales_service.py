@@ -12,7 +12,7 @@ import json
 from decimal import Decimal
 from app.core import clock
 from app.modules.platform import seed as seed_mod
-from app.modules.pos.shift_lifecycle import open_shift_for
+from app.modules.pos.shift_lifecycle import ensure_drawer_session, open_shift_for
 from app.core.database import WRITE_LOCK
 from app.models import (
     Branch,
@@ -481,6 +481,9 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         # PostgreSQL locks the open shift row; SQLite's process-wide WRITE_LOCK protects the
         # single-process desktop deployment. A branch with several drawers gives the one this cashier works in.
         open_shift = open_shift_for(db, payload.branch_id, current_user, lock=True)
+        # the sale carries the session that was counting at the counter, opened here at the first sale if the cashier
+        # has none (a token without `sid`, or a cashier who is not a member of the shift) - never a refusal
+        sale_session_id = ensure_drawer_session(db, open_shift, current_user)
 
         settings = get_settings_dict(db)
         pricing_policy = settings.get("pricing_policy", "default_price")
@@ -765,6 +768,7 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
             wallet_fee=money_for_column(Sale.wallet_fee, wallet_fee),
             branch_id=payload.branch_id,
             shift_id=open_shift.id,
+            session_id=sale_session_id,
             customer_id=customer.id if customer else None,
             cashier_id=current_user.id,
             # the paper and the books say what the customer was charged and what they were let off: the subtotal is
