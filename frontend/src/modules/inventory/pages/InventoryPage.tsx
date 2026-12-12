@@ -311,7 +311,7 @@ export const InventoryPage: React.FC = () => {
           <div className="p-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5 bg-slate-50/50">
             <div className="relative flex-1 min-w-[200px] max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
-              <input
+              <input aria-label={lang === 'ar' ? 'بحث سريع بالدواء أو رقم التشغيلة...' : 'Filter by medicine or batch #...'}
                 type="text"
                 value={batchSearch}
                 onChange={(e) => setBatchSearch(e.target.value)}
@@ -541,7 +541,7 @@ export const InventoryPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Reason / Notes *', 'السبب / ملاحظات *')}</label>
-                <input
+                <input aria-label={pick('e.g. Crushed box during delivery, shelf audit correction...', 'مثال: علبة مكسورة أثناء التوصيل، تصحيح جرد الرف...')}
                   required
                   value={adjForm.reason}
                   onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
