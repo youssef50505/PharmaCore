@@ -9,6 +9,8 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { EmptyState } from '@/shared/ui/EmptyState';
+import { noData } from '@/shared/ui/emptyStateText';
 
 interface Transfer {
   id: number; transfer_number: string; status: string; from_branch_id: number; from_branch_en: string; from_branch_ar: string;
@@ -116,7 +118,11 @@ export const TransfersPage: React.FC = () => {
         <div className="md:col-span-3"><button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Ship stock', 'شحن المخزون')}</button></div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading transfers', 'جاري تحميل التحويلات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('Nothing in transit.', 'مفيش تحويلات في الطريق.')}</p>
+        <EmptyState
+          title={noData(lang, { ar: 'تحويلات في الطريق', en: 'transfers in transit' })}
+          hint={lang === 'ar' ? 'التحويل بيظهر هنا من لحظة الشحن لحد ما الفرع التاني يستلمه.' : 'A transfer shows here from the moment it ships until the other branch receives it.'}
+          data-testid="transfers-empty"
+        />
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">

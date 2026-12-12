@@ -121,7 +121,7 @@ describe('RecallsPage', () => {
 
   it('shows the empty state', async () => {
     stub([]);
-    expect(await screen.findByText('No open recalls.')).toBeInTheDocument();
+    expect(await screen.findByText('No open recalls')).toBeInTheDocument();
   });
 
   it('closed tab lists closed recalls and their detail offers no close actions', async () => {
