@@ -37,6 +37,7 @@ class PlanItem:
     reason: str = ""
     held_price: str = ""              # a price change that waits for the owner's confirmation
     lots: list = field(default_factory=list)        # opening stock to write: [{quantity, expiry_date, batch_number}]
+    conflict_fields: list = field(default_factory=list)  # [{"field", "values"}]: a conflict as data, for the screen
 
     def as_dict(self) -> dict:
         d = {"action": self.action, "lines": self.lines, "label": self.label, "issues": [i.as_dict() for i in self.issues]}
@@ -44,6 +45,8 @@ class PlanItem:
             d["medicine_id"] = self.medicine_id
         if self.reason:
             d["reason"] = self.reason
+        if self.conflict_fields:
+            d["conflict_fields"] = self.conflict_fields
         if self.held_price:
             d["held_price"] = self.held_price
         if self.lots:
@@ -204,7 +207,8 @@ def plan_catalog(rows: list[CleanRow], existing: list[MedSnap], options: ImportO
             plan.items.append(PlanItem("error", [r.line], r.label(), issues=r.issues, reason="; ".join(i.message for i in r.errors)))
     for cand in merge_rows(good):
         if cand.conflict:
-            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=cand.conflict))
+            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=cand.conflict,
+                                       conflict_fields=cand.conflict_fields))
             continue
         d = cand.data
         match = index.find(d)
@@ -328,7 +332,8 @@ def plan_price_list(rows: list[CleanRow], existing: list[MedSnap], options: Impo
     for cand in merge_rows([r for r in rows if r.ok]):
         d = cand.data
         if cand.conflict:
-            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=cand.conflict))
+            plan.items.append(PlanItem("conflict", cand.lines, cand.label(), issues=cand.issues, reason=cand.conflict,
+                                       conflict_fields=cand.conflict_fields))
             continue
         match = index.find(d)
         if match.status == "conflict":
