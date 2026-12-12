@@ -15,12 +15,18 @@ class Candidate:
     data: dict
     issues: list = field(default_factory=list)
     columns_present: frozenset = frozenset()
-    conflict: str = ""   # non-empty: the rows disagree, this text says how
+    conflict: str = ""   # non-empty: the rows disagree, this text says how (English fallback for the API)
+    conflict_fields: list = field(default_factory=list)  # [{"field": f, "values": [a, b]}]: the same clash, as data
     lots: list = field(default_factory=list)   # opening-stock lots (quantity, expiry, batch): one per file row, never merged
 
     def label(self) -> str:
         d = self.data
         return d.get("name_en") or d.get("name_ar") or d.get("gtin") or d.get("barcode") or f"row {self.lines[0]}"
+
+
+def _text(v) -> str:
+    """The value as the report shows it, whatever type the parser produced."""
+    return "" if v is None else (str(v) if not isinstance(v, (int, float)) else str(v))
 
 
 def _same(f: str, a, b) -> bool:
@@ -82,6 +88,7 @@ def merge_rows(rows: list[CleanRow]) -> list[Candidate]:
                     cand.data[f] = val
                 elif not _same(f, cand.data[f], val):
                     clash.append(f"{f}: '{cand.data[f]}' vs '{val}'")
+                    cand.conflict_fields.append({"field": f, "values": [_text(cand.data[f]), _text(val)]})
         if len(members) > 1:
             if clash:
                 cand.conflict = "Rows " + ", ".join(map(str, cand.lines)) + " are the same product but disagree (" + "; ".join(clash[:4]) + ")."
