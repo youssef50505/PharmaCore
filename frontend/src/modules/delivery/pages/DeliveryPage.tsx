@@ -7,6 +7,7 @@ import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
 import { hasAnyRole } from '@/shared/lib/roles';
+import { drawerName } from '@/shared/i18n/drawerName';
 
 interface Order {
   id: number; invoice_number: string; total_amount: number; payment_method: string; delivery_status: string; driver_id: number | null; driver_name: string;
@@ -185,7 +186,7 @@ export const DeliveryPage: React.FC = () => {
                           className="block w-28 mt-1 px-2 py-1.5 rounded-lg border border-slate-200 text-xs tabular-nums" />
                       </label>
                       <button type="button" onClick={() => remit(o)} className={`${btn} bg-emerald-700 text-white`}>{pick('Collect delivery cash', 'تحصيل كاش التوصيل')}</button>
-                      <span className="text-[11px] text-slate-500">{drawer ? pick(`Goes into drawer: ${drawer}`, `هيدخل درج: ${drawer}`) : pick('Goes into your open drawer', 'هيدخل الدرج المفتوح بتاعك')}</span>
+                      <span className="text-[11px] text-slate-500">{drawer ? pick(`Goes into drawer: ${drawerName(drawer, 'en')}`, `هيدخل درج: ${drawerName(drawer, 'ar')}`) : pick('Goes into your open drawer', 'هيدخل الدرج المفتوح بتاعك')}</span>
                     </div>
                   )}
                   {staff && (st === 'assigned' || st === 'failed') && <button type="button" onClick={() => act(o, 'cancel')} className={`${btn} text-rose-700`}>{pick('Cancel order', 'إلغاء الطلب')}</button>}
