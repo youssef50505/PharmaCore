@@ -168,7 +168,7 @@ export const HoursPage: React.FC = () => {
               </tr>
             ))}
             {data && data.records.length === 0 && (
-              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">{ar ? 'مفيش تسجيلات الشهر ده' : 'No records this month'}</td></tr>
+              <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-500">{ar ? 'لا توجد تسجيلات الشهر ده' : 'No records this month'}</td></tr>
             )}
           </tbody>
         </table>

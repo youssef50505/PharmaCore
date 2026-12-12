@@ -101,7 +101,7 @@ export const NotificationsPage: React.FC = () => {
       notify(
         r.created > 0
           ? (lang === 'ar' ? `تم إضافة ${formatNum(r.created, lang)} تنبيه جديد` : `${r.created} new alert(s)`)
-          : (lang === 'ar' ? 'مفيش تنبيهات جديدة' : 'No new alerts'),
+          : (lang === 'ar' ? 'لا توجد تنبيهات جديدة' : 'No new alerts'),
       );
     } catch (e: any) {
       notify(e.message, 'error');

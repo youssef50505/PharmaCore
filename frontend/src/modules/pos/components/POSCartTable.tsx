@@ -146,7 +146,7 @@ const CartRow = React.memo(function CartRow({
           className="w-16 text-center py-1 rounded-lg border border-slate-300 font-bold disabled:bg-slate-100 disabled:text-slate-300"
         />
         {!compact && !stripsOk(line.medicine) && (
-          <span className="block text-[9px] leading-tight text-slate-400">{L('مفيش شرائط', 'no strips')}</span>
+          <span className="block text-[9px] leading-tight text-slate-400">{L('لا توجد شرائط', 'no strips')}</span>
         )}
       </Cell>
       <Cell className="px-2 py-1.5 text-center">

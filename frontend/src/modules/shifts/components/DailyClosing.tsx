@@ -126,7 +126,7 @@ export const DailyClosing: React.FC = () => {
           {r.cash_expenses_outside_shifts > 0 && <li>{ar ? 'مصروفات كاش خارج أي شيفت' : 'Cash expenses outside any shift'}: {money(r.cash_expenses_outside_shifts)}</li>}
           {r.claim_settlements_cash > 0 && <li>{ar ? 'كاش شركات دخل الدرج' : 'Company cash paid into a drawer'}: {money(r.claim_settlements_cash)}</li>}
           {r.cash_with_drivers > 0 && <li>{ar ? 'كاش لسه مع المناديب' : 'Cash still with delivery drivers'}: {money(r.cash_with_drivers)}</li>}
-          {d.shifts.length === 0 && <li>{ar ? 'مفيش شيفت اتفتح في اليوم ده' : 'No shift was opened on this day'}</li>}
+          {d.shifts.length === 0 && <li>{ar ? 'لا يوجد شيفت مفتوح في اليوم ده' : 'No shift was opened on this day'}</li>}
         </ul>
       </div>
     </section>

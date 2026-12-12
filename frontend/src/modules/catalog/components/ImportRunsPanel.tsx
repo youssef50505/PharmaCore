@@ -148,7 +148,7 @@ export const ImportRunsPanel: React.FC<{ refreshKey?: number; openRunId?: number
               />
             </>
           ) : (
-            <p className="text-xs text-slate-500">{pick('No rows were skipped in this import.', 'مفيش صفوف اتخطّت في الاستيراد ده.')}</p>
+            <p className="text-xs text-slate-500">{pick('No rows were skipped in this import.', 'لا توجد صفوف اتخطّت في الاستيراد ده.')}</p>
           )}
         </div>
       )}

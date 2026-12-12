@@ -130,7 +130,7 @@ export const HeldInvoicesPanel: React.FC<HeldInvoicesPanelProps> = ({
       {!loading && !error && rows.length === 0 && (
         <div className="flex items-center gap-1.5 text-xs text-slate-400">
           <PackageOpen className="w-4 h-4" />
-          {L('مفيش فواتير معلّقة', 'No held invoices')}
+          {L('لا توجد فواتير معلّقة', 'No held invoices')}
         </div>
       )}
 
