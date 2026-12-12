@@ -20,6 +20,9 @@ export type AccentPalette = 'teal' | 'emerald' | 'sapphire';
 interface AppContextValue {
   user: AuthUser | null;
   authLoading: boolean;
+  /** The server could not be reached on the last boot. The session is kept; the screen offers a retry. */
+  serverUnreachable: boolean;
+  retryBoot: () => void;
   lang: Lang;
   setLang: (l: Lang) => void;
   toggleLang: () => void;
@@ -69,6 +72,8 @@ const AppContext = createContext<AppContextValue | null>(null);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
+  const [bootNonce, setBootNonce] = useState(0);
   // Arabic-first product: a brand-new browser starts in Arabic; the toggle persists per browser.
   const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem('pharmacore_lang') === 'en' ? 'en' : 'ar'));
   // Light-first default for visual baseline compatibility; persists per browser.
@@ -204,13 +209,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const me = await apiRequest<AuthUser>('/api/auth/me');
         setUser(me);
+        setServerUnreachable(false);
         const landing = landingPage(me);
         setPageState(landing);
         writePageHash(landing, 'replace');
         await refreshGlobal();
-      } catch {
-        setStoredToken(null);
-        setUser(null);
+      } catch (err: any) {
+        // "Your session ended" and "the server is not there" are different events. Only the first signs the person
+        // out; a network drop keeps the session and says so, because signing a cashier out mid-shift for a lost
+        // connection reads as "you were removed from the system" and leaves them nothing to do but guess.
+        if (err?.status === 401 || err?.status === 403) {
+          setStoredToken(null);
+          setUser(null);
+        } else {
+          setServerUnreachable(true);
+        }
       } finally {
         setAuthLoading(false);
       }
@@ -243,7 +256,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('pharmacore:unauthorized', onUnauthorized);
       window.removeEventListener('pharmacore:user-mismatch', onMismatch);
     };
-  }, [refreshGlobal, notify]);
+  }, [refreshGlobal, notify, bootNonce]);
 
   useEffect(() => {
     setActiveUserId(user ? user.id : null);
@@ -334,13 +347,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // when one of these values actually changes.
   const value = useMemo(
     () => ({
-      user, authLoading, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
+      user, authLoading, serverUnreachable, retryBoot: () => { setAuthLoading(true); setServerUnreachable(false); setBootNonce((n) => n + 1); },
+      lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
       t, pick, money, page, setPage, branches, selectedBranchId, setSelectedBranchId,
       unreadNotifications, refreshGlobal, loginSuccess, logout, switchUser, notify,
       posQuickBarcode, setPosQuickBarcode,
     }),
     [
-      user, authLoading, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
+      user, authLoading, serverUnreachable, lang, setLang, toggleLang, theme, setTheme, toggleTheme, accent, setAccent,
       t, pick, money, page, setPage, branches, selectedBranchId, setSelectedBranchId,
       unreadNotifications, refreshGlobal, loginSuccess, logout, switchUser, notify,
       posQuickBarcode, setPosQuickBarcode,

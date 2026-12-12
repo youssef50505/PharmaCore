@@ -35,7 +35,7 @@ const AdvancesPage = lazy(() => import('@/modules/hr/pages/AdvancesPage').then((
 const RotaPage = lazy(() => import('@/modules/hr/pages/RotaPage').then((m) => ({ default: m.RotaPage })));
 
 const AppRouter: React.FC = () => {
-  const { user, authLoading, page } = useApp();
+  const { user, authLoading, page, serverUnreachable, retryBoot, lang } = useApp();
   // First-run gate: a fresh production database has no users, so the wizard replaces the login screen.
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
   // Fail closed: the demo tiles carry well-known credentials (admin/admin123), so they stay
@@ -74,6 +74,38 @@ const AppRouter: React.FC = () => {
       </div>}>
         <SetupWizard />
       </Suspense>
+    ) : serverUnreachable ? (
+      // The device is up and the session is kept; the server is not answering. Showing the login form here would
+      // read as "you were signed out", so this screen says what actually happened and offers the one useful action.
+      <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div
+          role="alert"
+          data-testid="server-unreachable-banner"
+          className="w-full max-w-md bg-white rounded-3xl border border-rose-200 shadow-xl p-8 text-center space-y-4"
+        >
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center">
+            <svg viewBox="0 0 24 24" className="w-7 h-7 text-rose-600" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 3l18 18M8.5 16.5a5 5 0 016.5-.5M5 12a9 9 0 013-2M2 8.5A14 14 0 0112 5a14 14 0 015 1" strokeLinecap="round" />
+            </svg>
+          </div>
+          <h1 className="text-xl font-extrabold text-slate-900">
+            {lang === 'ar' ? 'السيرفر مش بيردّ' : 'The server is not answering'}
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {lang === 'ar'
+              ? 'الجهاز شغال، بس مش قادر يوصل للخادم. جلستك وبياناتك محفوظة — مش محتاج تسجّل دخول تاني. اتأكد من الشبكة وبعدين دوس «جرّب تاني».'
+              : 'This device is fine but cannot reach the server. Your session and data are kept, so you do not need to sign in again. Check the network, then try again.'}
+          </p>
+          <button
+            type="button"
+            onClick={retryBoot}
+            data-testid="server-unreachable-retry"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm cursor-pointer"
+          >
+            {lang === 'ar' ? 'جرّب تاني' : 'Try again'}
+          </button>
+        </div>
+      </div>
     ) : <LoginView demoMode={demoMode} />;
   }
 
