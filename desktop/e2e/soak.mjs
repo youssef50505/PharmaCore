@@ -108,7 +108,9 @@ async function navigateSidebar(page, pageId) {
     await page.locator('aside nav').first().waitFor({ state: 'visible', timeout: 30000 });
   }
   const nav = page.locator('aside nav');
-  const labelPattern = new RegExp(`^(${escapeRegex(meta.ar)}|${escapeRegex(meta.en)})(\\s*[0-9٠-٩]+)?$`);
+  // as in desktop-app.spec.mjs: the notifications button also announces its unread count in words
+  const unread = '(\\s*[،,]\\s*[0-9٠-٩]+\\s*(غير مقروء|unread))?';
+  const labelPattern = new RegExp(`^(${escapeRegex(meta.ar)}|${escapeRegex(meta.en)})(\\s*[0-9٠-٩]+)?${unread}$`);
   const btn = nav.locator('button').filter({ hasText: labelPattern }).first();
   await btn.waitFor({ state: 'visible', timeout: 10000 });
   await btn.scrollIntoViewIfNeeded();
