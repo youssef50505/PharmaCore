@@ -38,7 +38,8 @@ describe('SuppliersPage receiving a purchase order', () => {
     const scanInput = await screen.findByLabelText('Scan GS1 2D pack barcode');
     await user.type(scanInput, '(01)06222928318676(17)280930(10)LOT2028A{enter}');
     expect(screen.getByLabelText('Batch number')).toHaveValue('LOT2028A');
-    expect(screen.getByLabelText('Expiry date')).toHaveValue('2028-09-30');
+    // The pack's date lands in the product's own format; the value handed to the API is still the ISO day.
+    expect(screen.getByLabelText('Expiry date')).toHaveValue('30/09/2028');
     expect(screen.getByText(/GS1 applied to Panadol/i)).toBeInTheDocument();
   });
 

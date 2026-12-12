@@ -5,6 +5,7 @@ import { formatNum } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { Download } from 'lucide-react';
+import { DateField } from '@/shared/ui/DateField';
 
 const KINDS: [string, string, string][] = [
   ['received', 'Received', 'مستلم'],
@@ -73,8 +74,8 @@ export const StockLedgerPage: React.FC = () => {
         </div>
       )}
       <div className="flex flex-wrap items-end gap-3 bg-white rounded-2xl border border-slate-200 p-3">
-        <label className="text-xs text-slate-600 block">{pick('From', 'من')}<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
-        <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
+        <label className="text-xs text-slate-600 block">{pick('From', 'من')}<DateField value={from} onChange={(v) => { setFrom(v); setOffset(0); }} className={`${inp} block`} /></label>
+        <label className="text-xs text-slate-600 block">{pick('To', 'إلى')}<DateField value={to} onChange={(v) => { setTo(v); setOffset(0); }} className={`${inp} block`} /></label>
         <label className="text-xs text-slate-600 block">{pick('Search medicine', 'بحث عن دواء')}<input type="search" value={q} onChange={(e) => { setQ(e.target.value); setOffset(0); }} className={`${inp} block`} /></label>
         {/* the same ledger as a file: this is an inspection document, and "where did this movement come from" needs
             paper the inspector can take away. The endpoint had no caller (#1773 family) */}

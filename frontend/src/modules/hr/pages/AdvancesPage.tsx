@@ -7,6 +7,7 @@ import { formatEGP, formatNum } from '@/shared/i18n/i18n';
 import { formatMonthKey } from '@/shared/i18n/dateFormat';
 import { parseMoney } from '@/shared/lib/countInput';
 import { localIsoDate } from '@/shared/i18n/localDate';
+import { DateField } from '@/shared/ui/DateField';
 
 interface Installment { id: number; period: string; amount: number; status: 'due' | 'paid' | 'skipped'; skip_reason: string }
 interface Advance {
@@ -112,7 +113,7 @@ export const AdvancesPage: React.FC = () => {
           <input dir="ltr" inputMode="numeric" aria-label={ar ? 'عدد الأقساط' : 'Installments'} type="text" value={form.installments} onChange={(e) => setForm({ ...form, installments: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500">{ar ? 'التاريخ' : 'Date'}
-          <input aria-label={ar ? 'التاريخ' : 'Date'} type="date" value={form.advance_date} onChange={(e) => setForm({ ...form, advance_date: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+          <DateField ariaLabel={ar ? 'التاريخ' : 'Date'} value={form.advance_date} onChange={(v) => setForm({ ...form, advance_date: v })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </label>
         <label className="text-xs text-slate-500 sm:col-span-3">{ar ? 'ملاحظة' : 'Note'}
           <input maxLength={255} aria-label={ar ? 'ملاحظة' : 'Note'} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} className="block mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
