@@ -80,9 +80,14 @@ class ExportI18nTests(unittest.TestCase):
         en = [r[2] for r in self.rows("low_stock", "en")[1:]]
         self.assertTrue(ar and en)
         self.assertEqual(len(ar), len(en))
+        # The categories are stored in Arabic now (0103_arabic_medicine_categories), so both exports carry the same
+        # words and the old "the two languages differ" check can no longer hold. What this guards is unchanged: every
+        # demo row carries a category from the fixed list, never free text.
+        known = set(AR_MEDICINE_CATEGORY) | set(AR_MEDICINE_CATEGORY.values())
+        for value in ar:
+            self.assertIn(value, known, "demo low-stock rows hold a known category")
         for a, e in zip(ar, en):
             self.assertEqual(a, AR_MEDICINE_CATEGORY.get(e, e))
-        self.assertTrue(any(a != e for a, e in zip(ar, en)), "demo low-stock rows hold a known category")
 
     def test_suppliers_and_aging_payment_terms(self):
         for rt, col in (("suppliers", 3), ("payables_aging", 1)):
