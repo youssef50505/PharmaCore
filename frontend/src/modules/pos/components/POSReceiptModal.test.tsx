@@ -183,6 +183,43 @@ describe('POSReceiptModal desktop thermal print & cash drawer', () => {
     await waitFor(() => expect(bridge.openCashDrawer).toHaveBeenCalledWith('XP-80C'));
   });
 
+  it('says the drawer did not open when the receipt printed and the kick failed', async () => {
+    const bridge = makeBridge({
+      printReceiptHtml: vi.fn(async () => ({ ok: true, drawer: { ok: false, error: 'OpenPrinter failed (1801)' } })),
+    });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{ pharmacy_name_en: 'PharmaCore' }} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /^Print$/i }));
+
+    // the paper is done, so no print dialog is opened - but a cash sale with a shut drawer is said out loud
+    expect(await screen.findByText(/الدرج ما اتفتحش|drawer did not open/i)).toBeInTheDocument();
+    expect(bridge.printSilent).not.toHaveBeenCalled();
+  });
+
+  it('words a failed manual drawer kick in Arabic instead of showing the spooler text', async () => {
+    const bridge = makeBridge({ openCashDrawer: vi.fn(async () => ({ ok: false, error: 'OpenPrinter failed (1801) for XP-80C' })) });
+    window.pharmacoreDesktop = bridge;
+    const user = userEvent.setup();
+
+    render(
+      <AppProvider>
+        <POSReceiptModal sale={SAMPLE_SALE} shop={{ pharmacy_name_en: 'PharmaCore' }} onClose={() => {}} />
+      </AppProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: /Open Drawer/i }));
+
+    expect(await screen.findByText(/\u0627\u0644\u062f\u0631\u062c \u0645\u0627 \u0627\u062a\u0641\u062a\u062d\u0634|drawer did not open/i)).toBeInTheDocument();
+    expect(screen.queryByText(/OpenPrinter failed/)).not.toBeInTheDocument();
+  });
+
   it('passes openDrawer=false for card sales even when autoOpenCashDrawer is enabled', async () => {
     const bridge = makeBridge();
     window.pharmacoreDesktop = bridge;

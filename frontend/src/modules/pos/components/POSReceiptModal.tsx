@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { printFailureNotice, printPage } from '@/shared/lib/print';
+import { drawerFailureNotice, printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
 import { apiDownload } from '@/shared/api/api';
 import { customerDisplayName } from '@/shared/lib/customerName';
@@ -227,7 +227,11 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
               paperWidthMm,
               openDrawer,
             });
-            if (res.ok) return;
+            if (res.ok) {
+              // The paper is done; the drawer is a second job. A cash sale whose drawer stayed shut is said out loud.
+              if (res.drawer && !res.drawer.ok) notify(drawerFailureNotice(res.drawer.error, lang), 'error');
+              return;
+            }
             // The thermal job may already have reached the printer, so a second silent job could print the receipt twice.
             // Let the cashier decide in the print dialog instead.
             notify(printFailureNotice(res.error, lang), 'info');
@@ -259,10 +263,10 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
       if (res.ok) {
         notify(L('تم فتح درج الكاش', 'Cash drawer opened'), 'success');
       } else {
-        notify(res.error || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+        notify(drawerFailureNotice(res.error, lang), 'error');
       }
     } catch (err: any) {
-      notify(err?.message || L('تعذر فتح درج الكاش', 'Failed to open cash drawer'), 'error');
+      notify(drawerFailureNotice(err?.message, lang), 'error');
     } finally {
       setOpeningDrawer(false);
     }
