@@ -18,15 +18,14 @@ Idempotent: the column is added only when missing, `IF NOT EXISTS` on the index,
 Rollback: `alembic downgrade 0100_return_request_value` drops the index and the column; the older index is not put
 back, because the rows it would have refused are already there.
 
-Chained from `0100_return_request_value`, the head of main when this was written, so the branch runs green on its own.
-If #1981 (revision `0101_settlement_reversal`) merges first, set `down_revision = "0101_settlement_reversal"` on the
-rebase: one line, and the two heads are one again.
+Chained from `0101_settlement_reversal`: #1981 merged first, and two revisions off the same parent would leave main
+with two heads, which stops every shop's upgrade.
 """
 from alembic import op
 import sqlalchemy as sa
 
 revision = "0102_notification_unread_unique"
-down_revision = "0100_return_request_value"
+down_revision = "0101_settlement_reversal"
 branch_labels = None
 depends_on = None
 
