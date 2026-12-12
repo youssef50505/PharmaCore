@@ -33,7 +33,17 @@ import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { hasAnyRole } from '@/shared/lib/roles';
 import { internalEan13 } from '../lib/barcode';
 
-const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
+// The category names a pharmacy reads and picks. They are the stored values too (the seed and the 0101 migration
+// write Arabic), so the filter sends what the row holds.
+const CATEGORIES = ['All', 'مسكنات', 'مضادات حيوية', 'القلب والأوعية', 'السكري', 'الجهاز الهضمي', 'الجهاز التنفسي', 'مضادات التخثر', 'البرد والإنفلونزا', 'فيتامينات ومكملات', 'موضعي', 'الحساسية', 'إسعافات أولية', 'مستحضرات تجميل', 'عام'];
+/** An English name left on a row that has not been through the migration yet still reads Arabic on screen. */
+const CATEGORY_AR: Record<string, string> = {
+  Analgesics: 'مسكنات', Antibiotics: 'مضادات حيوية', Cardiovascular: 'القلب والأوعية', Diabetes: 'السكري',
+  Gastrointestinal: 'الجهاز الهضمي', Respiratory: 'الجهاز التنفسي', Anticoagulants: 'مضادات التخثر',
+  'Cold & Flu': 'البرد والإنفلونزا', Vitamins: 'فيتامينات ومكملات', Allergy: 'الحساسية', Topical: 'موضعي',
+  'First Aid': 'إسعافات أولية', Cosmetics: 'مستحضرات تجميل', General: 'عام',
+};
+const categoryLabel = (v: string) => CATEGORY_AR[v] ?? v;
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
 
 // A cleared number field must stay empty so the required check fires; Number('') would snap it to 0.
@@ -78,7 +88,7 @@ export const MedicinesPage: React.FC = () => {
     active_ingredient: '',
     barcode: '',
     no_barcode_on_pack: false,
-    category: 'General',
+    category: 'عام',
     manufacturer: '',
     dosage_form: 'Tablet',
     strength: '',
@@ -199,7 +209,7 @@ export const MedicinesPage: React.FC = () => {
       barcode: '',
       // ...unless the pack carries none, which the owner says out loud and the server then mints for him (#1737)
       no_barcode_on_pack: false,
-      category: 'General',
+      category: 'عام',
       manufacturer: '',
       dosage_form: 'Tablet',
       strength: '',
@@ -473,7 +483,7 @@ export const MedicinesPage: React.FC = () => {
             className="px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white"
           >
             {CATEGORIES.map((c) => (
-              <option key={c} value={c}>{c === 'All' ? L('كل الفئات', 'All Categories') : c}</option>
+              <option key={c} value={c}>{c === 'All' ? L('كل الفئات', 'All Categories') : categoryLabel(c)}</option>
             ))}
           </select>
           <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 cursor-pointer whitespace-nowrap">
@@ -562,7 +572,7 @@ export const MedicinesPage: React.FC = () => {
                   <td className="px-1 xl:px-4 py-3">
                     <div className="font-mono text-xs text-slate-700 break-all">{na(m.barcode)}</div>
                     <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-medium">
-                      {na(m.category)}
+                      {na(categoryLabel(m.category))}
                     </span>
                   </td>
                   <td className="px-1 xl:px-4 py-3 text-xs text-slate-700">
@@ -899,7 +909,7 @@ export const MedicinesPage: React.FC = () => {
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Category', 'التصنيف')}</label>
                 <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
-                  {CATEGORIES.filter((c) => c !== 'All').map((c) => <option key={c} value={c}>{c}</option>)}
+                  {CATEGORIES.filter((c) => c !== 'All').map((c) => <option key={c} value={c}>{categoryLabel(c)}</option>)}
                 </select>
               </div>
               <div>
