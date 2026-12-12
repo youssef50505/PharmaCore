@@ -40,11 +40,11 @@ def unnamed_routes():
 # _holds_routes_that_are_still_unnamed` fails the moment a line here is no longer true, so the list cannot rot.
 # The work list for clearing it is issue #2710.
 BASELINE = {}
-# This list is empty because the debt was paid: on 12 December the census reported `unnamed 0` while these 33 lines
-# still claimed work, and two of them carried a verb no route accepts (`GET /api/catalog/vat-treatment/{id}` is a
-# PATCH, `GET /api/suppliers/{id}/prices/{id}` is a DELETE). A line here is a route nobody has built a URL for yet;
-# it goes in the same PR that adds the test, and `test_the_baseline_only_holds_routes_that_are_still_unnamed` fails
-# when a line stops being true, so the list cannot rot the way it did.
+# Empty because the debt was paid: the census reported `unnamed 0` on every route while these 33 lines still claimed
+# work. Two of the lines also carried a verb no route accepts (`GET /api/catalog/vat-treatment/{id}` is a PATCH,
+# `GET /api/suppliers/{id}/prices/{id}` is a DELETE). A line here is a route nobody has built a URL for yet; it goes
+# in the same PR that adds the test, and `test_the_baseline_only_holds_routes_that_are_still_unnamed` fails when a
+# line stops being true, so the list cannot rot the way it did.
 
 
 
