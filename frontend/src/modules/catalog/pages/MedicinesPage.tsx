@@ -28,6 +28,7 @@ import { countErrorText, parseCount, parseMoney } from '@/shared/lib/countInput'
 import { CatalogImportPage } from '@/modules/catalog/pages/CatalogImportPage';
 import { PriceHistoryList } from '@/modules/catalog/components/PriceHistoryList';
 import { ScanBox } from '../components/ScanBox';
+import { fillEmpty } from '../lib/scanBox';
 import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { hasAnyRole } from '@/shared/lib/roles';
 import { internalEan13 } from '../lib/barcode';
@@ -787,14 +788,15 @@ export const MedicinesPage: React.FC = () => {
               {!editing && (
                 <ScanBox
                   lang={lang}
-                  onResult={(r) => setForm((f) => ({
-                    ...f,
-                    name_en: r.name || f.name_en,
-                    name_ar: r.nameAr || f.name_ar,
-                    active_ingredient: r.active || f.active_ingredient,
-                    strength: r.strength || f.strength,
-                    package_size: r.qty || f.package_size,
-                  }))}
+                  current={{
+                    name: form.name_en,
+                    nameAr: form.name_ar,
+                    active: form.active_ingredient,
+                    strength: form.strength,
+                    qty: form.package_size,
+                  }}
+                  // The scan fills empty fields only: a value the pharmacist typed is never replaced by OCR (#1738).
+                  onResult={(r) => setForm((f) => fillEmpty(f, r))}
                 />
               )}
               <div className="sm:col-span-2 flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-dashed border-slate-300">
