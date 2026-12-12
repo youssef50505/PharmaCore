@@ -129,6 +129,15 @@ class SplitPaymentTests(unittest.TestCase):
         self.assertEqual(r.status_code, 400, r.text)
         self.assertEqual(r.json()["code"], "payment_method_invalid")
 
+    def test_the_wallet_fee_is_on_the_wallet_leg_not_on_the_whole_bill(self):
+        """The fee is 1% of what the wallet rail settles, never 1% of the invoice.
+
+        A 100.00 wallet leg behind a 50.00 cash leg settles 86.00 of a 136.00 bill and pays 0.86. Charging the whole
+        bill puts the fee on the cash the customer handed over at the counter, which no wallet provider ever saw."""
+        sale = self.split_sale([("cash", 50), ("wallet", 100)])
+        # the wallet rail settles the 86.00 the 50.00 cash leg left of the 136.00 bill: 1% is 0.86, not 1.36
+        self.assertAlmostEqual(sale["wallet_fee"], 0.86, places=2)
+
     def test_wallet_leg_adds_the_fee(self):
         sale = self.split_sale([("cash", 50), ("wallet", 100)])  # a wallet leg cannot exceed the bill (#1486)
         self.assertGreater(sale["wallet_fee"], 0)
