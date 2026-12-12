@@ -626,7 +626,10 @@ def supplier_statement(supplier_id: int, db: Session, current_user: User):
         db.query(PurchaseOrder)
         .options(joinedload(PurchaseOrder.items))
         .filter(PurchaseOrder.supplier_id == supplier_id)
-        .order_by(PurchaseOrder.created_at.desc())
+        # by the date the sheet prints, not by when the row was typed: a backdated order entered yesterday used to
+        # print above an order dated later, and the supplier's ledger is kept by document date.
+        # The order list screen already reads the same way (`/purchase-orders`: order_date desc, id desc).
+        .order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.id.desc())
         .all()
     )
     pays = (
