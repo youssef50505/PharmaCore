@@ -1,4 +1,6 @@
-import type { SentenceTables } from './sentenceTables';
+import { DELIVERY_ERRORS } from './deliveryErrors';
+import { ERROR_MESSAGES } from '@/shared/api/errorMessages';
+import { INVENTORY_ERRORS } from './inventoryErrors';
 const API_BASE = '';
 
 // How long a write may take before the client gives up on it and says the server took too long. The money
@@ -76,32 +78,6 @@ export function newIdempotencyKey(): string {
  *  the same key and the server replays the first answer instead of recording the money move twice. A different body
  *  is a different signature and gets a new key. A failed (4xx) request is never stored by the server, so reusing its
  *  key after the person fixed nothing and tapped again is safe. Delete the entry when the request succeeds. */
-/**
- * The bilingual sentence tables are fetched when a refusal first needs one.
- *
- * They are ~22 KB of source, almost all of it Arabic and English sentences a shop only reads when something is
- * refused - and they used to sit in the shared chunk, which every cold start downloads before the till can sell
- * anything. One dynamic import, cached for the life of the page, and the first load carries the till instead of the
- * sentences (#2713 follow-up).
- */
-let sentenceTablesCache: SentenceTables | null = null;
-
-async function sentenceTables(): Promise<SentenceTables> {
-  if (sentenceTablesCache) return sentenceTablesCache;
-  const [errors, inventory, delivery] = await Promise.all([
-    import('./errorMessages'),
-    import('./inventoryErrors'),
-    import('./deliveryErrors'),
-  ]);
-  const tables: SentenceTables = {
-    ERROR_MESSAGES: errors.ERROR_MESSAGES,
-    INVENTORY_ERRORS: inventory.INVENTORY_ERRORS,
-    DELIVERY_ERRORS: delivery.DELIVERY_ERRORS,
-  };
-  sentenceTablesCache = tables;
-  return tables;
-}
-
 export function retryKeyFor(store: Record<string, string>, sig: string): string {
   return (store[sig] ||= newIdempotencyKey());
 }
@@ -320,7 +296,6 @@ export async function apiRequest<T = any>(
     // leaves with a fresh key instead of being refused again forever
     if (code === 'idempotency_key_reused') forgetAttemptKey(method, cleanPath, options.body);
     // a refusal the till can actually hand a cashier: said in the reader's language, not the server's English
-    const { ERROR_MESSAGES, DELIVERY_ERRORS, INVENTORY_ERRORS } = await sentenceTables();
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
     if (code === 'shift_required') {
@@ -502,7 +477,6 @@ export async function apiDownload(path: string, fallbackFilename: string) {
       // not json
     }
     // the same catalog the JSON path uses: a refused download is the same refusal, and the screen has one language
-    const { ERROR_MESSAGES } = await sentenceTables();
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
     if (res.status === 401 && token && token === getStoredToken()) {
