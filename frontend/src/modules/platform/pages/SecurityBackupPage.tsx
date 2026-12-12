@@ -512,7 +512,7 @@ export const SecurityBackupPage: React.FC = () => {
           </span>
         </div>
         <div className="p-3 border-b border-slate-100 flex flex-wrap gap-2 items-center text-xs">
-          <select value={fGroup} onChange={(e) => setFGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
+          <select aria-label={lang === 'ar' ? 'نوع النشاط' : 'Activity type'} value={fGroup} onChange={(e) => setFGroup(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
             <option value="">{lang === 'ar' ? 'كل الأنشطة' : 'All activity'}</option>
             <option value="sales">{lang === 'ar' ? 'المبيعات' : 'Sales'}</option>
             <option value="refunds">{lang === 'ar' ? 'المرتجعات' : 'Refunds'}</option>
@@ -524,11 +524,11 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="denied">{lang === 'ar' ? 'محاولات مرفوضة' : 'Refused attempts'}</option>
             <option value="money">{lang === 'ar' ? 'المصروفات والموردين' : 'Money'}</option>
           </select>
-          <select value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
+          <select aria-label={lang === 'ar' ? 'الإجراء' : 'Action'} value={fAction} onChange={(e) => setFAction(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white max-w-[150px]">
             <option value="">{lang === 'ar' ? 'كل الإجراءات' : 'All actions'}</option>
             {knownActions.map((a) => <option key={a} value={a}>{actionLabel(a, ar)}</option>)}
           </select>
-          <select value={fSeverity} onChange={(e) => setFSeverity(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
+          <select aria-label={lang === 'ar' ? 'درجة الخطورة' : 'Severity'} value={fSeverity} onChange={(e) => setFSeverity(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
             <option value="">{lang === 'ar' ? 'كل المستويات' : 'All severities'}</option>
             <option value="info">{ar ? 'معلومة' : 'Info'}</option>
             <option value="warning">{ar ? 'تحذير' : 'Warning'}</option>
@@ -536,13 +536,13 @@ export const SecurityBackupPage: React.FC = () => {
             <option value="critical">{ar ? 'حرج' : 'Critical'}</option>
           </select>
           {branches.length > 1 && (
-          <select value={fBranch} onChange={(e) => setFBranch(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
+          <select aria-label={lang === 'ar' ? 'الفرع' : 'Branch'} value={fBranch} onChange={(e) => setFBranch(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white">
             <option value="">{lang === 'ar' ? 'كل الفروع' : 'All branches'}</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{pick(b.name_en, b.name_ar)}</option>)}
           </select>
           )}
-          <input value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-28" />
-          <input value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-36" />
+          <input aria-label={lang === 'ar' ? 'المستخدم' : 'Username'} value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-28" />
+          <input aria-label={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-36" />
           <input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <button onClick={load} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{lang === 'ar' ? 'بحث' : 'Search'}</button>
@@ -557,7 +557,7 @@ export const SecurityBackupPage: React.FC = () => {
               <th className="px-3 py-2.5 text-start w-[124px]">{lang === 'ar' ? 'الوقت' : 'Time'}</th>
               <th className="px-3 py-2.5 text-start w-[72px]">{lang === 'ar' ? 'المستخدم' : 'User'}</th>
               <th className="px-3 py-2.5 text-start w-[168px]">{lang === 'ar' ? 'الإجراء' : 'Action'}</th>
-              <th className="px-3 py-2.5 text-start hidden xl:table-cell w-[80px]">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
+              <th className="px-3 py-2.5 text-start hidden xl:table-cell w-[150px]">{lang === 'ar' ? 'الفرع' : 'Branch'}</th>
               <th className="px-3 py-2.5 text-start hidden md:table-cell">{lang === 'ar' ? 'التفاصيل' : 'Details'}</th>
               <th className="px-3 py-2.5 text-start hidden md:table-cell w-[116px]">{lang === 'ar' ? 'الجلسة / IP' : 'Session / IP'}</th>
             </tr>
