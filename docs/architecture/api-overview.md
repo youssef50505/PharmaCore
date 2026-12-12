@@ -462,6 +462,10 @@
 | `settlement_exceeds_balance` | The remittance is more than what is still owed to the authority (400). |
 | `settlement_split_required` | One remittance covers more than one office and no per-office split was given (409). |
 | `settlement_split_mismatch` | The per-office shares do not add up to the remittance amount (409). |
+| `settlement_not_found` | No such settlement for this company (404). |
+| `settlement_already_reversed` | This settlement was already reversed (409). |
+| `settlement_reason_required` | A reversal needs a reason (400). |
+| `settlement_drawer_closed` | The drawer this cash settlement went into is closed; reopen it to take the money back (409). |
 | `payment_exceeds_po_balance` | Payment is more than what is still owed on the order (400). |
 
 **catalog**

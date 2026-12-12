@@ -528,7 +528,7 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Give a reason for reversing this settlement\.$"), "اكتب سبب عكس التسوية دي."),
     (re.compile(r"^No such settlement for this company\.$"), "مفيش تسوية بالرقم ده للشركة دي."),
     (re.compile(r"^This settlement was already reversed\.$"), "التسوية دي اتعكست بالفعل."),
-    (re.compile(r"^The drawer of shift #(\d+) is closed; reopen it before reversing this cash settlement\.$"), "صندوق وردية #{0} مقفول؛ افتحه تاني قبل ما تعكس الدفعة الكاش دي."),
+    (re.compile(r"^The drawer of shift #(.+?) is closed; reopen it before reversing this cash settlement\.$"), "صندوق وردية #{0} مقفول؛ افتحه تاني قبل ما تعكس الدفعة الكاش دي."),
     # the returns path (#1710): the medicine, how many are coming back and how many can, in Arabic digits
     (re.compile(r"^Cannot return (\d+) tablets of (.+): only (\d+) left to return\.$"), "{1}: مينفعش ترجّع {d0} حبة. اللي لسه ممكن يترجع من الفاتورة دي {d2} حبة بس."),
     (re.compile(r"^(from|to) must be YYYY-MM-DD\.$"), "{0} لازم يكون بالصيغة YYYY-MM-DD."),

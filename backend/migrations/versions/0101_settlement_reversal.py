@@ -29,6 +29,10 @@ def upgrade():
         op.add_column("claim_settlements", sa.Column("reversed_by", sa.Integer(), nullable=True))
     if "reversal_reason" not in cols:
         op.add_column("claim_settlements", sa.Column("reversal_reason", sa.String(length=255), nullable=True))
+    # the model declares `reversed_at` with index=True: without this the database drifts from the model, and the
+    # downgrade below would be dropping an index the upgrade never made
+    if "ix_claim_settlements_reversed_at" not in {i["name"] for i in sa.inspect(bind).get_indexes("claim_settlements")}:
+        op.create_index("ix_claim_settlements_reversed_at", "claim_settlements", ["reversed_at"])
 
 
 def downgrade():

@@ -50,6 +50,8 @@ SERVICE_GATED = {
     ("POST", "/api/insurance/companies"): "_require_owner in insurance_service.create_company",
     ("PUT", "/api/insurance/companies/{company_id}"): "_require_owner in insurance_service.update_company",
     ("POST", "/api/insurance/companies/{company_id}/settlements"): "_require_owner in insurance_service.settle",
+    ("POST", "/api/insurance/companies/{company_id}/settlements/{settlement_id}/reverse"):
+        "_require_owner in insurance_service.reverse_settlement; the settlement is looked up by id AND company_id, and one already reversed is refused",
     ("PUT", "/api/ledger/opening-balances"): "_owner_write in ledger_service.set_opening_balances_flow",
     ("POST", "/api/ledger/opening-balances/parties"): "_owner_write in ledger_service.post_party_openings_flow",
     ("POST", "/api/ledger/opening-balances/parties/correct"): "_owner_write in ledger_service.correct_party_opening_flow",
