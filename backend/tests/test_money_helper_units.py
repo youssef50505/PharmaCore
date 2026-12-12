@@ -10,6 +10,9 @@ from types import SimpleNamespace
 
 from app.modules.customers.account_service import _BUCKET_KEYS, _age_bucket
 from app.modules.pos.returns_service import _line_pack, _medicine_tax_rate
+from app.modules.pos.shift_read_model import return_cash_part
+from app.modules.pos.daily_closing_service import _return_rails as closing_return_rails
+from app.shared.values import refund_tax_share_amount
 
 
 def test_age_bucket_edges():
@@ -65,3 +68,23 @@ def test_medicine_tax_rate_never_raises_on_a_bad_setting():
     assert _medicine_tax_rate({}, shop) == Decimal("0")
     assert _medicine_tax_rate({"tax_rate": None}, shop) == Decimal("0")
     assert _medicine_tax_rate({"tax_rate": "not a number"}, shop) == Decimal("0")
+
+
+def test_the_tax_inside_a_refund_of_a_zero_total_sale_is_zero():
+    """A sale from before the per-line tax columns with a zero total has no tax to pro-rate, and no divide by zero."""
+    assert refund_tax_share_amount(Decimal("10.00"), Decimal("5.00"), Decimal("0")) == Decimal("0")
+    assert refund_tax_share_amount(Decimal("214.00"), Decimal("14.00"), Decimal("214.00")) == Decimal("14.00")
+
+
+def test_a_cash_return_hands_back_only_what_is_not_the_insurer_share():
+    """The drawer parts with the refund minus the insurer's part and the debt it cancelled - never the whole refund."""
+    ret = SimpleNamespace(rails=None, refund_method="cash", refund_amount=Decimal("100.00"),
+                          company_part=Decimal("30.00"), debt_part=Decimal("20.00"))
+    assert return_cash_part(ret) == Decimal("50.00")
+
+
+def test_the_day_closing_reads_a_return_net_of_the_insurer_and_the_debt():
+    """The closing's return rails carry the same net figure as the drawer: 100 back, 30 insurer, 20 debt = 50 cash."""
+    ret = SimpleNamespace(rails=None, refund_method="cash", refund_amount=Decimal("100.00"),
+                          company_part=Decimal("30.00"), debt_part=Decimal("20.00"))
+    assert closing_return_rails(ret) == {"cash": Decimal("50.00")}
