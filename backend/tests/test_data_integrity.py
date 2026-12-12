@@ -72,6 +72,13 @@ class IntegrityTests(unittest.TestCase):
         self.assertTrue(r["ok"], found(r))
         self.assertEqual(r["errors"], 0)
         self.assertGreater(r["checks_run"], 25)
+        # A database built from nothing must pass the scan silently, warnings included. `ok` only means no errors, and
+        # that hole is how the demo seed shipped 60 sales with no stock movement and two customers whose debt nothing
+        # explained: `ok` stayed true, so the guard passed, and the first scan an owner ever ran listed 60 rows they
+        # were meant to ignore. A warning on day one teaches people to skip the scan (#1067, #1506 fixed the data;
+        # this keeps it fixed).
+        self.assertEqual(r["warnings"], 0, found(r))
+        self.assertEqual(found(r), {})
 
     def test_2_each_problem_is_found_and_nothing_is_changed(self):
         from sqlalchemy.orm import Session
