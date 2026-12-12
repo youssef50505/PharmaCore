@@ -247,6 +247,9 @@ export const POSPage: React.FC = () => {
   // prescription details for controlled medicines, by medicine id. Kept in memory only: never written to the saved draft.
   const [rx, setRx] = useState<Record<number, RxCapture>>({});
   const [submitting, setSubmitting] = useState(false);
+  // A sale that failed because the server could not be reached stays on the screen until the cashier answers it:
+  // a toast is gone in three seconds, and this is the message of the day that must not be missed.
+  const [saleFailure, setSaleFailure] = useState<string | null>(null);
   // An unsettled answer about this sale: the first call is still running, the key already belongs to a recorded
   // invoice, or nobody knows whether it was saved. It stays on screen beside the button, because pressing that
   // button again is the wrong move in two of the three states.
@@ -1184,10 +1187,17 @@ export const POSPage: React.FC = () => {
       setReceiptReprint(false);
       setReceiptSale(sale);
       closeTab(activeTab);
+      setSaleFailure(null);
       notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
       await Promise.all([loadData(), refreshGlobal()]);
     } catch (err: any) {
-      notify(err.message, 'error');
+      if (!err?.status) {
+        // No HTTP answer at all: the network or the server is down. Say it and keep saying it, with the cart untouched,
+        // so the cashier knows the invoice was not saved before they hand over the medicine.
+        setSaleFailure(err?.message || L('تعذر إتمام البيع', 'Could not complete the sale'));
+      } else {
+        notify(err.message, 'error');
+      }
       // One of the three idempotency refusals: said in the cashier's own words, beside the button, and the day's
       // list is re-read so the invoice the server already holds is on screen instead of in the cashier's memory.
       const refusal = refusalOf(err);
@@ -1788,6 +1798,35 @@ export const POSPage: React.FC = () => {
                   {heldBlocking
                     ? L('أكّد: كمّل بالسعر الحالي', 'Confirm: continue at this price')
                     : L('تمام، شوفت', 'Got it')}
+                </button>
+              </div>
+            )}
+            {saleFailure && (
+              <div
+                role="alert"
+                data-testid="pos-sale-failure"
+                className="shrink-0 rounded-xl border-2 border-rose-300 bg-rose-50 px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs"
+              >
+                <span className="font-extrabold text-rose-800">{saleFailure}</span>
+                <span className="text-rose-700">
+                  {L('الفاتورة ما اتحفظتش. السلة زي ما هي — دوس «جرّب تاني» لما الشبكة ترجع.',
+                    'The invoice was not saved. The cart is untouched - press "Try again" when the network is back.')}
+                </span>
+                <button
+                  type="button"
+                  data-testid="pos-sale-failure-retry"
+                  onClick={() => { setSaleFailure(null); tryCompleteSale(); }}
+                  className="ms-auto px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-bold cursor-pointer"
+                >
+                  {L('جرّب تاني', 'Try again')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="pos-sale-failure-dismiss"
+                  onClick={() => setSaleFailure(null)}
+                  className="px-2.5 py-1 rounded-lg border border-rose-300 text-rose-700 font-bold hover:bg-rose-100 cursor-pointer"
+                >
+                  {L('اقفل', 'Dismiss')}
                 </button>
               </div>
             )}
