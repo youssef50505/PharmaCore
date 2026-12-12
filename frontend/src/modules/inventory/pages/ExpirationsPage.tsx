@@ -113,7 +113,7 @@ export const ExpirationsPage: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between text-amber-800 text-xs font-bold">
-            <span>{lang === 'ar' ? 'حرج (خلال 30 يوم)' : 'Critical (≤ 30 Days)'}</span>
+            <span>{lang === 'ar' ? 'حرج (خلال ٣٠ يوم)' : 'Critical (≤ 30 Days)'}</span>
             <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="text-2xl font-extrabold text-amber-800 mt-1">{formatNum(c.critical_30 || 0, lang)}</div>
@@ -126,7 +126,7 @@ export const ExpirationsPage: React.FC = () => {
             bucket === 'warning_90' ? 'border-yellow-500 bg-yellow-50 ring-2 ring-yellow-500/20' : 'border-slate-200 bg-white'
           }`}
         >
-          <div className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'قرب الانتهاء (31–90 يوم)' : 'Warning (31–90 Days)'}</div>
+          <div className="text-xs font-bold text-slate-600">{lang === 'ar' ? 'قرب الانتهاء (٣١–٩٠ يوم)' : 'Warning (31–90 Days)'}</div>
           <div className="text-2xl font-extrabold text-slate-900 mt-1">{formatNum(c.warning_90 || 0, lang)}</div>
           {showCost && <div className="text-[11px] text-slate-500">{lang === 'ar' ? 'قيمة قريب الانتهاء:' : 'At-risk value:'} {money(c.near_expiry_value)}</div>}
         </button>
@@ -138,7 +138,7 @@ export const ExpirationsPage: React.FC = () => {
           }`}
         >
           <div className="flex items-center justify-between text-emerald-700 text-xs font-bold">
-            <span>{lang === 'ar' ? 'آمن (> 90 يوم)' : 'Safe (> 90 Days)'}</span>
+            <span>{lang === 'ar' ? 'آمن (> ٩٠ يوم)' : 'Safe (> 90 Days)'}</span>
             <CheckCircle2 className="w-4 h-4" />
           </div>
           <div className="text-2xl font-extrabold text-emerald-700 mt-1">{formatNum(c.safe || 0, lang)}</div>

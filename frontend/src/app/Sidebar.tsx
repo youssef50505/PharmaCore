@@ -203,12 +203,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {/* Brand Header */}
         <div
-          className={`h-16 px-3.5 flex items-center ${
+          className={`h-16 px-3 flex items-center ${
             collapsed ? 'justify-between lg:justify-center lg:px-2' : 'justify-between'
           } border-b border-slate-800/90 shrink-0 gap-2`}
         >
-          <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'lg:hidden' : ''}`}>
-            <div className="w-9 h-9 rounded-xl bg-teal-600 flex items-center justify-center shadow-sm shadow-teal-950/50 shrink-0 ring-1 ring-white/10">
+          <div className={`flex items-center gap-2 min-w-0 ${collapsed ? 'lg:hidden' : ''}`}>
+            <div className="w-8 h-8 rounded-xl bg-teal-600 flex items-center justify-center shadow-sm shadow-teal-950/50 shrink-0 ring-1 ring-white/10">
               <Pill className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
