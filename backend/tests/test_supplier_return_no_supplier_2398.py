@@ -89,18 +89,24 @@ class SupplierReturnNoSupplier2398(unittest.TestCase):
         return self.c.post(f"/api/expirations/{batch_id}/action", headers=self.h,
                            params={"action": "return_supplier", "reason": "expired"})
 
-    def test_a_lot_returned_to_a_supplier_the_batch_never_named_is_a_stock_loss(self):
-        """Ten boxes at 50.00 left the shelf with no credit note behind them: 1200 carries the 500.00."""
+    def test_a_lot_returned_to_a_supplier_the_batch_never_named_is_refused_and_books_nothing(self):
+        """Was: ten boxes at 50.00 left the shelf with no credit note behind them and 6900 took the 500.00 as a loss,
+        so the loss was answerable. Now the return is refused before anything is written (#1787) and the way out is
+        dispose, which books the loss itself. On a refusal nothing may leave the shelf and no book may move."""
         before = self.books()
+        with SessionLocal() as db:
+            notes_before = db.query(SupplierCreditNote).count()
         r = self.return_to_supplier(self.none_id)
-        self.assertEqual(200, r.status_code, r.text)
+        self.assertEqual(400, r.status_code, r.text)
+        self.assertEqual("batch_has_no_supplier", r.json()["code"])
         after = self.books()
-        self.assertEqual(Decimal("-500.00"),
-                         self.amount(after, "1200", "balance") - self.amount(before, "1200", "balance"))
-        self.assertEqual(Decimal("500.00"),
-                         self.amount(after, "6900", "debit") - self.amount(before, "6900", "debit"))
-        # the line says who sent it back, so a loss with no supplier is still answerable
-        self.assertTrue(any("Stock adjustment out" in m and self.admin_name in m for m in self.memos()), self.memos())
+        self.assertEqual(Decimal("0"), self.amount(after, "1200", "balance") - self.amount(before, "1200", "balance"))
+        self.assertEqual(Decimal("0"), self.amount(after, "6900", "debit") - self.amount(before, "6900", "debit"))
+        with SessionLocal() as db:
+            self.assertEqual(notes_before, db.query(SupplierCreditNote).count(),
+                             "no credit note for a supplier that does not exist")
+            b = db.query(MedicineBatch).filter(MedicineBatch.id == self.none_id).first()
+            self.assertEqual((10, "active"), (b.quantity, b.status), "the shelf and the lot's status are untouched")
 
     def test_a_lot_returned_to_its_supplier_is_booked_once(self):
         """The credit note books it; the loss line must not book the same 500.00 a second time."""
