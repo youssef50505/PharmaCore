@@ -25,11 +25,6 @@
     "reason": "Legacy read only: returns written since the split columns exist carry their own debt_part, so no current write path calls this rule. A test has to build a pre-split return row by hand."
   },
   {
-    "id": "M35",
-    "func": "sales_service.create_sale (change clamp)",
-    "reason": "Not verified yet: the clamp test written on 2026-12-12 was run against the wrong mutation id (M6, the pharmacist cap), so this entry records the intent, not a result. Re-run the clamp test with M35 before treating it as equivalent."
-  },
-  {
     "id": "M17",
     "func": "returns_service._paid_share_of_line (paid share)",
     "reason": "Equivalent on current data: total_amount does not carry the wallet fee, and gross_by_line weights sum to it, so total x weight / lines_sum is the weight itself. Differs only on a legacy sale written before the per-line tax columns, which needs a hand-built row."
