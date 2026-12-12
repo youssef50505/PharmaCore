@@ -224,7 +224,7 @@ export const CustomersPage: React.FC = () => {
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[240px]">
           <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
-          <input
+          <input aria-label={lang === 'ar' ? 'بحث بكود العميل أو الاسم أو التليفون أو العنوان...' : 'Search by code, name, phone or address...'}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={lang === 'ar' ? 'بحث بكود العميل أو الاسم أو التليفون أو العنوان...' : 'Search by code, name, phone or address...'}
@@ -401,12 +401,12 @@ export const CustomersPage: React.FC = () => {
               <button onClick={() => setModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <input required dir="auto" placeholder={pick('Customer name (Arabic or English) *', 'اسم العميل (بالعربي) *')} value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required inputMode="tel" dir="ltr" placeholder={pick('Phone Number *', 'رقم الموبايل *')} value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required dir="auto" placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
-              <input placeholder={pick('Email', 'البريد الإلكتروني')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input placeholder={pick('Chronic Conditions', 'الأمراض المزمنة')} value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Customer name (Arabic or English) *', 'اسم العميل (بالعربي) *')} required dir="auto" placeholder={pick('Customer name (Arabic or English) *', 'اسم العميل (بالعربي) *')} value={form.name_en} onChange={(e) => setForm({ ...form, name_en: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Phone Number *', 'رقم الموبايل *')} required inputMode="tel" dir="ltr" placeholder={pick('Phone Number *', 'رقم الموبايل *')} value={form.phone} onChange={(e) => setForm({ ...form, phone: digitsToAscii(e.target.value) })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} required dir="auto" placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
+              <input aria-label={pick('Email', 'البريد الإلكتروني')} placeholder={pick('Email', 'البريد الإلكتروني')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Chronic Conditions', 'الأمراض المزمنة')} placeholder={pick('Chronic Conditions', 'الأمراض المزمنة')} value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               {sharedPhone && (
                 <div data-testid="shared-phone-warning" className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
@@ -441,9 +441,9 @@ export const CustomersPage: React.FC = () => {
               <button onClick={() => setEditCust(null)} aria-label={pick('Close', 'إغلاق')}><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={saveEdit} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <input required dir="auto" data-testid="edit-name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} placeholder={pick('Customer name *', 'اسم العميل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required inputMode="tel" dir="ltr" data-testid="edit-phone" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: digitsToAscii(e.target.value) })} placeholder={pick('Phone Number *', 'رقم الموبايل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input required dir="auto" data-testid="edit-address" value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
+              <input aria-label={pick('Customer name *', 'اسم العميل *')} required dir="auto" data-testid="edit-name" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} placeholder={pick('Customer name *', 'اسم العميل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Phone Number *', 'رقم الموبايل *')} required inputMode="tel" dir="ltr" data-testid="edit-phone" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: digitsToAscii(e.target.value) })} placeholder={pick('Phone Number *', 'رقم الموبايل *')} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <input aria-label={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} required dir="auto" data-testid="edit-address" value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} placeholder={pick('Full address (street, area, city) *', 'العنوان بالتفصيل (الشارع، المنطقة، المدينة) *')} className="sm:col-span-2 px-3 py-2.5 rounded-xl border-2 border-teal-300 bg-teal-50/40 font-semibold" />
               {editShared && (
                 <div data-testid="edit-shared-phone" className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
                   <div>{editShared}</div>

@@ -150,7 +150,7 @@ export const ExpirationsPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2" />
-          <input
+          <input aria-label={lang === 'ar' ? 'بحث في التشغيلات بالاسم أو رقم التشغيلة...' : 'Search batches by medicine or batch #...'}
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
