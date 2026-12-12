@@ -56,7 +56,8 @@ describe('InventoryPage batch expiry correction', () => {
   it('offers the correction on an active batch and sends only the new date', async () => {
     const fetchMock = mount(row());
     const input = await openDialog();
-    expect(input.value).toBe('2027-01-01');
+    // the one date field prints the product's format, not the browser's: dd/mm/yyyy
+    expect(input.value).toBe('01/01/2027');
 
     fireEvent.change(input, { target: { value: '2026-12-31' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
