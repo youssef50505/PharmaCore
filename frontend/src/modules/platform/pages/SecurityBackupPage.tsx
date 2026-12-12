@@ -21,6 +21,9 @@ type BackupRow = {
   restore_version?: string | null;
 };
 
+/** What the server says about a restore that started and never finished: the safety copy to go back to. */
+type RestoreIncomplete = { safety_backup: string; snapshot?: string | null; started_at?: string | null };
+
 const ACTION_LABELS: Record<string, { en: string; ar: string }> = {
   LOGIN_SUCCESS: { en: 'Login', ar: 'تسجيل دخول' },
   LOGIN_FAILED: { en: 'Failed login', ar: 'محاولة دخول فاشلة' },
@@ -261,6 +264,10 @@ export const SecurityBackupPage: React.FC = () => {
     load();
   }, [fGroup, fAction, fSeverity, fBranch, fFrom, fTo]);
 
+  useEffect(() => {
+    loadRestoreState();
+  }, []);
+
   const knownActions = useMemo(() => {
     const seen = new Set<string>();
     logs.forEach((l) => seen.add(l.action));
@@ -318,6 +325,20 @@ export const SecurityBackupPage: React.FC = () => {
       notify(err.message, 'error');
     } finally {
       setExporting(false);
+    }
+  };
+
+  // An unfinished restore leaves the database possibly missing constraints, so it is read on every visit and shown
+  // before anything else on the page - not as a toast that can be missed.
+  const [restoreIncomplete, setRestoreIncomplete] = useState<RestoreIncomplete | null>(null);
+  const [copiedSafety, setCopiedSafety] = useState(false);
+  const loadRestoreState = async () => {
+    try {
+      const res = await apiRequest<RestoreIncomplete | null>('/api/security/restore-incomplete');
+      setRestoreIncomplete(res && res.safety_backup ? res : null);
+    } catch {
+      // An older server without this route must not break the page; there is simply nothing to warn about.
+      setRestoreIncomplete(null);
     }
   };
 
@@ -387,6 +408,59 @@ export const SecurityBackupPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {restoreIncomplete && (
+        <div
+          role="alert"
+          data-testid="restore-incomplete-banner"
+          className="bg-rose-50 border-2 border-rose-300 rounded-2xl p-4 flex flex-wrap items-start gap-3"
+        >
+          <div className="w-10 h-10 rounded-2xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+            <DatabaseBackup className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="font-extrabold text-rose-800">
+              {lang === 'ar' ? 'آخر استرجاع ماخلصش' : 'The last restore did not finish'}
+            </div>
+            <p className="text-xs text-rose-800/90 mt-1 leading-relaxed">
+              {lang === 'ar'
+                ? 'قاعدة البيانات ممكن تكون ناقصة قيود، فأي شغل جديد عليها بيزوّد المشكلة. رجّع النسخة الآمنة اللي تحت دي قبل أي شغل تاني، وبعدها بلّغ المالك.'
+                : 'The database may be missing constraints, and new work on it makes that worse. Restore the safety copy below before anything else, then tell the owner.'}
+              {restoreIncomplete.started_at ? (
+                <span className="text-rose-700">
+                  {' '}
+                  {lang === 'ar' ? 'الاسترجاع بدأ في' : 'The restore started at'} {formatDate(restoreIncomplete.started_at, lang, true)}.
+                </span>
+              ) : null}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 mt-2">
+              <span className="text-[11px] text-rose-700">{lang === 'ar' ? 'النسخة الآمنة:' : 'Safety copy:'}</span>
+              <code dir="ltr" className="px-2 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-mono text-slate-800 break-all">
+                {restoreIncomplete.safety_backup}
+              </code>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(restoreIncomplete.safety_backup);
+                    setCopiedSafety(true);
+                    notify(lang === 'ar' ? 'تم نسخ اسم النسخة الآمنة.' : 'Safety copy name copied.');
+                    window.setTimeout(() => setCopiedSafety(false), 2000);
+                  } catch {
+                    notify(lang === 'ar' ? 'المتصفح منع النسخ. علّم على الاسم وانسخه بإيدك.' : 'The browser blocked the copy. Select the name and copy it by hand.', 'error');
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer"
+                data-testid="restore-incomplete-copy"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {copiedSafety
+                  ? (lang === 'ar' ? 'اتنسخ' : 'Copied')
+                  : (lang === 'ar' ? 'انسخ الاسم' : 'Copy the name')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Backup Control */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-start gap-3">
