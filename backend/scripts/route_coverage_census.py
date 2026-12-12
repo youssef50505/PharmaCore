@@ -4,7 +4,7 @@ A route with no test is a route whose guard, its money and its refusals have nev
 searching the test files for the route's literal template does not work: a test writes
 ``f"/api/advances/{advance['id']}/skip"``, never ``/api/advances/{advance_id}/skip``, so a literal search calls a
 tested route untested and the number it prints is a guess wearing a number's clothes. This reads every string literal
-in the tests with ``tokenize`` (so f-strings and quotes inside braces are read whole), collapses placeholders to ``{}``
+in the tests with ``ast`` (so an f-string is read whole, expression and all), collapses placeholders to ``{}``
 on both sides, and reports what it matched as well as what it did not - the match list is the evidence, the total is
 only the summary.
 
@@ -21,14 +21,12 @@ Usage: python backend/scripts/route_coverage_census.py [--strict]
 """
 from __future__ import annotations
 
-import io
+import ast
 import re
 import sys
-import tokenize
 from pathlib import Path
 
 DECORATOR = re.compile(r'@(?:router|app)\.(get|post|put|patch|delete)\(\s*"([^"]+)"')
-STRING = re.compile(r'^([A-Za-z]*)("""|\'\'\'|"|\')(.*)\2$', re.S)
 API_LITERAL = re.compile(r'/[A-Za-z0-9_\-/{}()\[\]\'"., =*:+]*')
 
 
@@ -57,22 +55,46 @@ def routes(root: Path) -> list[tuple[str, str]]:
     return sorted(found)
 
 
+class _Strings(ast.NodeVisitor):
+    """Every string a test file writes, with an f-string kept whole.
+
+    Reading the tokens instead was wrong on Python 3.12: an f-string stopped being one STRING token there and became
+    FSTRING_START / FSTRING_MIDDLE / FSTRING_END, so `f"/api/advances/{a}/skip"` - the shape a test actually writes -
+    was invisible and its route counted as unnamed. The baseline grew to hold routes that were tested all along. The
+    AST is the same shape on every version, so this reads the same list wherever it runs (#2711).
+    """
+
+    def __init__(self) -> None:
+        self.found: list[str] = []
+
+    def visit_Constant(self, node: ast.Constant) -> None:  # noqa: N802 - ast's own name
+        if isinstance(node.value, str):
+            self.found.append(node.value)
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:  # noqa: N802 - ast's own name
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            else:
+                parts.append("{}")  # the expression is one path segment, whatever it evaluates to
+        self.found.append("".join(parts))
+        # deliberately not descending: the literal parts are already in the joined string
+
+
 def built_paths(root: Path) -> dict[str, set[str]]:
     """Every URL a test builds, normalised, mapped to the test files that build it."""
     built: dict[str, set[str]] = {}
     for path in sorted((root / "tests").rglob("*.py")):
         source = path.read_text(encoding="utf-8", errors="ignore")
         try:
-            tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
-        except (tokenize.TokenError, IndentationError):
+            tree = ast.parse(source)
+        except SyntaxError:
             continue
-        for token in tokens:
-            if token.type != tokenize.STRING:
-                continue
-            match = STRING.match(token.string)
-            if not match:
-                continue
-            for literal in API_LITERAL.findall(match.group(3)):
+        visitor = _Strings()
+        visitor.visit(tree)
+        for text in visitor.found:
+            for literal in API_LITERAL.findall(text):
                 built.setdefault(literal, set()).add(path.name)
     return built
 

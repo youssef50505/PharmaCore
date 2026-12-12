@@ -39,41 +39,13 @@ def unnamed_routes():
 # for in its own comment - why this route is unnamed and when it stops being unnamed - and `test_the_baseline_only
 # _holds_routes_that_are_still_unnamed` fails the moment a line here is no longer true, so the list cannot rot.
 # The work list for clearing it is issue #2710.
-BASELINE = {
-    ("POST", "/api/inventory/counts/{count_id}/apply"): "stock count apply: needs a counted sheet fixture before a URL test is meaningful",
-    ("POST", "/api/inventory/counts/{count_id}/cancel"): "stock count cancel: same fixture as apply",
-    ("POST", "/api/inventory/counts/{count_id}/reject"): "stock count reject: same fixture as apply",
-    ("POST", "/api/inventory/counts/{count_id}/scan"): "stock count scan: same fixture as apply",
-    ("POST", "/api/medicines/{medicine_id}/barcode-review"): "barcode review: the confirm flow has no API test yet",
-    ("POST", "/api/notifications/{notif_id}/read"): "mark one notification read: only the list is tested today",
-    ("POST", "/api/sales/{sale_id}/delivery/assign"): "delivery: the five state calls are tested through the UI only",
-    ("POST", "/api/sales/{sale_id}/delivery/cancel"): "delivery: see assign",
-    ("POST", "/api/sales/{sale_id}/delivery/deliver"): "delivery: see assign",
-    ("POST", "/api/sales/{sale_id}/delivery/fail"): "delivery: see assign",
-    ("POST", "/api/sales/{sale_id}/delivery/start"): "delivery: see assign",
-    ("POST", "/api/sales/{sale_id}/receipt-print"): "receipt reprint: the print path is covered by the receipt PDF tests, not by this URL",
-    ("POST", "/api/sales/{sale_id}/return-preview"): "return preview: the return itself is tested, the preview call is not",
-    ("PUT", "/api/suppliers/{supplier_id}/prices"): "supplier price list write: only the read is tested",
-    ("POST", "/api/transfers/{transfer_id}/cancel"): "transfer cancel: the transfer happy path is tested, cancel is not",
-    ("GET", "/api/catalog/vat-treatment/{medicine_id}"): "the VAT treatment read has no API test",
-    ("GET", "/api/clinical/alternatives/{medicine_id}"): "alternatives are exercised through the POS screen only",
-    ("GET", "/api/controlled/register/export"): "controlled register export: only the screen path is tested",
-    ("GET", "/api/customers/{customer_id}/open-invoices"): "open invoices read is covered by the statement tests, not by this URL",
-    ("GET", "/api/einvoice/sales/{sale_id}/payload"): "the ETA payload read is tested through the queue, not per sale",
-    ("POST", "/api/held-invoices/{held_id}/discard"): "discarding a held invoice: only hold and resume are tested",
-    ("GET", "/api/inventory/stock-ledger/export"): "stock ledger export has no API test",
-    ("GET", "/api/purchases/price-compare"): "price compare read has no API test",
-    ("GET", "/api/reports/expiry-action"): "expiry action report has no API test",
-    ("GET", "/api/reports/sales-by-customer"): "sales by customer report has no API test",
-    ("GET", "/api/suppliers/{supplier_id}/credit-notes/{credit_id}/pdf"): "the credit note PDF is built in tests, the endpoint that serves it is not called",
-    ("GET", "/api/suppliers/{supplier_id}/prices/{medicine_id}"): "single supplier price read: only the list is tested",
-    ("GET", "/api/users/{user_id}/salary-history"): "salary history read has no API test",
-    ("DELETE", "/api/auth/pin/{user_id}"): "clearing a cashier's PIN: only setting it is tested",
-    ("DELETE", "/api/inventory/counts/{count_id}/lines/{batch_id}"): "removing a counted line: the count flow is tested without it",
-    ("DELETE", "/api/leaves/{leave_id}"): "cancelling a leave: only the request path is tested",
-    ("GET", "/import/runs/{run_id}"): "one import run, served under the catalog mount: the tests build the list, not the single run",
-    ("GET", "/medicines/{medicine_id}/price-history"): "price history, served under the catalog mount: the import tests build other catalogue paths",
-}
+BASELINE = {}
+# Empty because the debt was paid: the census reported `unnamed 0` on every route while these 33 lines still claimed
+# work. Two of the lines also carried a verb no route accepts (`GET /api/catalog/vat-treatment/{id}` is a PATCH,
+# `GET /api/suppliers/{id}/prices/{id}` is a DELETE). A line here is a route nobody has built a URL for yet; it goes
+# in the same PR that adds the test, and `test_the_baseline_only_holds_routes_that_are_still_unnamed` fails when a
+# line stops being true, so the list cannot rot the way it did.
+
 
 
 def test_every_route_is_built_by_at_least_one_test():
@@ -87,6 +59,13 @@ def test_every_route_is_built_by_at_least_one_test():
 
 
 
+
+
+def test_the_baseline_only_holds_routes_that_are_still_unnamed():
+    """The other direction: a line that is no longer true has to go, or the list stops meaning anything."""
+    still_unnamed = set(unnamed_routes())
+    stale = sorted(set(BASELINE) - still_unnamed)
+    assert not stale, f"baseline lines that are no longer unnamed, delete them: {stale}"
 
 
 def test_the_matcher_reads_an_f_string_and_a_literal_id():
