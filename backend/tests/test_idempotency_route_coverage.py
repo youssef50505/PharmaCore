@@ -41,7 +41,6 @@ def post_routes():
 # POSTs that create no money, no stock and no document a figure is read from. Each line is a decision.
 MOVES_NOTHING = {
     "/api/admin/reset-demo-data": "operator reset of the demo data: a second send resets to the same seed",
-    "/api/attendance/toggle": "flips today's attendance row; a repeat flips it back, which is why the screen re-reads it first",
     "/api/auth/change-password": "sets the caller's own password; the second send needs the new password as the current one and is refused",
     "/api/auth/login": "pre-auth: it is how a caller gets a token, and a repeat issues another token for the same user",
     "/api/auth/logout": "closes the caller's own session; a repeat finds it closed",

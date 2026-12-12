@@ -109,7 +109,13 @@ MONEY_PATHS = (
     # insurance money
     r"/api/insurance/companies/\d+/settlements",
 )
-PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS) + r")$")
+# POSTs that are not money but flip a state: the same send twice does not leave the same row, it reverses the first.
+# A retry after a dropped answer is exactly how a check-in becomes a check-out. The key is what makes the retry answer
+# like the first attempt instead of toggling the person back out (#2380).
+STATE_FLIP_PATHS = (
+    r"/api/attendance/toggle",
+)
+PATHS = re.compile(r"^(?:" + "|".join(MONEY_PATHS + STATE_FLIP_PATHS) + r")$")
 
 
 def _begin(user_id: int, key: str, path: str, body_hash: str):
