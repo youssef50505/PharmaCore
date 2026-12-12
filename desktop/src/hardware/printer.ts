@@ -432,6 +432,14 @@ export interface PrintReceiptOptions {
   margins?: Partial<ReceiptMargins>;
 }
 
+export interface PrintReceiptResult {
+  ok: boolean;
+  error?: string;
+  /** The drawer kick the receipt asked for, when it asked for one: a receipt that printed while the drawer stayed
+   *  shut is a cash sale the cashier has to finish by hand, and the till has to be able to say so. */
+  drawer?: { ok: boolean; error?: string };
+}
+
 export interface PrintReceiptDeps {
   BrowserWindowCtor?: typeof BrowserWindow;
   openCashDrawerFn?: (printerName?: string) => Promise<{ ok: boolean; error?: string }>;
@@ -442,7 +450,7 @@ export async function printReceiptHtml(
   options: PrintReceiptOptions = {},
   config?: Pick<DesktopConfig, 'printerName' | 'paperWidthMm' | 'autoOpenCashDrawer'>,
   deps: PrintReceiptDeps = {}
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<PrintReceiptResult> {
   if (!html || !html.trim()) {
     return { ok: false, error: 'Empty receipt HTML' };
   }
@@ -518,12 +526,14 @@ export async function printReceiptHtml(
       );
     });
 
-    if (printResult.ok && shouldOpenDrawer) {
-      const kickFn = deps.openCashDrawerFn ?? openCashDrawer;
-      await kickFn(deviceName).catch(() => ({ ok: false }));
-    }
+    if (!printResult.ok || !shouldOpenDrawer) return printResult;
 
-    return printResult;
+    const kickFn = deps.openCashDrawerFn ?? openCashDrawer;
+    const drawer = await kickFn(deviceName).catch((err: unknown) => ({
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    return { ...printResult, drawer };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: msg };

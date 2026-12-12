@@ -118,7 +118,7 @@ describe('Commercial pharmacy thermal printing & cash drawer engine', () => {
       }
     );
 
-    expect(res).toEqual({ ok: true });
+    expect(res).toEqual({ ok: true, drawer: { ok: true } });
     expect(createdOpts?.show).toBe(false);
     expect(printOpts).toMatchObject({
       silent: true,
@@ -129,6 +129,60 @@ describe('Commercial pharmacy thermal printing & cash drawer engine', () => {
     });
     expect(destroyed).toBe(true);
     expect(drawerKickedFor).toBe('XP-58');
+  });
+
+  it('reports a drawer that did not open, while the receipt itself is still a success', async () => {
+    class FakeBrowserWindow {
+      public webContents = Object.assign(new EventEmitter(), {
+        print: (_opts: Record<string, unknown>, cb: (ok: boolean, reason: string) => void) => cb(true, ''),
+      });
+      async loadURL(): Promise<void> {
+        setImmediate(() => this.webContents.emit('did-finish-load'));
+      }
+      isDestroyed(): boolean { return false; }
+      destroy(): void {}
+    }
+
+    const res = await printReceiptHtml(
+      '<div>Sale #1002</div>',
+      { deviceName: 'XP-80C', paperWidthMm: 80, openDrawer: true },
+      { printerName: 'XP-80C', paperWidthMm: 80, autoOpenCashDrawer: true },
+      {
+        BrowserWindowCtor: FakeBrowserWindow as unknown as typeof BrowserWindow,
+        openCashDrawerFn: async () => ({ ok: false, error: 'OpenPrinter failed (1801) for XP-80C' }),
+      }
+    );
+
+    // the paper is out, so the print is not a failure - but the cash sale's drawer is, and the till has to say so
+    expect(res.ok).toBe(true);
+    expect(res.drawer).toEqual({ ok: false, error: 'OpenPrinter failed (1801) for XP-80C' });
+  });
+
+  it('does not kick the drawer when the receipt did not print', async () => {
+    let kicked = false;
+    class FailingWindow {
+      public webContents = Object.assign(new EventEmitter(), {
+        print: (_opts: Record<string, unknown>, cb: (ok: boolean, reason: string) => void) => cb(false, 'cancelled'),
+      });
+      async loadURL(): Promise<void> {
+        setImmediate(() => this.webContents.emit('did-finish-load'));
+      }
+      isDestroyed(): boolean { return false; }
+      destroy(): void {}
+    }
+
+    const res = await printReceiptHtml(
+      '<div>Sale #1003</div>',
+      { deviceName: 'XP-80C', openDrawer: true },
+      { printerName: 'XP-80C', paperWidthMm: 80, autoOpenCashDrawer: true },
+      {
+        BrowserWindowCtor: FailingWindow as unknown as typeof BrowserWindow,
+        openCashDrawerFn: async () => { kicked = true; return { ok: true }; },
+      }
+    );
+
+    expect(res).toEqual({ ok: false, error: 'cancelled' });
+    expect(kicked).toBe(false);
   });
 });
 
