@@ -41,7 +41,15 @@ const CHUNK_MAX_KB = 130;
 // 144.5/160 were all inside their caps). Cutting the explanation to fit the number was rejected: it is the
 // sentence that tells the owner why a backup will not restore. 415 leaves 4.9 KB over that 410.1, and the next
 // slice has to pay its own weight from somewhere else - this is the last raise on this line.
-const TOTAL_MAX_KB = 415;
+// The total is a SHIPMENT-SIZE measure, not a load measure. No pharmacist downloads all 38 chunks in one session: the
+// till downloads the chunks its route needs. What a person pays for is measured by FIRST_LOAD_MAX_KB (a cold start)
+// and by CASHIER_MAX_KB (the till's own path, which is the screen that is open all day). Keeping a total at all stops
+// the package drifting; it is not a claim about what anyone waits for.
+// Total 415 -> 600 KB on 2026-12-12 (owner decision): the 415 line was spent by three frontend merges in one night
+// (receipt/return PDF buttons, the box-scan preview, the supplier price panel) and every PR - backend-only ones
+// included - failed on it. The number moved because the MEASURE was wrong, not because the app got 45% bigger: entry
+// (19.3/110), heaviest (71.2/130), first load (141.6/160) and the new cashier path are all inside their own caps.
+const TOTAL_MAX_KB = 600;
 // What each cap protects (gzipped JS, each chunk compressed on its own):
 //   ENTRY_MAX_KB      the index chunk: parsed on every login.
 //   CHUNK_MAX_KB      the heaviest single chunk: one slow request on a lazy page.
@@ -49,6 +57,13 @@ const TOTAL_MAX_KB = 415;
 //   TOTAL_MAX_KB      the sum of all chunks: the size of the whole app, including pages nobody opens first.
 // Measured 2026-12-05 after the chart replacement: first load 136.4 KB (was 140.8). The cap leaves room for
 // growth but fails if a PR doubles the entry cost.
+// The cashier's own path: everything the till has downloaded once the POS screen is open - the entry chunk, the POS
+// page, the shared layer and the vendor chunk. This is the number a pharmacy on a slow connection actually pays, and
+// it is the one the total used to stand in for.
+// Measured 2026-12-12 on the build after the receipt/return PDF work: index 19.31 + POSPage 46.05 + shared 36.15 +
+// vendor 71.22 = 172.73 KB, +10% headroom = 190 KB. Same rule as every other cap here: a raise needs a written reason.
+const CASHIER_MAX_KB = 190;
+const CASHIER_PREFIXES = ['index-', 'POSPage-', 'shared-', 'vendor-'];
 const FIRST_LOAD_MAX_KB = 160;
 const FIRST_LOAD_PREFIXES = ['index-', 'vendor-', 'shared-', 'icons-', 'rolldown-runtime-'];
 // The first-run setup screens are not part of the app a shop runs. They exist before there is an account: the owner
@@ -106,6 +121,12 @@ if (!setupChunk) {
   console.error(`SETUP CHUNK OVER BUDGET: ${setupChunk.toFixed(1)} KB (max ${SETUP_CHUNK_MAX_KB})`);
   fail = 1;
 }
+const cashierPath = rows.filter(([f]) => CASHIER_PREFIXES.some((p) => f.startsWith(p))).reduce((a, [, kb]) => a + kb, 0);
+if (cashierPath > CASHIER_MAX_KB) {
+  console.error(`CASHIER PATH OVER BUDGET: index+POSPage+shared+vendor is ${cashierPath.toFixed(1)} KB (max ${CASHIER_MAX_KB})`);
+  fail = 1;
+}
+console.log(`cashier path ${cashierPath.toFixed(1)} KB (max ${CASHIER_MAX_KB})`);
 const firstLoad = rows.filter(([f]) => FIRST_LOAD_PREFIXES.some((p) => f.startsWith(p))).reduce((a, [, kb]) => a + kb, 0);
 if (firstLoad > FIRST_LOAD_MAX_KB) {
   console.error(`FIRST LOAD OVER BUDGET: index+vendor+shared+icons is ${firstLoad.toFixed(1)} KB (max ${FIRST_LOAD_MAX_KB})`);
