@@ -160,8 +160,12 @@ def _refuse_if_sale_gone(sale: Sale) -> None:
     """An invoice that was refunded or fully returned has nothing left to deliver: letting the driver go out or
     "deliver" it would ask the customer for the whole bill, or book the unpaid bill as the customer's debt."""
     if (sale.status or "completed") != "completed":
-        raise ApiError(409, "delivery_sale_not_active",
-                       "This invoice was refunded or returned, so there is nothing left to deliver. Cancel the delivery.")
+                raise ApiError(
+            409,
+            "delivery_sale_not_active",
+            "الفاتورة دي اترجعت أو اتردّت بالكامل، مفيش حاجة تتسلّم: الغِ التوصيل. "
+            "(This invoice was refunded or returned, so there is nothing left to deliver. Cancel the delivery.)"
+        )
 
 
 def _returned_before_delivery(sale: Sale) -> Decimal:
@@ -271,9 +275,12 @@ def deliver(db: Session, sale_id: int, collected: Optional[float], note: str, cu
             if amount < due:
                 # money the customer did not hand over must not vanish: it becomes the customer's debt
                 if not sale.customer_id:
-                    raise ApiError(409, "delivery_shortfall_needs_customer",
-                                   "The driver collected less than the bill and this order has no customer to carry the difference. "
-                                   "Add a customer to the order or take the full amount.")
+                                        raise ApiError(
+                        409,
+                        "delivery_shortfall_needs_customer",
+                        "السواق حصّل أقل من قيمة الفاتورة والطلب ده مش عليه عميل يشيل الفرق: ضيف عميل للطلب أو خد المبلغ كامل. "
+                        "(The driver collected less than the bill and this order has no customer to carry the difference. Add a customer to the order or take the full amount.)"
+                    )
                 from app.models import Customer
                 short = money_round(due - amount)
                 # locked, fresh read: the debt write below is absolute and races with debt payments
@@ -308,9 +315,19 @@ def remit(db: Session, sale_id: int, amount: Decimal, note: str, current_user: U
         sale = _sale(db, sale_id)
         _check_branch(current_user, sale)
         if not sale.cash_at_door:
-            raise ApiError(400, "delivery_no_cash_due", "This order's money was taken at the register; there is nothing to hand over.")
+                        raise ApiError(
+                400,
+                "delivery_no_cash_due",
+                "فلوس الطلب ده اتاخدت في الكاشير: مفيش حاجة السواق يورّدها، راجع الفاتورة في الكاشير لو فيه فرق. "
+                "(This order's money was taken at the register; there is nothing to hand over.)"
+            )
         if sale.delivery_status != "delivered":
-            raise ApiError(409, "delivery_not_delivered", "The driver hands the cash over after the delivery is marked delivered.")
+                        raise ApiError(
+                409,
+                "delivery_not_delivered",
+                "السواق بيورّد الكاش بعد ما التسليم يتعلّم تم: علّم التسليم تم الأول. "
+                "(The driver hands the cash over after the delivery is marked delivered.)"
+            )
         drawer = open_shift_for(db, sale.branch_id, current_user, lock=True)  # cash goes into a drawer; the row lock serializes against shift close, like a sale
         collected = D(sale.delivery_collected or 0)
         already = remitted_total(db, sale)

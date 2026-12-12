@@ -436,12 +436,27 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
     if collect_at_door:
         # the owner's rule: a delivery order's cash is collected by the driver at the door, never at the till
         if (payload.order_type or "").lower() != "delivery":
-            raise ApiError(400, "collect_at_door_not_delivery", "Cash collected at the door only applies to a delivery order.")
+                        raise ApiError(
+                400,
+                "collect_at_door_not_delivery",
+                "تحصيل الكاش عند الباب للطلبات اللي نوعها توصيل بس: شيل الخيار ده أو غيّر نوع الطلب لتوصيل. "
+                "(Cash collected at the door only applies to a delivery order.)"
+            )
         if payload.payment_method != "cash" or payload.payments:
-            raise ApiError(400, "collect_at_door_needs_cash", "A delivery order paid at the door is cash only; send no payment legs.")
+                        raise ApiError(
+                400,
+                "collect_at_door_needs_cash",
+                "طلب التوصيل اللي بيتحصّل عند الباب كاش بس: اختار كاش وشيل الدفعات المقسّمة. "
+                "(A delivery order paid at the door is cash only; send no payment legs.)"
+            )
     if collect_at_door and payload.insurance_policy_id:
         # the door ledger model assumes the driver holds the full total; an insurer's share is never in his hands
-        raise ApiError(400, "insurance_not_at_door", "An insured sale cannot be collected at the door.")
+                raise ApiError(
+            400,
+            "insurance_not_at_door",
+            "الفاتورة اللي على شركة تأمين ما ينفعش تتحصّل عند الباب: شيل التأمين أو حصّل في الكاشير. "
+            "(An insured sale cannot be collected at the door.)"
+        )
     if payload.payment_method == "credit" and not payload.customer_id:
         # an unpaid credit sale is booked as the customer's debt; with no customer the money is simply lost
         raise ApiError(400, "credit_needs_customer", "A credit sale needs a registered customer.")
@@ -646,7 +661,12 @@ def create_sale(payload: SaleCreate, idempotency_key_header: Optional[str], db: 
         claim_plan = None
         if payload.insurance_policy_id:
             if payload.payment_method == "credit":
-                raise ApiError(400, "insurance_credit_unsupported", "An insured sale cannot also be a credit sale.")
+                                raise ApiError(
+                    400,
+                    "insurance_credit_unsupported",
+                    "الفاتورة اللي على شركة تأمين ما ينفعش تكون آجلة: اختار طريقة دفع تانية أو شيل التأمين. "
+                    "(An insured sale cannot also be a credit sale.)"
+                )
             claim_plan = insurance_service.plan_claim(db, customer.id if customer else None, payload.insurance_policy_id, total_amount)
             # the customer's own tender(s) stay as sent; the company's share is one more leg, so drawer cash counts only what was handed over
             own_legs = split_legs if split_legs is not None else [(payload.payment_method, money_round(D(payload.amount_paid)))]
@@ -1142,12 +1162,21 @@ def refund_sale(sale_id: int, db: Session, current_user: User, reason: Optional[
         if owner:
             returns_service.refuse_while_with_driver(owner[1], owner[2])
             if owner[3] and returns_service.unremitted_delivery_cash(db, sale_id, owner[4]) > 0:
-                raise ApiError(409, "delivery_cash_not_remitted",
-                               "The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.")
+                                raise ApiError(
+                    409,
+                    "delivery_cash_not_remitted",
+                    "الكاش اللي مع السواق لسه ما اتورّدش للدرج: سجّل توريد كاش السواق في الدرج الأول، وبعدين اعمل الاسترداد. "
+                    "(The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.)"
+                )
         # the money goes back out of a drawer, which can be a different drawer than the one that made the sale
         refund_shift = returns_service.require_open_shift(db, owner[0], current_user) if owner else None
         if db.query(SaleClaim.id).filter(SaleClaim.sale_id == sale_id).first():
-            raise ApiError(400, "insured_sale_use_returns", "This invoice is billed to an insurer. Use a return so the company share is reversed too.")
+                        raise ApiError(
+                400,
+                "insured_sale_use_returns",
+                "الفاتورة دي على شركة تأمين: اعمل مرتجع بدل الاسترداد عشان نصيب الشركة يرجع كمان. "
+                "(This invoice is billed to an insurer. Use a return so the company share is reversed too.)"
+            )
         if db.query(SaleReturn.id).filter(SaleReturn.sale_id == sale_id).first():
             raise ApiError(400, "sale_has_returns", "This invoice already has returns. Use a return for the rest.")
         # Same guard as a return, and for the same reason: the refund is money moving today, and a closed month must
