@@ -86,6 +86,11 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                 Expense.category != "supplier_payment").all()), Decimal("0"))
             already += sum((D(r.amount) for r in db.query(CashOutRequest).filter(
                 CashOutRequest.shift_id == shift.id, CashOutRequest.status == "pending").all()), Decimal("0"))
+        # The `not is_owner(current_user)` in this condition is load bearing for authorization, not only for the limit:
+        # a request exists only for a non-owner, which is what makes `approve_cash_out` safe with a plain `is_owner`
+        # check and no "the approver is not the requester" comparison. If the owner ever files a request, or the limit
+        # is ever applied to them, the owner can approve their own payout. tests/test_cashout_request_never_owner_1868.py
+        # pins it; do not simplify this condition without reading that test.
         if limit > 0 and not is_owner(current_user) and already + amount > limit:
             dup_req = (db.query(CashOutRequest)
                        .filter(CashOutRequest.shift_id == shift.id, CashOutRequest.requested_by == current_user.id, CashOutRequest.status == "pending",
