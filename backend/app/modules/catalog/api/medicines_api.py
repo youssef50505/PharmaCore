@@ -28,11 +28,14 @@ def list_medicines(
     low_stock_only: bool = Query(default=False),
     limit: int = Query(default=medicines_service.MEDICINES_DEFAULT_LIMIT, ge=1, le=medicines_service.MEDICINES_MAX_LIMIT),
     offset: int = Query(default=0, ge=0),
+    # "pos" drops the per-batch list the selling screen never reads; every other value keeps the full row.
+    view: str = Query(default="full"),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(_READ_ROLES)),
 ):
     items, total = medicines_service.list_medicines(
         db, current_user, search, category, dosage_form, branch_id, include_inactive, low_stock_only, limit, offset,
+        view=view,
     )
     response.headers["X-Total-Count"] = str(total)
     return items
