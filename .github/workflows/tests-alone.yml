@@ -77,8 +77,9 @@ jobs:
         # PGPASSWORD stays out of the pytest step's env on purpose: the suite asserts that a
         # passwordless connection leaves the environment untouched (tests/test_backup_pg_password.py).
         # The log of a failing file is kept, its tail printed in the job log, and the file named in
-        # RED_ALONE.txt: the error line is what tells "no such table" (order) apart from
-        # "connection refused" (a service that is not there).
+        # RED_ALONE-<shard>.txt: the error line is what tells "no such table" (order) apart from
+        # "connection refused" (a service that is not there). The name carries the shard because every shard
+        # uploads an artifact, and eight files on one path is how the report job once lost five red files.
         run: |
           set -u
           files=$(ls tests/test_*.py | sort | awk -v k=${{ matrix.shard }} 'NR%8==k%8')
@@ -86,7 +87,7 @@ jobs:
           echo "files in this shard: $total"
           out="$GITHUB_WORKSPACE/alone-out"
           mkdir -p "$out"
-          : > "$out/RED_ALONE.txt"
+          : > "$out/RED_ALONE-${{ matrix.shard }}.txt"
           red=0
           seen=0
           for f in $files; do
@@ -103,7 +104,7 @@ jobs:
               rm -f "$out/$(basename "$f").log"
             else
               red=$((red + 1))
-              echo "$f" >> "$out/RED_ALONE.txt"
+              echo "$f" >> "$out/RED_ALONE-${{ matrix.shard }}.txt"
               echo "::error file=$f::red alone after $(( $(date +%s) - started ))s"
               echo "RED ALONE after $(( $(date +%s) - started ))s: $f"
               tail -20 "$out/$(basename "$f").log" | sed 's/^/    /'
@@ -125,34 +126,14 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: alone-*
-          merge-multiple: true
+          # No merge-multiple. Every shard writes a file named RED_ALONE-<shard>.txt, and merging the artifacts into
+          # one directory is how eight files on one path turned five red files into "No file is red alone" on
+          # 2026-12-08 (run 47983503852). Each artifact keeps its own directory and the report reads all of them.
           path: alone-out
       - name: The list
-        run: |
-          set -u
-          {
-            echo "## RG-42: every test file, run by itself"
-            echo ""
-            echo "**A file that is red alone is a product defect until proven otherwise** - not flaky,"
-            echo "not a test problem. To dismiss one, name the cause (a fixture that lives in another"
-            echo "file, a service that is not there) in the issue that tracks it."
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ -s alone-out/RED_ALONE.txt ]; then
-            sort -u alone-out/RED_ALONE.txt > /tmp/red.txt
-            count=$(wc -l < /tmp/red.txt)
-            echo "### $count file(s) red alone" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            cat /tmp/red.txt >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            echo ""
-            echo "$count file(s) red alone:"
-            cat /tmp/red.txt
-            # The job goes red on purpose: a nightly that reports and passes teaches nobody.
-            exit 1
-          fi
-          echo "No file is red alone." >> "$GITHUB_STEP_SUMMARY"
-          echo "No file is red alone."
+        # The job goes red on purpose: a nightly that reports and passes teaches nobody.
+        run: python3 scripts/red_alone_report.py --dir alone-out
