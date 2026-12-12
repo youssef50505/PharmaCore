@@ -242,7 +242,7 @@ export const FinancePage: React.FC = () => {
                 days === d ? 'bg-teal-700 text-white' : 'text-slate-600'
               }`}
             >
-              {ar ? `${d} يوم` : `${d}d`}
+              {ar ? `${formatNum(d, lang)} يوم` : `${d}d`}
             </button>
           ))}
         </div>
