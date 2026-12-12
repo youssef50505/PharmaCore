@@ -254,7 +254,18 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
             raise ApiError(404, "customer_not_found", "Customer not found.")
         drawer = None
         if payload.method == "cash":
-            drawer = open_shift_for(db, payload.branch_id, user, lock=True)  # cash goes into a drawer; the row lock serializes against shift close, like a sale
+            try:
+                # cash goes into a drawer; the row lock serializes against shift close, like a sale
+                drawer = open_shift_for(db, payload.branch_id, user, lock=True)
+            except ApiError as exc:
+                # the drawer lookup's own refusal names a sale, which is not what the cashier is doing here, and it
+                # is English only on an Arabic screen (#1779)
+                if exc.code == "shift_required":
+                    raise ApiError(409, "shift_required",
+                                   "الكاش بيتحط في الدرج. افتح وردية على درجك قبل ما تسجل دفعة كاش من العميل. "
+                                   "(Cash goes into the drawer: open a shift on your drawer before taking a cash "
+                                   "payment from the customer.)")
+                raise
         else:
             # card and wallet money never touches the drawer; tag the shift only when the branch has exactly one open
             open_rows = db.query(Shift).filter(Shift.branch_id == payload.branch_id, Shift.status == "open").limit(2).all()
