@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ScanBarcode,
   RotateCcw,
@@ -32,6 +33,8 @@ import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
 import { lineSignature, quoteFor, quoteLine, LineQuote } from '@/modules/pos/lib/lineQuote';
 import { POSInsurancePicker, estimateShare, useEligiblePolicies } from '@/modules/pos/components/POSInsurancePicker';
 import { isCompactViewport } from '@/modules/pos/lib/compact';
+import { ScanBurst, resolveScan } from '@/modules/pos/lib/scanIntake';
+import { getDesktopBridge } from '@/shared/lib/desktop';
 import { effectiveViewport } from '@/shared/lib/zoom';
 import { useZoom } from '@/shared/hooks/useZoom';
 import { POSTotalsCards, POSTenderBar, Pay } from '@/modules/pos/components/POSTotalsPanel';
@@ -953,6 +956,75 @@ export const POSPage: React.FC = () => {
     const next = cells[at + 1];
     if (next) { next.focus(); next.select(); } else insertBelow(idx);
   };
+
+  /**
+   * The quantity and money cells take a scanner burst without keeping it.
+   *
+   * A wedge scanner types into whatever has focus. Before this, a pack scanned while the cashier was on a quantity
+   * cell put 13 digits into that cell, and the scanner's Enter moved to the next cell - the wrong quantity stayed on
+   * the bill and the sale completed on it, with nothing on the screen saying so. The burst is recognised by key timing
+   * (ScanBurst), every character after the first is stopped, and on Enter the cell is put back exactly as it was and
+   * the payload is resolved as a barcode.
+   *
+   * A burst too short to be a barcode is typing: the digits are put back where they were headed, so a cashier who
+   * types two digits quickly is not punished for it.
+   */
+  const scanBurstRef = useRef(new ScanBurst());
+  const preBurstRef = useRef<{ idx: number; cell: number; value: string } | null>(null);
+
+  const restoreCell = (idx: number, cell: number, value: string) => {
+    const line = cart[idx];
+    if (!line) return;
+    if (cell === 0) setPart(line.lid, 'boxes', Number(value) || 0);
+    else if (cell === 1) setPart(line.lid, 'strips', Number(value) || 0);
+    else if (cell === 2) setPart(line.lid, 'tabs', Number(value) || 0);
+    else if (cell === 3) setLineDiscount(line.lid, Number(value) || 0);
+    else if (cell === 4) setLineDiscountPct(line.lid, Number(value) || 0);
+  };
+
+  const handleCellKey = (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => {
+    const cell = Number((e.currentTarget as HTMLInputElement).dataset.c);
+    const result = scanBurstRef.current.feed(e.key, Date.now());
+
+    if (result.type === 'pass') {
+      // the value before this key lands is the value the cell must return to if a burst follows
+      if (e.key.length === 1) {
+        preBurstRef.current = { idx, cell, value: (e.currentTarget as HTMLInputElement).value };
+      }
+      navCell(e, idx);
+      return;
+    }
+
+    if (result.type === 'swallow') {
+      e.preventDefault();
+      return;
+    }
+
+    // the burst ended on Enter: the grid must not move, and the cell goes back to what it held
+    e.preventDefault();
+    const pre = preBurstRef.current;
+    preBurstRef.current = null;
+    const known = pre && pre.idx === idx;
+    if (result.isBarcode) {
+      if (known) restoreCell(idx, pre.cell, pre.value);
+      applyScanRef.current(result.raw);
+      return;
+    }
+    if (known) restoreCell(idx, pre.cell, `${pre.value}${result.raw}`);
+  };
+
+  // A scan the desktop shell already captured (the scanner typed while focus was on the page body, or the pharmacy
+  // turned capture on) arrives as one event. It lands in the same resolver as a burst in a cell, so there is one rule.
+  useEffect(() => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.onScannerScan) return undefined;
+    const unsubscribe = bridge.onScannerScan((payload) => {
+      if (payload && typeof payload.raw === 'string' && payload.raw.trim() !== '') {
+        applyScanRef.current(payload.raw);
+      }
+    });
+    return () => { unsubscribe?.(); };
+  }, []);
   const openSearch = (seed = '') => {
     setInsertAt(null);
     setSearch(seed);
@@ -978,6 +1050,32 @@ export const POSPage: React.FC = () => {
     closeSearch();
     if (newPos !== null) setSelRow(newPos);
   };
+
+  /**
+   * A barcode that arrived without passing through the search box - a burst in a quantity cell, or the desktop
+   * bridge's own scan event. It resolves by the same rule the search box uses on Enter (resolveScan), and it never
+   * falls back to a name search: a scanner that drops a digit must say "not registered", not add the wrong pack.
+   */
+  const applyScan = (raw: string) => {
+    const res = resolveScan(raw, medicines);
+    if (res.kind === 'expired') {
+      notify(
+        L(
+          `محظور البيع: العبوة منتهية الصلاحية حسب باركود GS1 (${res.expiryDate})`,
+          `Blocked: Expired pack detected in GS1 2D barcode (${res.expiryDate})`
+        ),
+        'error'
+      );
+      return;
+    }
+    if (res.kind === 'match') {
+      addToCart(res.medicine, null);
+      return;
+    }
+    notify(L('الباركود ده مش مسجل عندك', 'Barcode not registered'), 'error');
+  };
+  const applyScanRef = useRef(applyScan);
+  applyScanRef.current = applyScan;
 
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
@@ -1402,7 +1500,10 @@ export const POSPage: React.FC = () => {
     const altLetter = (code: string, letter: string) => e.altKey && (e.code === code || e.key === letter || e.key === letter.toUpperCase());
     if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && (isSlash || (e.key.length === 1 && e.key !== ' '))) {
       e.preventDefault();
-      openSearch(isSlash ? '' : e.key);
+      // A scanner types its first character into the page body and React would mount the dialog a tick later, so
+      // the rest of the burst lands on nothing. Flushing here means the search box exists and has focus before the
+      // next keystroke of the same scan arrives (#2696 follow-up: a scan with no cell focused lost its middle).
+      flushSync(() => openSearch(isSlash ? '' : e.key));
       return;
     }
     if (altLetter('KeyN', 'n')) { e.preventDefault(); newTab(); return; }
@@ -1807,7 +1908,7 @@ export const POSPage: React.FC = () => {
               setPart={setPart}
               setLineDiscount={setLineDiscount}
               setLineDiscountPct={setLineDiscountPct}
-              navCell={navCell}
+              navCell={handleCellKey}
               removeLine={removeLine}
               onAlternatives={(lid, medicineId) => { setAltReplaceLid(lid); setAltMedicineId(medicineId); }}
             />
