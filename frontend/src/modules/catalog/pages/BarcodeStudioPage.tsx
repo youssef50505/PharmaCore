@@ -121,7 +121,7 @@ export const BarcodeStudioPage: React.FC = () => {
       <form onSubmit={handleLookup} className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-[240px]">
           <ScanBarcode className="w-5 h-5 text-teal-700 absolute start-3.5 top-1/2 -translate-y-1/2" />
-          <input
+          <input aria-label={lang === 'ar' ? 'امسح أو اكتب الباركود (مثال: 6221001000014) واضغط Enter...' : 'Scan or enter barcode (e.g. 6221001000014) and press Enter...'}
             value={scanInput}
             onChange={(e) => setScanInput(e.target.value)}
             placeholder={lang === 'ar' ? 'امسح أو اكتب الباركود (مثال: 6221001000014) واضغط Enter...' : 'Scan or enter barcode (e.g. 6221001000014) and press Enter...'}
@@ -134,7 +134,7 @@ export const BarcodeStudioPage: React.FC = () => {
         </button>
         <div className="relative flex-1 min-w-[240px]">
           <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
-          <input
+          <input aria-label={lang === 'ar' ? 'ابحث بالاسم أو الكود لاختيار دواء...' : 'Search by name or code to pick a medicine...'}
             value={pickerQuery}
             onChange={(e) => setPickerQuery(e.target.value)}
             placeholder={lang === 'ar' ? 'ابحث بالاسم أو الكود لاختيار دواء...' : 'Search by name or code to pick a medicine...'}

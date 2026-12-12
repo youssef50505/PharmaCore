@@ -1591,7 +1591,7 @@ export const POSPage: React.FC = () => {
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
-              <input
+              <input aria-label={L('عميل: رقم / اسم / تليفون (Alt+C)', 'Customer: no. / name / phone (Alt+C)')}
                 ref={custRef}
                 value={selectedCustomer ? `${selectedCustomer.code || ''} • ${(selectedCustomer.name_en || selectedCustomer.name_ar)}` : custQuery}
                 onFocus={(e) => { setCustOpen(true); if (selectedCustomer) e.target.select(); }}
@@ -1650,7 +1650,7 @@ export const POSPage: React.FC = () => {
                 ))}
               </div>
             )}
-            <input
+            <input aria-label={L('اسم العميل', 'Customer name')}
               id="pos-header-name"
               value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
@@ -1658,7 +1658,7 @@ export const POSPage: React.FC = () => {
               dir="auto" placeholder={L('اسم العميل', 'Customer name')}
               className={`w-36 px-2 py-1 rounded-lg border bg-white text-xs read-only:bg-slate-50 ${hideNameField ? 'hidden' : 'border-slate-200'}`}
             />
-            <input
+            <input aria-label={L('التليفون', 'Phone')}
               dir="ltr"
               value={selectedCustomer ? selectedCustomer.phone || '' : walkPhone}
               readOnly={!!selectedCustomer}
@@ -1688,7 +1688,7 @@ export const POSPage: React.FC = () => {
               </button>
             )}
             {(orderType === 'delivery' || !!selectedCustomer) && (
-              <input
+              <input aria-label={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
                 value={addr}
                 maxLength={250}
                 onChange={(e) => setAddr(e.target.value)}
@@ -1726,7 +1726,7 @@ export const POSPage: React.FC = () => {
               <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
               <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
             </>)}
-            <input
+            <input aria-label={L('ملاحظات', 'Notes')}
               id="pos-header-notes"
               value={notes}
               maxLength={200}
