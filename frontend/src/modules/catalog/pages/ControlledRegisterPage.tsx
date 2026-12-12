@@ -5,6 +5,7 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
 import { SkeletonList } from '@/shared/ui/Skeleton';
+import { DateField } from '@/shared/ui/DateField';
 
 interface Entry {
   movement_id: number; at: string | null; medicine_id: number; medicine_name_en: string; medicine_name_ar: string; controlled_class: string;
@@ -80,9 +81,9 @@ export const ControlledRegisterPage: React.FC = () => {
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Controlled drugs register', 'سجل المواد المخدرة والخاضعة للرقابة')}</h1>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-600">{pick('From', 'من')}
-          <input type="date" value={dFrom} onChange={(e) => setDFrom(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+          <DateField value={dFrom} onChange={(v) => setDFrom(v)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
         <label className="text-xs text-slate-600">{pick('To', 'إلى')}
-          <input type="date" value={dTo} onChange={(e) => setDTo(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
+          <DateField value={dTo} onChange={(v) => setDTo(v)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" /></label>
         <label className="flex items-center gap-1.5 text-xs text-slate-700 font-semibold">
           <input type="checkbox" checked={onlyMissing} onChange={(e) => setOnlyMissing(e.target.checked)} />
           {pick('Only sales without a prescription record', 'المبيعات بدون بيانات روشتة فقط')}

@@ -4,6 +4,7 @@ import { apiDownload, apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatNum, localizeDigits } from '@/shared/i18n/i18n';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { DateField } from '@/shared/ui/DateField';
 
 const METHODS: Record<string, string> = { cash: 'نقدي', card: 'بطاقة', instapay: 'إنستاباي', credit: 'آجل', wallet: 'محفظة', insurance: 'تأمين', bank_transfer: 'تحويل بنكي' };
 
@@ -53,7 +54,7 @@ export const DailyClosing: React.FC = () => {
           <p className="text-xs text-slate-500">{ar ? 'مبيعات اليوم ومرتجعاته ومصروفاته وعدّ الدرج ومطابقته بالمسجّل في النظام' : 'The day sales, returns, expenses, drawer counts, and a check against what the system recorded'}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="date" aria-label={ar ? 'اليوم' : 'Day'} value={shownDay} onChange={(e) => e.target.value && setDay(e.target.value)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
+          <DateField ariaLabel={ar ? 'اليوم' : 'Day'} value={shownDay} onChange={(v) => v && setDay(v)} className="px-3 py-2 rounded-xl border border-slate-200 text-xs" />
           {(['pdf', 'xlsx'] as const).map((f) => (
             <button key={f} onClick={() => download(f)} className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold cursor-pointer">
               <FileDown className="w-4 h-4 text-teal-700" />

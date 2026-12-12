@@ -13,6 +13,7 @@ import { VatTreatmentPanel } from '@/modules/reports/components/VatTreatmentPane
 import { VatReturnPanel } from '@/modules/reports/components/VatReturnPanel';
 import { localIsoDate, localIsoMonth } from '@/shared/i18n/localDate';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
+import { DateField } from '@/shared/ui/DateField';
 
 const REPORT_EXPORTS = [
   { id: 'sales', en: 'Sales & Profit Report', ar: 'تقرير المبيعات والأرباح' },
@@ -275,9 +276,9 @@ export const ReportsPage: React.FC = () => {
               {lang === 'ar' ? `آخر ${arCountPhrase(n, AR_DAYS, (v) => formatNum(v, lang))}` : `Last ${n} days`}
             </button>
           ))}
-          <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(e) => setAnFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <DateField ariaLabel={lang === 'ar' ? 'من تاريخ' : 'From date'} value={anFrom} onChange={(v) => setAnFrom(v)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
           <span className="text-slate-400">→</span>
-          <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(e) => setAnTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+          <DateField ariaLabel={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={anTo} onChange={(v) => setAnTo(v)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
         </div>
         {anRangeBad && <p role="alert" data-testid="an-range-error" className="basis-full text-xs font-bold text-rose-700">{rangeMsg}</p>}
       </div>
@@ -597,9 +598,9 @@ export const ReportsPage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs">
-              <input type="date" aria-label={lang === 'ar' ? 'من تاريخ' : 'From date'} value={empFrom} onChange={(e) => setEmpFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <DateField ariaLabel={lang === 'ar' ? 'من تاريخ' : 'From date'} value={empFrom} onChange={(v) => setEmpFrom(v)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
               <span className="text-slate-400">→</span>
-              <input type="date" aria-label={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(e) => setEmpTo(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
+              <DateField ariaLabel={lang === 'ar' ? 'إلى تاريخ' : 'To date'} value={empTo} onChange={(v) => setEmpTo(v)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
             </div>
             {empRangeBad && <p role="alert" data-testid="emp-range-error" className="basis-full text-xs font-bold text-rose-700">{rangeMsg}</p>}
           </div>

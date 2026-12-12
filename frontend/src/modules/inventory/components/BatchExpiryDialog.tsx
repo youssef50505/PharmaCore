@@ -3,6 +3,7 @@ import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate } from '@/shared/i18n/i18n';
 import { DialogBox } from '@/shared/ui/DialogBox';
+import { DateField } from '@/shared/ui/DateField';
 
 /**
  * Correct a batch's expiry date.
@@ -72,11 +73,10 @@ export const BatchExpiryDialog: React.FC<{
         <form onSubmit={submit} className="space-y-3">
           <label className="block text-xs text-slate-600">
             {pick('Expiry date', 'تاريخ الصلاحية')}
-            <input
-              type="date"
+            <DateField
               value={date}
-              onChange={(e) => setDate(e.target.value)}
-              aria-label={pick('Expiry date', 'تاريخ الصلاحية')}
+              onChange={(v) => setDate(v)}
+              ariaLabel={pick('Expiry date', 'تاريخ الصلاحية')}
               className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
             />
           </label>

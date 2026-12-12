@@ -4,6 +4,7 @@ import { useApp } from '@/shared/state/AppContext';
 import { formatEGP } from '@/shared/i18n/i18n';
 import { localIsoDate } from '@/shared/i18n/localDate';
 import { parseMoney } from '@/shared/lib/countInput';
+import { DateField } from '@/shared/ui/DateField';
 
 interface Payable { code: string; what: string; credited: number; settled: number; outstanding: number }
 interface Settlement { id: number; amount: number; insurance: number; tax: number; employer: number; paid_at: string | null; payment_method: string; reference_no: string }
@@ -211,10 +212,10 @@ export const StatutoryDuesPanel: React.FC = () => {
                           </label>
                           <label className="text-xs text-slate-600">
                             {pick('Date the money moved', 'تاريخ الدفع')}
-                            <input
-                              aria-label={pick('Date the money moved', 'تاريخ الدفع')} type="date"
+                            <DateField
+                              ariaLabel={pick('Date the money moved', 'تاريخ الدفع')}
                               className="mt-1 w-full px-2.5 py-2 rounded-xl border border-slate-200"
-                              value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })}
+                              value={form.paid_on} onChange={(v) => setForm({ ...form, paid_on: v })}
                             />
                           </label>
                           <label className="text-xs text-slate-600">
@@ -286,10 +287,10 @@ export const StatutoryDuesPanel: React.FC = () => {
               </span>
               <label className="text-xs text-slate-600">
                 {pick('Date the money moved', 'تاريخ الدفع')}
-                <input
-                  aria-label={pick('Split date the money moved', 'تاريخ دفع التوريد')} type="date"
+                <DateField
+                  ariaLabel={pick('Split date the money moved', 'تاريخ دفع التوريد')}
                   className="ms-2 px-2.5 py-1.5 rounded-xl border border-slate-200"
-                  value={form.paid_on} onChange={(e) => setForm({ ...form, paid_on: e.target.value })}
+                  value={form.paid_on} onChange={(v) => setForm({ ...form, paid_on: v })}
                 />
               </label>
               <label className="text-xs text-slate-600">

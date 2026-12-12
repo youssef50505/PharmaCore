@@ -32,6 +32,7 @@ import { fillEmpty } from '../lib/scanBox';
 import { movementTypeLabel } from '@/modules/inventory/movementTypes';
 import { hasAnyRole } from '@/shared/lib/roles';
 import { internalEan13 } from '../lib/barcode';
+import { DateField } from '@/shared/ui/DateField';
 
 const CATEGORIES = ['All', 'Analgesics', 'Antibiotics', 'Cardiovascular', 'Diabetes', 'Gastrointestinal', 'Respiratory', 'Anticoagulants', 'Cold & Flu', 'Vitamins', 'Topical', 'Allergy', 'First Aid', 'General'];
 const DOSAGE_FORMS = ['Tablet', 'Capsule', 'Syrup', 'Injection', 'Inhaler', 'Gel', 'Cream', 'Drops', 'Solution', 'Suppository'];
@@ -972,7 +973,7 @@ export const MedicinesPage: React.FC = () => {
                   </div>
                   <div className="sm:col-span-2">
                     <label className="text-xs font-semibold text-slate-600">{pick('Expiry Date', 'تاريخ الصلاحية')}</label>
-                    <input type="date" value={form.expiry_date} onChange={(e) => setForm({ ...form, expiry_date: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                    <DateField value={form.expiry_date} onChange={(v) => setForm({ ...form, expiry_date: v })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
                   </div>
                 </>
               )}
@@ -1011,7 +1012,7 @@ export const MedicinesPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Expiry Date *', 'تاريخ الانتهاء *')}</label>
-                <input required type="date" value={batchForm.expiry_date} onChange={(e) => setBatchForm({ ...batchForm, expiry_date: e.target.value })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <DateField required value={batchForm.expiry_date} onChange={(v) => setBatchForm({ ...batchForm, expiry_date: v })} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
