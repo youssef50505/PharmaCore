@@ -21,6 +21,8 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   // the server sends a list of problems in `detail`, which the screen cannot read: it needs a sentence
   einvoice_invalid: { ar: 'الفاتورة فيها مشاكل لازم تتصلح قبل ما تتصدر. راجع المشاكل وجرّب تاني.', en: 'This receipt has problems that must be fixed before it can be issued.' },
   batch_expired: { ar: 'الدفعة دي منتهية الصلاحية، مينفعش تتصرف.', en: 'This batch has expired and cannot be dispensed.' },
+  // the drawer that took the money is in the sale's branch, not this one: opening a shift here would not help
+  return_wrong_branch: { ar: 'الفاتورة دي اتعملت في فرع تاني. المرتجع لازم يخرج من الدرج اللي استلم الفلوس، في الفرع ده.', en: 'This sale was made in another branch. The refund has to come out of the drawer that took the money, in that branch.' },
   batch_quantity_insufficient: { ar: 'الكمية المرتجعة أكبر من اللي في الدفعة دي. راجع الكمية الأول.', en: 'The return asks for more than this batch holds.' },
   batch_mismatch: { ar: 'الدفعة اللي اخترتها مش موجودة في الفرع، أو مش من نفس الصنف.', en: 'The batch you picked is not in this branch, or not for this medicine.' },
   batch_unavailable: { ar: 'الدفعة دي مش متاحة في الفرع.', en: 'That batch is not available in this branch.' },
