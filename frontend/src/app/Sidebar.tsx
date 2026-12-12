@@ -345,7 +345,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       <span className={`truncate ${collapsed ? 'lg:hidden' : ''}`}>{label}</span>
                     </span>
                     {showBadge && (
+                      <>
                       <span
+                        aria-hidden="true"
                         className={`${
                           collapsed
                             ? 'px-1.5 py-0.5 lg:absolute lg:top-1 lg:end-1.5 lg:px-1 lg:py-0 lg:min-w-[16px] lg:h-4 lg:flex lg:items-center lg:justify-center'
@@ -354,6 +356,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       >
                         {localizeDigits(unreadNotifications > 99 ? '99+' : String(unreadNotifications), lang)}
                       </span>
+                      {/* The badge is a number glued to the label, so a screen reader read the button as
+                          "التنبيهات والإشعارات٧". The count is announced in words instead. */}
+                      <span className="sr-only">
+                        {lang === 'ar'
+                          ? `، ${localizeDigits(String(unreadNotifications), lang)} غير مقروء`
+                          : `, ${unreadNotifications} unread`}
+                      </span>
+                      </>
                     )}
                   </button>
                 );

@@ -283,7 +283,7 @@ export const ShiftsPage: React.FC = () => {
           </p>
           <div className="flex items-end gap-2 flex-wrap">
             <label className="text-xs text-slate-500">
-              {ar ? 'درج جديد (مثلاً: كاشير 2)' : 'New drawer (e.g. Counter 2)'}
+              {ar ? 'درج جديد (مثلاً: كاشير ٢)' : 'New drawer (e.g. Counter 2)'}
               <input aria-label={ar ? 'اسم الدرج الجديد' : 'New drawer name'} maxLength={60} value={newDrawer} onChange={(e) => setNewDrawer(e.target.value)} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-56" />
             </label>
             <button disabled={busy || !newDrawer.trim()} onClick={() => act(() => apiRequest('/api/registers', { method: 'POST', body: JSON.stringify({ name: newDrawer.trim(), branch_id: cur?.branch_id }) }), ar ? 'تمت إضافة الدرج' : 'Drawer added').then(() => setNewDrawer(''))} className="max-lg:min-h-[44px] px-4 py-2 min-h-10 rounded-xl border border-teal-700 text-teal-800 hover:bg-teal-50 disabled:opacity-50 text-xs font-bold cursor-pointer">
