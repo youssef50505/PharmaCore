@@ -111,7 +111,14 @@ test('a lost response at F9 and a retry still bill once', async ({ page, request
   // the till saw a failure but the sale is on the server
   await expect.poll(async () => salesCount(request, owner), { timeout: 20_000 }).toBe(before + 1);
 
+  // the retry does not bill again: the till keeps the cart and asks the question first, because an answer that never
+  // came means the sale may already be on the server
   await page.keyboard.press('F9');
+  await expect(page.getByTestId('pos-unconfirmed-sale')).toBeVisible({ timeout: 20_000 });
+  expect(await salesCount(request, owner)).toBe(before + 1);
+
+  // "it did not" re-sends the same request under the same key: the server replays its own answer, one invoice
+  await page.getByTestId('unconfirmed-not-recorded').click();
   await expect(page.getByRole('dialog', { name: /إيصال البيع/ })).toBeVisible({ timeout: 20_000 });
   expect(await salesCount(request, owner)).toBe(before + 1);
 });

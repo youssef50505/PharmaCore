@@ -26,6 +26,7 @@ import { ReturnApprovals } from '@/modules/pos/components/ReturnApprovals';
 import { POSSalesHistoryTable } from '@/modules/pos/components/POSSalesHistoryTable';
 import { POSReturnModal } from '@/modules/pos/components/POSReturnModal';
 import { VersionMismatchBanner } from '@/modules/pos/components/VersionMismatchBanner';
+import { UnconfirmedSaleBanner } from '@/modules/pos/components/UnconfirmedSaleBanner';
 import { ReturnVoucherModal, ReturnVoucherData } from '@/modules/pos/components/ReturnVoucherModal';
 import { POSSearchDialog } from '@/modules/pos/components/POSSearchDialog';
 import { POSCartTable, CartLine } from '@/modules/pos/components/POSCartTable';
@@ -148,6 +149,14 @@ const newSalt = () => {
  */
 type Part = 'boxes' | 'strips' | 'tabs';
 
+/** A sale whose answer never arrived: the exact request that may already be on the server.
+ *
+ * The till cannot tell "the request never left" from "it was saved and the answer was lost", so it keeps the request
+ * itself - the body and the Idempotency-Key that went with it - and asks the cashier one question. Editing the cart
+ * and sending again is the only path that turns one sale into two, because a changed basket is a new key; that is why
+ * the register is frozen while this is set. It is written into the draft, so a reload does not lose it. */
+type UnconfirmedSale = { key: string; body: any; at: number; total: number; lines: number; tabId: string };
+
 export const basketKey = (salt: string, body: unknown): string => {
   const text = JSON.stringify(body);
   let h = 0x811c9dc5;
@@ -251,6 +260,11 @@ export const POSPage: React.FC = () => {
   // invoice, or nobody knows whether it was saved. It stays on screen beside the button, because pressing that
   // button again is the wrong move in two of the three states.
   const [idemRefusal, setIdemRefusal] = useState<{ kind: IdempotencyRefusalKind; message: string } | null>(null);
+  // A sale whose answer never arrived (see UnconfirmedSale): the cart is frozen and the cashier answers whether it
+  // was recorded. Kept in the draft, so a reload does not hand the till back an editable cart that may be a sale.
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSale | null>(
+    boot.unconfirmed && typeof boot.unconfirmed === 'object' && typeof boot.unconfirmed.key === 'string' ? boot.unconfirmed : null);
+  const [resolvingUnconfirmed, setResolvingUnconfirmed] = useState(false);
   // The salt the basket keys are built from, kept in the draft so a reload replays the basket it restores
   const [checkoutSalt, setCheckoutSalt] = useState<string>(() => String(boot.checkoutSalt || newSalt()));
   const [receiptSale, setReceiptSale] = useState<SaleRecord | null>(null);
@@ -341,10 +355,13 @@ export const POSPage: React.FC = () => {
   const liveTabs = tabs.map((x) => (x.id === activeTab ? { ...x, snap: snapshot() } : x));
   useEffect(() => {
     try {
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab, checkoutSalt }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({ tabs: liveTabs, activeTab, checkoutSalt, unconfirmed }));
     } catch { /* storage full or blocked: drafts just stay in memory */ }
   }); // runs after every change, cheap
   const newTab = () => {
+    // the cart under an unconfirmed sale is evidence: a fresh invoice here would leave it out of sight while the
+    // question is still open
+    if (unconfirmed) { notify(L('جاوب على سؤال المحاولة اللي فاتت الأول.', 'Answer the open question about the earlier attempt first.'), 'error'); return; }
     const id = `t${Date.now()}`;
     setTabs([...liveTabs, { id, snap: null }]);
     setActiveTab(id);
@@ -359,7 +376,10 @@ export const POSPage: React.FC = () => {
     setActiveTab(id);
     applySnap(target.snap);
   };
-  const closeTab = (id: string) => {
+  // `force` is for the two paths that have just answered the unconfirmed-sale question: they clear the marker and
+  // then close the invoice in the same tick, before the cleared state has been rendered back to them.
+  const closeTab = (id: string, force = false) => {
+    if (unconfirmed && !force) { notify(L('مش هينفع نقفل الفاتورة دي قبل ما نعرف إذا كانت اتسجلت.', 'This invoice cannot be closed until we know whether it was recorded.'), 'error'); return; }
     if (liveTabs.length <= 1) { applySnap(null); setTabs([{ id: liveTabs[0].id, snap: null }]); return; }
     const idx = liveTabs.findIndex((x) => x.id === id);
     const rest = liveTabs.filter((x) => x.id !== id);
@@ -1131,13 +1151,45 @@ export const POSPage: React.FC = () => {
     handleCompleteSale(); // nothing blocking (or already submitting, which it guards)
   };
 
+  /** Everything that happens once the server holds the sale: the normal path and the frozen cart's retry share it, so
+   *  a sale recovered from an unconfirmed attempt lands on the screen exactly like one that answered first time. */
+  const afterSaleRecorded = async (sale: SaleRecord) => {
+    if (clinicalAlerts.length) {
+      // the pharmacist saw clinical alerts and sold through them: log that for the audit trail.
+      // Fire-and-forget - logging must never hold up the till.
+      void apiRequest('/api/clinical/acknowledge', {
+        method: 'POST',
+        body: JSON.stringify({
+          sale_id: sale.id,
+          customer_id: customerId ? Number(customerId) : null,
+          alerts: clinicalAlerts.map((a) => ({ code: a.code, rule_id: a.rule_id ?? '', severity: a.severity, medicine_ids: a.medicine_ids })),
+        }),
+      }).catch(() => {});
+    }
+    setRx({});
+    setPolicyId('');
+    setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
+    setReceiptReprint(false);
+    setReceiptSale(sale);
+    closeTab(activeTab, true);
+    notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
+    await Promise.all([loadData(), refreshGlobal()]);
+  };
+
   const handleCompleteSale = async () => {
     if (blocked || idemRefusal || submittingRef.current) return;
+    // A previous sale's answer is still unknown: nothing leaves this till until the cashier has answered it, or the
+    // same basket would go out under a new key and become a second invoice.
+    if (unconfirmed) { notify(L('فيه محاولة بيع لسه مش معروف إذا اتسجلت. جاوب على السؤال فوق الأول.', 'An earlier sale is still unconfirmed. Answer the question above first.'), 'error'); return; }
     submittingRef.current = true; // blocks a second tap before React re-renders
     setSubmitting(true);
     setIdemRefusal(null); // a fresh attempt: the last refusal is answered by this one
+    // built inside the try, but the catch needs them: a sale whose answer never arrives is remembered by the exact
+    // request that went out, so the retry from the frozen cart sends the same body under the same key
+    let saleBody: any = null;
+    let saleKey = '';
     try {
-      const saleBody = {
+      saleBody = {
           branch_id: activeBranchId,
           customer_id: customerId ? Number(customerId) : null,
           // the id the till holds, not the one it managed to look up: a sale must never drop the insurer because the
@@ -1160,34 +1212,26 @@ export const POSPage: React.FC = () => {
           order_type: orderType,
           driver_id: orderType === 'delivery' && driverId ? driverId : null,
       };
+      saleKey = basketKey(checkoutSalt, saleBody);
       const sale = await apiRequest<SaleRecord>('/api/sales', {
         method: 'POST',
         // built from the body actually sent: the same basket replays, a changed one is a new sale
-        headers: { 'Idempotency-Key': basketKey(checkoutSalt, saleBody) },
+        headers: { 'Idempotency-Key': saleKey },
         body: JSON.stringify(saleBody),
       });
-      if (clinicalAlerts.length) {
-        // the pharmacist saw clinical alerts and sold through them: log that for the audit trail.
-        // Fire-and-forget - logging must never hold up the till.
-        void apiRequest('/api/clinical/acknowledge', {
-          method: 'POST',
-          body: JSON.stringify({
-            sale_id: sale.id,
-            customer_id: customerId ? Number(customerId) : null,
-            alerts: clinicalAlerts.map((a) => ({ code: a.code, rule_id: a.rule_id ?? '', severity: a.severity, medicine_ids: a.medicine_ids })),
-          }),
-        }).catch(() => {});
-      }
-      setRx({});
-      setPolicyId('');
-      setCheckoutSalt(newSalt()); // this basket is sold: the next one is a new sale
-      setReceiptReprint(false);
-      setReceiptSale(sale);
-      closeTab(activeTab);
-      notify(L(`تم إصدار الفاتورة ${sale.invoice_number}`, `Sale completed: ${sale.invoice_number}`));
-      await Promise.all([loadData(), refreshGlobal()]);
+      await afterSaleRecorded(sale);
     } catch (err: any) {
       notify(err.message, 'error');
+      // The answer never arrived: the request may already be on the server. The proxy says when it is certain the
+      // request never left (`maybe_recorded: false`); otherwise a dropped link, a timeout or a 5xx is exactly the
+      // case where the sale may exist, and the cart is frozen with the question rather than left editable.
+      const status = Number(err?.status || 0);
+      const neverLeft = err?.detail?.maybe_recorded === false;
+      const maybeRecorded = !neverLeft && !err?.recorded
+        && (!status || status >= 500 || err?.code === 'idempotency_outcome_unknown');
+      if (maybeRecorded) {
+        setUnconfirmed({ key: saleKey, body: saleBody, at: Date.now(), total: Number(amountDue) || 0, lines: cartPriced.length, tabId: activeTab });
+      }
       // One of the three idempotency refusals: said in the cashier's own words, beside the button, and the day's
       // list is re-read so the invoice the server already holds is on screen instead of in the cashier's memory.
       const refusal = refusalOf(err);
@@ -1225,6 +1269,38 @@ export const POSPage: React.FC = () => {
     const t = setTimeout(() => setIdemRefusal(null), 4000);
     return () => clearTimeout(t);
   }, [idemRefusal]);
+
+  /** The cashier looked at the day's list and the invoice is there: this cart is done, and the next basket is a new
+   *  sale (fresh salt), never a replay of this one. */
+  const unconfirmedLanded = () => {
+    setUnconfirmed(null);
+    setCheckoutSalt(newSalt());
+    setReceiptReprint(false);
+    setRx({});
+    closeTab(activeTab, true);
+    notify(L('تمام — ابدأ فاتورة جديدة.', 'OK - start a new invoice.'));
+    void Promise.all([loadData(), refreshGlobal()]).catch(() => undefined);
+  };
+
+  /** The cashier looked and the invoice is not there: the same request goes again under the same key. The server
+   *  either records it (it never landed) or replays the invoice it already holds (it did) - one sale either way. */
+  const unconfirmedNotRecorded = async () => {
+    if (!unconfirmed || resolvingUnconfirmed) return;
+    setResolvingUnconfirmed(true);
+    try {
+      const sale = await apiRequest<SaleRecord>('/api/sales', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': unconfirmed.key },
+        body: JSON.stringify(unconfirmed.body),
+      });
+      setUnconfirmed(null);
+      await afterSaleRecorded(sale);
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setResolvingUnconfirmed(false);
+    }
+  };
 
   // Return invoice: pick how much of each line goes back
   const openReturn = (sale: SaleRecord) => {
@@ -1388,6 +1464,12 @@ export const POSPage: React.FC = () => {
   const keyRef = useRef<((e: KeyboardEvent) => void) | undefined>(undefined);
   keyRef.current = (e: KeyboardEvent) => {
     if (tab !== 'register' || receiptSale) return;
+    // A sale whose answer never arrived: the cart is frozen, so every key that would change it, send it, hold it or
+    // close it is swallowed. The invoice tabs stay reachable - the day's list is where the cashier finds out.
+    if (unconfirmed) {
+      if (e.altKey && /^Digit[1-9]$/.test(e.code)) { e.preventDefault(); const t = liveTabs[Number(e.code.slice(5)) - 1]; if (t) switchTab(t.id); }
+      return;
+    }
     if (searchOpen) {
       if (e.key === 'Escape') { closeSearch(); return; }
       // F-keys (F4 paid, F9 complete, ...) keep working while the search is open:
@@ -1436,6 +1518,17 @@ export const POSPage: React.FC = () => {
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       {/* A terminal on another major.minor version: the shell refuses the save, and the cashier hears it now. */}
       <VersionMismatchBanner />
+      {/* A sale whose answer never arrived: the cart is frozen and the cashier answers one question. */}
+      {unconfirmed && (
+        <UnconfirmedSaleBanner
+          total={unconfirmed.total}
+          lines={unconfirmed.lines}
+          at={unconfirmed.at}
+          busy={resolvingUnconfirmed}
+          onLanded={unconfirmedLanded}
+          onNotRecorded={unconfirmedNotRecorded}
+        />
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1">
@@ -1586,7 +1679,10 @@ export const POSPage: React.FC = () => {
           <ReturnInvoice branchId={activeBranchId} onDone={(ret) => { setSavedReturn(ret || null); loadData(); }} />
         </div>
       ) : tab === 'register' ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-3">
+        // inert while a sale is unconfirmed: every control inside - the scan box, the quantities, the discount, the
+        // paid box, the buttons - stops taking input, which is the one way to be sure the basket cannot change under
+        // a request that may already be an invoice. Tab switching above stays live, so the day's list is reachable.
+        <div data-testid="pos-register-body" className="flex min-h-0 flex-1 flex-col gap-3" inert={unconfirmed ? true : undefined}>
           <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${narrowHeader ? 'gap-0.5' : compactRegister ? 'gap-1' : 'gap-2'}`}>
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
