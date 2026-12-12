@@ -23,7 +23,7 @@ from app.shared.dedupe import pg_serialize, window_start
 from app.shared.services import D, money_float, money_round
 from app.modules.pos.shift_read_model import (
     CASH_OUT_CATEGORIES, cash_outs, cash_out_threshold,
-    cash_out_requests_out, drawer_condition,
+    cash_out_requests_out, drawer_condition, shift_figures,
 )
 from app.modules.pos.shift_lifecycle import user_holds_drawer
 from app.modules.pos.schemas import CashOutDecision, CashOutReject, ShiftCashOut
@@ -113,6 +113,15 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                       session_id=current_session_id(), created_at=clock.now())
         db.add(exp)
         db.flush()
+        # A drawer can be asked to pay out more cash than it holds (an electricity bill on a quiet morning). The
+        # owner may still need it paid, so this never blocks the payment: it names the figure the payout leaves the
+        # drawer at, because that is how a shift closes short with nobody able to say why. The figure is the same
+        # `shift_figures` the close shows, so the warning and the count cannot disagree.
+        warning = None
+        before = D(shift_figures(db, shift).get("expected_cash") or 0) + amount  # the drawer before this payout
+        if before < amount:
+            warning = {"expected_cash": money_float(before), "amount": money_float(amount),
+                       "shortfall": money_float(money_round(amount - before)), "blocking": False}
         log_audit(db, "SHIFT_CASH_OUT", "expense", str(exp.id),
                   f"Shift {shift.id}: {exp.category} {exp.amount:.2f} EGP, {exp.description}, receipt {exp.reference_no or 'none'}",
                   user=current_user, severity="warning" if not exp.reference_no else "info")
@@ -122,7 +131,12 @@ def shift_cash_out(db: Session, current_user: User, shift_id: int, payload: Shif
                       f"{finance_ledger.DEFAULT_EXPENSE_ACCOUNT} (miscellaneous).",
                       user=current_user, severity="warning")
         db.commit()
-    return {"id": exp.id, "amount": exp.amount, "cash_outs": cash_outs(db, shift), "requests": cash_out_requests_out(db, shift, current_user)}
+    out = {"id": exp.id, "amount": exp.amount}
+    if warning:
+        out["warning"] = warning
+    out["cash_outs"] = cash_outs(db, shift)
+    out["requests"] = cash_out_requests_out(db, shift, current_user)
+    return out
 
 
 def shift_cash_out_void(db: Session, current_user: User, shift_id: int, expense_id: int):
