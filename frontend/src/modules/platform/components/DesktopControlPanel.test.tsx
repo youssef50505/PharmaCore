@@ -472,9 +472,9 @@ describe('DesktopControlPanel printer calibration and scanner diagnostics', () =
       expect(mock.printCalibrationSlip).toHaveBeenCalledWith({ deviceName: 'XP-80C', paperWidthMm: 80 })
     );
 
-    await user.click(screen.getByRole('button', { name: /Start scanner capture/i }));
-    await waitFor(() => expect(mock.setScannerCapture).toHaveBeenCalledWith(true));
-    expect(screen.getByRole('button', { name: /Stop scanner capture/i })).toBeInTheDocument();
+    // no capture switch on the screen: with capture on the shell swallows every keystroke, so the keyboard dies
+    expect(screen.queryByRole('button', { name: /scanner capture/i })).not.toBeInTheDocument();
+    expect(mock.setScannerCapture).not.toHaveBeenCalled();
 
     await act(async () => {
       scanCallback?.({
