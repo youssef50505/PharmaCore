@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Printer } from 'lucide-react';
+import { X, Printer, FileDown } from 'lucide-react';
+import { apiDownload } from '@/shared/api/api';
 import { printFailureNotice, printPage } from '@/shared/lib/print';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDate, formatNum } from '@/shared/i18n/i18n';
@@ -14,6 +15,7 @@ export interface ReturnVoucherItem {
 }
 
 export interface ReturnVoucherData {
+  id?: number; // the return row's id: the PDF route needs it, the slip itself prints return_number
   return_number: string;
   invoice_number?: string;
   created_at: string;
@@ -222,6 +224,20 @@ export const ReturnVoucherModal: React.FC<ReturnVoucherModalProps> = ({ ret, sho
           >
             <Printer className="w-4 h-4" />
             {L('طباعة', 'Print')}
+          </button>
+          <button
+            type="button"
+            data-testid="return-download-pdf"
+            onClick={() => {
+              // the voucher as a document the customer keeps, next to the thermal slip and not instead of it
+              if (!ret?.id) return;
+              apiDownload(`/api/returns/${ret.id}/receipt/pdf`, `${ret.return_number || 'return'}.pdf`)
+                .catch((e: any) => notify(e?.message || L('التحميل فشل. حاول تاني.', 'The download failed. Try again.'), 'error' as any));
+            }}
+            className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <FileDown className="w-4 h-4" />
+            {L('تحميل PDF', 'Download PDF')}
           </button>
           <button
             type="button"

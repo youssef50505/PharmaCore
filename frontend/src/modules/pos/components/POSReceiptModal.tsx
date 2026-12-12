@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { printFailureNotice, printPage } from '@/shared/lib/print';
 import { Banknote, Printer, FileDown, X } from 'lucide-react';
+import { apiDownload } from '@/shared/api/api';
 import { customerDisplayName } from '@/shared/lib/customerName';
 import { useApp } from '@/shared/state/AppContext';
 import { formatDateLong, formatEGP, formatNum, formatPct, formatTime } from '@/shared/i18n/i18n';
@@ -618,9 +619,13 @@ export const POSReceiptModal: React.FC<POSReceiptModalProps> = ({
           </button>
           <button
             type="button"
+            data-testid="receipt-download-pdf"
             onClick={() => {
-              notify(L('اختر "حفظ كـ PDF" من نافذة الطباعة', 'Choose "Save as PDF" in the print window'), 'info' as any);
-              triggerPrint();
+              // the document, not the slip: the server builds the receipt as a PDF, so the customer gets a page they
+              // can keep or send, and nothing about the thermal path changes
+              if (!sale?.id) return;
+              apiDownload(`/api/sales/${sale.id}/receipt/pdf?lang=${lang}`, `${sale.invoice_number || 'receipt'}.pdf`)
+                .catch((e: any) => notify(e?.message || L('التحميل فشل. حاول تاني.', 'The download failed. Try again.'), 'error' as any));
             }}
             className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
           >
