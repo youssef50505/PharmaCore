@@ -103,7 +103,9 @@ def claim_settlement_condition(shift: Shift, start, end):
     """
     cond = drawer_condition(ClaimSettlement, shift, start, end)
     if shift.closed_at is None:
-        cond = and_(cond, ClaimSettlement.shift_id == shift.id)
+        # a settlement taken back is money that left the drawer again, so an open drawer stops counting it (#1981).
+        # A closed drawer keeps the figures it was closed on, the same rule as every other row in it.
+        cond = and_(cond, ClaimSettlement.shift_id == shift.id, ClaimSettlement.reversed_at.is_(None))
     return cond
 
 

@@ -77,6 +77,13 @@ class ClaimSettlement(Base):
     # drawer's expected cash, exactly as they were counted then.
     branch_id = Column(Integer, nullable=True, index=True)  # the drawer's branch (plain column, like sales.shift_id)
     shift_id = Column(Integer, nullable=True, index=True)   # the drawer that took the cash (NULL: the safe, or an older row)
+    # A settlement can be taken back (#1981): a cheque bounces, a transfer is returned. The row stays - it is money
+    # someone recorded and deleting it would erase what the shop believed - and these three say who undid it, when and
+    # why. `reversed_at` is what the claim's settled figure, the statement and the ledger read: an allocation of a
+    # reversed settlement stops counting, so the money goes back on the claim the same way it came off it.
+    reversed_at = Column(DateTime, nullable=True, index=True)
+    reversed_by = Column(Integer, nullable=True)  # plain column like branch_id/shift_id above: a user id, no FK to drop
+    reversal_reason = Column(String(255), default="")
 
     company = relationship("InsuranceCompany")
     allocations = relationship("ClaimSettlementAllocation", cascade="all, delete-orphan", order_by="ClaimSettlementAllocation.id")

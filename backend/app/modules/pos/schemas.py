@@ -71,6 +71,11 @@ class CustomerPolicyIn(BaseModel):
     is_active: bool = True
 
 
+class ClaimSettlementReverseIn(BaseModel):
+    """Why a settlement is being taken back (#1981). Required: a reversal with no reason is a bookkeeping hole."""
+    reason: str = Field(default="", max_length=255)
+
+
 class ClaimSettlementIn(BaseModel):
     amount: Decimal = Field(gt=0, le=100_000_000, allow_inf_nan=False)
     method: str = Field(default="bank", max_length=40)

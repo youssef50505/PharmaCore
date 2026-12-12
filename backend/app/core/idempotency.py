@@ -106,8 +106,9 @@ MONEY_PATHS = (
     r"/api/advances/\d+/(?:cancel|skip)",
     r"/api/payroll/run",
     r"/api/finance/expenses",
-    # insurance money
+    # insurance money, and taking a settlement back: both move the bank/drawer leg
     r"/api/insurance/companies/\d+/settlements",
+    r"/api/insurance/companies/\d+/settlements/\d+/reverse",
 )
 # POSTs that are not money but flip a state: the same send twice does not leave the same row, it reverses the first.
 # A retry after a dropped answer is exactly how a check-in becomes a check-out. The key is what makes the retry answer
