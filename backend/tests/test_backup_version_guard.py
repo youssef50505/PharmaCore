@@ -100,6 +100,9 @@ class UpgradeCarveOutTests(unittest.TestCase):
         return path
 
     def test_the_upgrade_takes_a_snapshot_it_cannot_restore_and_says_so(self):
+        # A real Config, not a Mock: the PostgreSQL upgrade hands alembic the migration connection that carries
+        # lock_timeout (a sale landing during the money conversion deadlocked the run), and a Mock cannot hold it.
+        from alembic.config import Config
         from app.modules.platform import safe_upgrade
 
         path = self._dump()
@@ -114,7 +117,7 @@ class UpgradeCarveOutTests(unittest.TestCase):
                                return_value={"state": "pending", "current": "abc", "head": "def", "pending": ["def"]}), \
              mock.patch.object(safe_upgrade, "_has_app_tables", return_value=True), \
              mock.patch.object(safe_upgrade, "create_backup_file", return_value=path) as made, \
-             mock.patch.object(safe_upgrade, "_cfg", return_value=mock.Mock()), \
+             mock.patch.object(safe_upgrade, "_cfg", return_value=Config()), \
              mock.patch.object(safe_upgrade, "_revisions_after", return_value=["def"]), \
              mock.patch.object(safe_upgrade.command, "upgrade"), \
              mock.patch.object(backups, "pg_restore_version", lambda: "14.24"):
@@ -137,6 +140,7 @@ class UpgradeCarveOutTests(unittest.TestCase):
         self.assertEqual(row.severity, "warning")
 
     def test_a_restorable_upgrade_backup_says_nothing_extra(self):
+        from alembic.config import Config
         from app.modules.platform import safe_upgrade
 
         path = self._dump()
@@ -146,7 +150,7 @@ class UpgradeCarveOutTests(unittest.TestCase):
                                return_value={"state": "pending", "current": "abc", "head": "def", "pending": ["def"]}), \
              mock.patch.object(safe_upgrade, "_has_app_tables", return_value=True), \
              mock.patch.object(safe_upgrade, "create_backup_file", return_value=path), \
-             mock.patch.object(safe_upgrade, "_cfg", return_value=mock.Mock()), \
+             mock.patch.object(safe_upgrade, "_cfg", return_value=Config()), \
              mock.patch.object(safe_upgrade, "_revisions_after", return_value=["def"]), \
              mock.patch.object(safe_upgrade.command, "upgrade"), \
              mock.patch.object(backups, "pg_restore_version", lambda: "14.24"):
