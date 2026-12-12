@@ -94,7 +94,7 @@ export const DailyClosing: React.FC = () => {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {d.shifts.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">{ar ? 'مفيش شيفتات في اليوم ده' : 'No shifts on this day'}</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-slate-400">{ar ? 'لا توجد شيفتات في اليوم ده' : 'No shifts on this day'}</td></tr>
             )}
             {d.shifts.map((s: any) => (
               <tr key={s.id}>

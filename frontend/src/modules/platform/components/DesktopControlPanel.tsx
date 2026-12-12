@@ -853,7 +853,7 @@ export const DesktopControlPanel: React.FC = () => {
                 {printersFailed
                   ? L('مقدرناش نقرا قائمة الطابعات من الجهاز. اتأكد إن خدمة الطباعة شغالة وبعدين اضغط تحديث الطابعات.',
                       'The printer list could not be read from this machine. Check the print service, then refresh the list.')
-                  : L('مفيش طابعة متعرّفة على الجهاز. وصّل الطابعة وشغّلها وبعدين اضغط تحديث الطابعات.',
+                  : L('لا توجد طابعة متعرّفة على الجهاز. وصّل الطابعة وشغّلها وبعدين اضغط تحديث الطابعات.',
                       'No printer found on this machine. Connect and switch the printer on, then refresh the list.')}
               </p>
             )}

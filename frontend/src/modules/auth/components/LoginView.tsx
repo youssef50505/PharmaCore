@@ -33,7 +33,7 @@ export function loginErrorText(err: any, ar: boolean): string {
   if (wait) return `محاولات غلط كتير. جرّب تاني بعد ${wait[1]} ثانية.`;
   if (/invalid username or password/i.test(m)) return 'اسم المستخدم أو كلمة المرور غلط.';
   if (/deactivated/i.test(m)) return 'الحساب ده موقوف. كلّم المدير.';
-  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.';
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'لا يوجد اتصال بالسيرفر. اتأكد من النت وجرّب تاني.';
   if (/request failed \(5\d\d\)/i.test(m)) return 'حصلت مشكلة في السيرفر. جرّب تاني بعد شوية.';
   return m || 'فشل تسجيل الدخول.';
 }

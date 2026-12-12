@@ -12,7 +12,7 @@ export const ERROR_MESSAGES: Record<string, { ar: string; en: string }> = {
   // The server sends these as a bare token in `detail` (a machine code the frontend matches on), so the token stays
   // and the screen writes the sentence.
   session_closed: { ar: 'الجلسة دي اتقفلت. سجّل دخول تاني.', en: 'This session was closed. Sign in again.' },
-  no_session: { ar: 'مفيش جلسة مفتوحة.', en: 'No open session.' },
+  no_session: { ar: 'لا توجد جلسة مفتوحة.', en: 'No open session.' },
   not_locked: { ar: 'السجل مش مقفول.', en: 'That record is not locked.' },
   setup_already_done: { ar: 'الصيدلية متظبطة خلاص.', en: 'This pharmacy is already set up.' },
   demo_reset_unavailable: { ar: 'إعادة ضبط بيانات العرض مش متاحة على النسخة دي.', en: 'Demo reset is not available on this installation.' },

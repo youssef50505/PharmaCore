@@ -92,7 +92,7 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
                 <div className="text-[11px] text-teal-700">{t(`role_${r.role}`)}</div>
               </button>
             ))}
-            {others.length === 0 && !error && <p className="text-sm text-slate-500 col-span-2">{ar ? 'مفيش مستخدمين تانيين' : 'No other users'}</p>}
+            {others.length === 0 && !error && <p className="text-sm text-slate-500 col-span-2">{ar ? 'لا يوجد مستخدمون تانيين' : 'No other users'}</p>}
           </div>
         )}
 
@@ -147,7 +147,7 @@ export const SwitchUserModal: React.FC<{ onClose: () => void }> = ({ onClose }) 
               </button>
             )}
             {!target.has_pin && (
-              <p className="text-[11px] text-slate-500 flex items-center gap-1"><KeyRound className="w-3 h-3" />{ar ? 'مفيش رقم سري لسه. ادخل بكلمة المرور وبعدين اعمل رقمك من القائمة.' : 'No PIN yet. Sign in with the password, then set a PIN from the menu.'}</p>
+              <p className="text-[11px] text-slate-500 flex items-center gap-1"><KeyRound className="w-3 h-3" />{ar ? 'لا يوجد رقم سري بعد. ادخل بكلمة المرور وبعدين اعمل رقمك من القائمة.' : 'No PIN yet. Sign in with the password, then set a PIN from the menu.'}</p>
             )}
           </form>
         )}

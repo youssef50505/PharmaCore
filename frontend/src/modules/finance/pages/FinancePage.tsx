@@ -445,10 +445,10 @@ export const FinancePage: React.FC = () => {
               <tr><td colSpan={99} className="px-4 py-8 text-center text-slate-400 text-xs">
                 {fCat || fText ? (
                   <>
-                    <div>{tr('No expenses match this filter', 'مفيش مصروفات مطابقة للفلتر ده')}</div>
+                    <div>{tr('No expenses match this filter', 'لا توجد مصروفات مطابقة للفلتر ده')}</div>
                     <button type="button" onClick={() => { setFCat(''); setFText(''); }} className="mt-2 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer">{tr('Clear filter', 'مسح الفلتر')}</button>
                   </>
-                ) : (data?.expenses?.length ? tr('No expenses in this period', 'مفيش مصروفات في الفترة دي') : tr('No expenses recorded yet. Add the first one from the form above.', 'لسه مفيش مصروفات في الفترة دي. سجّل أول مصروف من النموذج.'))}
+                ) : (data?.expenses?.length ? tr('No expenses in this period', 'لا توجد مصروفات في الفترة دي') : tr('No expenses recorded yet. Add the first one from the form above.', 'لا توجد مصروفات في الفترة دي. سجّل أول مصروف من النموذج.'))}
               </td></tr>
             )}
             {shownExpenses.map((e: any) => (

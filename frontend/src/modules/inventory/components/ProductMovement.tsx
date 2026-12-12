@@ -56,7 +56,7 @@ export const ProductMovement: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {d.top.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-400">{ar ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period'}</td></tr>}
+              {d.top.length === 0 && <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-400">{ar ? 'لا توجد مبيعات في الفترة دي' : 'No sales in this period'}</td></tr>}
               {d.top.map((r: any) => (
                 <tr key={r.medicine_id}>
                   <td className="px-4 py-2.5 font-bold text-slate-800">{nm(r)}</td>

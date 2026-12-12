@@ -96,7 +96,7 @@ export const StockLedgerPage: React.FC = () => {
       {to < from ? <p role="alert" className="text-sm text-rose-700">{pick('The start date is after the end date.', 'تاريخ البداية بعد تاريخ النهاية.')}</p>
         : err ? <LoadError onRetry={() => setTick((t) => t + 1)} />
         : loading && !data ? <SkeletonList rows={6} label={pick('Loading stock ledger', 'جاري تحميل كارت الصنف')} />
-        : data && data.total === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No stock movements in this period.', 'مفيش حركة مخزون في الفترة دي.')}</p>
+        : data && data.total === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No stock movements in this period.', 'لا توجد حركة مخزون في الفترة دي.')}</p>
         : data && (
           <>
             {/* Fourteen columns of numbers: below this width the table keeps a readable minimum and the card

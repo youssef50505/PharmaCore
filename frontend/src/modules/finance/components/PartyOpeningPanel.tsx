@@ -78,7 +78,7 @@ export const PartyOpeningPanel: React.FC<{ asOf: string; onSaved?: () => void }>
   const block = (kind: Kind, rows: Party[], title: string) => (
     <div className="space-y-2" data-testid={`party-opening-${kind}`}>
       <h4 className="text-xs font-bold text-slate-800">{title}</h4>
-      {rows.length === 0 && <p className="text-xs text-slate-500">{kind === 'supplier' ? pick('No suppliers yet. Add them on the Suppliers page first.', 'مفيش موردين لسه. ضيفهم من صفحة الموردين الأول.') : pick('No customers yet.', 'مفيش عملاء لسه.')}</p>}
+      {rows.length === 0 && <p className="text-xs text-slate-500">{kind === 'supplier' ? pick('No suppliers yet. Add them on the Suppliers page first.', 'لا يوجد موردون بعد. ضيفهم من صفحة الموردين الأول.') : pick('No customers yet.', 'لا يوجد عملاء بعد.')}</p>}
       {rows.map((p) => {
         const r = done(kind, p.id);
         return (

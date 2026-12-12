@@ -258,7 +258,7 @@ export const CustomersPage: React.FC = () => {
                 ? 'لا يوجد عملاء مطابقون للبحث'
                 : 'No customers match your search.'
               : lang === 'ar'
-              ? 'لسه مفيش عملاء مسجلين. ضيف أول عميل من زرار «عميل جديد».'
+              ? 'لا يوجد عملاء مسجلون بعد. ضيف أول عميل من زرار «عميل جديد».'
               : 'No customers yet. Add your first customer using «New Customer».'}
           </p>
         </div>
@@ -505,7 +505,7 @@ export const CustomersPage: React.FC = () => {
                   </button>
                 </div>
               )}
-              {!historyFailed && purchases.length === 0 && <div className="text-center text-slate-400 text-xs py-6">{pick('No purchase invoices yet.', 'مفيش فواتير شراء لسه.')}</div>}
+              {!historyFailed && purchases.length === 0 && <div className="text-center text-slate-400 text-xs py-6">{pick('No purchase invoices yet.', 'لا توجد فواتير شراء بعد.')}</div>}
             </div>
           </div>
         </div>

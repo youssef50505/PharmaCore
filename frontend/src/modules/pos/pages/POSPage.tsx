@@ -763,7 +763,7 @@ export const POSPage: React.FC = () => {
                     `Only ${N(landed)} ${unitWord} available, so the quantity was cut to what the shelf has.${freedWords}`,
                   )
                 : L(
-                    'مفيش كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
+                    'لا توجد كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
                     'No stock left in that unit. Use the smaller unit (strip or tablet) instead.',
                   ),
             STOCK_REFUSAL_MS,
@@ -891,7 +891,7 @@ export const POSPage: React.FC = () => {
     try {
       const purchases = await apiRequest<any[]>(`/api/customers/${customerId}/purchases`);
       const last = (purchases || []).find((p: any) => p.status === 'completed' && (p.items || []).length > 0);
-      if (!last) { notify(L('مفيش مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
+      if (!last) { notify(L('لا توجد مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
       const skipped: string[] = [];
       // Eager update (not a functional setCart): the skip notice below must know what actually landed.
       {

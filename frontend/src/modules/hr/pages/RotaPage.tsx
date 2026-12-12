@@ -117,7 +117,7 @@ export const RotaPage: React.FC = () => {
       )}
 
       <div className="bg-white border border-slate-200 rounded-2xl p-4 overflow-x-auto">
-        {employees.length === 0 ? <div className="text-xs text-slate-500">{ar ? 'لسه مفيش مواعيد' : 'No slots yet'}</div> : (
+        {employees.length === 0 ? <div className="text-xs text-slate-500">{ar ? 'لا توجد مواعيد بعد' : 'No slots yet'}</div> : (
           <table className="w-full text-xs min-w-[640px]" data-testid="rota-grid">
             <thead><tr className="text-slate-500">
               <th className="text-start py-2">{ar ? 'الموظف' : 'Employee'}</th>

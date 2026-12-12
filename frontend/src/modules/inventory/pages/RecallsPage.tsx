@@ -150,7 +150,7 @@ export const RecallsPage: React.FC = () => {
       </form>
       <div role="tablist" className="flex gap-2">{tab('open', 'Open', 'مفتوحة')}{tab('closed', 'Closed', 'مغلقة')}</div>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading recalls', 'جاري تحميل السحوبات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{status === 'open' ? pick('No open recalls.', 'مفيش سحوبات مفتوحة.') : pick('No closed recalls.', 'مفيش سحوبات مغلقة.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{status === 'open' ? pick('No open recalls.', 'لا توجد سحوبات مفتوحة.') : pick('No closed recalls.', 'لا توجد سحوبات مغلقة.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">

@@ -82,7 +82,7 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
             </button>
           </div>
         )}
-        {!failed && policies && policies.length === 0 && <p className="text-xs text-slate-500 text-center py-4">{pick('No policies yet.', 'مفيش بوالص لسه.')}</p>}
+        {!failed && policies && policies.length === 0 && <p className="text-xs text-slate-500 text-center py-4">{pick('No policies yet.', 'لا توجد بوالص بعد.')}</p>}
         {!failed && policies && policies.length > 0 && (
           <table className="w-full"><tbody className="divide-y divide-slate-100">
             {policies.map((p) => (

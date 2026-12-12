@@ -116,7 +116,7 @@ export const TransfersPage: React.FC = () => {
         <div className="md:col-span-3"><button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{pick('Ship stock', 'شحن المخزون')}</button></div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={4} label={pick('Loading transfers', 'جاري تحميل التحويلات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('Nothing in transit.', 'مفيش تحويلات في الطريق.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{pick('Nothing in transit.', 'لا توجد تحويلات في الطريق.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">

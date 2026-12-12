@@ -88,7 +88,7 @@ export const PayrollRunPage: React.FC = () => {
           {pick('This month is not locked yet. Lock the payroll month in Hours first, then come back to pay.', 'الشهر ده لسه متقفلش. اقفل شهر المرتبات من صفحة الساعات الأول وبعدين ارجع للصرف.')}
         </p>
       ) : data && (data.employees.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('No employees in this month\'s payroll.', 'مفيش موظفين في مرتبات الشهر ده.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{pick('No employees in this month\'s payroll.', 'لا يوجد موظفون في مرتبات الشهر ده.')}</p>
       ) : (
         <div className="space-y-3">
           <div className="text-xs font-bold text-slate-700 flex gap-4 flex-wrap">
