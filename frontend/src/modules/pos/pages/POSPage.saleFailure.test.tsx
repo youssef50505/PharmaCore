@@ -25,8 +25,8 @@ const heldRow = (boxes: number) => ({
 
 /** The server the till talks to: one held cart, resumable once, optionally failing to list. */
 function stubServer(opts: { available: number; boxes: number; listStatus?: number; payload?: any; priceChanges?: any[]; repricedTo?: number; resumeStatus?: number; stock?: any[]; notices?: any[] }) {
-  const server: { rows: any[]; held: any[]; medicineReads: number; sales: any[]; failSales: boolean } = {
-    rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0, sales: [], failSales: false,
+  const server: { rows: any[]; held: any[]; medicineReads: number; sales: any[]; failSales: boolean; keys: string[] } = {
+    rows: opts.listStatus ? [] : [heldRow(opts.boxes)], held: [], medicineReads: 0, sales: [], failSales: false, keys: [],
   };
   vi.stubGlobal('fetch', vi.fn((url: string, init?: any) => {
     const method = (init?.method || 'GET').toUpperCase();
@@ -41,6 +41,8 @@ function stubServer(opts: { available: number; boxes: number; listStatus?: numbe
       return Promise.resolve(linePriceAnswer(url, [med(opts.available, server.medicineReads === 1 ? 30 : (opts.repricedTo || 30))]));
     }
     if (url.includes('/api/sales') && method === 'POST') {
+      // every attempt, failed or not, keeps the key it sent: a retry that builds a new key would sell twice
+      server.keys.push(String(init?.headers?.['Idempotency-Key'] ?? ''));
       if (server.failSales) {
         // what the browser gives the app when the server cannot be reached at all: no HTTP answer, no status
         return Promise.reject(new TypeError('Failed to fetch'));
@@ -136,6 +138,11 @@ describe('POS sale that could not be sent', () => {
 
     await waitFor(() => expect(screen.queryByTestId('pos-sale-failure')).toBeNull());
     expect(server.sales).toHaveLength(1);
+    // the retry is the same basket, so it carries the same idempotency key: if the network had actually delivered the
+    // first attempt, the server would answer with that sale instead of booking a second one
+    expect(server.keys).toHaveLength(2);
+    expect(server.keys[1]).toBe(server.keys[0]);
+    expect(server.keys[0]).not.toBe('');
   }, 20_000);
 
   it('can be dismissed without selling anything', async () => {
