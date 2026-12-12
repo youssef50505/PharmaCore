@@ -47,7 +47,7 @@ describe('Dashboard in Arabic shows Arabic-Indic digits', () => {
 
   it('says so when the rider has no attendance records yet', async () => {
     mount(DELIVERY, { '/api/attendance/me': { total_hours: 0, days_worked: 0, checked_in_now: false, records: [] } });
-    expect(await screen.findByText('مفيش تسجيل حضور لسه.', undefined, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText('لا يوجد تسجيل حضور بعد.', undefined, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('low-stock alert quantities use Arabic-Indic digits', async () => {

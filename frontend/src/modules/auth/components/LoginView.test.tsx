@@ -110,7 +110,7 @@ describe('loginErrorText', () => {
   it('speaks Arabic when the screen is Arabic and leaves English alone', () => {
     expect(loginErrorText('Invalid username or password.', true)).toBe('اسم المستخدم أو كلمة المرور غلط.');
     expect(loginErrorText('Too many failed attempts. Try again in 42 seconds.', true)).toContain('42');
-    expect(loginErrorText('Failed to fetch', true)).toContain('مفيش اتصال');
+    expect(loginErrorText('Failed to fetch', true)).toContain('لا يوجد اتصال');
     expect(loginErrorText('Account is deactivated. Contact administrator.', true)).toContain('موقوف');
     expect(loginErrorText('Invalid username or password.', false)).toBe('Invalid username or password.');
   });

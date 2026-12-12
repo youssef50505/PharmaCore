@@ -103,7 +103,7 @@ export const ImportRunsPanel: React.FC<{ refreshKey?: number; openRunId?: number
             {runs !== null && runs.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-3 py-10 text-center text-xs text-slate-400">
-                  {pick('No import has been applied yet.', 'لسه مفيش استيراد اتنفّذ.')}
+                  {pick('No import has been applied yet.', 'لا يوجد استيراد اتنفّذ بعد.')}
                 </td>
               </tr>
             )}
@@ -148,7 +148,7 @@ export const ImportRunsPanel: React.FC<{ refreshKey?: number; openRunId?: number
               />
             </>
           ) : (
-            <p className="text-xs text-slate-500">{pick('No rows were skipped in this import.', 'مفيش صفوف اتخطّت في الاستيراد ده.')}</p>
+            <p className="text-xs text-slate-500">{pick('No rows were skipped in this import.', 'لا توجد صفوف اتخطّت في الاستيراد ده.')}</p>
           )}
         </div>
       )}

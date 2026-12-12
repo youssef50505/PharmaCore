@@ -46,7 +46,7 @@ describe('StockLedgerPage (Arabic)', () => {
 
   it('shows the Arabic empty state', async () => {
     setup([]);
-    expect(await screen.findByText('مفيش حركة مخزون في الفترة دي.')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد حركة مخزون في الفترة دي.')).toBeInTheDocument();
   });
 
   it('warns in Arabic when the start date is after the end date', async () => {

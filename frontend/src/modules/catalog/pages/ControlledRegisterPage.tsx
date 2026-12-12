@@ -116,7 +116,7 @@ export const ControlledRegisterPage: React.FC = () => {
         </div>
       )}
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={6} label={pick('Loading register', 'جاري تحميل السجل')} /> : shown.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{onlyMissing ? pick('No sales without a prescription record in this period.', 'مفيش مبيعات من غير بيانات روشتة في الفترة دي.') : pick('No controlled-drug movements in this period.', 'مفيش حركات مواد خاضعة للرقابة في الفترة دي.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{onlyMissing ? pick('No sales without a prescription record in this period.', 'لا توجد مبيعات من غير بيانات روشتة في الفترة دي.') : pick('No controlled-drug movements in this period.', 'لا توجد حركات مواد خاضعة للرقابة في الفترة دي.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">

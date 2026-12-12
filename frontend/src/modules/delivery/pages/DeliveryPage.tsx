@@ -116,7 +116,7 @@ export const DeliveryPage: React.FC = () => {
     <div className="space-y-4">
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Delivery orders', 'طلبات التوصيل')}</h1>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading deliveries', 'جاري تحميل الطلبات')} /> : rows.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('No open delivery orders.', 'مفيش طلبات توصيل مفتوحة.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{pick('No open delivery orders.', 'لا توجد طلبات توصيل مفتوحة.')}</p>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((o) => {

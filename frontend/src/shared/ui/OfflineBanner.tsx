@@ -18,7 +18,7 @@ export const OfflineBanner: React.FC = () => {
       <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
       <span>
         {ar
-          ? 'مفيش اتصال بالشبكة. اللي هتعمله دلوقتي ممكن ما يتسجلش، اتأكد قبل ما تكمل.'
+          ? 'لا يوجد اتصال بالشبكة. اللي هتعمله دلوقتي ممكن ما يتسجلش، اتأكد قبل ما تكمل.'
           : 'No network connection. What you do now may not be saved, check before you continue.'}
       </span>
     </div>

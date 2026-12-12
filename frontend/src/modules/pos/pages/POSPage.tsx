@@ -763,7 +763,7 @@ export const POSPage: React.FC = () => {
                     `Only ${N(landed)} ${unitWord} available, so the quantity was cut to what the shelf has.${freedWords}`,
                   )
                 : L(
-                    'مفيش كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
+                    'لا توجد كمية متاحة من الوحدة دي في المخزون. اكتب الوحدة الأصغر (شريط أو قرص) بدل كده.',
                     'No stock left in that unit. Use the smaller unit (strip or tablet) instead.',
                   ),
             STOCK_REFUSAL_MS,
@@ -891,7 +891,7 @@ export const POSPage: React.FC = () => {
     try {
       const purchases = await apiRequest<any[]>(`/api/customers/${customerId}/purchases`);
       const last = (purchases || []).find((p: any) => p.status === 'completed' && (p.items || []).length > 0);
-      if (!last) { notify(L('مفيش مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
+      if (!last) { notify(L('لا توجد مشتريات سابقة للعميل ده', 'No previous purchases for this customer'), 'error'); return; }
       const skipped: string[] = [];
       // Eager update (not a functional setCart): the skip notice below must know what actually landed.
       {
@@ -1026,7 +1026,7 @@ export const POSPage: React.FC = () => {
       if (pickMed) {
         pickMedicine(pickMed);
       } else {
-        notify(L('مفيش دواء بالاسم ده', 'No medicine matches'), 'error');
+        notify(L('لا يوجد دواء بالاسم ده', 'No medicine matches'), 'error');
       }
     }
   };
@@ -1124,7 +1124,7 @@ export const POSPage: React.FC = () => {
       // This copy may be stale - the drawer page can have opened the shift since it was read. Re-read it, so the
       // cashier's next press sells instead of the till staying closed on a copy that is out of date.
       void refreshShift();
-      notify(L('مفيش شفت مفتوح', 'No open shift'), 'error');
+      notify(L('لا يوجد شفت مفتوح', 'No open shift'), 'error');
       return;
     }
     if (orderType === 'delivery' && (!driverId || !addr.trim())) { notify(L('اختار الطيار واكتب العنوان للتوصيل', 'Pick a driver and enter the delivery address'), 'error'); return; }
@@ -1591,7 +1591,7 @@ export const POSPage: React.FC = () => {
           {/* Invoice header block: one compact row (customer, invoice data, notes) */}
           <div className={`shrink-0 bg-white rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center text-[11px] ${compactRegister ? 'px-2 py-0.5 gap-x-3 gap-y-1' : 'px-3 py-2 gap-x-4 gap-y-1.5'}`}>
             <div className="relative">
-              <input
+              <input aria-label={L('عميل: رقم / اسم / تليفون (Alt+C)', 'Customer: no. / name / phone (Alt+C)')}
                 ref={custRef}
                 value={selectedCustomer ? `${selectedCustomer.code || ''} • ${(selectedCustomer.name_en || selectedCustomer.name_ar)}` : custQuery}
                 onFocus={(e) => { setCustOpen(true); if (selectedCustomer) e.target.select(); }}
@@ -1619,7 +1619,7 @@ export const POSPage: React.FC = () => {
               )}
               {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
                 <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
-                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('مفيش عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
+                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('لا يوجد عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
                   {custMatches.map((c, i) => (
                     <button
                       key={c.id}
@@ -1650,7 +1650,7 @@ export const POSPage: React.FC = () => {
                 ))}
               </div>
             )}
-            <input
+            <input aria-label={L('اسم العميل', 'Customer name')}
               id="pos-header-name"
               value={selectedCustomer ? (selectedCustomer.name_en || selectedCustomer.name_ar) : walkName}
               readOnly={!!selectedCustomer}
@@ -1658,7 +1658,7 @@ export const POSPage: React.FC = () => {
               dir="auto" placeholder={L('اسم العميل', 'Customer name')}
               className={`w-36 px-2 py-1 rounded-lg border bg-white text-xs read-only:bg-slate-50 ${hideNameField ? 'hidden' : 'border-slate-200'}`}
             />
-            <input
+            <input aria-label={L('التليفون', 'Phone')}
               dir="ltr"
               value={selectedCustomer ? selectedCustomer.phone || '' : walkPhone}
               readOnly={!!selectedCustomer}
@@ -1688,7 +1688,7 @@ export const POSPage: React.FC = () => {
               </button>
             )}
             {(orderType === 'delivery' || !!selectedCustomer) && (
-              <input
+              <input aria-label={L('العنوان (إلزامي للعميل المسجل)', 'Address (required for registered customer)')}
                 value={addr}
                 maxLength={250}
                 onChange={(e) => setAddr(e.target.value)}
@@ -1726,7 +1726,7 @@ export const POSPage: React.FC = () => {
               <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('التاريخ', 'Date')}</b> {formatDate(new Date(), lang)}</span>
               <span className="text-slate-600"><b className="text-slate-400 font-semibold">{L('الكاشير', 'Cashier')}</b> {(lang === 'ar' ? user?.full_name_ar : user?.full_name_en) || user?.username || '-'}</span>
             </>)}
-            <input
+            <input aria-label={L('ملاحظات', 'Notes')}
               id="pos-header-notes"
               value={notes}
               maxLength={200}

@@ -206,7 +206,7 @@ export const ShiftsPage: React.FC = () => {
 
       {!shift && (
         <div className={`${card} p-5 space-y-3`}>
-          <div className="font-bold text-sm">{ar ? 'مفيش شفت مفتوح' : 'No shift is open'}</div>
+          <div className="font-bold text-sm">{ar ? 'لا يوجد شفت مفتوح' : 'No shift is open'}</div>
           {cur?.can_open ? (
             <div className="flex items-end gap-3 flex-wrap">
               {(cur?.registers?.length || 0) > 0 && (

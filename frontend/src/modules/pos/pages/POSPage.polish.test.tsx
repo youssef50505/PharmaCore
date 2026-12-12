@@ -252,7 +252,7 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
       </AppProvider>
     );
 
-    expect(await screen.findByText('لسه مفيش أدوية. ضيف أول دوا أو استورد ملف CSV')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد أدوية بعد. ضيف أول دوا أو استورد ملف CSV')).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'كل الفئات' })).toBeInTheDocument();
     unmount();
 
@@ -262,7 +262,7 @@ describe('POS search normalization, open-shift banner, and i18n polish', () => {
       </AppProvider>
     );
 
-    expect(await screen.findByText('لسه مفيش عملاء مسجلين. ضيف أول عميل من زرار «عميل جديد».')).toBeInTheDocument();
+    expect(await screen.findByText('لا يوجد عملاء مسجلون بعد. ضيف أول عميل من زرار «عميل جديد».')).toBeInTheDocument();
   });
 });
 

@@ -71,6 +71,6 @@ describe('TransfersPage (Arabic)', () => {
 
   it('shows the Arabic empty state', async () => {
     setup([]);
-    expect(await screen.findByText('مفيش تحويلات في الطريق.')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد تحويلات في الطريق.')).toBeInTheDocument();
   });
 });

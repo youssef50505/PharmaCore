@@ -27,7 +27,7 @@ describe('NotificationsPage states (Arabic)', () => {
 
   it('shows the empty state in Arabic', async () => {
     setup(() => json(200, []));
-    expect(await screen.findByText('مفيش تنبيهات دلوقتي، كله تمام')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد تنبيهات دلوقتي، كله تمام')).toBeInTheDocument();
   });
 
   it('shows a skeleton first, then an Arabic error with retry when loading fails', async () => {
@@ -70,7 +70,7 @@ describe('NotificationsPage actions (Arabic)', () => {
     await screen.findByText('نقص أ');
     fireEvent.click(screen.getByRole('button', { name: 'غير المقروء' }));
     expect(screen.getByRole('button', { name: 'غير المقروء' })).toHaveAttribute('aria-pressed', 'true');
-    expect(await screen.findByText('مفيش تنبيهات غير مقروءة، كله تمام')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد تنبيهات غير مقروءة، كله تمام')).toBeInTheDocument();
   });
 
   it('filters by type and by needs-attention', async () => {

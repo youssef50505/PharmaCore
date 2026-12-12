@@ -101,7 +101,7 @@ export const NotificationsPage: React.FC = () => {
       notify(
         r.created > 0
           ? (lang === 'ar' ? `تم إضافة ${formatNum(r.created, lang)} تنبيه جديد` : `${r.created} new alert(s)`)
-          : (lang === 'ar' ? 'مفيش تنبيهات جديدة' : 'No new alerts'),
+          : (lang === 'ar' ? 'لا توجد تنبيهات جديدة' : 'No new alerts'),
       );
     } catch (e: any) {
       notify(e.message, 'error');
@@ -296,10 +296,10 @@ export const NotificationsPage: React.FC = () => {
           <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400 text-sm">
             <Bell className="w-8 h-8 mx-auto mb-2 opacity-40" />
             {filter === 'unread' && category === '' && branchId === ''
-              ? (lang === 'ar' ? 'مفيش تنبيهات غير مقروءة، كله تمام' : 'No unread alerts. All caught up.')
+              ? (lang === 'ar' ? 'لا توجد تنبيهات غير مقروءة، كله تمام' : 'No unread alerts. All caught up.')
               : filtersActive
-              ? (lang === 'ar' ? 'مفيش تنبيهات مطابقة للفلاتر الحالية' : 'No alerts match the current filters')
-              : (lang === 'ar' ? 'مفيش تنبيهات دلوقتي، كله تمام' : 'All caught up. No alerts here.')}
+              ? (lang === 'ar' ? 'لا توجد تنبيهات مطابقة للفلاتر الحالية' : 'No alerts match the current filters')
+              : (lang === 'ar' ? 'لا توجد تنبيهات دلوقتي، كله تمام' : 'All caught up. No alerts here.')}
           </div>
         )}
       </div>

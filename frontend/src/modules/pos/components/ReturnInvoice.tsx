@@ -207,7 +207,7 @@ export const ReturnInvoice: React.FC<{ branchId: number; onDone?: (ret?: any) =>
           {custOpen && !picked && custQuery.trim() !== '' && (
             <div className="absolute z-30 mt-1 w-80 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
               {custMatches.length === 0 && (
-                <div className="px-3 py-2 text-slate-400 text-xs">{L('مفيش عميل بالبيانات دي (هيتسجل كزبون نقدي)', 'No match (kept as a walk-in)')}</div>
+                <div className="px-3 py-2 text-slate-400 text-xs">{L('لا يوجد عميل بالبيانات دي (هيتسجل كزبون نقدي)', 'No match (kept as a walk-in)')}</div>
               )}
               {custMatches.map((c) => (
                 <button

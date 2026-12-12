@@ -458,7 +458,7 @@ export const MedicinesPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-0 basis-full lg:basis-auto">
           <div className="relative flex-1 min-w-[160px]">
             <Search className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
-            <input
+            <input aria-label={lang === 'ar' ? 'بحث بالاسم العربي/الإنجليزي، الباركود أو المادة الفعالة...' : 'Search by AR/EN name, barcode, or active ingredient...'}
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -669,7 +669,7 @@ export const MedicinesPage: React.FC = () => {
                     ) : (
                       <div className="flex flex-col items-center gap-3 py-2">
                         <p className="text-slate-600 font-medium">
-                          {L('لسه مفيش أدوية. ضيف أول دوا أو استورد ملف CSV', 'No medicines yet. Add your first medicine or import a CSV.')}
+                          {L('لا توجد أدوية بعد. ضيف أول دوا أو استورد ملف CSV', 'No medicines yet. Add your first medicine or import a CSV.')}
                         </p>
                         {canManage && (
                           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -742,7 +742,7 @@ export const MedicinesPage: React.FC = () => {
               {review?.count === 0 && (
                 <div className="text-sm text-slate-600">
                   {pick('Nothing to review: every barcode carries a valid check digit.',
-                    'مفيش حاجة للمراجعة: كل الباركودات مطابقة.')}
+                    'لا يوجد شيء للمراجعة: كل الباركودات مطابقة.')}
                 </div>
               )}
               {review?.medicines?.map((m) => (
@@ -869,7 +869,7 @@ export const MedicinesPage: React.FC = () => {
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Barcode *', 'الباركود *')}</label>
                 <div className="flex items-start gap-2">
-                  <input required={!form.no_barcode_on_pack} disabled={form.no_barcode_on_pack} data-testid="medicine-barcode"
+                  <input aria-label={form.no_barcode_on_pack ? pick('Generated in-store code', 'هيتولّد كود داخلي') : ''} required={!form.no_barcode_on_pack} disabled={form.no_barcode_on_pack} data-testid="medicine-barcode"
                     value={form.barcode} onChange={(e) => setForm({ ...form, barcode: e.target.value })}
                     placeholder={form.no_barcode_on_pack ? pick('Generated in-store code', 'هيتولّد كود داخلي') : ''}
                     className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200 font-mono disabled:bg-slate-100" />
@@ -910,11 +910,11 @@ export const MedicinesPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Strength', 'التركيز')}</label>
-                <input value={form.strength} onChange={(e) => setForm({ ...form, strength: e.target.value })} placeholder={pick('e.g. 500mg', 'مثال: 500 مجم')} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input aria-label={pick('e.g. 500mg', 'مثال: 500 مجم')} value={form.strength} onChange={(e) => setForm({ ...form, strength: e.target.value })} placeholder={pick('e.g. 500mg', 'مثال: 500 مجم')} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{pick('Package Size', 'حجم العبوة')}</label>
-                <input value={form.package_size} onChange={(e) => setForm({ ...form, package_size: e.target.value })} placeholder={pick('e.g. 20 Tablets', 'مثال: 20 قرص')} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
+                <input aria-label={pick('e.g. 20 Tablets', 'مثال: 20 قرص')} value={form.package_size} onChange={(e) => setForm({ ...form, package_size: e.target.value })} placeholder={pick('e.g. 20 Tablets', 'مثال: 20 قرص')} className="w-full mt-1 px-3 py-2 rounded-xl border border-slate-200" />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">{lang === 'ar' ? 'عدد الأشرطة في العلبة' : 'Strips per box'}</label>
@@ -1092,7 +1092,7 @@ export const MedicinesPage: React.FC = () => {
                     </span>
                   </div>
                 ))}
-                {historyRows.length === 0 && <div className="text-xs text-slate-400">{pick('No recorded movements yet.', 'مفيش حركات مسجلة.')}</div>}
+                {historyRows.length === 0 && <div className="text-xs text-slate-400">{pick('No recorded movements yet.', 'لا توجد حركات مسجلة.')}</div>}
               </div>
             </div>
           </div>

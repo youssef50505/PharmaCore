@@ -32,7 +32,7 @@ describe('DeliveryPage (Arabic flows)', () => {
 
   it('shows the Arabic empty state', async () => {
     setup('admin', []);
-    expect(await screen.findByText('مفيش طلبات توصيل مفتوحة.')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد طلبات توصيل مفتوحة.')).toBeInTheDocument();
   });
 
   it('asks the Arabic cancel question and sends nothing when declined', async () => {

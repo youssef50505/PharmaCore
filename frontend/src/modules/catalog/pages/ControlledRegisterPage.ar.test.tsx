@@ -75,7 +75,7 @@ describe('ControlledRegisterPage (Arabic)', () => {
 
   it('shows the reversed-range warning in Arabic without calling the server again', async () => {
     const { calls } = setup(() => json(200, { total: 0, entries: [] }));
-    await screen.findByText('مفيش حركات مواد خاضعة للرقابة في الفترة دي.');
+    await screen.findByText('لا توجد حركات مواد خاضعة للرقابة في الفترة دي.');
     const n = calls.length;
     fireEvent.change(screen.getByLabelText('إلى'), { target: { value: '2000-01-01' } });
     expect(await screen.findByText('تاريخ البداية بعد تاريخ النهاية.')).toBeInTheDocument();
@@ -100,7 +100,7 @@ describe('ControlledRegisterPage (Arabic)', () => {
 
   it('warns in Arabic when the period is longer than two years', async () => {
     const { calls } = setup(() => json(200, { total: 0, entries: [] }));
-    await screen.findByText('مفيش حركات مواد خاضعة للرقابة في الفترة دي.');
+    await screen.findByText('لا توجد حركات مواد خاضعة للرقابة في الفترة دي.');
     const n = calls.length;
     fireEvent.change(screen.getByLabelText('من'), { target: { value: '2020-01-01' } });
     expect(await screen.findByText('الفترة طويلة جدا: سنتين كحد أقصى.')).toBeInTheDocument();
@@ -115,6 +115,6 @@ describe('ControlledRegisterPage (Arabic)', () => {
     );
     await screen.findByText('RX-77');
     await userEvent.click(screen.getByLabelText('المبيعات بدون بيانات روشتة فقط'));
-    expect(await screen.findByText('مفيش مبيعات من غير بيانات روشتة في الفترة دي.')).toBeInTheDocument();
+    expect(await screen.findByText('لا توجد مبيعات من غير بيانات روشتة في الفترة دي.')).toBeInTheDocument();
   });
 });

@@ -627,7 +627,7 @@ export const SettingsPage: React.FC = () => {
         <div className="divide-y divide-slate-100">
           {drivers.length === 0 && (
             <div className="text-xs text-slate-400 py-2">
-              {lang === 'ar' ? 'مفيش سواقين لسه' : 'No drivers yet'}
+              {lang === 'ar' ? 'لا يوجد سواقين بعد' : 'No drivers yet'}
             </div>
           )}
           {drivers.map((d) => (

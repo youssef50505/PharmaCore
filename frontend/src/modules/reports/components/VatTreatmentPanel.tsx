@@ -182,7 +182,7 @@ export const VatTreatmentPanel: React.FC<{ branchId?: number | null }> = ({ bran
             {rows.length === 0 && (
               <tr>
                 <td colSpan={6} className="px-2 sm:px-4 py-6 text-center text-xs text-slate-500">
-                  {pick('Nothing left to classify.', 'مفيش أصناف محتاجة تصنيف.')}
+                  {pick('Nothing left to classify.', 'لا توجد أصناف محتاجة تصنيف.')}
                 </td>
               </tr>
             )}
