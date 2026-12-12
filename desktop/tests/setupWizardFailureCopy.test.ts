@@ -97,3 +97,14 @@ describe('setup wizard failure copy', () => {
     expect(detail(text)).toContain('Traceback');
   });
 });
+
+// Skipping the printer step is allowed, and it silently turns silent printing off: every receipt then opens the
+// Windows print dialog. The screen has to say so before the person walks into their first sale.
+describe('the printer step says what skipping it costs', () => {
+  it('carries the warning about silent printing', () => {
+    const hint = /pr-skip-hint/.test(html);
+    expect(hint).toBe(true);
+    expect(html).toContain('الطباعة الصامتة هتفضل مقفولة');
+    expect(html).toContain('silent printing stays off');
+  });
+});
