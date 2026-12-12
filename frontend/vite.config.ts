@@ -51,6 +51,21 @@ export default defineConfig({
               test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
             },
             {
+              // tesseract.js is imported by one screen - the box scan - and only when it runs. Left to the `vendor` group
+              // below it would sit in every cold start and in the till's own path; named here it becomes its own chunk,
+              // fetched the first time someone scans a box. Measured on the 2026-12-12 build: vendor 71.2 -> 66.5 KB, cashier path 172.8 -> 168.1 KB.
+              name: 'tesseract',
+              test: /[\\/]node_modules[\\/]tesseract\.js[\\/]/,
+            },
+            {
+              // The bilingual sentence tables are read only when a refusal needs one, and they are ~22 KB of source.
+              // They live under src/shared/api, so without this line the `shared` group below sweeps them back into the
+              // chunk every cold start downloads (measured: it did exactly that). Named here they travel as their own
+              // chunk, fetched the first time a screen has to say why something was refused.
+              name: 'sentences',
+              test: /[\\/]src[\\/]shared[\\/]api[\\/](?:errorMessages|inventoryErrors|deliveryErrors)\.ts$/,
+            },
+            {
               // Shared app code in one chunk: separate per-file chunks cost ~2.7 KB gzip in stream overhead (448 vs 451 KB total).
               name: 'shared',
               test: /[\\/]src[\\/]shared[\\/]/,
