@@ -423,8 +423,8 @@ export const SecurityBackupPage: React.FC = () => {
             </div>
             <p className="text-xs text-rose-800/90 mt-1 leading-relaxed">
               {lang === 'ar'
-                ? 'قاعدة البيانات ممكن تكون ناقصة قيود، فأي شغل جديد عليها بيزوّد المشكلة. رجّع النسخة الآمنة اللي تحت دي قبل أي شغل تاني، وبعدها بلّغ المالك.'
-                : 'The database may be missing constraints, and new work on it makes that worse. Restore the safety copy below before anything else, then tell the owner.'}
+                ? 'الاسترجاع اتقطع قبل ما يخلص، فقاعدة البيانات ممكن تكون ناقصة قيود، وأي شغل جديد عليها بيزوّد المشكلة. رجّع النسخة الآمنة اللي تحت دي قبل أي شغل تاني، وبعدها بلّغ المالك.'
+                : 'The restore was interrupted before it finished, so the database may be missing constraints, and new work on it makes that worse. Restore the safety copy below before anything else, then tell the owner.'}
               {restoreIncomplete.started_at ? (
                 <span className="text-rose-700">
                   {' '}
