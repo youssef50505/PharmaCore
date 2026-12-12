@@ -28,7 +28,7 @@ test('system health panel (Arabic)', async ({ page }) => {
   await page.getByRole('button', { name: 'فحص', exact: true }).first().click();
   await expect(page.getByTestId('first-day-restore_tested')).toHaveAttribute('data-done', '1', { timeout: 15_000 });
   await expect(panel.getByTestId('health-backup')).toContainText('أقل من ساعة', { timeout: 15_000 });
-  await expect(panel.getByTestId('health-errors')).toContainText('مفيش أخطاء');
+  await expect(panel.getByTestId('health-errors')).toContainText('لا توجد أخطاء');
   // diagnostics bundle downloads as one JSON file with no secrets
   const [dl] = await Promise.all([page.waitForEvent('download'), panel.getByTestId('diagnostics-download').click()]);
   expect(dl.suggestedFilename()).toMatch(/^pharmacore-diagnostics-.*\.json$/);
