@@ -28,7 +28,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core import database as _db
-from app.core.database import IS_SQLITE, SessionLocal, engine
+from app.core.database import IS_SQLITE
 from app.modules.platform.pg_restore_errors import restore_errors, restore_failure
 from app.core.security import log_audit
 from app.core import clock
@@ -167,7 +167,7 @@ def _pg_conn() -> tuple[str, dict]:
     """(connection URL without the password, environment carrying PGPASSWORD). The password
     goes through the environment because command-line arguments are visible to every process
     on the host."""
-    u = engine.url.set(drivername="postgresql")
+    u = _db.engine.url.set(drivername="postgresql")
     env = dict(os.environ)
     if u.password:
         env["PGPASSWORD"] = u.password
@@ -385,11 +385,16 @@ def _backup_dir() -> Path:
 _TRUE = {"1", "true", "yes", "on"}
 
 
+def _new_session():
+    """A session on the engine that is bound right now, not the one that was bound at import (#2499)."""
+    return _db.SessionLocal()
+
+
 def live_sqlite_path() -> Optional[Path]:
     """The SQLite file the app is actually using (from DATABASE_URL), or None on PostgreSQL."""
     if not IS_SQLITE:
         return None
-    return Path(engine.url.database)
+    return Path(_db.engine.url.database)
 
 
 def consistent_backup(src_path: Path, dst_path: Path) -> None:
@@ -432,7 +437,7 @@ def _mirror_to_second_destination(dest: Path) -> Optional[str]:
     from app.modules.platform.backup_destinations import mirror_snapshot, second_destination
     from app.shared.services import get_settings_dict
 
-    db = SessionLocal()
+    db = _new_session()
     try:
         s = get_settings_dict(db)
     finally:
@@ -597,7 +602,7 @@ def run_scheduled_backup_if_due(now: Optional[float] = None) -> Optional[str]:
     if not IS_SQLITE and not pg_tools_available():
         return None
     now = time.time() if now is None else now
-    db = SessionLocal()
+    db = _new_session()
     try:
         enabled, interval_hours, keep_last = _scheduled_settings(db)
         if not enabled:

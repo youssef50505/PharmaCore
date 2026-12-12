@@ -12,6 +12,7 @@ TMP = Path(tempfile.mkdtemp(prefix="pharmacore_pg_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'pg.db').as_posix()}"
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import app.core.database as dbm
 from app.modules.platform import backups  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 import app.models  # noqa: E402,F401  registers every table before create_all
@@ -68,7 +69,7 @@ class PgBackupUnitTests(unittest.TestCase):
     def test_pg_conn_drops_driver_suffix_and_keeps_password_out_of_the_url(self):
         from sqlalchemy.engine import make_url
         fake = mock.Mock(url=make_url("postgresql+psycopg2://u:p@db:5432/x"))
-        with mock.patch.object(backups, "engine", fake):
+        with mock.patch.object(dbm, "engine", fake):
             url, env = backups._pg_conn()
         self.assertEqual(url, "postgresql://u@db:5432/x")
         self.assertEqual(env["PGPASSWORD"], "p")
@@ -206,7 +207,7 @@ class PgBackupIntegrationTests(unittest.TestCase):
         with eng.connect() as c:
             n0 = c.execute(text("SELECT COUNT(*) FROM users")).scalar()
         with mock.patch.object(backups, "IS_SQLITE", False), \
-             mock.patch.object(backups.engine, "url", eng.url):
+             mock.patch.object(dbm.engine, "url", eng.url):
             dest = backups.create_backup_file()
             self.assertTrue(dest.name.endswith(".dump"))
             report = backups.inspect_backup(dest)

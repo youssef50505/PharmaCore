@@ -11,7 +11,8 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core import clock
-from app.core.database import BACKUP_DIR, WRITE_LOCK, engine
+import app.core.database as _dbm
+from app.core.database import BACKUP_DIR, WRITE_LOCK
 from app.core.errors import ApiError
 from app.modules.platform import backups
 from app.modules.platform.backups import (
@@ -133,7 +134,7 @@ def upgrade_restored_schema() -> tuple[bool, str]:
 def _schema_behind() -> bool:
     from app.core.schema_guard import schema_is_behind
     try:
-        return schema_is_behind(engine)
+        return schema_is_behind(_dbm.engine)
     except Exception:
         return False
 
@@ -149,7 +150,7 @@ def _restore_postgres(db: Session, plain_source: Path, live_path) -> Path:
     with WRITE_LOCK:
         safety_path = BACKUP_DIR / f"pre_restore_safety_{_safety_stamp()}{DUMP_SUFFIX}"
         db.close()
-        engine.dispose()
+        _dbm.engine.dispose()
         saved = None
         try:
             pg_dump_to(safety_path)
@@ -175,7 +176,7 @@ def _restore_sqlite(db: Session, plain_source: Path, live_path) -> Path:
             consistent_backup(live_path, safety_path)
             safety_path = encrypt_backup(safety_path)
         db.close()
-        engine.dispose()
+        _dbm.engine.dispose()
         # Use SQLite online backup API to restore cleanly and remove stale WAL/SHM sidecars
         for sidecar in (Path(f"{live_path}-wal"), Path(f"{live_path}-shm")):
             if sidecar.exists():
