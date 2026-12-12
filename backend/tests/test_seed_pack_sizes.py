@@ -41,6 +41,26 @@ def _sample_packs() -> dict:
     return out
 
 
+def _stamp_head() -> None:
+    """Write the newest migration revision on the database this module just built.
+
+    `create_all` builds the current schema but writes no `alembic_version` row, and the schema guard reads that row
+    before the app answers. In a shard where a migration test ran first, the row is left at an older revision and this
+    module is refused with `SchemaOutOfDate` for a schema that is actually current - the py3.13 job failed exactly that
+    way (#2713). Stamping here says the truth about the database in front of the guard instead of turning the guard
+    down: it still refuses a database that really is behind, because that one is not built by create_all.
+    """
+    from alembic import command
+    from alembic.config import Config
+
+    backend = Path(__file__).resolve().parent.parent
+    cfg = Config(str(backend / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend / "migrations"))
+    with engine.begin() as conn:
+        cfg.attributes["connection"] = conn
+        command.stamp(cfg, "head")
+
+
 class SeedPackSizeTests(unittest.TestCase):
     """unittest, like the rest of the suite: this file was written for pytest, so `unittest discover` imported it and
     ran nothing - four tests of the seeded pack sizes that never counted as coverage anywhere."""
@@ -49,6 +69,7 @@ class SeedPackSizeTests(unittest.TestCase):
     def setUpClass(cls):
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
+        _stamp_head()
         db = SessionLocal()
         try:
             seed_database(db)
