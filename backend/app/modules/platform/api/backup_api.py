@@ -29,6 +29,18 @@ def list_backups(current_user: User = Depends(require_roles(["admin"]))):
     return backup_service.list_backups()
 
 
+@router.get("/api/security/restore-incomplete")
+def restore_incomplete(current_user: User = Depends(require_roles(["admin"]))):
+    """The restore this server started and never finished, or null.
+
+    A restore interrupted by a power cut leaves the database half swapped and nobody to read the answer that was
+    on its way back to the browser. The marker is written to the backup folder before the live database is touched,
+    so after a restart this endpoint still names the snapshot the owner has to bring back."""
+    from app.modules.platform import backups
+
+    return backups.incomplete_restore()
+
+
 @router.post("/api/security/backup")
 def create_backup(
     allow_unrestorable: bool = Query(False, description="Take the backup even though this server cannot restore it "
