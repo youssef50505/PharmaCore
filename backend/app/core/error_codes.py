@@ -104,6 +104,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "staff_not_found": "Unknown or unavailable staff member (400).",
     "staff_inactive": "Staff member is deactivated (400).",
     "staff_wrong_branch": "Staff member belongs to another branch (400).",
+    "return_wrong_branch": "The sale was made in another branch, so the refund has to come out of that branch's drawer (409).",
     "staff_in_open_shift": "Staff member is already in another open shift (400).",
     "staff_cannot_hold_drawer": "Staff member's role cannot be responsible for a drawer (400).",
     "cash_out_category_invalid": "Unknown cash-out category (400).",
