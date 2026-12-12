@@ -46,6 +46,12 @@ describe('the catalogue is loaded once per branch', () => {
     expect(s.calls.length).toBe(1);
   });
 
+  it('asks for the selling view, which leaves the per-batch list out of the payload', async () => {
+    const s = server();
+    await mod.loadCatalogue(1);
+    expect(s.calls[0]).toContain('view=pos');
+  });
+
   it('answers a later caller from the list already in hand', async () => {
     const s = server();
     await mod.loadCatalogue(1);
