@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta
 from typing import Optional
 import re
 from sqlalchemy.orm import Session, joinedload
+from app.modules.platform import alerts
 from app.core import clock
 from app.models import Attendance, Branch, Notification, SystemSetting, User
 from app.core.monthcheck import check_year_month
@@ -117,16 +118,14 @@ def sweep_auto_checkout(db: Session) -> int:
             details=f"Auto-closed forgotten check-in at shift end {end_dt.isoformat()}.",
             username="system",
         )
-        db.add(
-            Notification(
-                title_en="Automatic check-out",
-                title_ar="انصراف تلقائي",
-                message_en=f"{a.user.full_name_en if a.user else 'A staff member'} forgot to check out on {a.work_date.isoformat()}; the day was closed automatically at shift end.",
-                message_ar=f"{a.user.full_name_ar if a.user else 'موظف'} نسي يسجل الانصراف يوم {a.work_date.isoformat()}؛ اليوم اتقفل تلقائيًا في نهاية الشفت.",
-                category="attendance",
-                severity="warning",
-                branch_id=a.branch_id,
-            )
+        # through _upsert with a key per attendance row: two forgotten days are two notes, the same row closed twice is
+        # one, and a plain insert would hit the unread index on the second note of the same day (#2423)
+        alerts._upsert(
+            db, category="attendance", severity="warning", branch_id=a.branch_id,
+            dedupe_key=f"attendance:auto_checkout:{a.id}",
+            title_en="Automatic check-out", title_ar="انصراف تلقائي",
+            message_en=f"{a.user.full_name_en if a.user else 'A staff member'} forgot to check out on {a.work_date.isoformat()}; the day was closed automatically at shift end.",
+            message_ar=f"{a.user.full_name_ar if a.user else 'موظف'} نسي يسجل الانصراف يوم {a.work_date.isoformat()}؛ اليوم اتقفل تلقائيًا في نهاية الشفت.",
         )
         closed += 1
     if closed:

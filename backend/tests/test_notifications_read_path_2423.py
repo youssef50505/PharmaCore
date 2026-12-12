@@ -108,22 +108,46 @@ class NotificationReadPathTests(unittest.TestCase):
         finally:
             db2.close()
         self.assertFalse(added, "the duplicate write must report that it added nothing")
-        self.assertEqual(self.count(), seen, "one unread alert per (category, title, branch), enforced by the database")
+        self.assertEqual(self.count(), seen, "one unread alert per (branch, dedupe_key), enforced by the database")
 
     def test_the_database_refuses_a_second_unread_row_for_the_same_alert(self):
+        # `is_read` is a real boolean on postgres and 0/1 on sqlite: the literal follows the dialect
         db = SessionLocal()
+        false = "false" if db.get_bind().dialect.name == "postgresql" else "0"
+        sql = ("INSERT INTO notifications (title_en, title_ar, message_en, message_ar, category, severity,"
+               f" is_read, branch_id, dedupe_key) VALUES ('Dup', 'د', 'm', 'م', 'expiry', 'warning', {false}, 2, 'dup:1')")
         try:
-            db.execute(text(
-                "INSERT INTO notifications (title_en, title_ar, message_en, message_ar, category, severity, is_read, branch_id)"
-                " VALUES ('Dup', 'د', 'm', 'م', 'expiry', 'warning', 0, 2)"))
+            db.execute(text(sql))
             db.commit()
             with self.assertRaises(Exception):
-                db.execute(text(
-                    "INSERT INTO notifications (title_en, title_ar, message_en, message_ar, category, severity, is_read, branch_id)"
-                    " VALUES ('Dup', 'د', 'm', 'م', 'expiry', 'warning', 0, 2)"))
+                db.execute(text(sql))
                 db.commit()
         finally:
             db.rollback()
+            db.close()
+
+    def test_two_accounts_are_two_rows(self):
+        """The key is per account: a failed login for one account must not swallow the note about another."""
+        db = SessionLocal()
+        try:
+            self.assertTrue(alerts._upsert(
+                db, category="security", branch_id=None, severity="warning", dedupe_key="login_failed:first",
+                title_en="Failed Login Attempt", title_ar="محاولة تسجيل دخول فاشلة",
+                message_en="first", message_ar="أول"))
+            self.assertTrue(alerts._upsert(
+                db, category="security", branch_id=None, severity="warning", dedupe_key="login_failed:second",
+                title_en="Failed Login Attempt", title_ar="محاولة تسجيل دخول فاشلة",
+                message_en="second", message_ar="تاني"))
+            db.commit()
+            rows = (db.query(Notification)
+                    .filter(Notification.dedupe_key.in_(["login_failed:first", "login_failed:second"])).count())
+            self.assertEqual(2, rows, "two accounts, two unread rows")
+            self.assertFalse(alerts._upsert(
+                db, category="security", branch_id=None, severity="warning", dedupe_key="login_failed:first",
+                title_en="Failed Login Attempt", title_ar="محاولة تسجيل دخول فاشلة",
+                message_en="first again", message_ar="أول تاني"), "the same account twice is still one row")
+            db.commit()
+        finally:
             db.close()
 
     def test_a_read_alert_can_come_back(self):

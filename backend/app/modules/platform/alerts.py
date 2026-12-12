@@ -92,12 +92,22 @@ def _int(settings: dict, key: str, default: int) -> int:
 
 
 def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message_en: str, message_ar: str,
-            severity: str, branch_id: Optional[int], once: bool = False) -> bool:
+            severity: str, branch_id: Optional[int], once: bool = False,
+            dedupe_key: Optional[str] = None) -> bool:
     """One notification per (category, title, branch). Unread ones are refreshed in place.
-    once=True never repeats an event, even after it was read. Returns True when something new was added."""
+    once=True never repeats an event, even after it was read. Returns True when something new was added.
+
+    `dedupe_key` is what the unread unique index compares: two alerts with the same key and branch cannot both be
+    unread. The default keeps the older rule (one per category and title); a producer that must tell two alerts apart -
+    two failed logins for two accounts - passes its own key."""
+    key = dedupe_key if dedupe_key is not None else f"{category}:{title_en}"[:200]
     q = db.query(Notification).filter(
         Notification.category == category, Notification.title_en == title_en, Notification.branch_id == branch_id
     )
+    if dedupe_key is not None:
+        # a producer that tells two alerts apart: the read has to use the same key as the index, or the second account
+        # would be swallowed here instead of at the database
+        q = q.filter(Notification.dedupe_key == key)
     if not once:
         q = q.filter(Notification.is_read == False)  # noqa: E712
     existing = q.first()
@@ -106,7 +116,7 @@ def _upsert(db: Session, *, category: str, title_en: str, title_ar: str, message
             existing.message_en, existing.message_ar, existing.severity = message_en, message_ar, severity
         return False
     values = dict(title_en=title_en, title_ar=title_ar, message_en=message_en, message_ar=message_ar,
-                  category=category, severity=severity, branch_id=branch_id)
+                  category=category, severity=severity, branch_id=branch_id, dedupe_key=key)
     # Written with ON CONFLICT DO NOTHING, not with a plain INSERT: the read above cannot see a second worker's insert,
     # so both workers used to write the row and every alert was stored twice per scan cycle (#2423). The unique index
     # on the unread alert is what makes the second write a no-op; `rowcount` says whether this call added anything.

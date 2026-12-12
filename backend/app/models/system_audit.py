@@ -25,13 +25,18 @@ from app.models.base import Money, Price, local_now
 
 class Notification(Base):
     __tablename__ = "notifications"
-    # One UNREAD alert per (category, title, branch), enforced at the database too: the app's check cannot see a second
+    # One UNREAD alert per (branch, dedupe_key), enforced at the database too: the app's check cannot see a second
     # worker's insert, and two workers scanning at the same moment wrote the same alert twice (#2423). The index covers
     # unread rows only, because a read alert that is still true is raised again - a plain unique index would refuse it.
-    __table_args__ = (Index("ux_notifications_unread_alert", "category", "title_en", text("coalesce(branch_id, -1)"),
+    # The key is per producer, not per title: two failed logins for two accounts are two things to look at, so their
+    # keys differ and neither row is swallowed by the other.
+    __table_args__ = (Index("ux_notifications_unread_alert", text("coalesce(branch_id, -1)"), "dedupe_key",
                             unique=True, sqlite_where=text("is_read = 0"), postgresql_where=text("is_read = false")),)
 
     id = Column(Integer, primary_key=True, index=True)
+    # what makes two alerts "the same alert" for the unread index: "login_failed:admin", "low_stock:<branch>:..." etc.
+    # NULL means "no dedupe" - a plain insert that can never collide.
+    dedupe_key = Column(String(200), nullable=True)
     title_en = Column(String(180), nullable=False)
     title_ar = Column(String(180), nullable=False)
     message_en = Column(String(400), nullable=False)
