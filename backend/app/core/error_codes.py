@@ -163,6 +163,7 @@ SPECIFIC_CODES: dict[str, str] = {
     "batch_mismatch": "The batch does not exist in that branch, or does not belong to that medicine (400).",
     "batch_not_active": "The batch is expired, disposed or returned (400).",
     "batch_empty": "The batch has no stock (400).",
+    "batch_has_no_supplier": "This lot has no supplier on it, so a return would credit nobody; dispose of it instead (400).",
     "batch_changed": "The batch changed while being handled; retry (409).",
     "batch_wrong_supplier": "The batch was not supplied by this supplier (400).",
     "batch_not_returnable": "Only active batches can be returned to a supplier (400).",

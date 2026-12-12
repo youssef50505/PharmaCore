@@ -103,6 +103,9 @@ class ExpirationsApiContractTests(unittest.TestCase):
         row_keys = {
             "id", "medicine_id", "medicine_name_en", "medicine_name_ar", "barcode",
             "branch_name_en", "branch_name_ar", "supplier_name", "batch_number",
+            # the supplier's id, not only its name: a lot with none cannot go back to a supplier, and the page leaves
+            # the return button off on that (#1787)
+            "supplier_id",
             "expiry_date", "days_left", "quantity", "unit", "loose_units", "loose_unit",
             "units_per_box", "cost_value", "status",
         }
