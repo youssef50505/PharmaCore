@@ -27,6 +27,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models import Notification, User
+from app.modules.platform import alerts
 from app.modules.auth.sessions import device_id_of, login_session, shared_mode_on
 from app.schemas import ChangePasswordRequest, LoginRequest
 from app.shared.services import get_settings_dict
@@ -38,27 +39,27 @@ FAILED_LOGIN_NOTE_CAP = 20  # per window, across all usernames, so spraying name
 
 def _notify_failed_login(db: Session, uname: str) -> None:
     """One owner notification per username per window, and a global cap per window.
-    Every failure is still written to the audit log; this only keeps the bell readable."""
+    Every failure is still written to the audit log; this only keeps the bell readable.
+
+    Written through `alerts._upsert` with a key of its own (`login_failed:<username>`), not with a plain insert: the
+    unread index refuses a second unread row for the same key, and two accounts must not be collapsed into one row -
+    the row has to say which account someone was trying (#2423)."""
     since = clock.now() - FAILED_LOGIN_NOTE_WINDOW
     base = db.query(Notification).filter(
         Notification.category == "security",
         Notification.created_at >= since,
         Notification.title_en == "Failed Login Attempt",
     )
-    msg = f"Failed authentication attempt for username '{uname}'."
-    if base.filter(Notification.message_en == msg).first() is not None:
+    if base.filter(Notification.message_en == f"Failed authentication attempt for username '{uname}'.").first():
         return
     if base.count() >= FAILED_LOGIN_NOTE_CAP:
         return
-    db.add(
-        Notification(
-            title_en="Failed Login Attempt",
-            title_ar="محاولة تسجيل دخول فاشلة",
-            message_en=msg,
-            message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
-            category="security",
-            severity="warning",
-        )
+    alerts._upsert(
+        db, category="security", branch_id=None, severity="warning",
+        dedupe_key=f"login_failed:{uname}",
+        title_en="Failed Login Attempt", title_ar="محاولة تسجيل دخول فاشلة",
+        message_en=f"Failed authentication attempt for username '{uname}'.",
+        message_ar=f"فشلت محاولة تسجيل الدخول لاسم المستخدم '{uname}'.",
     )
 
 

@@ -8,6 +8,7 @@ from fastapi import Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.modules.platform import alerts
 from app.core import clock
 from app.core.database import WRITE_LOCK
 from app.core.errors import ApiError
@@ -149,14 +150,15 @@ def switch_user_flow(payload: SwitchRequest, request: Request, db: Session, curr
             # The throttle just kicked in for this person: tell the owner once per lockout.
             who = target.full_name_en if target else f"#{payload.user_id}"
             who_ar = target.full_name_ar if target else f"#{payload.user_id}"
-            db.add(Notification(
+            # one note per account being switched to, not one per title: the key keeps them apart (#2423)
+            alerts._upsert(
+                db, category="security", severity="warning", branch_id=None,
+                dedupe_key=f"quick_switch:{payload.user_id}",
                 title_en="Repeated wrong PIN on the shared computer",
                 title_ar="محاولات PIN غلط متكررة على الجهاز المشترك",
                 message_en=f"{LOGIN_FREE_TRIES} wrong PIN/password attempts to switch to {who} (from {current_user.username}). Further attempts are delayed.",
                 message_ar=f"{LOGIN_FREE_TRIES} محاولات PIN أو كلمة مرور غلط للتبديل إلى {who_ar} (من حساب {current_user.username}). المحاولات القادمة هتتأخر.",
-                category="security",
-                severity="warning",
-            ))
+            )
         db.commit()
         # 403, not 401: a 401 would make the browser drop the CURRENT user's session.
         raise ApiError(403, "pin_or_password_wrong", "Wrong PIN or password.")
