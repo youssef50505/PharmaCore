@@ -5,6 +5,7 @@ import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { PayslipButton } from '@/modules/hr/components/PayslipButton';
+import { MonthField } from '@/shared/ui/MonthField';
 
 interface Emp { user_id: number; name_en: string; name_ar: string; net_pay: number; paid: boolean; paid_amount: number | null; paid_at: string | null }
 interface Run { month: string; locked?: boolean; unpaid_after_lock?: number; employees: Emp[]; total_net: number; total_paid: number; unpaid_count: number; unpaid_total: number; no_pay_count?: number; no_pay_advance_count?: number; no_pay_nothing_due_count?: number; no_pay_employees?: { user_id: number; name_en: string; name_ar: string; net_pay: number; reason?: 'advance' | 'nothing_due' }[]; insurance_employer_missing_count?: number; insurance_employer_missing?: { user_id: number; name_en: string; name_ar: string }[] }
@@ -66,7 +67,7 @@ export const PayrollRunPage: React.FC = () => {
       <h1 className="text-xl font-extrabold text-slate-800">{pick('Payroll run', 'صرف المرتبات')}</h1>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-600">{pick('Month', 'الشهر')}
-          <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
+          <MonthField value={month} onChange={(v) => setMonth(v)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs" />
         </label>
         <label className="text-xs text-slate-600">{pick('Pay by', 'طريقة الدفع')}
           <select value={method} onChange={(e) => setMethod(e.target.value)} className="block px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">

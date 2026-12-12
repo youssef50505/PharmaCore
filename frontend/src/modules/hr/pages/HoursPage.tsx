@@ -14,6 +14,7 @@ import { SessionHoursPanel } from '@/modules/hr/components/SessionHoursPanel';
 import { localIsoMonth } from '@/shared/i18n/localDate';
 import { parseMoney } from '@/shared/lib/countInput';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { MonthField } from '@/shared/ui/MonthField';
 
 interface HoursData {
   month: string;
@@ -118,7 +119,7 @@ export const HoursPage: React.FC = () => {
         </div>
 <div className="flex items-center flex-wrap gap-2 max-w-full">
           {isOwnerRole(user?.role) && <PayslipButton month={month} />}
-                  <input type="month" aria-label={ar ? 'الشهر' : 'Month'} value={month} onChange={(e) => { setMonth(e.target.value); setLive(false); }} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
+                  <MonthField ariaLabel={ar ? 'الشهر' : 'Month'} value={month} onChange={(v) => { setMonth(v); setLive(false); }} className="min-w-0 max-w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
         </div>
       </div>
 
