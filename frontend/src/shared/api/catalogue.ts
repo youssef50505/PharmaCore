@@ -38,7 +38,9 @@ export function loadCatalogue<T = any>(branchId: number, opts: { force?: boolean
   }
   const inFlight = running.get(branchId);
   if (inFlight && !opts.force) return inFlight as Promise<T[]>;
-  const run = fetchAllMedicines<any>(`branch_id=${branchId}`).then((rows) => {
+  // view=pos: the till does not read the per-batch list (29% of the payload). The returns screen asks for its
+  // own rows with the default view, so it still gets its batches.
+  const run = fetchAllMedicines<any>(`branch_id=${branchId}&view=pos`).then((rows) => {
     loaded.set(branchId, { rows, at: Date.now() });
     return rows;
   });

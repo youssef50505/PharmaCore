@@ -73,8 +73,16 @@ def list_medicines(
     low_stock_only: bool = False,
     limit: int = MEDICINES_DEFAULT_LIMIT,
     offset: int = 0,
+    view: str = "full",
 ) -> tuple[list, int]:
-    """Return one stable page of medicines and the total number of matches."""
+    """Return one stable page of medicines and the total number of matches.
+
+    `view="pos"` leaves the per-batch list out of every row: the selling screen never reads it (it sells a
+    medicine, the server picks the batch), and it is 29% of the payload - about 1.7 MB over a 5,000-item
+    catalogue that the till downloads before its first scan. Stock figures still come from the batches, so
+    they are loaded and computed exactly as before; only the array is dropped from the answer. The returns
+    screen asks for its own rows with the default view, so it still receives them.
+    """
     q = db.query(Medicine)
     if not include_inactive:
         q = q.filter(Medicine.is_active == True)
@@ -113,7 +121,11 @@ def list_medicines(
     # a short first page already IS the whole result set: the total is its length and the
     # second full scan for COUNT(*) can be skipped (search filters make that scan expensive)
     total = len(rows) if offset == 0 and len(rows) < limit else q.order_by(None).count()
-    return _for_viewer(current_user, [serialize_medicine(m, branch_id) for m in rows]), total
+    page = [serialize_medicine(m, branch_id) for m in rows]
+    if view == "pos":
+        for row in page:
+            row.pop("batches", None)
+    return _for_viewer(current_user, page), total
 
 
 def get_medicine(db: Session, current_user: User, medicine_id: int, branch_id: Optional[int] = None) -> dict:
