@@ -209,6 +209,7 @@
         account_owner: ['لازم حساب مالك للصيدلية الجديدة. كمّل بيانات المالك في الصفحة اللي قبل دي.', 'A new pharmacy needs an owner account. Fill in the owner details on the previous page.'],
         server: ['عنوان السيرفر مش صحيح. اكتبه بالشكل http://192.168.1.10:8000 وحاول تاني.', 'That server address is not valid. Write it as http://192.168.1.10:8000 and try again.'],
         busy: ['الإعداد شغال بالفعل. استنى لحد ما يخلص.', 'Setup is already running. Wait for it to finish.'],
+        printer: ['الطابعة مش متاحة أو مش متوصلة. اتأكد إنها متوصلة ومشغّلة ومختارة فوق، وجرّب تاني.', 'The printer is not available or not connected. Check it is connected, switched on and chosen above, then try again.'],
         generic: ['مقدرناش نكمّل الإعداد. جرّب تاني؛ لو اتكرر ابعت السطور اللي تحت للدعم.', 'Setup could not finish. Try again; if it repeats, send the lines below to support.'],
       };
       function bil(c) { return c[0] + ' / ' + c[1]; }
@@ -300,10 +301,10 @@
       }
       $('bk-dir').addEventListener('change', checkDir);
       $('pr-test').addEventListener('click', function () {
-        bridge.printTestReceipt({ deviceName: $('pr-name').value || undefined, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80 }).then(function (r) { msg(r.ok ? 'أُرسل / Sent' : (r.error || 'Failed'), r.ok ? 'ok' : 'bad'); });
+        bridge.printTestReceipt({ deviceName: $('pr-name').value || undefined, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80 }).then(function (r) { msg(r.ok ? 'أُرسل / Sent' : withDetail(bil(WIZ_TEXT.printer), r.error), r.ok ? 'ok' : 'bad'); });
       });
       $('pr-cal').addEventListener('click', function () {
-        bridge.printCalibrationSlip({ deviceName: $('pr-name').value || undefined, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80 }).then(function (r) { msg(r.ok ? 'أُرسل / Sent' : (r.error || 'Failed'), r.ok ? 'ok' : 'bad'); });
+        bridge.printCalibrationSlip({ deviceName: $('pr-name').value || undefined, paperWidthMm: Number($('pr-width').value) === 58 ? 58 : 80 }).then(function (r) { msg(r.ok ? 'أُرسل / Sent' : withDetail(bil(WIZ_TEXT.printer), r.error), r.ok ? 'ok' : 'bad'); });
       });
       if (!bridge) { msg('الجسر غير متاح / Desktop bridge unavailable', 'bad'); return; }
       Promise.all([bridge.setup.getState(), bridge.listPrinters().catch(function () { return []; })]).then(function (res) {

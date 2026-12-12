@@ -350,7 +350,9 @@ export const DesktopControlPanel: React.FC = () => {
       if (res.ok) {
         notify(L('تم إرسال ورقة المعايرة للطابعة', 'Calibration slip sent to the printer'));
       } else {
-        notify(res.error || L('تعذر طباعة ورقة المعايرة', 'Failed to print the calibration slip'), 'error');
+        // the spooler's English is not a sentence a pharmacist can act on: say what to check, and keep the raw text
+        // in the log the panel already collects
+        notify(L('الطابعة مش متاحة دلوقتي — اتأكد إنها متوصلة ومشغّلة ومختارة في الإعدادات، وجرّب تاني.', 'The printer is not available right now. Check it is connected, switched on and selected in Settings, then try again.'), 'error');
       }
     } catch (err: any) {
       notify(err?.message || L('تعذر طباعة ورقة المعايرة', 'Failed to print the calibration slip'), 'error');
