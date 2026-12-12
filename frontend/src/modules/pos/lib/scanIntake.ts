@@ -105,8 +105,18 @@ export class ScanBurst {
     this.active = false;
   }
 
-  feed(key: string, at: number): BurstFeed {
+  /**
+   * `modifiers` is what the key event carried. A held Control/Alt/Meta means the operator is asking the application
+   * for something (Ctrl+A selects the cell before typing over it), never aiming a barcode at it - the same rule the
+   * desktop capture learned the hard way (#2671). Counting the `a` of Ctrl+A as a first character made the next
+   * digit a burst, and the digit was swallowed: the cashier's quantity never arrived.
+   */
+  feed(key: string, at: number, modifiers: { control?: boolean; meta?: boolean; alt?: boolean } = {}): BurstFeed {
     const timestamp = Number.isFinite(at) ? at : 0;
+    if (modifiers.control || modifiers.meta || modifiers.alt) {
+      this.reset();
+      return { type: 'pass' };
+    }
     const terminator = TERMINATORS.includes(key);
 
     if (this.active) {

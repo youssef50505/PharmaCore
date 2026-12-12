@@ -85,4 +85,20 @@ describe('ScanBurst: a burst in a cell that also takes typing', () => {
     const done = burst.feed('4', 1600);
     expect(done).toEqual({ type: 'complete', raw: '1234', isBarcode: false });
   });
+
+  it('ignores keys typed with a modifier held, so Ctrl+A before typing is not a scan', () => {
+    const burst = new ScanBurst();
+    // select-all in a cell, then a digit 20ms later: the digit is typing, not the second character of a burst
+    expect(burst.feed('a', 1000, { control: true }).type).toBe('pass');
+    expect(burst.feed('2', 1020).type).toBe('pass');
+    expect(burst.pending).toBe(false);
+  });
+
+  it('ignores a modified key in the middle of a burst rather than swallowing it', () => {
+    const burst = new ScanBurst();
+    burst.feed('1', 1000);
+    burst.feed('2', 1005);
+    expect(burst.feed('a', 1010, { control: true }).type).toBe('pass');
+    expect(burst.pending).toBe(false);
+  });
 });

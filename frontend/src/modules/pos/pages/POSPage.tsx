@@ -1004,7 +1004,7 @@ export const POSPage: React.FC = () => {
 
   const handleCellKey = (e: React.KeyboardEvent<HTMLInputElement>, idx: number) => {
     const cell = Number((e.currentTarget as HTMLInputElement).dataset.c);
-    const result = scanBurstRef.current.feed(e.key, Date.now());
+    const result = scanBurstRef.current.feed(e.key, Date.now(), { control: e.ctrlKey, meta: e.metaKey, alt: e.altKey });
 
     if (result.type === 'pass') {
       // the value before this key lands is the value the cell must return to if a burst follows

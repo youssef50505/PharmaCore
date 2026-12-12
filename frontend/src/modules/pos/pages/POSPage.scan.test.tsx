@@ -101,6 +101,27 @@ describe('a scanned barcode at the till', () => {
     expect(await screen.findByText(/الباركود ده مش مسجل عندك/)).toBeInTheDocument();
   });
 
+  it('takes a quantity typed over a select-all (Ctrl+A then a digit)', async () => {
+    stubServer();
+    await renderPOS();
+    const boxCell = await addOneBox();
+    boxCell.focus();
+
+    let now = 9_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    // the e2e's own sequence, and a cashier's: select the cell's number, then type over it
+    const selectAll = fireEvent.keyDown(boxCell, { key: 'a', ctrlKey: true });
+    if (selectAll) fireEvent.change(boxCell, { target: { value: '1' } }); // select-all changes no text
+    now += 20;
+    const typed = fireEvent.keyDown(boxCell, { key: '2' });
+    // a key the till did not stop reaches the field; a swallowed one never does
+    if (typed) fireEvent.change(boxCell, { target: { value: '2' } });
+    clock.mockRestore();
+
+    await waitFor(() => expect((screen.getByLabelText(/باتشول - العلب/) as HTMLInputElement).value).toBe('2'));
+    expect(screen.queryByText(/الباركود ده مش مسجل عندك/)).not.toBeInTheDocument();
+  });
+
   it('still takes a quantity typed at human speed', async () => {
     stubServer();
     await renderPOS();
