@@ -435,7 +435,7 @@ export const SuppliersPage: React.FC = () => {
           items.push({ item_id: l.item_id, quantity_received: q.value, batch_number: l.batch_number, expiry_date: l.expiry_date });
         }
         if (items.length === 0) {
-          notify(pick('Nothing to receive: type a quantity for at least one line.', 'مفيش حاجة للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
+          notify(pick('Nothing to receive: type a quantity for at least one line.', 'لا يوجد شيء للاستلام: اكتب كمية لسطر واحد على الأقل.'), 'error');
           return;
         }
         const body = JSON.stringify({ items });

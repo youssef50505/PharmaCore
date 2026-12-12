@@ -226,7 +226,7 @@ export const EInvoicePanel: React.FC = () => {
               </tr>
             ))}
             {items.length === 0 && (
-              <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">{tr('No receipts yet.', 'لسه مفيش إيصالات.')}</td></tr>
+              <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-500">{tr('No receipts yet.', 'لا توجد إيصالات بعد.')}</td></tr>
             )}
           </tbody>
         </table>

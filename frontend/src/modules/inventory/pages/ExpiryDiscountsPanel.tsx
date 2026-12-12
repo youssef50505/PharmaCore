@@ -39,7 +39,7 @@ export const ExpiryDiscountsPanel: React.FC = () => {
         </label>
       </div>
       {failed ? <p className="text-xs text-rose-600">{pick('Could not load the suggestions.', 'مقدرناش نحمل الاقتراحات.')}</p> : rows === null ? null : rows.length === 0 ? (
-        <p className="text-xs text-slate-500 p-4 text-center">{pick('Nothing is at risk of expiring unsold in this window.', 'مفيش حاجة هتنتهي من غير بيع في المدة دي.')}</p>
+        <p className="text-xs text-slate-500 p-4 text-center">{pick('Nothing is at risk of expiring unsold in this window.', 'لا يوجد شيء هينتهي من غير بيع في المدة دي.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">

@@ -379,7 +379,7 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               ))}
               {(!medData?.rows || medData.rows.length === 0) && (
-                <tr><td colSpan={canSeeProfit ? 4 : 3} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                <tr><td colSpan={canSeeProfit ? 4 : 3} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'لا توجد مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
               )}
             </tbody>
             {(medData?.rows?.length ?? 0) > 0 && (
@@ -458,7 +458,7 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               ))}
               {(!expiryData?.rows || expiryData.rows.length === 0) && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش دفعات منتهية أو قريبة الانتهاء' : 'No expired or near-expiry batches.'}</td></tr>
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'لا توجد دفعات منتهية أو قريبة الانتهاء' : 'No expired or near-expiry batches.'}</td></tr>
               )}
             </tbody>
           </table>
@@ -632,7 +632,7 @@ export const ReportsPage: React.FC = () => {
                   </tr>
                 ))}
                 {(!empData?.employees || empData.employees.length === 0) && (
-                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'مفيش مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
+                  <tr><td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">{lang === 'ar' ? 'لا توجد مبيعات في الفترة دي' : 'No sales in this period.'}</td></tr>
                 )}
               </tbody>
               {empData?.employees?.length > 0 && (

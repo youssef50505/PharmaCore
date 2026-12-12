@@ -405,7 +405,7 @@ export const CatalogImportPage: React.FC<{ onBack?: () => void }> = ({ onBack })
                 </button>
               </div>
               {sum.writes === 0 && (
-                <p className="text-xs text-slate-500">{pick('Nothing to apply: every row is unchanged, held or has a problem.', 'مفيش حاجة تتنفّذ: كل الصفوف بدون تغيير أو معلّقة أو فيها مشكلة.')}</p>
+                <p className="text-xs text-slate-500">{pick('Nothing to apply: every row is unchanged, held or has a problem.', 'لا يوجد شيء يتنفّذ: كل الصفوف بدون تغيير أو معلّقة أو فيها مشكلة.')}</p>
               )}
             </div>
           )}

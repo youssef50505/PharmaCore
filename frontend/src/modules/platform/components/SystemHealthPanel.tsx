@@ -40,7 +40,7 @@ export function backupTone(s: SystemStatus['last_backup']): Tone {
 }
 
 export function backupAgeText(hours: number | null, ar: boolean): string {
-  if (hours === null) return ar ? 'مفيش نسخة احتياطية لحد دلوقتي' : 'No backup yet';
+  if (hours === null) return ar ? 'لا توجد نسخة احتياطية لحد دلوقتي' : 'No backup yet';
   if (hours < 1) return ar ? 'من أقل من ساعة' : 'less than an hour ago';
   if (hours < 48) {
     const h = Math.round(hours);

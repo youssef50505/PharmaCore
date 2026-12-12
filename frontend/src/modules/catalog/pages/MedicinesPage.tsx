@@ -669,7 +669,7 @@ export const MedicinesPage: React.FC = () => {
                     ) : (
                       <div className="flex flex-col items-center gap-3 py-2">
                         <p className="text-slate-600 font-medium">
-                          {L('لسه مفيش أدوية. ضيف أول دوا أو استورد ملف CSV', 'No medicines yet. Add your first medicine or import a CSV.')}
+                          {L('لا توجد أدوية بعد. ضيف أول دوا أو استورد ملف CSV', 'No medicines yet. Add your first medicine or import a CSV.')}
                         </p>
                         {canManage && (
                           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -742,7 +742,7 @@ export const MedicinesPage: React.FC = () => {
               {review?.count === 0 && (
                 <div className="text-sm text-slate-600">
                   {pick('Nothing to review: every barcode carries a valid check digit.',
-                    'مفيش حاجة للمراجعة: كل الباركودات مطابقة.')}
+                    'لا يوجد شيء للمراجعة: كل الباركودات مطابقة.')}
                 </div>
               )}
               {review?.medicines?.map((m) => (
