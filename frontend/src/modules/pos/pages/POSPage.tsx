@@ -1026,7 +1026,7 @@ export const POSPage: React.FC = () => {
       if (pickMed) {
         pickMedicine(pickMed);
       } else {
-        notify(L('مفيش دواء بالاسم ده', 'No medicine matches'), 'error');
+        notify(L('لا يوجد دواء بالاسم ده', 'No medicine matches'), 'error');
       }
     }
   };
@@ -1124,7 +1124,7 @@ export const POSPage: React.FC = () => {
       // This copy may be stale - the drawer page can have opened the shift since it was read. Re-read it, so the
       // cashier's next press sells instead of the till staying closed on a copy that is out of date.
       void refreshShift();
-      notify(L('مفيش شفت مفتوح', 'No open shift'), 'error');
+      notify(L('لا يوجد شفت مفتوح', 'No open shift'), 'error');
       return;
     }
     if (orderType === 'delivery' && (!driverId || !addr.trim())) { notify(L('اختار الطيار واكتب العنوان للتوصيل', 'Pick a driver and enter the delivery address'), 'error'); return; }
@@ -1619,7 +1619,7 @@ export const POSPage: React.FC = () => {
               )}
               {custOpen && !selectedCustomer && custQuery.trim() !== '' && (
                 <div className="absolute z-40 mt-1 w-72 max-h-64 overflow-y-auto bg-white rounded-xl border border-slate-200 shadow-xl">
-                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('مفيش عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
+                  {custMatches.length === 0 && <div className="px-3 py-2 text-slate-400">{L('لا يوجد عميل بالبيانات دي (هيتسجل كعميل نقدي)', 'No match (kept as walk-in)')}</div>}
                   {custMatches.map((c, i) => (
                     <button
                       key={c.id}

@@ -144,7 +144,7 @@ export const InsurancePage: React.FC = () => {
         </div>
       </form>
       {err ? <LoadError onRetry={() => setTick((t) => t + 1)} /> : loading ? <SkeletonList rows={3} label={pick('Loading companies', 'جاري تحميل الشركات')} /> : companies.length === 0 ? (
-        <p className="text-sm text-slate-500 p-6 text-center">{pick('No insurance companies yet.', 'مفيش شركات تأمين لسه.')}</p>
+        <p className="text-sm text-slate-500 p-6 text-center">{pick('No insurance companies yet.', 'لا توجد شركات تأمين بعد.')}</p>
       ) : (
         <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
           <table className="w-full">
@@ -194,7 +194,7 @@ export const InsurancePage: React.FC = () => {
               ? pick('In credit', 'رصيد دائن') : pick('Still owed', 'المتبقي')}<div className="font-extrabold tabular-nums text-sm text-amber-800">{stmt.totals.outstanding < -0.005
               ? money(-stmt.totals.outstanding) : money(stmt.totals.outstanding)}</div></div>
           </div>
-          {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'مفيش مطالبات لسه.')}</p> : (
+          {stmt.lines.length === 0 ? <p className="text-xs text-slate-500">{pick('No claims yet.', 'لا توجد مطالبات بعد.')}</p> : (
             <div className="overflow-x-auto"><table className="w-full">
               <thead><tr>
                 <th className={th}>{pick('Invoice', 'الفاتورة')}</th><th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Customer', 'العميل')}</th><th className={th}>{pick('Member no', 'رقم العضوية')}</th>

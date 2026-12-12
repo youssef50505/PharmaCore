@@ -135,7 +135,7 @@ export const PayrollRunPage: React.FC = () => {
                   <tr key={e.user_id}>
                     <td className="px-4 py-2.5 text-xs font-medium">{pick(e.name_en, e.name_ar)}</td>
                     <td className={td}>{money(e.net_pay)}</td>
-                    <td className="px-4 py-2.5 text-xs">{e.paid ? pick('Paid', 'اتدفع') : e.net_pay > 0 ? pick('Unpaid', 'لم يُدفع') : pick('Nothing due', 'مفيش مستحقات')}</td>
+                    <td className="px-4 py-2.5 text-xs">{e.paid ? pick('Paid', 'اتدفع') : e.net_pay > 0 ? pick('Unpaid', 'لم يُدفع') : pick('Nothing due', 'لا توجد مستحقات')}</td>
                     <td className="px-4 py-2.5 text-xs"><PayslipButton month={month} userId={e.user_id} /></td>
                   </tr>
                 ))}

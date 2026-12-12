@@ -197,7 +197,7 @@ export const CustomerAccountModal: React.FC<{ customer: { id: number; name_en?: 
                 {pick('Part of this debt is not explained by the movements below (an older balance or a manual edit):', 'جزء من المديونية مش موضح في الحركات اللي تحت (رصيد قديم أو تعديل يدوي):')} <b className="tabular-nums"><span className="amount">{money(st.unreconciled)}</span></b>
               </p>
             )}
-            {st.lines.length === 0 ? <p className="text-xs text-slate-500 text-center py-3">{pick('No movements yet.', 'مفيش حركات لسه.')}</p> : (
+            {st.lines.length === 0 ? <p className="text-xs text-slate-500 text-center py-3">{pick('No movements yet.', 'لا توجد حركات بعد.')}</p> : (
               <div className="overflow-x-auto"><table className="w-full">
                 <thead><tr><th className={th}>{pick('Date', 'التاريخ')}</th><th className={th}>{pick('Type', 'النوع')}</th><th className={th}>{pick('Reference', 'المرجع')}</th><th className={th}>{pick('Owed', 'عليه')}</th><th className={th}>{pick('Paid', 'له')}</th><th className={th}>{pick('Balance', 'الرصيد')}</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">

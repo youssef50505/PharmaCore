@@ -140,11 +140,11 @@ export const RecallsPage: React.FC = () => {
               ? lkRes.recall.status === 'open'
                 ? <span className="font-bold text-rose-700">{pick(`Under an OPEN recall: ${lkRes.recall.reason}`, `تحت سحب مفتوح: \u2066${lkRes.recall.reason}\u2069`)}</span>
                 : <span className="text-slate-600">{pick('Its recall is closed.', 'السحب على التشغيلة دي مقفول.')}</span>
-              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'مفيش سحب على التشغيلة دي.')}</span>}
+              : <span className="font-bold text-emerald-700">{pick('No recall on this lot.', 'لا يوجد سحب على التشغيلة دي.')}</span>}
             {' - '}
             {lkRes.batches.length
               ? pick(`${formatNum(lkRes.batches.length, lang)} batch(es) in your branch`, `في ${formatNum(lkRes.batches.length, lang)} تشغيلة في فرعك`)
-              : pick('no stock of it in your branch', 'مفيش مخزون منها في فرعك')}
+              : pick('no stock of it in your branch', 'لا يوجد مخزون منها في فرعك')}
           </p>
         )}
       </form>
@@ -248,7 +248,7 @@ export const RecallsPage: React.FC = () => {
                 ) : null}
               </p>
             )}
-            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'مفيش مبيعات من التشغيلة دي.')}</p> : (
+            {detail.sold_from_lot.length === 0 ? <p className="text-xs text-slate-500">{pick('No sales from this lot.', 'لا توجد مبيعات من التشغيلة دي.')}</p> : (
               <div className="overflow-x-auto">
               <table className="w-full">
                 <thead><tr>

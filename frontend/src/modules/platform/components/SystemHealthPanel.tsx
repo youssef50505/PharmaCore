@@ -126,7 +126,7 @@ export default function SystemHealthPanel({ refreshKey = 0 }: { refreshKey?: num
       title: ar ? 'أخطاء السيرفر (٢٤ ساعة)' : 'Server errors (24 h)',
       value: String(data.errors.server_errors_24h),
       note: data.errors.server_errors_24h === 0
-        ? (ar ? 'مفيش أخطاء' : 'No errors')
+        ? (ar ? 'لا توجد أخطاء' : 'No errors')
         : (ar ? 'راجع سجل السيرفر بالـ request id' : 'Check the server log by request id'),
       tone: data.errors.server_errors_24h === 0 ? 'ok' : 'warn',
     },

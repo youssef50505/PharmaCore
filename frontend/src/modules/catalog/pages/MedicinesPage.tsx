@@ -1092,7 +1092,7 @@ export const MedicinesPage: React.FC = () => {
                     </span>
                   </div>
                 ))}
-                {historyRows.length === 0 && <div className="text-xs text-slate-400">{pick('No recorded movements yet.', 'مفيش حركات مسجلة.')}</div>}
+                {historyRows.length === 0 && <div className="text-xs text-slate-400">{pick('No recorded movements yet.', 'لا توجد حركات مسجلة.')}</div>}
               </div>
             </div>
           </div>
