@@ -7,6 +7,7 @@ import { customerRecordName } from '@/shared/lib/customerName';
 import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatDate, formatPct } from '@/shared/i18n/i18n';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { DateField } from '@/shared/ui/DateField';
 
 export interface Policy { id: number; customer_id: number; company_id: number; company_name_en: string; company_name_ar: string; member_no: string; coverage_pct: number | null; per_invoice_limit: number | null; valid_from: string | null; valid_to: string | null; is_active: boolean }
 interface Company { id: number; name_en: string; name_ar: string; default_coverage_pct: number; is_active: boolean }
@@ -112,8 +113,8 @@ export const PoliciesModal: React.FC<{ customer: { id: number; name_en?: string;
             <label className="text-xs text-slate-600">{pick('Member no', 'رقم العضوية')}<input value={form.member_no} onChange={(e) => setForm({ ...form, member_no: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Own coverage % (blank = company default)', 'نسبة خاصة % (فاضي = نسبة الشركة)')}<input type="text" inputMode="decimal" value={form.coverage_pct} onChange={(e) => setForm({ ...form, coverage_pct: e.target.value })} className={inp} /></label>
             <label className="text-xs text-slate-600">{pick('Limit per invoice', 'الحد للفاتورة')}<input type="text" inputMode="decimal" value={form.per_invoice_limit} onChange={(e) => setForm({ ...form, per_invoice_limit: e.target.value })} className={inp} /></label>
-            <label className="text-xs text-slate-600">{pick('Valid from', 'سارية من')}<input type="date" value={form.valid_from} onChange={(e) => setForm({ ...form, valid_from: e.target.value })} className={inp} /></label>
-            <label className="text-xs text-slate-600">{pick('Valid to', 'سارية حتى')}<input type="date" value={form.valid_to} onChange={(e) => setForm({ ...form, valid_to: e.target.value })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Valid from', 'سارية من')}<DateField value={form.valid_from} onChange={(v) => setForm({ ...form, valid_from: v })} className={inp} /></label>
+            <label className="text-xs text-slate-600">{pick('Valid to', 'سارية حتى')}<DateField value={form.valid_to} onChange={(v) => setForm({ ...form, valid_to: v })} className={inp} /></label>
             <div className="flex gap-2">
               <button type="submit" className="px-4 py-2 rounded-xl bg-teal-700 text-white text-xs font-bold cursor-pointer">{editId ? pick('Save changes', 'حفظ التعديلات') : pick('Add policy', 'إضافة بوليصة')}</button>
               {editId && <button type="button" onClick={() => { setEditId(null); setForm(EMPTY); }} className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer">{pick('Cancel', 'إلغاء')}</button>}

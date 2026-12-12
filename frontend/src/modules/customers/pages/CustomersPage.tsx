@@ -17,6 +17,7 @@ import { digitsToAscii } from '@/shared/lib/countInput';
 import { ContactsImportDialog } from '@/shared/ui/ContactsImportDialog';
 import { canImportContacts } from '@/shared/lib/contactsImport';
 import { hasAnyRole, isOwnerRole } from '@/shared/lib/roles';
+import { DateField } from '@/shared/ui/DateField';
 
 // The list answers "Restricted (Pharmacist/Admin)" in place of clinical data for roles that may not read it,
 // and older records still carry the "N/A" the form used to write for an empty field. Neither belongs on an
@@ -407,7 +408,7 @@ export const CustomersPage: React.FC = () => {
               <input placeholder={pick('Email', 'البريد الإلكتروني')} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Allergies (e.g. Penicillin)', 'الحساسية (مثال: بنسلين)')} value={form.allergies} onChange={(e) => setForm({ ...form, allergies: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
               <input placeholder={pick('Chronic Conditions', 'الأمراض المزمنة')} value={form.chronic_conditions} onChange={(e) => setForm({ ...form, chronic_conditions: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
-              <input type="date" value={form.next_refill_date} onChange={(e) => setForm({ ...form, next_refill_date: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-200" />
+              <DateField value={form.next_refill_date} onChange={(v) => setForm({ ...form, next_refill_date: v })} className="px-3 py-2 rounded-xl border border-slate-200" />
               {sharedPhone && (
                 <div data-testid="shared-phone-warning" className="sm:col-span-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2">
                   <div>{sharedPhone}</div>

@@ -7,6 +7,7 @@ import { useSubmitGuard } from '@/shared/hooks/useSubmitGuard';
 import { formatSize, formatDate, formatNum } from '@/shared/i18n/i18n';
 import SystemHealthPanel from '@/modules/platform/components/SystemHealthPanel';
 import { FirstDayChecklist } from '@/modules/dashboard/components/FirstDayChecklist';
+import { DateField } from '@/shared/ui/DateField';
 
 /**
  * A saved snapshot. `restorable` is the server's answer to "can this machine restore this file": true, false, or
@@ -543,8 +544,8 @@ export const SecurityBackupPage: React.FC = () => {
           )}
           <input value={fUser} onChange={(e) => setFUser(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'المستخدم' : 'Username'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-28" />
           <input value={fQ} onChange={(e) => setFQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder={lang === 'ar' ? 'بحث في التفاصيل' : 'Search details'} className="px-2 py-1.5 rounded-lg border border-slate-200 w-36" />
-          <input type="date" value={fFrom} onChange={(e) => setFFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
-          <input type="date" value={fTo} onChange={(e) => setFTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <DateField value={fFrom} onChange={(v) => setFFrom(v)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
+          <DateField value={fTo} onChange={(v) => setFTo(v)} className="px-2 py-1.5 rounded-lg border border-slate-200 bg-white" />
           <button onClick={load} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white font-bold cursor-pointer">{lang === 'ar' ? 'بحث' : 'Search'}</button>
         </div>
         {/* A fixed layout with real column widths: the audit trail has to fit the card at 1024. With the natural
