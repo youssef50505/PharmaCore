@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '@/shared/api/api';
 import { useApp } from '@/shared/state/AppContext';
+import { localizeDigits } from '@/shared/i18n/i18n';
 import { useAbortSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
@@ -116,14 +117,14 @@ export const PayrollRunPage: React.FC = () => {
           {(data.no_pay_nothing_due_count ?? 0) > 0 && (
             <div role="note" className="text-xs rounded-xl bg-slate-50 border border-slate-200 text-slate-700 p-3">
               {pick(`${data.no_pay_nothing_due_count} employee(s) have nothing to pay this month, and no advance is the reason: their row comes to zero on its own. Check their salary and schedule in Hours: `,
-                `${data.no_pay_nothing_due_count} موظف مفيش لهم مرتب يتدفع الشهر ده، ومفيش سلفة هي السبب: سطرهم طالع صفر لوحده. راجع مرتبهم وجدولهم في صفحة الساعات: `)}
+                `${localizeDigits(String(data.no_pay_nothing_due_count), 'ar')} موظف مفيش لهم مرتب يتدفع الشهر ده، ومفيش سلفة هي السبب: سطرهم طالع صفر لوحده. راجع مرتبهم وجدولهم في صفحة الساعات: `)}
               {(data.no_pay_employees ?? []).filter((e) => e.reason !== 'advance').map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
             </div>
           )}
           {(data.insurance_employer_missing_count ?? 0) > 0 && (
             <div role="note" className="text-xs rounded-xl bg-amber-50 border border-amber-200 text-amber-800 p-3">
               {pick(`${data.insurance_employer_missing_count} employee(s) have no employer insurance percentage, so nothing is accrued for the employer's share on them: `,
-                `${data.insurance_employer_missing_count} موظف مش متحدد له نسبة تأمينات الشركة، فمفيش استحقاق لحصة الشركة عليه: `)}
+                `${localizeDigits(String(data.insurance_employer_missing_count), 'ar')} موظف مش متحدد له نسبة تأمينات الشركة، فمفيش استحقاق لحصة الشركة عليه: `)}
               {(data.insurance_employer_missing ?? []).map((e) => pick(e.name_en, e.name_ar)).join(pick(', ', '، '))}
             </div>
           )}

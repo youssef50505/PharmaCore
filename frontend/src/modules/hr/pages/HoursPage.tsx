@@ -28,8 +28,11 @@ const dayAr = (v: string) => (v || 'Friday').split(',').map((p) => DAY_AR[p.trim
 const SCHEDULE_AR: [RegExp, string][] = [[/^Full Day/, 'دوام كامل'], [/^Morning/, 'صباحي'], [/^Evening/, 'مسائي']];
 const scheduleLabel = (v: string, ar: boolean) => {
   if (!ar) return v;
-  for (const [re, arWord] of SCHEDULE_AR) if (re.test(v)) return v.replace(re, arWord);
-  return v;
+  // The shift name is translated; the clock range beside it is shown the way the rest of the Arabic screen shows
+  // numbers, so "صباحي (09:00 - 17:00)" does not sit with Latin digits in an Arabic sentence.
+  const withDigits = (text: string) => text.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+  for (const [re, arWord] of SCHEDULE_AR) if (re.test(v)) return withDigits(v.replace(re, arWord));
+  return withDigits(v);
 };
 
 export const HoursPage: React.FC = () => {
