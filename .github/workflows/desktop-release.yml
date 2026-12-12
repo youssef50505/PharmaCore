@@ -9,13 +9,31 @@ on:
   push:
     tags:
       - 'v*'
+  # The installer is the product's front door, and it was only ever built on a tag: a change that broke the frozen
+  # sidecar, the packaging or the first-run wizard was found by the person installing it (#201). A pull request that
+  # touches what the installer is made of now builds it and installs it on a clean Windows runner (measured: 3.9 min
+  # to build, 1.4 min to install/start/uninstall). The repository is public, so the Windows minutes are free.
+  pull_request:
+    # Narrow on purpose: the installer breaks when what it is made of changes - the desktop shell, the build
+    # scripts, the electron-builder config and the desktop package files. A change in backend/ or frontend/ is
+    # carried into the package as it is, and the daily release installs it whole; putting those paths here would
+    # add a Windows build to every pull request and lengthen the queue for no signal.
+    paths:
+      - 'desktop/**'
+      - 'scripts/installer/**'
+      - 'electron-builder.config.cjs'
+      - 'desktop/electron-builder.config.cjs'
+      - 'desktop/package.json'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/desktop-release.yml'
   workflow_dispatch:
   repository_dispatch:
     types: [auto-release]  # from auto-release.yml: builds and publishes like a tag push
 
 concurrency:
   group: desktop-release-${{ github.ref }}
-  cancel-in-progress: false
+  # a push to the same pull request replaces its own run; a release is never cancelled
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -24,13 +42,16 @@ jobs:
   build-windows-installer:
     name: Build Standalone Windows Installer (Zero-Python NSIS .exe)
     runs-on: windows-latest
-    timeout-minutes: 240  # 45 min of build plus up to 3 hours waiting for the manual SignPath approval
+    # a release waits up to 3 hours for the manual SignPath approval; a pull request signs nothing and builds in 4
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 60 || 240 }}
     env:
       # Tag pushes use the ref name; an auto-release dispatch carries the tag in the payload.
       TAG: ${{ github.event.client_payload.tag || github.ref_name }}
       # Free OSS signing via SignPath Foundation: signing turns on by itself once these secrets exist
       # (repo Settings > Secrets and variables > Actions). Until then the installer ships unsigned.
-      SIGNPATH_READY: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
+      # Signing waits for a person to approve each request (up to 3 hours), which a pull request must never wait
+      # for: it is switched off there explicitly rather than left to whether the secrets exist (main, 09:29).
+      SIGNPATH_READY: ${{ github.event_name != 'pull_request' && secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' && secrets.SIGNPATH_PROJECT_SLUG != '' }}
       SIGNPATH_POLICY: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
     steps:
       - uses: actions/checkout@v4
