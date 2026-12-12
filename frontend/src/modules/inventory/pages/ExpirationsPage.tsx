@@ -62,7 +62,7 @@ export const ExpirationsPage: React.FC = () => {
     const msg =
       action === 'dispose'
         ? pick('Confirm disposing this batch? Quantity will be set to 0 and logged as loss.', 'تأكيد إعدام التشغيلة دي؟ الكمية هتبقى صفر وهتتسجل كخسارة.')
-        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');
+        : pick('Confirm returning this batch to supplier? Supplier balance will be credited.', 'تأكيد إرجاع التشغيلة دي للمورد؟ رصيد المورد هيتزود.');  // only reachable for a lot that has a supplier (#1787)
     if (!confirm(msg)) return;
     return guard(async () => {
       try {
@@ -215,9 +215,18 @@ export const ExpirationsPage: React.FC = () => {
                 {canAct && (
                   <td className="px-1.5 xl:px-4 py-3 text-end sticky end-0 z-10 bg-white border-s border-slate-100">
                     <div className="inline-flex items-center justify-end gap-1 xl:gap-1.5">
+                      {/* a lot with no supplier on it cannot go back to one: the server refuses it (#1787), and the
+                          button is off before the click so the pharmacist is not sent into a refusal. `null` is the
+                          server saying "no supplier"; a payload from before the field existed leaves the button on and
+                          the server's refusal still stands. */}
                       <button
                         onClick={() => handleAction(b.id, 'return_supplier')}
-                        className="px-1.5 xl:px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] xl:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        disabled={b.supplier_id === null}
+                        title={b.supplier_id === null
+                          ? pick('This lot has no supplier on it; dispose of it instead, so the loss is recorded.',
+                                 'الدفعة دي ملهاش مورد؛ اعملها إعدام بدل كده عشان الخسارة تتسجل.')
+                          : undefined}
+                        className="px-1.5 xl:px-2 py-1 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 text-[10px] xl:text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-blue-50"
                       >
                         <Undo2 className="w-3.5 h-3.5 shrink-0" />
                         {lang === 'ar' ? 'مرتجع للمورد' : 'Return'}

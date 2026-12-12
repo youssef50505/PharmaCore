@@ -516,6 +516,8 @@ PATTERNS: list[tuple[re.Pattern, str]] = [
     (re.compile(r"^Lot '(.+)' already has a batch in this branch expiring on (\d{2}/\d{2}/\d{4})\. Choose a different expiry date for this batch, or correct that one instead\.$"), "التشغيلة '{0}' فيها بالفعل دفعة في الفرع ده بتنتهي في {1}. اختار تاريخ انتهاء تاني للدفعة دي، أو صحّح الدفعة التانية."),
     (re.compile(r"^Batch '(.+)' with expiry (\d{2}/\d{2}/\d{4}) already exists for this medicine at this branch\. Add the stock to that batch, or use the expiry date printed on the box\.$"), "التشغيلة '{0}' بتاريخ انتهاء {1} موجودة بالفعل لنفس الدواء في الفرع ده. ضيف الكمية على الدفعة دي، أو استخدم تاريخ الانتهاء اللي على العلبة."),
     (re.compile(r"^Medicine #(\d+) not found\.$"), "الدواء رقم {0} مش موجود."),
+    # a lot with no supplier cannot go back to one (#1787): the refusal names the lot and the way out
+    (re.compile(r"^Batch (.+) has no supplier on it; nothing could be credited\. Dispose of it instead, so the loss is recorded\.$"), "الدفعة {0} ملهاش مورد، فمفيش حد هيتسجل له رصيد. اعملها إعدام بدل كده عشان الخسارة تتسجل."),
     # customers: a payment bigger than the debt, a bad date range, a bad list limit
     (re.compile(r"^The customer owes ([\d.]+); cannot take more\.$"), "العميل عليه {0}؛ مش ممكن تستلم أكتر من كده."),
     (re.compile(r"^The customer owes ([\d.]+); cannot write off more\.$"), "العميل عليه {0}؛ مش ممكن تشطب أكتر من كده."),

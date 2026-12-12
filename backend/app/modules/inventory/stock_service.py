@@ -777,6 +777,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
         db.query(
             MedicineBatch.id, MedicineBatch.medicine_id, MedicineBatch.batch_number, MedicineBatch.expiry_date,
             MedicineBatch.quantity, MedicineBatch.loose_units, MedicineBatch.purchase_price, MedicineBatch.status,
+            MedicineBatch.supplier_id,
             Medicine.name_en, Medicine.name_ar, Medicine.barcode, Medicine.strips_per_box, Medicine.tablets_per_strip,
             Branch.name_en, Branch.name_ar, Supplier.name_en,
         )
@@ -793,7 +794,7 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
     rows = q.all()
 
     buckets = {"expired": [], "critical_30": [], "warning_90": [], "safe": [], "disposed_or_returned": []}
-    for (bid, med_id, batch_no, expiry, qty, loose, price, status,
+    for (bid, med_id, batch_no, expiry, qty, loose, price, status, sup_id,
          med_en, med_ar, barcode, spb, tps, br_en, br_ar, sup_en) in rows:
         days_left = (expiry - today).days
         tpb = max(1, spb or 1) * max(1, tps or 1)
@@ -806,6 +807,9 @@ def list_expirations(response: Response, branch_id: Optional[int], limit: Option
             "branch_name_en": br_en or "",
             "branch_name_ar": br_ar or "",
             "supplier_name": sup_en or "",
+            # the id, not only the name: a lot with no supplier cannot go back to one, and the page has to know that
+            # before the pharmacist clicks "return" (#1787)
+            "supplier_id": sup_id,
             "batch_number": batch_no,
             "expiry_date": expiry.isoformat(),
             "days_left": days_left,
@@ -841,6 +845,13 @@ def handle_expired_batch(batch_id: int, action: str, reason: str, db: Session, c
             raise ApiError(404, "batch_not_found", "Batch not found.")
         if not in_own_branch(current_user, batch.branch_id):
             raise ApiError(404, "batch_not_found", "Batch not found.")  # another branch's stock is not visible to staff
+        if action == "return_supplier" and not batch.supplier_id:
+            # nothing to credit and nobody to credit: the stock left the shelf, the lot was marked returned, and the
+            # only trace was a movement with no reference - 225.00 of value gone with no document (#1787). A lot with
+            # no supplier is ordinary (catalogue opening stock, a branch transfer), and disposal already books the
+            # loss, so the refusal names it instead of pretending a supplier was paid back.
+            raise ApiError(400, "batch_has_no_supplier",
+                           f"Batch {batch.batch_number} has no supplier on it; nothing could be credited. Dispose of it instead, so the loss is recorded.")
         qty = batch.quantity
         loose = batch.loose_units or 0
         # the money below counts the loose tablets of an opened box at a fraction of the box price, so every line
