@@ -27,6 +27,8 @@ from app.core.security import hash_password
 from app.core import clock
 from app.shared.document_identity import SALE_RECEIPT, freeze_identity
 from app.shared.services import ledger_row, money_float, movement_cost
+from app.modules.finance.expense_text import expense_text
+from app.modules.customers.customer_text import allergy_text, condition_text
 
 
 def _demo_enabled() -> bool:
@@ -318,8 +320,8 @@ def seed_database(db: Session) -> dict:
             phone="01012349876",
             email="m.elgamal@mail.eg",
             address="Nasr City, Cairo",
-            allergies="Penicillin",
-            chronic_conditions="Hypertension (Concor 5mg)",
+            allergies=allergy_text("Penicillin"),
+            chronic_conditions=condition_text("Hypertension (Concor 5mg)"),
             notes="Prefers WhatsApp refill reminder",
             loyalty_points=340,
             debt_balance=0.0,
@@ -331,8 +333,8 @@ def seed_database(db: Session) -> dict:
             phone="01122334455",
             email="nadia.a@mail.eg",
             address="Heliopolis, Cairo",
-            allergies="None reported",
-            chronic_conditions="Type 2 Diabetes (Glucophage, Lantus)",
+            allergies=allergy_text("None reported"),
+            chronic_conditions=condition_text("Type 2 Diabetes (Glucophage, Lantus)"),
             notes="Monthly insulin refill on 1st of month",
             loyalty_points=620,
             debt_balance=180.0,
@@ -343,8 +345,8 @@ def seed_database(db: Session) -> dict:
             name_ar="مصطفى كامل",
             phone="01277889900",
             address="Maadi, Cairo",
-            allergies="Aspirin / NSAIDs sensitivity",
-            chronic_conditions="GERD",
+            allergies=allergy_text("Aspirin / NSAIDs sensitivity"),
+            chronic_conditions=condition_text("GERD"),
             loyalty_points=190,
             debt_balance=0.0,
             next_refill_date=today + timedelta(days=12),
@@ -354,8 +356,8 @@ def seed_database(db: Session) -> dict:
             name_ar="سلمى هشام",
             phone="01555667788",
             address="New Cairo",
-            allergies="Sulfonamides",
-            chronic_conditions="Seasonal Asthma",
+            allergies=allergy_text("Sulfonamides"),
+            chronic_conditions=condition_text("Seasonal Asthma"),
             loyalty_points=410,
             debt_balance=0.0,
             next_refill_date=today + timedelta(days=9),
@@ -365,8 +367,8 @@ def seed_database(db: Session) -> dict:
             name_ar="حسن الشاذلي",
             phone="01099887766",
             address="Sheikh Zayed, Giza",
-            allergies="None",
-            chronic_conditions="High Cholesterol (Lipitor 20mg)",
+            allergies=allergy_text("None"),
+            chronic_conditions=condition_text("High Cholesterol (Lipitor 20mg)"),
             loyalty_points=275,
             debt_balance=95.0,
             next_refill_date=today + timedelta(days=7),
@@ -781,10 +783,10 @@ def seed_database(db: Session) -> dict:
 
     # 9. Operating Expenses
     expenses = [
-        Expense(branch_id=b_main.id, category="rent", description="Main Branch Monthly Rent - Nasr City", amount=18500.0, payment_method="bank_transfer", expense_date=today.replace(day=1), reference_no="EXP-RENT-01", recorded_by=u_admin.id),
-        Expense(branch_id=b_main.id, category="utilities", description="Electricity, Refrigeration & Internet", amount=3200.0, payment_method="instapay", expense_date=today - timedelta(days=5), reference_no="EXP-UTL-02", recorded_by=u_admin.id),
-        Expense(branch_id=b_main.id, category="salaries", description="Pharmacists & Staff Payroll Advance", amount=24000.0, payment_method="bank_transfer", expense_date=today - timedelta(days=3), reference_no="EXP-SAL-03", recorded_by=u_admin.id),
-        Expense(branch_id=b_maadi.id, category="maintenance", description="Cold-chain Vaccine Fridge Calibration", amount=1450.0, payment_method="cash", expense_date=today - timedelta(days=2), reference_no="EXP-MNT-04", recorded_by=u_inv.id),
+        Expense(branch_id=b_main.id, category="rent", description=expense_text("Main Branch Monthly Rent - Nasr City"), amount=18500.0, payment_method="bank_transfer", expense_date=today.replace(day=1), reference_no="EXP-RENT-01", recorded_by=u_admin.id),
+        Expense(branch_id=b_main.id, category="utilities", description=expense_text("Electricity, Refrigeration & Internet"), amount=3200.0, payment_method="instapay", expense_date=today - timedelta(days=5), reference_no="EXP-UTL-02", recorded_by=u_admin.id),
+        Expense(branch_id=b_main.id, category="salaries", description=expense_text("Pharmacists & Staff Payroll Advance"), amount=24000.0, payment_method="bank_transfer", expense_date=today - timedelta(days=3), reference_no="EXP-SAL-03", recorded_by=u_admin.id),
+        Expense(branch_id=b_maadi.id, category="maintenance", description=expense_text("Cold-chain Vaccine Fridge Calibration"), amount=1450.0, payment_method="cash", expense_date=today - timedelta(days=2), reference_no="EXP-MNT-04", recorded_by=u_inv.id),
     ]
     db.add_all(expenses)
 
