@@ -29,8 +29,9 @@ const Scan = ({ code }: { code: string }) => {
   return null;
 };
 
-function server(hold: { on: boolean }) {
+function server(hold: { on: boolean; customers?: boolean }) {
   let release: (() => void) | null = null;
+  const pendingCustomers: Array<() => void> = [];
   let medicineCalls = 0;
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
@@ -39,10 +40,15 @@ function server(hold: { on: boolean }) {
       if (hold.on) return new Promise((res) => { release = () => res(json(200, [MED])); });
       return Promise.resolve(json(200, [MED]));
     }
+    if (url.includes('/api/customers')) {
+      // held back on purpose: selling must not wait for the customer list
+      if (hold.customers) return new Promise((res) => { pendingCustomers.push(() => res(json(200, []))); });
+      return Promise.resolve(json(200, []));
+    }
     if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
     return Promise.resolve(json(200, []));
   }));
-  return { release: () => release?.(), calls: () => medicineCalls };
+  return { release: () => release?.(), releaseCustomers: () => pendingCustomers.forEach((f) => f()), calls: () => medicineCalls };
 }
 
 describe('the till before the item list has arrived', () => {
@@ -65,5 +71,17 @@ describe('the till before the item list has arrived', () => {
     s.release();
     await waitFor(() => expect(screen.getByText('Ibuprofen')).toBeInTheDocument());
     expect(screen.queryByText(/Barcode not registered/i)).not.toBeInTheDocument();
+  });
+
+  it('is sellable as soon as the item list lands, without waiting for the customer list', async () => {
+    // One slow read must not hold the register: a walk-in customer needs the item list and nothing else.
+    const s = server({ on: false, customers: true });
+    render(<AppProvider><POSPage /><Scan code="111" /></AppProvider>);
+    await waitFor(() => expect(screen.getByText('Ibuprofen')).toBeInTheDocument());
+    expect(screen.queryByTestId('pos-catalogue-loading')).not.toBeInTheDocument();
+    // and the screen says the rest is still coming rather than looking finished
+    expect(screen.getByTestId('pos-background-loading')).toBeInTheDocument();
+    s.releaseCustomers();
+    await waitFor(() => expect(screen.queryByTestId('pos-background-loading')).not.toBeInTheDocument());
   });
 });

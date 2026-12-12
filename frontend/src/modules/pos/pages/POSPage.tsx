@@ -203,6 +203,9 @@ export const POSPage: React.FC = () => {
   const [medicines, setMedicines] = useState<MedicineItem[]>([]);
   // The item list is what makes a scan find its product, so the screen says plainly when it is still coming.
   const [catalogueLoading, setCatalogueLoading] = useState(false);
+  // Customers and the day's invoices are not needed to sell to a walk-in customer, so they arrive after the till
+  // is already usable and the screen says so instead of holding the register back for them.
+  const [backgroundLoading, setBackgroundLoading] = useState(false);
   const [customers, setCustomers] = useState<any[]>([]);
   const [recentCusts, setRecentCusts] = useState<any[]>([]);
   const [salesHistory, setSalesHistory] = useState<SaleRecord[]>([]);
@@ -468,25 +471,27 @@ export const POSPage: React.FC = () => {
   const loadData = async () => {
     const mine = ++loadSeq.current;
     refreshShift();
+    // The till is ready when the item list is. Everything else here is for looking things up, not for taking
+    // money, and waiting for all of it together made the first scan wait on the slowest of four reads.
     setCatalogueLoading(true);
-    try {
-      const [meds, custs, sales, recent] = await Promise.all([
-        // Shared with the sign-in prefetch: whatever is already in hand, or the load already running.
-        loadCatalogue<MedicineItem>(activeBranchId),
-        apiRequest<any[]>('/api/customers?limit=1000'),
-        apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
-        apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
-      ]);
-      if (mine !== loadSeq.current) return;
-      setMedicines(meds);
-      setCustomers(custs);
-      setSalesHistory(sales);
-      setRecentCusts(recent);
-    } catch (err: any) {
-      if (mine === loadSeq.current) notify(err.message, 'error');
-    } finally {
-      if (mine === loadSeq.current) setCatalogueLoading(false);
-    }
+    loadCatalogue<MedicineItem>(activeBranchId)
+      .then((meds) => { if (mine === loadSeq.current) setMedicines(meds); })
+      .catch((err: any) => { if (mine === loadSeq.current) notify(err.message, 'error'); })
+      .finally(() => { if (mine === loadSeq.current) setCatalogueLoading(false); });
+    setBackgroundLoading(true);
+    Promise.all([
+      apiRequest<any[]>('/api/customers?limit=1000'),
+      apiRequest<SaleRecord[]>(`/api/sales?branch_id=${activeBranchId}&limit=40`),
+      apiRequest<any[]>('/api/customers/recent').catch(() => [] as any[]),
+    ])
+      .then(([custs, sales, recent]) => {
+        if (mine !== loadSeq.current) return;
+        setCustomers(custs);
+        setSalesHistory(sales);
+        setRecentCusts(recent);
+      })
+      .catch((err: any) => { if (mine === loadSeq.current) notify(err.message, 'error'); })
+      .finally(() => { if (mine === loadSeq.current) setBackgroundLoading(false); });
   };
 
   useEffect(() => {
@@ -1599,6 +1604,12 @@ export const POSPage: React.FC = () => {
             // A cashier who scans into an empty list sees "not found" and blames the barcode. Say what is happening.
             <div data-testid="pos-catalogue-loading" role="status" className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-900">
               {L('بيحمّل قائمة الأصناف… استنى لحظة قبل ما تبيع', 'Loading the item list… hold on before selling')}
+            </div>
+          )}
+          {backgroundLoading && medicines.length > 0 && (
+            // Selling works; the customer list and the day's invoices are still arriving.
+            <div data-testid="pos-background-loading" role="status" className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-medium text-slate-600">
+              {L('بيحمّل العملاء وآخر الفواتير… تقدر تبيع عادي', 'Loading customers and recent invoices… you can sell')}
             </div>
           )}
           <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${narrowHeader ? 'gap-0.5' : compactRegister ? 'gap-1' : 'gap-2'}`}>
