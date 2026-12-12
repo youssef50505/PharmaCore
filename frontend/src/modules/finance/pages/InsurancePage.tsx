@@ -7,6 +7,7 @@ import { formatDate } from '@/shared/i18n/i18n';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { digitsToAscii } from '@/shared/lib/countInput';
+import { drawerName } from '@/shared/i18n/drawerName';
 
 interface Company { id: number; name_en: string; name_ar: string; kind: 'insurer' | 'company'; phone: string; contact_person: string; default_coverage_pct: number; notes: string; is_active: boolean }
 interface Line { claim_id: number; sale_id: number; invoice_number: string; date: string | null; customer: string; member_no: string; invoice_total: number; coverage_pct: number; company_share: number; reversed: number; settled: number; outstanding: number; credit?: number }
@@ -227,7 +228,7 @@ export const InsurancePage: React.FC = () => {
               <label className="text-xs text-slate-600">{pick('Cash paid into', 'الكاش اتحفظ فين')}
                 <select value={pay.drawer} onChange={(e) => setPay({ ...pay, drawer: e.target.value })} className={inp}>
                   <option value="">{pick('The safe (not a drawer)', 'الخزنة (مش الدرج)')}</option>
-                  {drawers.map((d) => <option key={d.id} value={String(d.id)}>{pick(`Drawer: ${d.name}`, `الدرج: ${d.name}`)}</option>)}
+                  {drawers.map((d) => <option key={d.id} value={String(d.id)}>{pick(`Drawer: ${drawerName(d.name, 'en')}`, `الدرج: ${drawerName(d.name, 'ar')}`)}</option>)}
                 </select></label>
               {!pay.drawer && (
                 <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5">

@@ -10,6 +10,7 @@ import { useAbortSignal, useMountSignal } from '@/shared/hooks/useAbortSignal';
 import { LoadError } from '@/shared/ui/LoadError';
 import { SkeletonList } from '@/shared/ui/Skeleton';
 import { isOwnerRole } from '@/shared/lib/roles';
+import { drawerName } from '@/shared/i18n/drawerName';
 
 const methodLabel: Record<string, { en: string; ar: string }> = {
   cash: { en: 'Cash', ar: 'كاش' },
@@ -219,7 +220,7 @@ export const ShiftsPage: React.FC = () => {
                     setOpening(r?.last_closed ? String(r.last_closed.counted_cash) : '0');
                   }} className="max-lg:min-h-[44px] block mt-1 px-3 py-2 rounded-xl border border-slate-200 text-sm w-48 bg-white">
                     {(cur.registers.length > 1 || !regId) && <option value="">{ar ? 'اختار الدرج...' : 'Choose a drawer...'}</option>}
-                    {cur.registers.filter((r: any) => r.is_active).map((r: any) => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+                    {cur.registers.filter((r: any) => r.is_active).map((r: any) => <option key={r.id} value={String(r.id)}>{drawerName(r.name, lang)}</option>)}
                   </select>
                 </label>
               )}
@@ -266,7 +267,7 @@ export const ShiftsPage: React.FC = () => {
           <ul className="text-xs space-y-1">
             {cur.open_shifts.map((o: any) => (
               <li key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
-                <span className="font-bold text-slate-700">{o.register_name || (ar ? 'درج بدون اسم' : 'Unnamed drawer')}</span>
+                <span className="font-bold text-slate-700">{drawerName(o.register_name, lang) || (ar ? 'درج بدون اسم' : 'Unnamed drawer')}</span>
                 <span className="text-slate-500">{o.opened_by ? pick(o.opened_by.en, o.opened_by.ar) : ''} • {fmtDT(o.opened_at)}</span>
               </li>
             ))}
@@ -302,7 +303,7 @@ export const ShiftsPage: React.FC = () => {
             </div>
             <div className="text-xs text-slate-500 text-end">
               {pick(shift.branch_name_en, shift.branch_name_ar)}
-              {shift.register_name ? <span data-testid="shift-drawer" className="ms-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 font-bold">{ar ? 'درج' : 'Drawer'}: {shift.register_name}</span> : null}
+              {shift.register_name ? <span data-testid="shift-drawer" className="ms-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 font-bold">{ar ? 'درج' : 'Drawer'}: {drawerName(shift.register_name, lang)}</span> : null}
             </div>
           </div>
           {shift.members?.length > 0 && (
@@ -546,7 +547,7 @@ export const ShiftsPage: React.FC = () => {
           <div className={`print-area mx-auto w-full ${slip.by_person ? 'a4-slip max-w-3xl' : 'max-w-sm'} bg-white border border-dashed border-slate-300 rounded-lg p-4 text-xs space-y-2 text-slate-800`} dir={ar ? 'rtl' : 'ltr'}>
             <div className="text-center font-extrabold text-sm">{ar ? 'إيصال قفل شفت' : 'Shift closing slip'} #{localizeDigits(String(slip.shift_id), lang)}</div>
             <div className="text-center text-slate-500">{pick(slip.branch_name_en, slip.branch_name_ar)}</div>
-            {slip.register_name ? <div className="text-center text-slate-600 font-bold">{ar ? 'الدرج' : 'Drawer'}: {slip.register_name}</div> : null}
+            {slip.register_name ? <div className="text-center text-slate-600 font-bold">{ar ? 'الدرج' : 'Drawer'}: {drawerName(slip.register_name, lang)}</div> : null}
             <div className="border-t border-dashed border-slate-300 pt-2 space-y-1">
               <div className="flex justify-between"><span>{ar ? 'فتح' : 'Opened'}</span><span>{fmtDT(slip.opened_at)} • {pick(slip.opened_by.en, slip.opened_by.ar)}</span></div>
               <div className="flex justify-between"><span>{ar ? 'قفل' : 'Closed'}</span><span>{fmtDT(slip.closed_at)} • {pick(slip.closed_by.en, slip.closed_by.ar)}</span></div>
