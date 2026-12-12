@@ -159,12 +159,16 @@ def _best_fields(q: Optional[dict], qty: int) -> dict:
     """Cheapest supplier quote for a reorder line (empty keys when no supplier has a price for it)."""
     if not q:
         return {"best_supplier_id": None, "best_supplier_name_en": None, "best_supplier_name_ar": None,
-                "best_unit_price": None, "best_lead_days": None, "best_min_order_qty": None, "estimated_cost_best": None}
+                "best_unit_price": None, "best_lead_days": None, "best_min_order_qty": None, "estimated_cost_best": None,
+                "best_tablets_per_box": None, "best_unit_price_per_tablet": None}
     qty = max(qty, q["min_order_qty"])  # the supplier will not ship less than its minimum, so price the real order
     return {"best_supplier_id": q["supplier_id"], "best_supplier_name_en": q["supplier_name_en"],
             "best_supplier_name_ar": q["supplier_name_ar"], "best_unit_price": q["unit_price"],
             "best_lead_days": q["lead_days"], "best_min_order_qty": q["min_order_qty"],
-            "estimated_cost_best": money_float(D(qty) * D(q["unit_price"]))}
+            "estimated_cost_best": money_float(D(qty) * D(q["unit_price"])),
+            # the pack and the per-tablet basis ride along, so a suggested order can be compared with the pack the
+            # shop already stocks instead of only with its box price (#1740)
+            "best_tablets_per_box": q.get("tablets_per_box"), "best_unit_price_per_tablet": q.get("unit_price_per_tablet")}
 
 
 def reorder_suggestions(db: Session, branch_id: Optional[int], today: date) -> list:
@@ -395,7 +399,7 @@ def inventory_overview(
     suggestions = reorder_suggestions(db, branch_id, today)
     if not can_see_cost(current_user):  # roles that sell without seeing costs do not see supplier quotes either
         for sg in suggestions:
-            for k in ("best_unit_price", "estimated_cost_best"):
+            for k in ("best_unit_price", "estimated_cost_best", "best_unit_price_per_tablet", "best_tablets_per_box"):
                 sg[k] = None
     return {
         "valuation": valuation,
