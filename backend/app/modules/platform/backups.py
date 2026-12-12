@@ -40,6 +40,50 @@ SAFETY_PREFIX = "pre_restore_safety_"
 DUMP_SUFFIX = ".dump"
 ENC_SUFFIX = ".enc"
 BACKUP_SUFFIXES = (".db", DUMP_SUFFIX)
+# Written next to the snapshots while a restore is running, removed when it finishes. A restore interrupted by a power
+# cut leaves the database half swapped and nobody to read the answer: the safety copy exists but its name lived only in
+# the response and the log, so the owner could not tell which file to bring back (#restore-safety).
+INCOMPLETE_RESTORE_MARKER = "restore_incomplete.json"
+
+
+def _marker_path() -> Path:
+    return _backup_dir() / INCOMPLETE_RESTORE_MARKER
+
+
+def mark_restore_started(safety_name: str, snapshot: str) -> None:
+    """Record the way back on disk before the live database is touched."""
+    path = _marker_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"safety_backup": safety_name, "snapshot": snapshot, "started_at": clock.now().isoformat()}
+        _write_private(path, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    except OSError:
+        logger.warning("could not write the restore marker %s", path, exc_info=True)
+
+
+def clear_restore_marker() -> None:
+    try:
+        _marker_path().unlink()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning("could not remove the restore marker %s", _marker_path(), exc_info=True)
+
+
+def incomplete_restore() -> Optional[dict]:
+    """The restore this server started and never finished, or None. Its presence means the live database may be the
+    half-swapped one, and `safety_backup` names the snapshot to bring back."""
+    path = _marker_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {"safety_backup": None, "snapshot": None, "started_at": None,
+                "note": "a restore was started and did not finish; the marker file could not be read"}
+    if not isinstance(data, dict):
+        return {"safety_backup": None, "snapshot": None, "started_at": None}
+    return data
 
 # Optional encryption at rest: set PHARMACORE_BACKUP_KEY to a passphrase (or a ready-made
 # Fernet key) and every new snapshot is stored encrypted; restore, dry-run and download
@@ -370,11 +414,17 @@ def pg_restore_from(source: Path) -> None:
 
     The archive (pg_dump custom format) is piped to pg_restore's standard input instead of being
     named on the command line, so a snapshot path is never a command-line argument at all and
-    neither option injection nor argument-list taint is possible."""
+    neither option injection nor argument-list taint is possible.
+
+    ``--single-transaction`` is not a detail: pg_restore drops and recreates every table and loads its data first,
+    and only then builds the indexes and constraints. Interrupted in that second phase (a power cut, a killed
+    process) it left a database that looked complete - 81 tables, every row, the right alembic revision - with 0 of
+    171 foreign keys and 16 unique indexes missing, and it accepted a duplicate invoice number. Measured on a
+    200k-invoice database: with this flag the same interruption rolls back and the previous database is untouched."""
     url, env = _pg_conn()
     with open(source, "rb") as fh:
-        _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--no-owner", "--no-privileges",
-                         "--dbname", url], timeout=900, env=env, stdin=fh)
+        _run_pg_restore(["pg_restore", "--clean", "--if-exists", "--single-transaction", "--no-owner",
+                         "--no-privileges", "--dbname", url], timeout=900, env=env, stdin=fh)
 
 
 def _backup_dir() -> Path:
