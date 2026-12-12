@@ -95,8 +95,12 @@ def unremitted_delivery_cash(db: Session, sale_id: int, collected) -> Decimal:
 def refuse_unremitted_delivery_cash(db: Session, sale) -> None:
     """A pay-at-the-door invoice is refunded from a drawer, so the driver has to hand his cash over first."""
     if getattr(sale, "cash_at_door", False) and unremitted_delivery_cash(db, sale.id, sale.delivery_collected) > 0:
-        raise ApiError(409, "delivery_cash_not_remitted",
-                       "The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.")
+                raise ApiError(
+            409,
+            "delivery_cash_not_remitted",
+            "الكاش اللي مع السواق لسه ما اتورّدش للدرج: سجّل توريد كاش السواق في الدرج الأول، وبعدين اعمل الاسترداد. "
+            "(The driver still holds this delivery's cash. Take his handover into the drawer first, then refund.)"
+        )
 
 
 def refuse_while_with_driver(order_type: Optional[str], delivery_status: Optional[str]) -> None:
@@ -105,8 +109,12 @@ def refuse_while_with_driver(order_type: Optional[str], delivery_status: Optiona
     A delivery order is refundable once the driver reports it delivered or failed (the goods are back); while it is out
     for delivery the stock is physically with the driver, so a refund would put phantom boxes on the shelf."""
     if (order_type or "") == "delivery" and (delivery_status or "") == "out_for_delivery":
-        raise ApiError(409, "delivery_in_progress",
-                       "The goods are out with the driver. Mark the delivery delivered or failed before returning them.")
+                raise ApiError(
+            409,
+            "delivery_in_progress",
+            "البضاعة مع السواق في الطريق: علّم التسليم تم أو فشل قبل ما ترجّعها للمخزن. "
+            "(The goods are out with the driver. Mark the delivery delivered or failed before returning them.)"
+        )
 
 
 def _line_pack(line) -> tuple:
