@@ -56,11 +56,16 @@ docker compose exec -T db pg_restore -U pharmacore -d pharmacore --clean --if-ex
 
 ```bash
 git pull
+docker compose stop api                                                  # الترقية بتقفل جداول المبيعات لحظتها
 docker compose run --rm api python -m app.modules.platform.safe_upgrade   # نسخة احتياطية أولا ثم ترحيلات Alembic
 docker compose up -d --build
 ```
 
 تعديلات الجداول بقت بـ Alembic (`backend/migrations`، شوف docs/migrations.md). أمر `safe_upgrade` بياخد نسخة احتياطية قبل أي ترحيل، وبيقف من غير ما يغير حاجة لو الترحيل فشل، وقاعدة قديمة من قبل Alembic بتتعلّم baseline الأول. شغّله قبل `up` في كل تحديث (الاختبار `tests/test_safe_upgrade.py`). الـ API **مش** بيشغّل migrations لوحده عند الإقلاع.
+
+**الـapi لازم يكون واقف:** الترقية بتغيّر أعمدة فلوس في `sales` و`sale_items` بـ`ALTER TABLE` (قفل `ACCESS EXCLUSIVE`). لو التطبيق لسه بيبيع، الترحيل بيتعلق ويعمل deadlock ويتفشل (اتجرب على داتابيز 200 ألف فاتورة). المدة المتوقعة: **~73 ثانية** لأطول خطوة، **~84 ثانية** للترقية كاملة من إصدار قديم على داتابيز 285MB، وأقل من ثانيتين على داتابيز صغيرة. `safe_upgrade` بقى بيحط `lock_timeout` ويعيد المحاولة، ولو الصيدلية فضلت شغالة بيقول للمالك إن الترقية محتاجة التطبيق يقف دقيقتين. الجدول الكامل في docs/migrations.md.
+
+**الرجوع بعد ترقية = استرجاع النسخة الاحتياطية، مش `alembic downgrade`** (27 ترحيل بيشيلوا أعمدة، و0085 بيرفض الرجوع لو فيه دواء معفى من الضريبة). التفاصيل والأسباب في docs/migrations.md.
 
 ## ملاحظات
 

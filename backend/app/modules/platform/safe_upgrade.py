@@ -12,12 +12,14 @@ so fixing the rows it lists and running it again carries on from there. The back
 the revisions after the baseline only add things that are checked for, so this is safe on an existing install."""
 import logging
 import sys
+import time
 from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import inspect
+from sqlalchemy.exc import OperationalError
 
 from app.core import database as _dbm
 from app.modules.platform.backups import create_backup_file, restorability
@@ -56,6 +58,60 @@ def _resolve_root() -> Path:
 
 ROOT = _resolve_root()
 BASELINE = "0001_baseline"
+
+# How long one migration statement may wait for a writer before it gives up, how many times the whole upgrade is
+# tried, and how long to let the shop breathe between tries. Measured on a 285 MB pharmacy (200k invoices, 400k
+# lines): the money conversion 0012_money_numeric_rest takes 73s, and a sale landing during it deadlocked the run
+# (AccessExclusiveLock on sale_items against the sale's own row lock and foreign-key share lock). The whole upgrade
+# is one transaction, so a failed try leaves nothing behind and re-running it is safe.
+PG_LOCK_TIMEOUT = "10s"
+PG_ATTEMPTS = 3
+PG_RETRY_SLEEP = 5
+# lock_not_available, deadlock_detected
+_LOCK_SQLSTATES = ("55P03", "40P01")
+
+
+def _is_lock_conflict(exc: BaseException) -> bool:
+    """True when the upgrade stopped because a sale or a report held a table it has to change."""
+    orig = getattr(exc, "orig", None)
+    state = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    if state in _LOCK_SQLSTATES:
+        return True
+    text = str(orig or exc).lower()
+    return "lock timeout" in text or "deadlock detected" in text
+
+
+def _upgrade_postgres(cfg: Config, out=print) -> None:
+    """The whole PostgreSQL upgrade in one transaction, without waiting forever for a pharmacy that is selling.
+
+    The migration connection carries a lock_timeout: instead of blocking behind a live sale (and deadlocking with
+    it) the run stops, rolls back cleanly and tries again a few times. If the shop never goes quiet the caller
+    tells the owner to stop the app for two minutes, which is the honest answer rather than a raw deadlock.
+    """
+    last: BaseException | None = None
+    for attempt in range(1, PG_ATTEMPTS + 1):
+        conn = _dbm.engine.connect()
+        try:
+            conn.exec_driver_sql(f"SET lock_timeout = '{PG_LOCK_TIMEOUT}'")
+            # migrations/env.py runs the revision on a connection handed in here and leaves the commit to us
+            cfg.attributes["connection"] = conn
+            command.upgrade(cfg, "head")
+            conn.commit()
+            return
+        except OperationalError as exc:
+            conn.rollback()
+            if not _is_lock_conflict(exc):
+                raise
+            last = exc
+            if attempt < PG_ATTEMPTS:
+                out(f"Attempt {attempt} of {PG_ATTEMPTS}: a sale or a report held a table the upgrade changes "
+                    f"(lock timeout {PG_LOCK_TIMEOUT}). Trying again in {PG_RETRY_SLEEP}s.")
+                time.sleep(PG_RETRY_SLEEP)
+        finally:
+            cfg.attributes.pop("connection", None)
+            conn.close()
+    assert last is not None
+    raise last
 
 
 def _cfg() -> Config:
@@ -127,7 +183,7 @@ def run(check_only: bool = False, out=print) -> int:
             for revision in _revisions_after(cfg, migration_state()["current"]):
                 command.upgrade(cfg, revision)
         else:
-            command.upgrade(cfg, "head")  # PostgreSQL: the whole upgrade in one transaction
+            _upgrade_postgres(cfg, out)  # PostgreSQL: the whole upgrade in one transaction
     except Exception as e:
         after = migration_state()
         # The revision is read again after the stop, not reused from before it: the steps that ran before the
@@ -135,6 +191,11 @@ def run(check_only: bool = False, out=print) -> int:
         # tell an owner their database is older than it is and send them to a backup they do not need.
         stopped_at = after["current"] or "not tracked"
         out(f"STOP: the upgrade did not finish. Nothing was deleted. Database revision is now: {stopped_at}.")
+        if _is_lock_conflict(e):
+            out("الترقية محتاجة التطبيق يقف دقيقتين: فيه بيع أو تقرير ماسك الجدول اللي الترقية بتغيّره. "
+                "اقفل التطبيق (docker compose stop api)، شغّل الترقية، وبعدها docker compose up -d.")
+            out("The upgrade needs the app stopped for about two minutes: a sale or a report kept holding the "
+                "tables it changes. Stop the API, run this again, then start it. The backup above is the way back.")
         out("توقفت ترقية قاعدة البيانات ولم يُحذف أي شيء. أصلح الصف أو الإعداد المذكور بالأعلى، ثم شغّل الترقية مرة أخرى.")
         out(str(e))
         if existing:
