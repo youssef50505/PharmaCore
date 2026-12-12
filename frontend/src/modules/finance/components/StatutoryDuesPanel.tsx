@@ -18,7 +18,7 @@ const AUTHORITY: Record<string, 'insurance' | 'tax' | 'employer'> = {
   '2200': 'insurance', '2210': 'tax', '2220': 'employer',
 };
 const ERROR_TEXT: Record<string, [string, string]> = {
-  no_statutory_dues: ['Nothing is left to pay on this one.', 'مفيش باقي على الجهة دي.'],
+  no_statutory_dues: ['Nothing is left to pay on this one.', 'لا يوجد باقي على الجهة دي.'],
   settlement_exceeds_balance: ['The amount is more than what is still owed.', 'المبلغ أكبر من الباقي المستحق.'],
   settlement_amount_too_small: ['Enter an amount of 0.01 or more.', 'اكتب مبلغ 0.01 أو أكتر.'],
   settlement_split_mismatch: ['The shares do not add up to the remittance amount.', 'مجموع الجهات مش مساوي لمبلغ التوريد.'],
@@ -162,7 +162,7 @@ export const StatutoryDuesPanel: React.FC = () => {
         </div>
         {rows.length === 0 || total <= 0 ? (
           <div className="mt-3 text-sm text-slate-500" data-testid="dues-empty">
-            {pick('Nothing is owed right now.', 'مفيش مستحقات دلوقتي.')}
+            {pick('Nothing is owed right now.', 'لا توجد مستحقات دلوقتي.')}
           </div>
         ) : (
           <table className="w-full mt-3 text-sm">

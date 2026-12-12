@@ -281,7 +281,7 @@ export const LedgerPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
-              {cf.lines.length === 0 && <p className="text-xs text-slate-500">{pick('No cash movements in this period.', 'مفيش حركة نقدية في الفترة دي.')}</p>}
+              {cf.lines.length === 0 && <p className="text-xs text-slate-500">{pick('No cash movements in this period.', 'لا توجد حركة نقدية في الفترة دي.')}</p>}
             </div>
           )}
           {tab === 'trial' && tb && (
@@ -303,7 +303,7 @@ export const LedgerPage: React.FC = () => {
                 </p>
               )}
               {tb.accounts.length === 0 ? (
-                <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'مفيش قيود في الفترة دي.')}</p>
+                <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'لا توجد قيود في الفترة دي.')}</p>
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                   <table className="w-full">
@@ -334,7 +334,7 @@ export const LedgerPage: React.FC = () => {
             </div>
           )}
           {tab === 'journal' && entries && (
-            entries.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'مفيش قيود في الفترة دي.')}</p> : (
+            entries.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No entries in this period.', 'لا توجد قيود في الفترة دي.')}</p> : (
               <div className="space-y-3">
                 {entries.map((e, i) => (
                   <div key={`${e.date}-${e.source}-${i}`} className="bg-white rounded-2xl border border-slate-200 p-3">
@@ -467,7 +467,7 @@ export const LedgerPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              {periods.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No month has been closed yet.', 'لسه مفيش شهر اتقفل.')}</p> : (
+              {periods.length === 0 ? <p className="text-sm text-slate-500 p-6 text-center">{pick('No month has been closed yet.', 'لا يوجد شهر اتقفل بعد.')}</p> : (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
                   <table className="w-full">
                     <thead className="bg-slate-50"><tr><th className={th}>{pick('Month', 'الشهر')}</th><th className={th}>{pick('Revenue', 'الإيرادات')}</th><th className={th}>{pick('Net income', 'صافي الدخل')}</th><th className={th}>{pick('Note', 'ملاحظة')}</th><th className={th}></th></tr></thead>

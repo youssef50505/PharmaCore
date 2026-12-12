@@ -191,7 +191,7 @@ export const ContactsImportDialog: React.FC<{
                 </button>
               </div>
             ) : (
-              <p className="text-xs text-slate-500">{pick('Nothing to apply: every row already exists or has a problem.', 'مفيش حاجة تتنفّذ: كل الصفوف موجودة أو فيها مشكلة.')}</p>
+              <p className="text-xs text-slate-500">{pick('Nothing to apply: every row already exists or has a problem.', 'لا يوجد شيء يتنفّذ: كل الصفوف موجودة أو فيها مشكلة.')}</p>
             )}
           </div>
         )}

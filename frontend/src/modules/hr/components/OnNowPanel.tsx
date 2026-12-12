@@ -49,7 +49,7 @@ export const OnNowPanel: React.FC = () => {
         <div className="text-[11px] text-slate-500">{data.mode ? (ar ? 'الحضور من تسجيل الدخول' : 'Attendance from logins') : (ar ? 'الحضور اليدوي' : 'Manual attendance')}</div>
       </div>
       {data.on_now.length === 0 ? (
-        <div className="p-6 text-center text-sm text-slate-400">{ar ? 'مفيش حد شغال دلوقتي' : 'Nobody is working right now'}</div>
+        <div className="p-6 text-center text-sm text-slate-400">{ar ? 'لا يوجد حد شغال دلوقتي' : 'Nobody is working right now'}</div>
       ) : (
         <ul className="divide-y divide-slate-100">
           {data.on_now.map((p) => (

@@ -151,7 +151,7 @@ export const ImportItemsTable: React.FC<{
             {shown.length === 0 && (
               <tr>
                 <td colSpan={4} className="px-3 py-8 text-center text-xs text-slate-400">
-                  {filter === 'attention' ? pick('Nothing needs attention.', 'مفيش حاجة محتاجة انتباه.') : pick('No rows in this view.', 'مفيش صفوف هنا.')}
+                  {filter === 'attention' ? pick('Nothing needs attention.', 'لا يوجد شيء محتاج انتباه.') : pick('No rows in this view.', 'لا توجد صفوف هنا.')}
                 </td>
               </tr>
             )}

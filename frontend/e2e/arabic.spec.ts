@@ -50,7 +50,7 @@ test('open and close a shift in Arabic', async ({ page }) => {
 
   // the banner, not a text locator: the toast and the banner carried the same sentence and matched together
   await expect(page.getByTestId('close-summary')).toContainText(/تم قفل الشفت/, { timeout: 15_000 });
-  await expect(page.getByText('مفيش شفت مفتوح')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('لا يوجد شفت مفتوح')).toBeVisible({ timeout: 15_000 });
 });
 
 test('owner digest renders in Arabic', async ({ page }) => {
