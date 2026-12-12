@@ -71,7 +71,8 @@ API (للمالك بس): `POST /api/payroll/lock` (شهر خلص بس، وإلا
 **التطبيق مش بيشغل Alembic لوحده عند الإقلاع** (لا الـ Docker `CMD` ولا `docker-compose.yml`)، عشان الـ migration ممكن تقف على بيانات قديمة، وعشان أكتر من worker مفروض ما يشغلوش migration مع بعض. التطبيق (`create_all`) بيعمل الجداول الجديدة بس. أي تعديل على جدول موجود (زي 0004) لازم يتطبق بالأمر ده، **مع كل تحديث**:
 
 ```bash
-# Docker: قبل docker compose up -d بالنسخة الجديدة
+# Docker: وقّف الـapi الأول، الترقية بتغيّر جداول مبيعات ومخزون وبتقفلها لحظتها
+docker compose stop api
 docker compose run --rm api python -m app.modules.platform.safe_upgrade --check   # بيقول فين قاعدة البيانات، ومبيغيرش حاجة
 docker compose run --rm api python -m app.modules.platform.safe_upgrade           # نسخة احتياطية ثم upgrade
 docker compose up -d --build
@@ -80,6 +81,19 @@ docker compose up -d --build
 python -m app.modules.platform.safe_upgrade
 ```
 
+**المدة المتوقعة (مقيسة على PostgreSQL 16، داتابيز 285MB: 200 ألف فاتورة، 400 ألف سطر، 50 ألف دواء، 100 ألف تشغيلة):**
+
+| الخطوة | الوقت |
+| --- | --- |
+| `0012_money_numeric_rest` (تحويل أعمدة الفلوس Float→Numeric) | **73 ثانية** |
+| `0080_customer_phone_key` | 4.9 ثانية |
+| `0067_ledger_base_units` | 1.2 ثانية |
+| الباقي (90 revision) | كل واحدة أقل من 0.5 ثانية |
+| **المجموع من 0009 لآخر revision** | **~84 ثانية** |
+| داتابيز صغيرة (داتا الديمو: 60 فاتورة) | أقل من ثانيتين |
+
+**ليه الـapi لازم يقف:** `0012` بيعمل `ALTER TABLE ... TYPE numeric` على `sales` و`sale_items`، وده بياخد قفل `ACCESS EXCLUSIVE` على الجدول. لو التطبيق لسه شغال وبيع دخل في نفس اللحظة، الترحيل بيتعلق وبعدين **يعمل deadlock ويتفشل** (اتجرب فعلاً: `deadlock detected` بين `ALTER TABLE sale_items` و`UPDATE sale_items`، والترقية رجعت من أولها). عشان كده `safe_upgrade` بقى بيحط `lock_timeout = 10s` ويعيد المحاولة 3 مرات بدل ما يستنى للابد، ولو الصيدلية فضلت شغالة بيقول للمالك بالمصري: «الترقية محتاجة التطبيق يقف دقيقتين».
+
 اللي بيعمله `backend/app/modules/platform/safe_upgrade.py`:
 1. لو قاعدة البيانات محدّثة: يقول كده ويخرج (مفيش نسخة احتياطية).
 2. قاعدة موجودة وفيها بيانات: **بياخد نسخة احتياطية الأول** في `backups` (نفس نسخة زرار «نسخ احتياطي»، متشفرة لو `PHARMACORE_BACKUP_KEY` متظبط). لو النسخة فشلت بيقف ومبيغيرش حاجة.
@@ -87,7 +101,16 @@ python -m app.modules.platform.safe_upgrade
 4. بيشغل `alembic upgrade head`. على PostgreSQL الترقية كلها في transaction واحدة. لو revision وقفت (بيانات تكسر قاعدة جديدة) بيطبع الصفوف ويخرج بكود 1 من غير ما يمسح حاجة، والنسخة الاحتياطية هي الرجوع.
 5. كود الخروج 0 = اتحدّث أو كان محدّث، 1 = وقف.
 
-الرجوع: `python -m alembic downgrade <revision>` (كل revision بعد الـ baseline ليها downgrade وبتتوثق في قسمها فوق)، أو استرجاع النسخة الاحتياطية من صفحة الأمان.
+## الرجوع بعد ترقية: استرجاع نسخة، مش downgrade
+
+`alembic downgrade` بيرجّع **الـschema** بس، ومش أمان على داتابيز صيدلية شغالة، لثلاث أسباب مقيسة:
+
+1. **27 revision بتشيل عمود في الـupgrade** (زي `0067_ledger_base_units` اللي بيحوّل حركة المخزون للوحدة الأساسية وبيشيل `units_per_box`). الـdowngrade بيرجّع العمود فاضي أو بـdefault، فالبيانات اللي كانت فيه بتضيع.
+2. **`0085_line_tax_treatment` بيرفض الرجوع** طالما فيه دواء أو سطر بضريبة غير ضريبة المحل:
+   `RuntimeError: Refusing to drop the VAT treatment columns: 20 row(s) carry a treatment that is not the shop rate` — أي صيدلية استخدمت دواء معفى مش هتقدر تنزل تحت 0085 خالص.
+3. **`0080_customer_phone_key`** بيرجّع unique index على `customers.phone`، والترقية نفسها سمحت إن أسرة تشترك في رقم واحد؛ فوجود عميلين بنفس الرقم بيمنع الرجوع.
+
+يعني: **الرجوع الآمن = استرجاع النسخة الاحتياطية اللي `safe_upgrade` بياخدها قبل الترقية** (من صفحة الأمان، أو `pg_restore` لملف `.dump`). الـdowngrade يبقى للتحقيقات والتطوير على قاعدة تجريبية بس. الـbaseline (0001) نفسه بيرفض الرجوع: `The baseline cannot be downgraded. Restore a backup instead.`
 
 تنبيه: صفحة صحة النظام (`/api/admin/system-status`) بتقول `pending` لو القاعدة معلّمة ومتأخرة. بعد أول تشغيل للأمر القاعدة بتبقى معلّمة، وبعدها أي revision جديدة بتظهر هناك.
 
