@@ -109,3 +109,62 @@ describe('the till shows the price the server will charge', () => {
     expect(server.prices.some((u) => u.includes('quantity=2'))).toBe(true);
   });
 });
+
+// The clients lane saw this file hang when it slowed the line-price answer. What the till does with a slow answer is
+// the till's own contract: the line is on the screen at once, F9 refuses to ring a guess and says what it is waiting
+// for, and the sale goes through when the price lands. A screen that waits on the price with nothing to say is the
+// failure this test is here to catch - it would sit until vitest times it out.
+function stubSlowPriceServer(delayMs: number) {
+  const server: { prices: number; sales: any[] } = { prices: 0, sales: [] };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, init?: any) => {
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/api/auth/me')) return Promise.resolve(json(200, ADMIN));
+      if (url.includes('/api/sales/line-price')) {
+        server.prices += 1;
+        // the answer names the branch it priced for: a quote for another branch is refused, so a slow answer without
+        // one would never land on the line and this test would be measuring the wrong thing (#2640)
+        const branch_id = Number(new URL(url, 'http://till.local').searchParams.get('branch_id'));
+        return new Promise((resolve) => setTimeout(() => resolve(json(200, { unit_price: BATCH_BOX_PRICE, line_total: BATCH_BOX_PRICE, branch_id })), delayMs));
+      }
+      if (url.includes('/api/medicines')) return Promise.resolve(json(200, [MED]));
+      if (url.includes('/api/sales') && method === 'POST') {
+        server.sales.push(JSON.parse(String(init.body)));
+        return Promise.resolve(json(200, { id: 92, invoice_number: 'INV-92', total_amount: BATCH_BOX_PRICE, items: [] }));
+      }
+      if (url.includes('/api/shifts/current')) return Promise.resolve(json(200, { shift: { id: 1, status: 'open' } }));
+      if (url.includes('/api/settings')) return Promise.resolve(json(200, {}));
+      return Promise.resolve(json(200, []));
+    })
+  );
+  return server;
+}
+
+describe('a slow line price never leaves the till dead', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('pharmacore_token', 'tok');
+    localStorage.setItem('pharmacore_lang', 'ar');
+  });
+
+  it('keeps the line on the screen, says what it is waiting for, and rings the sale when the price lands', async () => {
+    const server = stubSlowPriceServer(500);
+    await renderPOS();
+    await addOneBox();
+
+    // the line is on the till while the server is still pricing it, so the cashier can keep working
+    expect(screen.getByLabelText(/باتشول - العلب/)).toBeTruthy();
+    expect(server.prices).toBeGreaterThan(0);
+
+    // F9 does not hang on the answer and does not ring a guess: it says what it is waiting for
+    fireEvent.keyDown(window, { key: 'F9' });
+    expect(await screen.findByText(/الأسعار لسه بتتأكد من السيرفر/)).toBeTruthy();
+    expect(server.sales).toHaveLength(0);
+
+    // the answer lands, the line carries the server's price, and the same key rings the sale
+    expect((await screen.findAllByText(/٣٠٫٠٠/)).length).toBeGreaterThan(0);
+    fireEvent.keyDown(window, { key: 'F9' });
+    await waitFor(() => expect(server.sales).toHaveLength(1));
+  });
+});
