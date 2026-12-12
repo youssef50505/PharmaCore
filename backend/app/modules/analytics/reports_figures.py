@@ -47,9 +47,13 @@ def net_figures(rows: list[dict]) -> dict:
 def sales_totals(db: Session, start: datetime, end: datetime, branch_id: Optional[int]) -> dict:
     return net_figures(sale_effects(db, start, end, branch_id))
 
-def category_breakdown(db: Session, scope: _Scope) -> list[dict]:
-    """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds."""
-    totals = _medicine_totals(db, scope)
+def category_breakdown(db: Session, scope: _Scope, totals: dict = None) -> list[dict]:
+    """Revenue, units (tablets when the medicine splits) and profit per category, net of refunds.
+
+    `totals` is the map the caller may already have built with `_medicine_totals` (the analytics page needs the same
+    rows for its leaders): the query behind it scans every sale line, so it is not run twice for one page."""
+    if totals is None:
+        totals = _medicine_totals(db, scope)
     cat: dict = {}
     ids = sorted(i for i in totals if i is not None)
     for i in range(0, len(ids), 500):  # only medicines sold in the window

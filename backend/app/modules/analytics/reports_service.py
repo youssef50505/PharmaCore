@@ -136,7 +136,10 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
     # shows both figures, so it has to show this too or a reader comparing them has nothing to explain the gap.
     tax_collected = acct_totals(effects)["tax"]
 
-    most_sold, least_sold, highest_profit = medicine_leaders(db, scope)
+    # one pass over the sold lines feeds both the leaders and the category chart: the all-time pass reads every
+    # sale line and it ran twice (0.89 s of the 5.4 s all-time report)
+    medicine_totals = _medicine_totals(db, scope)
+    most_sold, least_sold, highest_profit = medicine_leaders(db, scope, totals_by_med=medicine_totals)
     result = {
         "summary": {
             "total_sales": money_float(total_sales),
@@ -150,7 +153,7 @@ def reports_analytics(branch_id: Optional[int], date_from: Optional[date], date_
         "least_sold": least_sold,
         "highest_profit": highest_profit,
         "employee_performance": employee_performance(db, scope),
-        "category_breakdown": category_breakdown(db, scope),
+        "category_breakdown": category_breakdown(db, scope, medicine_totals),
     }
     if has_period:
         result.update(period_comparison(db, scope, n_sales, d_start, d_end, total_sales, total_profit))
