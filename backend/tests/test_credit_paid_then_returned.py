@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import Customer, Driver, Medicine, Shift, ShiftMember, User  # noqa: E402
+from app.models import Customer, Driver, Medicine, MedicineBatch, Sale, Shift, ShiftMember, User  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
 from support import login_headers  # noqa: E402
 
@@ -154,6 +154,37 @@ class CreditPaidThenReturnedTests(unittest.TestCase):
         self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_refunds_before, total - 10, places=2)
         debt, _ = self.customer()
         self.assertAlmostEqual(0.0, debt, places=2)
+
+    def test_a_credit_down_payment_under_the_bill_stores_no_negative_change(self):
+        """A credit sale part-paid at the counter stores 0 change, never a negative one (M35 probe)."""
+        sale = self.credit_sale(paid=30, qty=2)
+        total = float(sale["total_amount"])
+        self.assertLess(30.0, total)
+        self.assertEqual(0.0, float(sale["change_amount"]))
+
+    def test_a_no_invoice_return_settles_the_debt_before_the_drawer_pays_anything(self):
+        """A named customer who owes money gets the balance settled first, and never more than the return is worth.
+
+        The customer owes the whole credit invoice and brings one unit back without it: the return's value comes off
+        the debt and the drawer pays nothing. Settling the larger of the two figures would cancel 500.00 of debt for
+        a 100.00 return."""
+        self.credit_sale(qty=2)
+        debt_before, _ = self.customer()
+        self.assertGreater(debt_before, 0.0)
+        with SessionLocal() as db:
+            bid = db.query(MedicineBatch).filter(MedicineBatch.medicine_id == self.med_id,
+                                                MedicineBatch.branch_id == 1,
+                                                MedicineBatch.status == "active").first().id
+        cash_before = self.figures()["cash_refunds"]
+        r = self.c.post("/api/returns", headers=self.h,
+                        json={"items": [{"medicine_id": self.med_id, "quantity": 1, "batch_id": bid}],
+                              "refund_method": "cash", "customer_id": self.cust_id,
+                              "reason": "brought it back without the invoice"})
+        self.assertEqual(200, r.status_code, r.text)
+        value = float(r.json()["refund_amount"])
+        debt_after, _ = self.customer()
+        self.assertAlmostEqual(debt_before - debt_after, value, places=2)
+        self.assertAlmostEqual(self.figures()["cash_refunds"] - cash_before, 0.0, places=2)
 
     def test_payments_settle_the_oldest_debt_first(self):
         older = self.credit_sale(qty=1)

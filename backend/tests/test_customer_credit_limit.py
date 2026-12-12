@@ -112,6 +112,18 @@ class CustomerCreditLimitTests(unittest.TestCase):
         r = self.credit_sale(cu, qty=1, paid=unit_total * 0.75)
         self.assertAlmostEqual(self.row(cu)["debt_balance"], unit_total * 1.25, places=2)
 
+    def test_a_credit_sale_that_lands_exactly_on_the_limit_is_allowed(self):
+        """The limit is a ceiling the debt may touch: refusing at equality makes the limit one unit smaller.
+
+        The owner's rule (2026-12-12): a pharmacy standing at its limit must still be able to sell the last box, and
+        the refusal is for going past it."""
+        cu = self.customer()
+        unit_total = self.credit_sale(cu, qty=1).json()["total_amount"]
+        self.set_limit(cu, round(unit_total * 2, 2))
+        r = self.credit_sale(cu, qty=1)  # debt lands exactly on the limit, not past it
+        self.assertEqual(200, r.status_code, r.text)
+        self.assertAlmostEqual(self.row(cu)["debt_balance"], unit_total * 2, places=2)
+
     def test_cash_sale_is_never_limited(self):
         cu = self.customer()
         self.set_limit(cu, 1.0)  # tiny limit; cash never touches debt
