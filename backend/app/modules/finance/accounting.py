@@ -10,7 +10,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from sqlalchemy import case, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from decimal import Decimal
 from app.models import DeliveryRemittance, Medicine, Sale, SaleClaim, SaleItem, SaleReturn
@@ -112,14 +112,18 @@ def sale_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[in
 def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional[int], by_day: bool = False) -> list[dict]:
     """One negative row per branch and payment method for the returns made in [lo, hi).
     Tax is the returned share of the sale's tax; cost is what the returned items cost."""
-    q = db.query(SaleReturn).filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi)
+    # the return lines, and the sale lines they came off, are read with the returns: touching them one return at a
+    # time was one lazy SELECT per return (1,143 of them in one month's dashboard) for rows a join already has
+    q = (db.query(SaleReturn).options(selectinload(SaleReturn.items))
+         .filter(SaleReturn.created_at >= lo, SaleReturn.created_at < hi))
     if branch_id:
         q = q.filter(SaleReturn.branch_id == branch_id)
     agg: dict[tuple, dict] = {}
     returns = q.all()
     # three lookups for all the returns instead of one to three queries per return
     sale_ids = {r.sale_id for r in returns if r.sale_id}
-    sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {}
+    sales = ({s.id: s for s in db.query(Sale).options(selectinload(Sale.items))
+              .filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {})
     items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
     sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
     # every returned medicine, tied to an invoice line or not: a strip off a box line is priced against its box
@@ -128,6 +132,11 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
     from app.modules.pos.shift_read_model import credit_debt_part, return_rails  # local import: pos imports finance
 
     prior_by_sale: dict[int, Decimal] = {}  # refunds of the same sale made before each return, in id order
+    credit_sale_ids = {r.sale_id for r in returns if r.sale_id and r.refund_method == "credit" and r.debt_part is None}
+    refunds_by_sale: dict[int, list] = {}
+    if credit_sale_ids:  # one read for every prior refund, instead of a SELECT per credit return
+        for r in db.query(SaleReturn).filter(SaleReturn.sale_id.in_(credit_sale_ids)).all():
+            refunds_by_sale.setdefault(r.sale_id, []).append(r)
     # pay-at-the-door invoices: the part the driver still holds (1050) is given back out of that account, not out of cash
     door_sales = [s.id for s in sales.values() if getattr(s, "cash_at_door", False) and s.payment_method == "cash"]
     door_remitted: dict[int, Decimal] = {}
@@ -143,8 +152,8 @@ def _return_effects(db: Session, lo: datetime, hi: datetime, branch_id: Optional
             debt = D(str(ret.debt_part))
         elif sale is not None and ret.refund_method == "credit":
             if ret.sale_id not in prior_by_sale:
-                prior_by_sale[ret.sale_id] = sum((D(str(r.refund_amount)) for r in db.query(SaleReturn).filter(
-                    SaleReturn.sale_id == ret.sale_id, SaleReturn.id < ret.id).all()), ZERO)
+                prior_by_sale[ret.sale_id] = sum((D(str(r.refund_amount)) for r in refunds_by_sale.get(ret.sale_id, [])
+                                                  if r.id < ret.id), ZERO)
             debt = credit_debt_part(sale, amount, prior_by_sale[ret.sale_id])
             prior_by_sale[ret.sale_id] += amount
         door_out = ZERO
@@ -220,10 +229,11 @@ def returned_profit_by_sale(db: Session, sale_ids: list) -> dict[int, dict]:
     ids = [i for i in sale_ids if i is not None]
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
-        returns = db.query(SaleReturn).filter(SaleReturn.sale_id.in_(chunk)).all()
+        returns = db.query(SaleReturn).options(selectinload(SaleReturn.items)).filter(
+            SaleReturn.sale_id.in_(chunk)).all()
         if not returns:
             continue
-        sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(chunk)).all()}
+        sales = {s.id: s for s in db.query(Sale).options(selectinload(Sale.items)).filter(Sale.id.in_(chunk)).all()}
         items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
         sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
         meds_in = {ri.medicine_id for r in returns for ri in r.items if ri.medicine_id}
@@ -254,12 +264,13 @@ def return_profit_effects(db: Session, lo: Optional[datetime], hi: Optional[date
         q = q.filter(SaleReturn.created_at < hi)
     if branch_id:
         q = q.filter(SaleReturn.branch_id == branch_id)
-    returns = q.all()
+    returns = q.options(selectinload(SaleReturn.items)).all()
     out: dict = {}
     if not returns:
         return out
     sale_ids = {r.sale_id for r in returns if r.sale_id}
-    sales = {s.id: s for s in db.query(Sale).filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {}
+    sales = ({s.id: s for s in db.query(Sale).options(selectinload(Sale.items))
+              .filter(Sale.id.in_(sale_ids)).all()} if sale_ids else {})
     items_in = {ri.sale_item_id for r in returns for ri in r.items if ri.sale_item_id}
     sale_items = {i.id: i for i in db.query(SaleItem).filter(SaleItem.id.in_(items_in)).all()} if items_in else {}
     meds_in = {ri.medicine_id for r in returns for ri in r.items if ri.medicine_id}
