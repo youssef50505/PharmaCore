@@ -15,7 +15,7 @@ test('owner branch panel (Arabic)', async ({ page, request }) => {
   const dlg = page.getByRole('dialog');
   await expect(dlg.getByText('مبيعات اليوم')).toBeVisible({ timeout: 15_000 });
   await expect(dlg.getByText('الأقل مخزوناً')).toBeVisible();
-  await page.waitForTimeout(400);
+  // no timer before the screenshot: the panel's own texts were asserted just above
   await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/branch-owner-panel-ar.png` : undefined });
 
   await dlg.getByLabel('التليفون').fill('0100-555');
