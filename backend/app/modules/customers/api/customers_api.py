@@ -98,8 +98,14 @@ def customer_purchases(
 
 
 @router.post("/api/customers/{customer_id}/payments")
-def customer_pay_debt(customer_id: int, payload: CustomerPaymentIn, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return account_service.record_payment(db, customer_id, payload, current_user)
+def customer_pay_debt(
+    customer_id: int,
+    payload: CustomerPaymentIn,
+    idempotency_key_header: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return account_service.record_payment(db, customer_id, payload, current_user, idempotency_key_header)
 
 
 @router.get("/api/customers/{customer_id}/payments")
