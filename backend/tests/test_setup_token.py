@@ -12,6 +12,7 @@ from pathlib import Path
 
 TMP = Path(tempfile.mkdtemp(prefix="pharmacore_setuptok_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(TMP / 'setuptok.db').as_posix()}"
+TEST_BACKUP_DIR = TMP / "backups"  # conftest points BACKUP_DIR here for this module, not the shared session dir
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -130,8 +131,11 @@ class SetupTokenTests(unittest.TestCase):
             link.symlink_to(outside)
         except (OSError, NotImplementedError):
             self.skipTest("symlinks are not available here")
-        r = self.client.post("/api/setup/restore/escape.db", json={"confirm": "escape.db"}, headers={TOKEN_HEADER: code})
-        self.assertEqual(r.status_code, 404, r.text)
+        try:
+            r = self.client.post("/api/setup/restore/escape.db", json={"confirm": "escape.db"}, headers={TOKEN_HEADER: code})
+            self.assertEqual(r.status_code, 404, r.text)
+        finally:
+            link.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
