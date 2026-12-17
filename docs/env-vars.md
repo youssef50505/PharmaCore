@@ -19,7 +19,7 @@
 | `PHARMACORE_DB_CONNECT_TIMEOUT` / `_POOL_TIMEOUT` / `_POOL_RECYCLE` / `_POOL_SIZE` / `_MAX_OVERFLOW` | `10` / `30` / `1800` / `10` / `20` | PostgreSQL فقط. ثواني الاتصال، ثواني الانتظار على الـ pool، عمر الاتصال، حجم الـ pool، والزيادة المسموحة. الأسماء الكاملة: `PHARMACORE_DB_CONNECT_TIMEOUT` وهكذا. شوف [resilience-review.md](reviews/resilience-review.md).
 | `PHARMACORE_DB_STARTUP_WAIT_SECONDS` | `60` | قد إيه السيرفر يستنى قاعدة البيانات عند الإقلاع قبل ما يعتبر إنها واقعة ويعلن outage. |
 | `PHARMACORE_HOUSEKEEPING_SECONDS` | `3600` | كل قد إيه بتشتغل أعمال التنظيف الدوري (مسح صفوف throttle القديمة وغيرها). `0` يقفلها. |
-| `PHARMACORE_DIAGNOSTICS_INBOX_DIR` | فاضي (مقفول) | مجلد استقبال حزم التشخيص اللي العملاء يرفعوها (شوف [diagnostics-bundle](operations/diagnostics-bundle.md)). |
+| `PHARMACORE_DIAGNOSTICS_INBOX_DIR` | فاضي (مقفول) | مجلد استقبال حزم التشخيص اللي العملاء يرفعوها. لما يتظبط، الاستقبال للأدمن بس (توكن أدمن، 401/403 لغيره) وبحد أقصى ١٠٠ ملف / ١٠٠ ميجا وبيشيل الأقدم الأول (شوف [diagnostics-bundle](operations/diagnostics-bundle.md)). |
 | `PHARMACORE_ETA_ENV` / `PHARMACORE_ETA_INTERVAL_SECONDS` / `PHARMACORE_ETA_CLIENT_ID` / `_CLIENT_SECRET` / `_PRESHARED_KEY` / `_SIGNER_COMMAND` | `preprod` / `60` / فاضي | الفاتورة الإلكترونية ETA: البيئة، كل قد إيه الـ worker يبعت، وبيانات الاعتماد اللي المالك بيجيبها. التفاصيل في [eta-ereceipt](compliance/eta-ereceipt.md). |
 | `PHARMACORE_LICENSE_MACHINE_ID_OVERRIDE` | بصمة الجهاز | تجاوز بصمة الجهاز اللي الترخيص بيتقفل عليها (جهاز بديل أو اختبار). شوف [licensing](licensing.md). |
 | `PHARMACORE_TZ` | `Africa/Cairo` | منطقة التوقيت اللي بتتخزن بيها كل الأوقات وبتتحسب بيها حدود اليوم (شيفتات، إقفال يومي، تقارير). اسم IANA. شوف [timezone.md](architecture/timezone.md). |

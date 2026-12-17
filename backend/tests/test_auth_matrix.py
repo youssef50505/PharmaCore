@@ -33,8 +33,6 @@ PUBLIC = {
     ("GET", "/api/setup/backups"),
     ("POST", "/api/setup/restore-upload"),
     ("POST", "/api/setup/restore/{filename}"),
-    # support-drop receiver: 404 unless the inbox env var is set; enabled, it only stores a bundle
-    ("POST", "/api/diagnostics/inbox"),
     # page crash report: 204 and nothing at all unless error reporting is on (PHARMACORE_SENTRY_DSN); it stores
     # nothing, is size-capped and rate-limited. Open because the page can crash on the login screen.
     ("POST", "/api/monitoring/client-event"),
