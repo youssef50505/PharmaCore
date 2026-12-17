@@ -532,9 +532,11 @@ def create_backup_file(*, allow_unrestorable: bool = False) -> Path:
 
 def list_backup_files() -> list[Path]:
     """Every snapshot in BACKUP_DIR, newest first, including pre-restore safety copies
-    (they are real recovery points the owner may need to download)."""
+    (they are real recovery points the owner may need to download). Symlinks are not snapshots: the app never
+    writes one, and a link in the folder would otherwise pass as the latest backup and have its target read by
+    the health panel, while resolve_backup_path already refuses links that leave the folder (#2765)."""
     files = [p for suf in BACKUP_SUFFIXES + (ENC_SUFFIX,) for p in _backup_dir().glob(f"*{suf}")]
-    files = [p for p in files if not p.name.startswith(".")]
+    files = [p for p in files if not p.name.startswith(".") and not p.is_symlink()]
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
