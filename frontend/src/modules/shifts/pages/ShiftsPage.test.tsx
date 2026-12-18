@@ -302,6 +302,10 @@ describe('ShiftsPage A4 close summary', () => {
     fireEvent.click(await screen.findByTestId('print-a4'));
     await waitFor(() => expect(screen.getByTestId('slip-by-person')).toBeTruthy());
     expect(screen.getByTestId('slip-requests').textContent).toMatch(/boxes/);
+    // #2585: on a 390px phone the seven-column table is wider than the slip card; its scroller keeps each
+    // figure under its own column instead of clipping at the card edge
+    const table = screen.getByTestId('slip-by-person').querySelector('table');
+    expect(table?.parentElement?.className).toContain('overflow-x-auto');
   });
 });
 
