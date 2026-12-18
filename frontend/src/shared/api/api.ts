@@ -444,6 +444,13 @@ export function filenameFromDisposition(disp: string, fallback: string): string 
   return v || fallback;
 }
 
+/** Whole seconds from a Retry-After header; null when the header is missing or not a positive number. */
+function retryAfterSeconds(value: string | null): number | null {
+  if (!value) return null;
+  const seconds = Number(value.trim());
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : null;
+}
+
 export async function apiDownload(path: string, fallbackFilename: string) {
   const token = getStoredToken();
   const headers: Record<string, string> = {
@@ -479,6 +486,17 @@ export async function apiDownload(path: string, fallbackFilename: string) {
     // the same catalog the JSON path uses: a refused download is the same refusal, and the screen has one language
     const known = ERROR_MESSAGES[code];
     if (known) msg = say(known.ar, known.en);
+    // #2433: the export guard sends Retry-After: <seconds>. A cashier told only to "wait a moment" retries at
+    // once and is refused again, so say the number the server sent; a missing or unusable header keeps the line above.
+    if (code === 'export_rate_limited') {
+      const wait = retryAfterSeconds(res.headers.get('retry-after'));
+      if (wait !== null) {
+        msg = say(
+          `طلبات التصدير كتير في وقت قصير. استنى ${wait} ثانية وحاول تاني.`,
+          `Too many exports in a short time. Wait ${wait} seconds and try again.`,
+        );
+      }
+    }
     if (res.status === 401 && token && token === getStoredToken()) {
       if (code === 'session_locked') {
         // the screen is only locked: keep the token, the lock screen takes over (same as apiRequest)
