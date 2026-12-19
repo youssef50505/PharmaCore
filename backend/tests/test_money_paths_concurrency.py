@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-from app.core.database import SessionLocal, engine  # noqa: E402
+from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import Medicine  # noqa: E402
 from app.modules.platform.seed import seed_database  # noqa: E402
@@ -37,6 +37,14 @@ THREADS = 8
 @unittest.skipUnless(engine.dialect.name == "postgresql",
                      "needs a real Postgres: SQLite serialises writers, so a pass here would be inconclusive, not green")
 class MoneyPathsConcurrency(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Every module in the sharded suite resets the schema in setUpClass; this file relied on a neighbour
+        # having done it, so alone on the tests-alone lane's empty database the first seed query died with
+        # "relation branches does not exist" (#2483).
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+
     def setUp(self):
         self.c = TestClient(app, raise_server_exceptions=False)
         with SessionLocal() as db:

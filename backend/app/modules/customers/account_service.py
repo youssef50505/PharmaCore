@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from decimal import Decimal
 from app.core import clock
 from app.core.database import WRITE_LOCK
-from app.core.errors import ApiError
+from app.core.errors import ApiError, clean_idempotency_key
 from app.core.permissions import has_role, is_owner
 from app.core.security import in_own_branch, log_audit
 from app.models import (AuditLog, Branch, Customer, CustomerPayment, CustomerPaymentAllocation, CustomerWriteOff,
@@ -224,7 +224,7 @@ def customer_aging(db: Session, user: User) -> dict:
             "total_outstanding": money_float(sum((D(e["net_balance"]) for e in out), Decimal("0")))}
 
 
-def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
+def record_payment(db: Session, customer_id: int, payload, user: User, idem_key: Optional[str] = None) -> dict:
     """The customer pays part or all of their debt. Cash goes into the drawer, so a cash payment needs an open shift."""
     _require_staff(user)
     if payload.method not in PAYMENT_METHODS:
@@ -235,7 +235,9 @@ def record_payment(db: Session, customer_id: int, payload, user: User) -> dict:
         raise ApiError(400, "payment_amount_invalid", "Payment amount must be at least 0.01.")
     if not db.get(Branch, payload.branch_id):
         raise ApiError(404, "branch_not_found", "Branch not found.")
-    key = (payload.idempotency_key or "").strip() or None
+    # Header first, then the legacy body field, like sales/returns/delivery: the key has to land on the payment row
+    # itself so the unique index still stops a replay after the middleware's 24h row expires (#2382).
+    key = clean_idempotency_key(idem_key, payload.idempotency_key)
     with WRITE_LOCK:
         if key:
             prior = db.query(CustomerPayment).filter(CustomerPayment.idempotency_key == key).first()
