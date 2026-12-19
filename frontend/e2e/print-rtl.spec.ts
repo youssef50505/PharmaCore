@@ -19,12 +19,14 @@ test('closing slip prints centred and right-to-left (Arabic)', async ({ page }) 
     await openBtn.click();
     await expect(page.getByText('الشفت مفتوح')).toBeVisible({ timeout: 15_000 });
   }
-  await page.locator('label', { hasText: 'الكاش المعدود' }).locator('input').fill('100');
+  // An amount no drawer can expect, so the Arabic reason field is always required and always printed.
+  await page.locator('label', { hasText: 'الكاش المعدود' }).locator('input').fill('987654');
   const reason = page.locator('label', { hasText: 'سبب العجز أو الزيادة' }).locator('input');
-  await reason.waitFor({ state: 'visible', timeout: 3_000 }).catch(() => null);
-  if (await reason.isVisible().catch(() => false)) await reason.fill('اختبار');
+  await expect(reason).toBeVisible({ timeout: 5_000 });
+  await reason.fill('اختبار');
   await closeBtn.click();
   await expect(page.getByTestId('closing-slip')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('closing-slip')).toContainText('اختبار');
 
   await page.emulateMedia({ media: 'print' });
   const area = page.locator('.print-area');
