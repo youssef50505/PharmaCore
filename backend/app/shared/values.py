@@ -245,7 +245,16 @@ def refund_net_by_line(ret, sale, sale_items=None) -> dict:
     report - left a slice of the invoice's VAT on a line that carries none, and made the medicine report and the
     ledger disagree about one return."""
     taxes = refund_tax_by_line(ret, sale, sale_items)
-    return {ri.id: money_round(D(str(ri.amount))) - taxes.get(ri.id, Decimal("0")) for ri in ret.items}
+    # Rounding each line on its own can leave the parts a piaster off the return itself, and the report has to net
+    # to the same figure the ledger booked. The split is the repo's one rule for an amount that lives on a document
+    # and not on its lines: weight by each line's own net and allocate in whole piastres, so the parts add up to the
+    # return exactly (#1504, and the tie rule lands the spare piastre on the later line).
+    exact = [D(str(ri.amount)) - taxes.get(ri.id, Decimal("0")) for ri in ret.items]
+    refund = getattr(ret, "refund_amount", None)
+    if refund is None:
+        return {ri.id: money_round(value) for ri, value in zip(ret.items, exact)}
+    target = money_round(D(str(refund))) - sum(taxes.values(), Decimal("0"))
+    return {ri.id: share for ri, share in zip(ret.items, allocate_money(target, exact))}
 
 
 def refund_net_by_treatment(ret, sale, sale_items=None) -> dict:
